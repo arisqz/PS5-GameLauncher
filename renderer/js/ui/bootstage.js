@@ -178,5 +178,10 @@ export class BootStage {
     cancelAnimationFrame(this.raf);
     window.removeEventListener('resize', this.onResize);
     this.el.remove();
+    // Let go of the canvas's pictures now: drawn every frame, it keeps a few
+    // full-screen buffers (about 56 MB at 2560 × 1440) until it is collected,
+    // which can take a long time.
+    this.canvas.width = 0;
+    this.canvas.height = 0;
   }
 }

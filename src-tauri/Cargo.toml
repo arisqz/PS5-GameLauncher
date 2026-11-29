@@ -1,0 +1,71 @@
+[package]
+name = "ps5-game-launcher"
+version = "1.2.3"
+description = "A controller-first game launcher for Windows with a PS5-style interface"
+authors = ["Aris"]
+license = "MIT"
+edition = "2021"
+rust-version = "1.85"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["unstable"] }
+tauri-plugin-global-shortcut = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "sync", "time"] }
+reqwest = { version = "0.13", features = ["json", "query"] }
+regex = "1"
+sha1 = "0.11"
+sha2 = "0.10"
+base64 = "0.23"
+png = "0.18"
+winreg = "0.56"
+aes-gcm = "0.10"
+miniz_oxide = "0.9"
+webview2-com = "0.39"
+notify = { version = "8", default-features = false }
+tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "handshake"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+unicode-normalization = "0.1"
+
+[features]
+# Release builds: the interface embedded in the exe.
+custom-protocol = ["tauri/custom-protocol"]
+
+[dependencies.windows]
+version = "0.62"
+features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Dxgi",
+  "Win32_Graphics_Dxgi_Common",
+  "Win32_Graphics_Gdi",
+  "Win32_Security_Cryptography",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Com",
+  "Win32_System_DataExchange",
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_Memory",
+  "Win32_System_SystemInformation",
+  "Win32_System_Time",
+  "Win32_UI_Accessibility",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+]
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true
+
+# Debug builds: line numbers for our code only, no debug info for dependencies
+# (keeps target/ a few GB smaller).
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

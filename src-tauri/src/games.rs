@@ -1,0 +1,798 @@
+//! Running games, the counterpart of the launch / pause / sleep / close parts
+//! of main/main.js: game:launch with the "Starting…" cover, continuing and
+//! closing games, pausing a game while a menu is in front of it, the
+//! launcher's in-game sleep, what happens when a game ends, and quitting.
+
+use crate::util::{now_ms, send, truthy};
+use crate::{controller, emulators, launcher, library, monitor, overlay, setting, winapi};
+use regex::Regex;
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    sync::{
+        atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering},
+        LazyLock, Mutex, OnceLock,
+    },
+    time::Duration,
+};
+use tauri::{AppHandle, Manager, WebviewWindow, WindowEvent};
+
+#[derive(Default)]
+pub struct GamesState {
+    /// The game process suspended while a menu is in front, and the one being closed.
+    paused_pid: Mutex<Option<u32>>,
+    closing_pid: Mutex<Option<u32>>,
+    pause_gen: AtomicU64,
+    pause_lock: tokio::sync::Mutex<()>,
+    /// The launch watch (whenGameShows): its token, the game, and when it
+    /// exited while still starting.
+    launch_watch: AtomicU64,
+    launch_watch_id: Mutex<Option<String>>,
+    launch_ended_at: AtomicI64,
+    cover_on: AtomicBool,
+    dl_cover: AtomicBool,
+    /// In-game sleep (setSleep).
+    asleep: AtomicBool,
+    sleep_gen: AtomicU64,
+    /// Last focus state the window events were sent for.
+    main_focused: AtomicBool,
+    last_playtime_refresh: AtomicI64,
+    quitting: AtomicBool,
+    /// The page was told the window is out of sight (update_occlusion), and
+    /// the background re-check's turn.
+    occluded: AtomicBool,
+    occlusion_gen: AtomicU64,
+}
+
+fn main_window(app: &AppHandle) -> Option<WebviewWindow> {
+    app.get_webview_window("main")
+}
+
+pub fn hwnd_of(win: &WebviewWindow) -> isize {
+    win.hwnd().map(|h| h.0 as isize).unwrap_or(0)
+}
+
+/// The launcher window's handle, kept once known: asking Tauri for it from
+/// another thread waits for the main thread, which the window-event thread
+/// must never do.
+static MAIN_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+pub fn main_hwnd(app: &AppHandle) -> isize {
+    let h = MAIN_HWND.load(Ordering::Relaxed);
+    if h != 0 {
+        return h;
+    }
+    main_window(app).map(|w| hwnd_of(&w)).unwrap_or(0)
+}
+
+/// win.isFocused(): the launcher window is the active window.
+pub fn main_focused(app: &AppHandle) -> bool {
+    let h = main_hwnd(app);
+    h != 0 && winapi::foreground_hwnd() == h
+}
+
+pub fn main_minimized(app: &AppHandle) -> bool {
+    winapi::is_iconic(main_hwnd(app))
+}
+
+/// launcherInFront(): visible, not minimized, focused.
+pub fn launcher_in_front(app: &AppHandle) -> bool {
+    let h = main_hwnd(app);
+    h != 0 && winapi::is_visible(h) && !winapi::is_iconic(h) && winapi::foreground_hwnd() == h
+}
+
+pub fn is_fullscreen(app: &AppHandle) -> bool {
+    main_window(app).is_some_and(|w| w.is_fullscreen().unwrap_or(false))
+}
+
+pub fn window_state(app: &AppHandle) -> Value {
+    json!({
+        "fullscreen": is_fullscreen(app),
+        "focused": main_focused(app),
+        "maximized": main_window(app).is_some_and(|w| w.is_maximized().unwrap_or(false)),
+    })
+}
+
+fn push_state(app: &AppHandle) {
+    send(app, "window:state", window_state(app));
+}
+
+/// isFullScreen() can lag the event on Windows, so re-check shortly after.
+fn push_soon(app: &AppHandle) {
+    push_state(app);
+    for ms in [250u64, 800] {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+            push_state(&app);
+        });
+    }
+}
+
+/* ---------------------------------------------------------------- */
+/* The launcher window's events                                      */
+/* ---------------------------------------------------------------- */
+
+static APP: OnceLock<AppHandle> = OnceLock::new();
+
+pub fn watch_main_window(app: &AppHandle, win: &WebviewWindow) {
+    let _ = APP.set(app.clone());
+    MAIN_HWND.store(hwnd_of(win), Ordering::Relaxed);
+    let a = app.clone();
+    win.on_window_event(move |e| match e {
+        WindowEvent::Resized(_) => push_soon(&a),
+        WindowEvent::Destroyed => {
+            // The overlay window keeps the app alive otherwise.
+            overlay::destroy(&a);
+            quit(&a);
+        }
+        _ => {}
+    });
+    // Focus and minimize: Windows' own events (no polling). Tauri's Focused
+    // event misses the window coming back (WebView2's child window takes the focus).
+    // The hook's thread only passes them on: handling them asks Tauri things
+    // (window state), which waits for the main thread, and a hook thread that
+    // stops pumping messages can hold up the windows the events come from.
+    let (tx, rx) = std::sync::mpsc::channel::<(winapi::WinEvent, isize)>();
+    let _ = WIN_EVENTS.set(Mutex::new(tx));
+    std::thread::Builder::new()
+        .name("win-events-work".into())
+        .stack_size(256 * 1024)
+        .spawn(move || {
+            for (kind, hwnd) in rx {
+                on_win_event(kind, hwnd);
+            }
+        })
+        .ok();
+    std::thread::Builder::new()
+        .name("win-events".into())
+        .stack_size(128 * 1024)
+        .spawn(|| winapi::run_win_event_hook(pass_win_event))
+        .ok();
+}
+
+static WIN_EVENTS: OnceLock<Mutex<std::sync::mpsc::Sender<(winapi::WinEvent, isize)>>> = OnceLock::new();
+
+fn pass_win_event(kind: winapi::WinEvent, hwnd: isize) {
+    if let Some(tx) = WIN_EVENTS.get() {
+        let _ = tx.lock().unwrap().send((kind, hwnd));
+    }
+}
+
+fn on_win_event(kind: winapi::WinEvent, hwnd: isize) {
+    let Some(app) = APP.get() else { return };
+    update_occlusion(app);
+    match kind {
+        winapi::WinEvent::Foreground => {
+            let focused = main_focused(app);
+            if launcher(app).games.main_focused.swap(focused, Ordering::SeqCst) != focused {
+                if focused {
+                    on_focus(app);
+                } else {
+                    on_blur(app);
+                }
+            }
+        }
+        winapi::WinEvent::MinimizeStart | winapi::WinEvent::MinimizeEnd => {
+            if hwnd == main_hwnd(app) {
+                // The event comes before the window counts as minimized (and a
+                // minimized window can stay the foreground one).
+                if matches!(kind, winapi::WinEvent::MinimizeStart) {
+                    set_occluded(app, true);
+                    watch_occlusion(app);
+                } else {
+                    set_occluded(app, false);
+                }
+                update_sleep(app);
+            }
+        }
+    }
+}
+
+fn on_blur(app: &AppHandle) {
+    watch_occlusion(app);
+    {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move { controller::update_passthrough_mute(&app) });
+    }
+    push_state(app);
+    schedule_pause(app);
+    update_sleep(app);
+}
+
+fn on_focus(app: &AppHandle) {
+    set_occluded(app, false);
+    set_sleep(app, false);
+    controller::update_passthrough_mute(app);
+    push_state(app);
+    schedule_pause(app);
+    let g = &launcher(app).games;
+    if now_ms() - g.last_playtime_refresh.load(Ordering::SeqCst) > 30000 {
+        g.last_playtime_refresh.store(now_ms(), Ordering::SeqCst);
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move { library::refresh_steam_playtime(&app).await });
+    }
+}
+
+/* ---------------------------------------------------------------- */
+/* Out of sight                                                      */
+/* ---------------------------------------------------------------- */
+// Electron's Chromium stops a page's animation frames while its window is
+// minimized or covered by another one (a full-screen game), and the page
+// reads as hidden. WebView2 leaves that to the app, and its own switch for it
+// (the controller's IsVisible) takes the page's picture away too: coming back
+// showed black until the page drew again. So the launcher decides it the way
+// Chromium does (winapi::covers) and tells the page, whose bridge holds its
+// animation frames and reports it hidden; the picture stays.
+
+pub fn update_occlusion(app: &AppHandle) {
+    let h = main_hwnd(app);
+    if h == 0 {
+        return;
+    }
+    let out = !winapi::is_visible(h) || winapi::is_iconic(h) || winapi::covers(winapi::foreground_hwnd(), h);
+    if launcher(app).games.occluded.load(Ordering::SeqCst) != out {
+        set_occluded(app, out);
+    }
+}
+
+pub fn set_occluded(app: &AppHandle, out: bool) {
+    if launcher(app).games.occluded.swap(out, Ordering::SeqCst) != out {
+        crate::util::send_to(app, "main", "window:occluded", out);
+    }
+}
+
+/// While the launcher isn't in front, look again every second: a game can
+/// go full screen (or move away) after it took the focus, and minimizing is
+/// only seen for sure once it is done.
+fn watch_occlusion(app: &AppHandle) {
+    let g = &launcher(app).games;
+    let gen = g.occlusion_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_millis(1000)).await;
+            let l = launcher(&app);
+            if l.games.occlusion_gen.load(Ordering::SeqCst) != gen || l.games.quitting.load(Ordering::SeqCst) {
+                return;
+            }
+            update_occlusion(&app);
+            if launcher_in_front(&app) {
+                return;
+            }
+        }
+    });
+}
+
+/* ---------------------------------------------------------------- */
+/* In game: the launcher steps aside                                 */
+/* ---------------------------------------------------------------- */
+// While a game is in front (launcher minimized or behind it, no menu or
+// notification over the game) the launcher's renderer, GPU and service
+// processes run in Windows' efficiency mode at a lower priority, all of its
+// memory is trimmed, both pages drop their audio output and polling, and
+// WebView2 is asked to keep its memory low. It all comes back the moment the
+// launcher, a menu or a notification needs it (set_sleep(false) runs before
+// anything shows).
+
+pub fn update_sleep(app: &AppHandle) {
+    let l = launcher(app);
+    let gen = l.games.sleep_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    let idle = !l.monitor.is_empty() && !launcher_in_front(app) && !overlay::visible(app) && !overlay::toast_shown(app);
+    if !idle {
+        return set_sleep(app, false);
+    }
+    // Give the game a moment to take over (and the launcher to minimize) first.
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(5000)).await;
+        if launcher(&app).games.sleep_gen.load(Ordering::SeqCst) == gen {
+            set_sleep(&app, true);
+        }
+    });
+}
+
+pub fn set_sleep(app: &AppHandle, on: bool) {
+    let l = launcher(app);
+    if !on {
+        l.games.sleep_gen.fetch_add(1, Ordering::SeqCst);
+    }
+    if l.games.asleep.swap(on, Ordering::SeqCst) == on {
+        return;
+    }
+    // (The overlay keeps its memory low whenever it is hidden: overlay.rs.)
+    if let Some(w) = main_window(app) {
+        crate::webview2::memory_low(&w, on);
+    }
+    // WebView2's browser process (it passes our messages to the pages) and
+    // this process keep their priority (the PS button); only their memory is trimmed.
+    let (browser, helpers) = winapi::webview_processes(std::process::id());
+    let sys = l.system.clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = sys.request("procQos", json!({ "pids": helpers, "eco": on, "lower": on, "trim": on }), 8000).await;
+        if on {
+            let mut own = vec![std::process::id()];
+            own.extend(browser);
+            let _ = sys.request("procQos", json!({ "pids": own, "eco": false, "trim": true }), 8000).await;
+        }
+    });
+    send(app, "app:sleep", on);
+}
+
+/* ---------------------------------------------------------------- */
+/* Pausing the game while a menu is in front                         */
+/* ---------------------------------------------------------------- */
+// Windows has no safe way to stop a game from reading the controller, so
+// while the quick menu (or the home screen) is in front of a running game we
+// suspend the game process - but only for games without anti-cheat files.
+// The helper resumes everything if the launcher ever goes away.
+
+pub fn schedule_pause(app: &AppHandle) {
+    schedule_pause_in(app, 120);
+}
+
+fn schedule_pause_in(app: &AppHandle, ms: u64) {
+    let gen = launcher(app).games.pause_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(ms)).await;
+        if launcher(&app).games.pause_gen.load(Ordering::SeqCst) == gen {
+            update_pause(&app).await;
+        }
+    });
+}
+
+pub async fn update_pause(app: &AppHandle) {
+    let l = launcher(app);
+    let _one_at_a_time = l.games.pause_lock.lock().await;
+    let cur = l.monitor.current();
+    let launcher_front = launcher_in_front(app);
+    let mut want: Option<u32> = None;
+    if let Some((id, r)) = &cur {
+        let age = now_ms() - r.since;
+        let settled = age > 15000; // never pause a game that is still starting
+        if !settled {
+            schedule_pause_in(app, (15000 - age + 200).max(0) as u64);
+        }
+        let g = library::find(app, id);
+        let real_pad = g.as_ref().is_some_and(|g| g["controllerMode"] == "real") && truthy(&setting(app, "controllerPassthrough"));
+        // The capture menu never pauses the game (clips must keep recording).
+        let menu_open = overlay::visible(app) && overlay::mode(app) != "capture";
+        let closing = *l.games.closing_pid.lock().unwrap();
+        let paused = *l.games.paused_pid.lock().unwrap();
+        if (setting(app, "pauseGames") != false || real_pad) && settled && closing != Some(r.pid) && !l.monitor.has_anti_cheat(id) && (menu_open || launcher_front) {
+            let mode = if real_pad { "always".to_string() } else { g.as_ref().and_then(|g| g["pauseMode"].as_str()).filter(|m| !m.is_empty()).unwrap_or("auto").to_string() };
+            if mode == "always" {
+                want = Some(r.pid);
+            } else if mode == "auto" {
+                // Connected to a server? Pausing would disconnect it, so let it run.
+                let conns = if paused == Some(r.pid) {
+                    0.0
+                } else {
+                    l.system.request("netConns", json!({ "pid": r.pid }), 3000).await.map(|v| crate::util::num(&v)).unwrap_or(1.0)
+                };
+                if conns == 0.0 {
+                    want = Some(r.pid);
+                }
+            }
+        }
+    }
+    // wait: the helper first waits for all controller buttons to be released,
+    // so the game never wakes up with a button stuck down.
+    let paused = *l.games.paused_pid.lock().unwrap();
+    if let Some(p) = paused.filter(|p| Some(*p) != want) {
+        let _ = l.system.request("resume", json!({ "pid": p, "wait": true }), 5000).await;
+        *l.games.paused_pid.lock().unwrap() = None;
+    }
+    let paused = *l.games.paused_pid.lock().unwrap();
+    if let Some(w) = want.filter(|w| Some(*w) != paused) {
+        let ok = l.system.request("suspend", json!({ "pid": w, "wait": true }), 5000).await.is_ok_and(|v| truthy(&v));
+        if ok {
+            *l.games.paused_pid.lock().unwrap() = Some(w);
+        }
+    }
+}
+
+pub async fn resume_now(app: &AppHandle) {
+    let l = launcher(app);
+    l.games.pause_gen.fetch_add(1, Ordering::SeqCst);
+    // A pause still being applied (the helper first waits for the buttons to
+    // be released) must finish before we look, or the game stays frozen.
+    let _one_at_a_time = l.games.pause_lock.lock().await;
+    let paused = l.games.paused_pid.lock().unwrap().take();
+    if let Some(p) = paused {
+        let _ = l.system.request("resume", json!({ "pid": p, "wait": true }), 5000).await;
+    }
+}
+
+pub fn paused_pid(app: &AppHandle) -> Option<u32> {
+    *launcher(app).games.paused_pid.lock().unwrap()
+}
+
+/* ---------------------------------------------------------------- */
+
+/// Bring the launcher to the front, optionally navigating somewhere.
+pub async fn show_launcher(app: &AppHandle, nav: Option<Value>) {
+    let Some(win) = main_window(app) else { return };
+    let h = hwnd_of(&win);
+    set_occluded(app, false);
+    winapi::restore_and_show(h);
+    if !launcher(app).system.focus_window(h).await {
+        let _ = win.set_focus();
+    }
+    if let Some(nav) = nav {
+        send(app, "navigate", nav);
+    }
+}
+
+/// Monitor hook: the running list changed.
+pub fn on_change(app: &AppHandle, list: Value) {
+    send(app, "game:running", list.clone());
+    schedule_pause(app);
+    update_sleep(app);
+    if truthy(&setting(app, "controllerPassthrough")) {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            controller::apply_passthrough(&app, false).await;
+        });
+    }
+    // Recording follows the game: OBS's replay buffer runs while one is open.
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move { crate::obs::on_running(&app, list).await });
+}
+
+/// Monitor hook: a game ended after `minutes`.
+pub fn on_ended(app: &AppHandle, id: &str, minutes: i64) {
+    let l = launcher(app);
+    // It quit while still starting: stop keeping the launcher on top for it.
+    // The watch itself goes on for a moment, in case a launcher process handed over.
+    if l.games.launch_watch_id.lock().unwrap().as_deref() == Some(id) {
+        l.games.launch_ended_at.store(now_ms(), Ordering::SeqCst);
+        set_cover(app, false);
+    }
+    if minutes > 0 {
+        library::add_playtime(app, id, minutes);
+    }
+    send(app, "game:exited", json!({ "id": id, "minutes": minutes, "shortLived": minutes < 1 }));
+    let overlay_open = overlay::visible(app);
+    let was_in_launcher = launcher_in_front(app) && !overlay_open;
+    let restore = truthy(&setting(app, "restoreOnExit")) && !was_in_launcher;
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if overlay_open {
+            overlay::hide_now(&app, false).await;
+        }
+        if restore {
+            show_launcher(&app, Some(json!({ "view": "home" }))).await;
+        }
+    });
+}
+
+/* ---------------------------------------------------------------- */
+/* Launching                                                         */
+/* ---------------------------------------------------------------- */
+
+pub async fn continue_game(app: &AppHandle, id: &str) -> Value {
+    let l = launcher(app);
+    let Some(r) = l.monitor.get(id) else { return json!({ "continued": false }) };
+    resume_now(app).await;
+    if overlay::visible(app) {
+        overlay::hide_now(app, false).await;
+    }
+    let ok = l.system.request("focusProc", json!({ "pid": r.pid }), 4000).await.is_ok_and(|v| truthy(&v));
+    if ok && setting(app, "onLaunch") == "minimize" {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            if let Some(w) = main_window(&app) {
+                if !main_focused(&app) {
+                    let _ = w.minimize();
+                }
+            }
+        });
+    }
+    json!({ "continued": ok })
+}
+
+pub async fn launch(app: &AppHandle, id: &str) -> Result<Value, String> {
+    let l = launcher(app);
+    let Some(g) = library::find(app, id) else { return Err("Game not found".into()) };
+    // Already running: bring it back instead of starting a second copy.
+    if l.monitor.get(id).is_some() {
+        return Ok(continue_game(app, id).await);
+    }
+    l.monitor.note_launch(id);
+    controller::note_launching(app, id);
+    controller::apply_emulation(app);
+    if g["source"] == "emulator" && emulators::PLATFORMS.contains(&g["platform"].as_str().unwrap_or("")) {
+        let note = match controller::apply_switch_players(app, &g).await {
+            Ok(n) => n,
+            Err(e) => {
+                eprintln!("[switch players] {e}");
+                Some("The emulator’s players couldn’t be set up.".to_string())
+            }
+        };
+        if let Some(note) = note {
+            send(app, "notify", json!({ "title": g["name"], "body": note, "icon": "gamepad", "kind": "game" }));
+        }
+    }
+    {
+        // It never showed up: back to the usual controller.
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(91000)).await;
+            controller::apply_emulation(&app);
+        });
+    }
+    library::note_launch(app, id);
+    let g = library::find(app, id).unwrap_or(Value::Null);
+    let prefer_direct = truthy(&setting(app, "preferDirect"));
+    // Play time, "running" state and returning to the launcher are handled by
+    // the game monitor, which also sees games started through Steam / Epic.
+    let result = crate::launcher::launch_game(app, &l.system, &g, prefer_direct).await?;
+    library::save(app); // a direct start may have remembered the game's executable
+    monitor::poke(app, 300);
+    let app2 = app.clone();
+    let id2 = id.to_string();
+    when_game_shows(app, id, move || {
+        send(&app2, "game:started", json!({ "id": id2 }));
+        let Some(win) = main_window(&app2) else { return };
+        match setting(&app2, "onLaunch").as_str() {
+            Some("minimize") => {
+                let _ = win.minimize();
+            }
+            Some("close") => quit(&app2),
+            _ => {}
+        }
+    });
+    Ok(result)
+}
+
+/* Minimizing (or quitting) waits until the game is actually on screen, so
+   the launcher never drops to the desktop while a game is still loading.
+   Multiplayer games often show a small anti-cheat window first (Easy
+   Anti-Cheat, EA Javelin, BattlEye); those don't count. A game window
+   counts once it covers a good part of its screen, or has been up at a
+   normal size for a while. Meanwhile the launcher's Starting… screen stays
+   on top, so the anti-cheat splash opens behind it and is never seen. */
+static BOOTSTRAP: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)easyanticheat|^eac|eac_|_eac|start_protected_game|eaanticheat|anticheat|battleye|_be$|^be(service|_)|gamelaunchhelper|crashreport|splash").unwrap()
+});
+
+pub fn set_cover(app: &AppHandle, on: bool) {
+    let l = launcher(app);
+    let h = main_hwnd(app);
+    if h == 0 || l.games.cover_on.load(Ordering::SeqCst) == on {
+        return;
+    }
+    l.games.cover_on.store(on, Ordering::SeqCst);
+    if on {
+        if !winapi::is_visible(h) || winapi::is_iconic(h) {
+            return;
+        }
+        winapi::set_topmost(h, true);
+        winapi::move_top(h);
+    } else {
+        winapi::set_topmost(h, false);
+    }
+}
+
+pub fn stop_watch(app: &AppHandle) {
+    let g = &launcher(app).games;
+    g.launch_watch.fetch_add(1, Ordering::SeqCst);
+    *g.launch_watch_id.lock().unwrap() = None;
+    set_cover(app, false);
+}
+
+fn n(v: &Value, k: &str) -> f64 {
+    crate::util::num(&v[k])
+}
+
+fn when_game_shows(app: &AppHandle, id: &str, then: impl FnOnce() + Send + 'static) {
+    let l = launcher(app);
+    let token = l.games.launch_watch.fetch_add(1, Ordering::SeqCst) + 1;
+    *l.games.launch_watch_id.lock().unwrap() = Some(id.to_string());
+    l.games.launch_ended_at.store(0, Ordering::SeqCst);
+    let g = library::find(app, id).unwrap_or(Value::Null);
+    let exe = g["exe"].as_str().filter(|e| !e.is_empty()).map(str::to_string).or_else(|| (g["launch"]["type"] == "exe").then(|| g["launch"]["target"].as_str().unwrap_or("").to_string()).filter(|e| !e.is_empty()));
+    let mut dirs: Vec<String> = std::iter::once(g["installDir"].clone())
+        .chain(g["altDirs"].as_array().cloned().unwrap_or_default())
+        .filter_map(|d| d.as_str().filter(|s| !s.is_empty()).map(str::to_string))
+        .collect();
+    if dirs.is_empty() {
+        if let Some(e) = exe {
+            dirs.push(crate::util::dirname(&e));
+        }
+    }
+    set_cover(app, true);
+    let app = app.clone();
+    let id = id.to_string();
+    tauri::async_runtime::spawn(async move {
+        let l = launcher(&app);
+        let current = || l.games.launch_watch.load(Ordering::SeqCst) == token;
+        let t0 = now_ms();
+        let mut first_seen: HashMap<i64, i64> = HashMap::new();
+        let (mut big_since, mut foreign_since, mut away_since) = (0i64, 0i64, 0i64);
+        let mut then = Some(then);
+        let finish = |gave_up: bool| {
+            stop_watch(&app);
+            if gave_up {
+                send(&app, "game:started", json!({ "id": id, "gaveUp": true }));
+            }
+        };
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        loop {
+            if !current() || main_window(&app).is_none() {
+                return;
+            }
+            let now = now_ms();
+            if now - t0 > 180_000 {
+                return finish(true); // never showed up: leave the launcher alone
+            }
+            let ended = l.games.launch_ended_at.load(Ordering::SeqCst);
+            if ended != 0 && l.monitor.get(&id).is_none() && now - ended > 15000 {
+                return finish(true); // it quit and didn't come back
+            }
+            if now - t0 > 90_000 {
+                set_cover(&app, false);
+            }
+            let focused = main_focused(&app) && !main_minimized(&app);
+            away_since = if focused { 0 } else if away_since == 0 { now } else { away_since };
+            let fg = l.system.foreground().await;
+            let mut game: Option<Value> = None;
+            if !dirs.is_empty() {
+                let wins = l.system.request("dirWindows", json!({ "dirs": dirs }), 4000).await.ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
+                let real: Vec<Value> = wins.into_iter().filter(|w| !BOOTSTRAP.is_match(w["name"].as_str().unwrap_or("")) && n(w, "w") >= 320.0 && n(w, "h") >= 200.0).collect();
+                for w in &real {
+                    first_seen.entry(w["hwnd"].as_i64().unwrap_or(0)).or_insert(now);
+                }
+                let big = real
+                    .iter()
+                    .find(|w| {
+                        let mw = if n(w, "mw") != 0.0 { n(w, "mw") } else { 1920.0 };
+                        let mh = if n(w, "mh") != 0.0 { n(w, "mh") } else { 1080.0 };
+                        n(w, "w") * n(w, "h") >= 0.35 * mw * mh
+                    })
+                    .cloned();
+                big_since = if big.is_some() { if big_since == 0 { now } else { big_since } } else { 0 };
+                // A big window that stays for a moment, or a normal-sized one that stays a while (windowed games).
+                game = if big.is_some() && now - big_since >= 900 {
+                    big
+                } else {
+                    real.iter().find(|w| now - first_seen.get(&w["hwnd"].as_i64().unwrap_or(0)).copied().unwrap_or(now) >= 8000 && n(w, "w") >= 640.0 && n(w, "h") >= 360.0).cloned()
+                };
+                // Something outside the game is asking for attention (a store
+                // sign-in, an update, an anti-cheat error): stop covering it.
+                let ours = fg.as_ref().is_some_and(|f| f["hwnd"].as_i64() == Some(main_hwnd(&app) as i64));
+                let foreign = fg.as_ref().is_some_and(|f| !ours && game.is_none() && !BOOTSTRAP.is_match(f["name"].as_str().unwrap_or("")) && n(f, "w") >= 300.0 && n(f, "h") >= 200.0);
+                foreign_since = if foreign { if foreign_since == 0 { now } else { foreign_since } } else { 0 };
+                if foreign_since != 0 && now - foreign_since > 3000 {
+                    set_cover(&app, false);
+                }
+            } else if away_since != 0 && now - away_since > 5000 {
+                // Nothing to look for (some store apps): something else has been
+                // in front for a while, so that is the game.
+                finish(false);
+                if let Some(f) = then.take() {
+                    f();
+                }
+                return;
+            }
+            if !current() {
+                return;
+            }
+            if let Some(w) = game {
+                finish(false);
+                l.system.focus_window(w["hwnd"].as_i64().unwrap_or(0) as isize).await;
+                if let Some(f) = then.take() {
+                    f();
+                }
+                return;
+            }
+            monitor::poke(&app, 0);
+            tokio::time::sleep(Duration::from_millis(450)).await;
+        }
+    });
+}
+
+pub async fn close(app: &AppHandle, id: &str, from_overlay: bool) -> bool {
+    let l = launcher(app);
+    *l.games.closing_pid.lock().unwrap() = l.monitor.get(id).map(|r| r.pid);
+    if l.games.paused_pid.lock().unwrap().is_some() {
+        resume_now(app).await;
+    }
+    if from_overlay {
+        // Put the home screen up in front of the game first and close the game
+        // behind it, so the desktop never shows in between.
+        show_launcher(app, Some(json!({ "view": "home" }))).await;
+        tokio::time::sleep(Duration::from_millis(350)).await;
+        overlay::hide_now(app, false).await;
+    }
+    let r = monitor::close(app, id).await;
+    *l.games.closing_pid.lock().unwrap() = None;
+    r
+}
+
+/* ---------------------------------------------------------------- */
+/* Steam downloads: while Steam is asked to update a game it shows    */
+/* its window; the launcher stays in front of it.                     */
+/* ---------------------------------------------------------------- */
+
+pub fn downloads_cover(app: &AppHandle, on: bool) {
+    let l = launcher(app);
+    let h = main_hwnd(app);
+    if h == 0 {
+        return;
+    }
+    if on {
+        let front = launcher_in_front(app);
+        l.games.dl_cover.store(front, Ordering::SeqCst);
+        if front {
+            winapi::set_topmost(h, true);
+        }
+    } else if l.games.dl_cover.swap(false, Ordering::SeqCst) {
+        if !l.games.cover_on.load(Ordering::SeqCst) {
+            winapi::set_topmost(h, false);
+        }
+        let sys = l.system.clone();
+        tauri::async_runtime::spawn(async move {
+            sys.focus_window(h).await;
+        });
+    }
+}
+
+/// Steam's install dialog is answered: back to the launcher (if it was the one in use).
+pub fn downloads_focus(app: &AppHandle) {
+    let l = launcher(app);
+    let h = main_hwnd(app);
+    if h != 0 && winapi::is_visible(h) && !winapi::is_iconic(h) && l.monitor.is_empty() {
+        let sys = l.system.clone();
+        tauri::async_runtime::spawn(async move {
+            sys.focus_window(h).await;
+        });
+    }
+}
+
+/* ---------------------------------------------------------------- */
+/* Quitting                                                          */
+/* ---------------------------------------------------------------- */
+
+/// app.quit(): resume a paused game, close OBS cleanly first (it was started
+/// by the launcher, in the tray). That can take a while (giving OBS its own
+/// profile and scenes back, then waiting for it to exit), so the launcher is
+/// gone from the screen at once and the clean-up gets 8 s at most.
+pub fn quit(app: &AppHandle) {
+    let l = launcher(app);
+    if l.games.quitting.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    if let Some(p) = paused_pid(app) {
+        let sys = l.system.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = sys.request("resume", json!({ "pid": p }), 8000).await;
+        });
+    }
+    if crate::obs::connected(app) {
+        for label in ["main", "overlay"] {
+            if let Some(w) = app.get_webview_window(label) {
+                let _ = w.hide();
+            }
+        }
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = tokio::time::timeout(Duration::from_secs(8), crate::obs::shutdown(&app)).await;
+            app.exit(0);
+        });
+    } else {
+        app.exit(0);
+    }
+}
+
+/// RunEvent::ExitRequested: true keeps the app running (quit() finishes it).
+pub fn before_quit(app: &AppHandle) -> bool {
+    if launcher(app).games.quitting.load(Ordering::SeqCst) {
+        return false;
+    }
+    quit(app);
+    true
+}

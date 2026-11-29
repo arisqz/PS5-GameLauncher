@@ -8,9 +8,28 @@ let reverb = null;
 let enabled = true;
 let volume = 0.6;
 
+/**
+ * The audio graph mixes at the output device's rate, and every decoded sound is
+ * kept at it. A device set to 96 or 192 kHz made that 2-4 times the memory
+ * (29 MB for a Steam Deck sound pack at 192 kHz) and the work of 48 kHz, for
+ * nothing anyone can hear (the sounds are 44.1/48 kHz). There it mixes at
+ * 48 kHz, and Chromium converts for the device.
+ */
+// (Once a device is known to be faster, the 48 kHz graph is made straight
+// away: making an audio context takes WebView2 8-20 ms, so not twice.)
+let fastDevice = false;
+function newContext() {
+  if (fastDevice) return new AudioContext({ sampleRate: 48000 });
+  const c = new AudioContext();
+  if (c.sampleRate <= 48000) return c;
+  fastDevice = true;
+  c.close().catch(() => {});
+  return new AudioContext({ sampleRate: 48000 });
+}
+
 function ensure() {
   if (!ctx) {
-    ctx = new AudioContext();
+    ctx = newContext();
     master = ctx.createGain();
     master.gain.value = 1;
     master.connect(ctx.destination);
@@ -26,13 +45,22 @@ function ensure() {
   return ctx;
 }
 
+// The reverb's decaying noise, made once per rate (a fresh graph reuses it).
+const reverbNoise = new Map();
 function makeReverb(seconds) {
   const len = Math.floor(ctx.sampleRate * seconds);
   const buf = ctx.createBuffer(2, len, ctx.sampleRate);
-  for (let c = 0; c < 2; c++) {
-    const d = buf.getChannelData(c);
-    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.2);
+  const key = `${ctx.sampleRate}:${seconds}`;
+  let noise = reverbNoise.get(key);
+  if (!noise) {
+    noise = [0, 1].map(() => {
+      const d = new Float32Array(len);
+      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.2);
+      return d;
+    });
+    reverbNoise.set(key, noise);
   }
+  noise.forEach((d, c) => buf.copyToChannel(d, c));
   const conv = ctx.createConvolver();
   conv.buffer = buf;
   return conv;
@@ -125,7 +153,7 @@ let pack = null; // { id, files: Set, ignore: Set, mappings, buffers: Map }
 let music = null; // { id, buffer }
 
 async function loadBuffer(id, file) {
-  const res = await fetch(`app://sounds/${encodeURIComponent(id)}/${encodeURIComponent(file)}`);
+  const res = await fetch(window.appUrl(`app://sounds/${encodeURIComponent(id)}/${encodeURIComponent(file)}`));
   if (!res.ok) throw new Error(file);
   return ensure().decodeAudioData(await res.arrayBuffer());
 }

@@ -185,7 +185,12 @@ function applyWindow() {
   // for a while): start with a fresh audio output.
   if (state.window.focused === false) awaySince = awaySince || Date.now();
   else if (awaySince) {
-    if (Date.now() - awaySince > 5000) resetAudio();
+    if (Date.now() - awaySince > 5000) {
+      resetAudio();
+      // The fresh one is made now, not by the first button press (making an
+      // audio context takes WebView2 8-20 ms: that press lagged).
+      setTimeout(() => !state.asleep && unlockAudio(), 0);
+    }
     awaySince = 0;
   }
   const windowed = !state.window.fullscreen;

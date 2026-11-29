@@ -4,11 +4,13 @@
 #   -Obs      OBS Studio: clips, screenshots and recordings
 #   -YtDlp    yt-dlp: game theme music from YouTube (into -ToolsDir, the
 #             launcher's data folder; see main/ytdlp.js)
+#   -WebView2 Microsoft Edge WebView2 Runtime, which the Rust build draws its
+#             window with (part of Windows 11; old Windows 10 may lack it)
 # Each comes from the latest release on its official GitHub page. Output lines
 # go to the setup's details list. Exit code: bit 1 = something failed,
 # bit 2 = Windows needs a restart.
 
-param([switch]$HidHide, [switch]$Viiper, [switch]$Obs, [switch]$YtDlp, [string]$ToolsDir)
+param([switch]$HidHide, [switch]$Viiper, [switch]$Obs, [switch]$YtDlp, [switch]$WebView2, [string]$ToolsDir)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue' # Invoke-WebRequest is many times slower with its progress bar
@@ -63,6 +65,17 @@ function Step([string]$title, [scriptblock]$body) {
     if ($msg -match 'canceled by the user|1223') { $msg = 'Windows permission was declined.' }
     Say "  Failed: $msg"
     $script:failed = $true
+  }
+}
+
+if ($WebView2) {
+  Step 'Microsoft Edge WebView2 Runtime' {
+    # Microsoft's Evergreen bootstrapper: installs the runtime that matches this PC.
+    $file = Get-Download ([pscustomobject]@{ Name = 'MicrosoftEdgeWebview2Setup.exe'; Url = 'https://go.microsoft.com/fwlink/p/?LinkId=2124703'; Size = 2MB }) 'Microsoft Corporation'
+    Say '  Installing...'
+    $code = Invoke-Setup $file @('/silent', '/install') -minutes 10
+    if ($code -ne 0) { throw "WebView2 setup ended with code $code." }
+    Say '  WebView2 is installed.'
   }
 }
 

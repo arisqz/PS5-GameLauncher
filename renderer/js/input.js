@@ -300,6 +300,33 @@ function currentPressed(pad) {
   return pressed;
 }
 
+/*
+ * The next poll: with the next frame while the launcher has the focus. Without
+ * it (a game or another app in front) nothing is read, only which buttons are
+ * held, so a slow beat does, and getting the focus back polls at once. Asking
+ * for every frame there kept the whole frame pipeline busy behind games, at
+ * the screen's rate (360 times a second on a 360 Hz screen).
+ */
+let slowPoll = 0;
+function pollAgain(focused) {
+  if (focused) requestAnimationFrame(poll);
+  else if (!slowPoll) {
+    slowPoll = setTimeout(() => {
+      slowPoll = 0;
+      requestAnimationFrame(poll);
+    }, 250);
+  }
+}
+function pollNow() {
+  if (!slowPoll) return;
+  clearTimeout(slowPoll);
+  slowPoll = 0;
+  requestAnimationFrame(poll);
+}
+window.addEventListener('focus', pollNow);
+// A web page in the launcher (the setup's SteamGridDB view) has the focus.
+document.addEventListener('focusin', pollNow);
+
 function poll(now) {
   if (!pollPads) {
     if (probe && document.hasFocus()) {
@@ -314,7 +341,7 @@ function poll(now) {
         break;
       }
     }
-    requestAnimationFrame(poll);
+    pollAgain(document.hasFocus());
     return;
   }
   const pads = navigator.getGamepads ? navigator.getGamepads() : [];
@@ -328,7 +355,7 @@ function poll(now) {
     held.clear();
     for (const pad of pads) if (pad && pad.connected) prevButtons.set(pad.index, currentPressed(pad));
     hadFocus = focused;
-    requestAnimationFrame(poll);
+    pollAgain(focused);
     return;
   }
   const active = new Set();
