@@ -1,11 +1,14 @@
 //! Launcher updates from the GitHub Releases page (port of main/updater.js;
 //! Settings › System › Software Update). The newest published release
-//! (pre-releases too, no drafts) is compared with this version; its
-//! "…Setup….exe" is downloaded, checked against the SHA-512 in the release's
-//! latest.yml, and run silently once the launcher has closed:
-//!   Setup.exe /S --updated --force-run
-//! A copy that wasn't installed with the setup only learns of the update and
-//! opens the download page.
+//! (pre-releases too, no drafts) is compared with this version.
+//! - Installed with the setup: its "…Setup….exe" is downloaded, checked
+//!   against the SHA-512 in the release's latest.yml, and run silently once
+//!   the launcher has closed: Setup.exe /S --updated --force-run.
+//! - Portable (run from the zip): the release's "…-win-x64.zip" is
+//!   downloaded, checked the same way and unpacked; once the launcher has
+//!   closed, the new files are copied over its folder and it starts again.
+//!   (The data lives in %APPDATA%, not in that folder.)
+//! Without a matching file in the release, it only opens the download page.
 
 use crate::util::{now_ms, send};
 use crate::{launcher, setting};
@@ -19,6 +22,12 @@ const REPO: &str = "arisqz/PS5-GameLauncher";
 const AUTO_EVERY: u64 = 6 * 60 * 60 * 1000;
 
 fn releases_url() -> String {
+    // Testing (--remote-debug): a stand-in for GitHub's list.
+    if std::env::args().any(|x| x == "--remote-debug") {
+        if let Ok(u) = std::env::var("PS5GL_UPDATE_URL") {
+            return u;
+        }
+    }
     format!("https://api.github.com/repos/{REPO}/releases?per_page=10")
 }
 fn page() -> String {
@@ -70,7 +79,8 @@ impl Default for Updater {
         Self {
             state: Mutex::new(json!({
                 "current": env!("CARGO_PKG_VERSION"),
-                "installable": installable(),
+                "installable": kind() != Kind::None,
+                "kind": match kind() { Kind::Setup => "setup", Kind::Portable => "portable", Kind::None => "none" },
                 "status": "idle", // idle | checking | none | available | downloading | ready | installing | error
                 "latest": null,
                 "progress": 0,
@@ -84,13 +94,43 @@ impl Default for Updater {
     }
 }
 
-/// Installed with the setup (it left its uninstaller next to the launcher), not a loose copy.
-fn installable() -> bool {
+#[derive(PartialEq, Clone, Copy)]
+enum Kind {
+    /// Installed with the setup (it left its uninstaller next to the launcher).
+    Setup,
+    /// A copy from the zip, in a folder it can write to.
+    Portable,
+    /// A development build, or a folder it can't change.
+    None,
+}
+
+fn exe_dir() -> Option<PathBuf> {
+    std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf()))
+}
+
+fn kind() -> Kind {
+    static KIND: std::sync::OnceLock<Kind> = std::sync::OnceLock::new();
+    *KIND.get_or_init(find_kind)
+}
+
+fn find_kind() -> Kind {
     if cfg!(debug_assertions) {
-        return false;
+        return Kind::None;
     }
-    let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())) else { return false };
-    std::fs::read_dir(dir).map(|rd| rd.flatten().any(|e| e.file_name().to_string_lossy().to_lowercase().starts_with("uninstall") && e.file_name().to_string_lossy().to_lowercase().ends_with(".exe"))).unwrap_or(false)
+    let Some(dir) = exe_dir() else { return Kind::None };
+    let setup = std::fs::read_dir(&dir).map(|rd| rd.flatten().any(|e| e.file_name().to_string_lossy().to_lowercase().starts_with("uninstall") && e.file_name().to_string_lossy().to_lowercase().ends_with(".exe"))).unwrap_or(false);
+    if setup {
+        return Kind::Setup;
+    }
+    // Can the new files go there? (Not in Program Files without rights, say.)
+    let probe = dir.join(".update-check");
+    let writable = std::fs::write(&probe, b"").is_ok();
+    let _ = std::fs::remove_file(&probe);
+    if writable {
+        Kind::Portable
+    } else {
+        Kind::None
+    }
 }
 
 fn up(app: &AppHandle) -> &Updater {
@@ -170,7 +210,8 @@ pub async fn check(app: &AppHandle) -> Value {
                 None => set(app, json!({ "status": "none", "latest": null, "checked": now_ms() })),
                 Some(r) => {
                     let assets = r["assets"].as_array().cloned().unwrap_or_default();
-                    let re = regex::Regex::new(r"(?i)setup.*\.exe$").unwrap();
+                    // The setup for an installed copy, the zip for a portable one.
+                    let re = regex::Regex::new(if kind() == Kind::Portable { r"(?i)win.*\.zip$" } else { r"(?i)setup.*\.exe$" }).unwrap();
                     let asset = assets.iter().find(|a| re.is_match(a["name"].as_str().unwrap_or("")));
                     let yml = assets.iter().find(|a| a["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case("latest.yml")));
                     let tag = r["tag_name"].as_str().unwrap_or("");
@@ -179,6 +220,7 @@ pub async fn check(app: &AppHandle) -> Value {
                         json!({
                             "status": "available",
                             "checked": now_ms(),
+                            "installable": kind() != Kind::None && asset.is_some(),
                             "latest": {
                                 "version": tag.strip_prefix('v').unwrap_or(tag),
                                 "tag": tag,
@@ -208,11 +250,42 @@ async fn expected_hash(l: &Value) -> Option<String> {
         return None;
     }
     let text = res.text().await.ok()?;
-    let name = regex::escape(l["asset"]["name"].as_str().unwrap_or(""));
-    // The entry under files: whose url is this setup, else the top-level sha512.
+    let raw = l["asset"]["name"].as_str().unwrap_or("");
+    let name = regex::escape(raw);
+    // The entry under files: whose url is this file, else (for the setup) the
+    // top-level sha512 (electron-builder's own latest.yml lists only the setup).
     let entry = regex::Regex::new(&format!(r"url:\s*{name}\s*\n\s*sha512:\s*(\S+)")).ok()?.captures(&text).map(|c| c[1].to_string());
-    entry.or_else(|| regex::Regex::new(r"(?m)^sha512:\s*(\S+)").unwrap().captures(&text).map(|c| c[1].to_string()))
+    if entry.is_some() || raw.to_lowercase().ends_with(".zip") {
+        return entry;
+    }
+    regex::Regex::new(r"(?m)^sha512:\s*(\S+)").unwrap().captures(&text).map(|c| c[1].to_string())
 }
+
+/// Unpack the portable zip next to it (Windows' tar, else PowerShell).
+async fn unpack(zip: &std::path::Path, to: &std::path::Path) -> Result<(), String> {
+    let _ = tokio::fs::remove_dir_all(to).await;
+    tokio::fs::create_dir_all(to).await.map_err(|e| e.to_string())?;
+    let windir = PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into()));
+    let tar = windir.join("System32").join("tar.exe");
+    let ok = if tar.exists() {
+        tokio::process::Command::new(tar).arg("-xf").arg(zip).arg("-C").arg(to).creation_flags(0x0800_0000).status().await.is_ok_and(|s| s.success())
+    } else {
+        let q = |p: &std::path::Path| format!("'{}'", p.to_string_lossy().replace('\'', "''"));
+        tokio::process::Command::new(windir.join("System32").join("WindowsPowerShell").join("v1.0").join("powershell.exe"))
+            .args(["-NoProfile", "-NonInteractive", "-Command", &format!("Expand-Archive -LiteralPath {} -DestinationPath {} -Force", q(zip), q(to))])
+            .creation_flags(0x0800_0000)
+            .status()
+            .await
+            .is_ok_and(|s| s.success())
+    };
+    if !ok || !to.join(EXE).exists() {
+        return Err("The update couldn’t be unpacked. Try again.".into());
+    }
+    Ok(())
+}
+
+/// The launcher's file name in the zip.
+const EXE: &str = "PS5 Game Launcher.exe";
 
 /// Download the setup (with progress) and check it.
 pub async fn download(app: &AppHandle) -> Result<Value, String> {
@@ -265,8 +338,26 @@ pub async fn download(app: &AppHandle) -> Result<Value, String> {
     .await;
     match r {
         Ok(verified) => {
-            *up(app).file.lock().unwrap() = Some(file);
-            set(app, json!({ "status": "ready", "progress": 1, "verified": verified }));
+            // Portable: unpacked now, so installing is only the copy.
+            let ready = if kind() == Kind::Portable {
+                let to = dir.join("portable");
+                match unpack(&file, &to).await {
+                    Ok(()) => {
+                        let _ = tokio::fs::remove_file(&file).await;
+                        Ok(to)
+                    }
+                    Err(e) => Err(e),
+                }
+            } else {
+                Ok(file)
+            };
+            match ready {
+                Ok(path) => {
+                    *up(app).file.lock().unwrap() = Some(path);
+                    set(app, json!({ "status": "ready", "progress": 1, "verified": verified }));
+                }
+                Err(e) => set(app, json!({ "status": "error", "error": e })),
+            }
         }
         Err(e) => set(app, json!({ "status": "error", "error": e })),
     }
@@ -281,23 +372,56 @@ pub fn install(app: &AppHandle) -> Result<Value, String> {
     let Some(file) = file.filter(|_| public_state(app)["status"] == "ready") else { return Err("Download the update first.".into()) };
     set(app, json!({ "status": "installing" }));
     let q = |s: &str| format!("'{}'", s.replace('\'', "''"));
-    let script = [
+    let mut script = vec![
         format!("Wait-Process -Id {} -Timeout 60 -ErrorAction SilentlyContinue", std::process::id()),
         "Wait-Process -Name syshelper -Timeout 15 -ErrorAction SilentlyContinue".into(),
         "Start-Sleep -Milliseconds 500".into(),
-        format!("Start-Process -FilePath {} -ArgumentList '/S','--updated','--force-run'", q(&file.to_string_lossy())),
-    ]
-    .join("; ");
+    ];
+    if kind() == Kind::Portable {
+        // The new files over this folder (robocopy retries a file that is
+        // still in use for a moment), the old layout's loose files out, and
+        // the new launcher started.
+        let dir = exe_dir().ok_or("The launcher's folder isn't known.")?;
+        let d = dir.to_string_lossy().to_string();
+        script.push(format!("robocopy {} {} /E /R:20 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null", q(&file.to_string_lossy()), q(&d)));
+        script.push(format!("Remove-Item -LiteralPath {}, {}, {} -ErrorAction SilentlyContinue", q(&dir.join("libVIIPER-licenses.txt").to_string_lossy()), q(&dir.join("Concentus-license.txt").to_string_lossy()), q(&dir.join("icon.ico").to_string_lossy())));
+        // Started as it was (e.g. with --user-data-dir). Start-Process doesn't
+        // quote arguments itself.
+        let args: Vec<String> = std::env::args().skip(1).map(|a| q(&if a.contains(' ') { format!("\"{a}\"") } else { a })).collect();
+        let with = if args.is_empty() { String::new() } else { format!(" -ArgumentList {}", args.join(",")) };
+        script.push(format!("Start-Process -FilePath {} -WorkingDirectory {}{with}", q(&dir.join(EXE).to_string_lossy()), q(&d)));
+    } else {
+        script.push(format!("Start-Process -FilePath {} -ArgumentList '/S','--updated','--force-run'", q(&file.to_string_lossy())));
+    }
+    // As a script file next to the download, with a log of its run
+    // (install.log there) for when an update doesn't come through.
+    let work = std::env::temp_dir().join("PS5GameLauncher-update");
+    let ps1 = work.join("install.ps1");
+    let log = work.join("install.log");
+    let body = format!("Start-Transcript -Path {} -Force | Out-Null\r\n{}\r\nStop-Transcript | Out-Null\r\n", q(&log.to_string_lossy()), script.join("\r\n"));
+    // (UTF-8 with a BOM, so Windows PowerShell reads non-English folder names right.)
+    std::fs::write(&ps1, [b"\xEF\xBB\xBF".as_slice(), body.as_bytes()].concat()).map_err(|e| e.to_string())?;
     let ps = PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into())).join("System32").join("WindowsPowerShell").join("v1.0").join("powershell.exe");
+    // A hidden console of its own (CREATE_NO_WINDOW), its own process group,
+    // and out of any job the launcher is in (it must outlive the launcher).
+    // Not DETACHED_PROCESS: PowerShell started without a console exited
+    // without running a line on Windows 11 26200 (main/updater.js did that).
     use std::os::windows::process::CommandExt;
-    std::process::Command::new(ps)
-        .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &script])
-        .creation_flags(0x0000_0008 | 0x0000_0200 | 0x0800_0000)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map_err(|e| e.to_string())?;
+    const NO_WINDOW: u32 = 0x0800_0000;
+    const NEW_GROUP: u32 = 0x0000_0200;
+    const BREAKAWAY: u32 = 0x0100_0000;
+    let start = |flags: u32| {
+        std::process::Command::new(&ps)
+            .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File"])
+            .arg(&ps1)
+            .creation_flags(flags)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+    };
+    // (A job that doesn't allow breaking away refuses the first.)
+    start(NO_WINDOW | NEW_GROUP | BREAKAWAY).or_else(|_| start(NO_WINDOW | NEW_GROUP)).map_err(|e| e.to_string())?;
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_millis(300)).await;

@@ -1678,10 +1678,13 @@ export class QuickMenu {
     if (this.overlay) {
       // The launcher hides this window itself once the home screen is in
       // front of the game; closing first would hand focus back to the game.
+      // The answer can come late (hidden, this window is frozen until it
+      // shows again), so only this menu closes, never the next one.
+      const ctl = this.ctl;
       try {
         await api.closeGame(g.id);
       } catch {}
-      this.close();
+      if (this.ctl === ctl) this.close();
       return;
     }
     this.close();

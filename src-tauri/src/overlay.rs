@@ -29,6 +29,8 @@ pub struct OverlayState {
     toast_until: AtomicI64,
     /// Its page has loaded (and listens for the menu and notifications).
     ready: AtomicBool,
+    /// Bumped on every show / hide: a pending freeze checks it.
+    sleep_gen: AtomicU64,
 }
 
 fn state(app: &AppHandle) -> &OverlayState {
@@ -121,13 +123,28 @@ pub fn destroy(app: &AppHandle) {
 /// keeps as little memory as it can and, once loaded, is frozen (WebView2's
 /// TrySuspend) until it shows again: ~50 MB less while nothing is over a game.
 fn awake_window(win: &WebviewWindow, on: bool) {
+    let gen = state(win.app_handle()).sleep_gen.fetch_add(1, Ordering::SeqCst) + 1;
     let _ = win.with_webview(move |w| unsafe {
         let _ = w.controller().SetIsVisible(on);
     });
-    crate::webview2::memory_low(win, !on);
-    if !on && state(win.app_handle()).ready.load(Ordering::SeqCst) {
-        crate::webview2::suspend(win);
+    if on {
+        crate::webview2::memory_low(win, false);
+        return;
     }
+    // Frozen a moment later, once the closing sound has played: frozen at
+    // once, it stopped mid-way and the rest played when the menu next opened.
+    let w = win.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+        let st = state(w.app_handle());
+        if st.sleep_gen.load(Ordering::SeqCst) != gen {
+            return; // shown again meanwhile
+        }
+        crate::webview2::memory_low(&w, true);
+        if st.ready.load(Ordering::SeqCst) {
+            crate::webview2::suspend(&w);
+        }
+    });
 }
 
 /// The keyboard to the page: the window in front isn't enough for WebView2
@@ -257,6 +274,12 @@ pub async fn show(app: &AppHandle, info: Value) {
             }
         }
     });
+}
+
+/// Stop taking the focus back (show's loop): the launcher is coming up in
+/// front of the game and keeps it.
+pub fn release_focus(app: &AppHandle) {
+    state(app).focus_gen.fetch_add(1, Ordering::SeqCst);
 }
 
 /// Ask the overlay page to play its closing animation (it calls hide_now after).

@@ -24,7 +24,9 @@ const STEP = 35.2; // rem between avatar centres
  *   quiet: no start-up sound (the window was only reloaded).
  */
 export async function runBoot({ welcome, setHandler, intro, setup = null, quiet = false }) {
-  const stage = new BootStage({ rays: !!setup }).mount();
+  // The Settings light rays (ui/lightbg.js) behind the welcome screen too,
+  // not the spotlight (the user's choice, 2026-11-29).
+  const stage = new BootStage({ rays: true }).mount();
   if (!quiet) sfx.boot();
   setHandler(() => {});
   if (setup) {

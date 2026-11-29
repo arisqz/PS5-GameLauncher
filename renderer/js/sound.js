@@ -354,6 +354,7 @@ function rememberMusicPosition() {
 
 function stopAmbient() {
   if (!amb) return;
+  probe('ambientStop');
   rememberMusicPosition();
   const a = amb;
   amb = null;

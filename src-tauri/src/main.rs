@@ -389,6 +389,7 @@ fn create_window(app: &tauri::AppHandle) -> tauri::Result<WebviewWindow> {
             if matches!(p.event(), tauri::webview::PageLoadEvent::Finished) && !w.is_visible().unwrap_or(true) {
                 let _ = w.show();
                 let _ = w.set_focus();
+                games::recheck_focus();
             }
         });
     let win = browser_args(builder).build()?;

@@ -261,9 +261,11 @@ function updateItems() {
       disabled: !!busy,
       run: () => checkUpdate(),
       desc:
-        s && !s.installable
-          ? 'Updates come from the Releases page on GitHub. This copy runs from the zip, so a new version is downloaded from there and unpacked over it.'
-          : 'Updates come from the Releases page on GitHub. To install one, the launcher closes, the update installs in the background and the launcher starts again. Your settings, library and captures stay.',
+        s && s.kind === 'portable' && s.installable
+          ? 'Updates come from the Releases page on GitHub. This copy runs from the zip: to install one, the launcher closes, the new files are unpacked over this folder and the launcher starts again. Your settings, library and captures stay.'
+          : s && !s.installable
+            ? 'Updates come from the Releases page on GitHub. This copy runs from the zip, so a new version is downloaded from there and unpacked over it.'
+            : 'Updates come from the Releases page on GitHub. To install one, the launcher closes, the update installs in the background and the launcher starts again. Your settings, library and captures stay.',
     },
   ];
   if (l && (s.status === 'available' || s.status === 'downloading' || s.status === 'error')) {

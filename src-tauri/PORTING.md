@@ -228,11 +228,77 @@ with the user's visual settings (animated background, hero motion), plus a
   Now: one ~31 ms frame (the return itself); the first press 2.9 ms.
 - Whole tour, release build: 2 frames of 20-21 ms left (were a dozen of 25-104 ms).
 
+After the user's first debug report (2026-11-29):
+
+- Holding down in the Library froze ~1 s now and then (report: one 1186 ms
+  frame; reproduced on a copy of the user's library: 1186.2 ms). Every tile
+  was an <img> of the full-size art (3840 × 1240 heroes, logos), decoded at
+  full size, and Chromium "parks" decoded pictures it hasn't drawn for a
+  while (ParkableImage: written to disk under a lock the next decode waits
+  on; no switch turns it off). Now tiles are canvases filled by a pool of
+  pictureworker.js workers (ui/pictures.js: 1-3 workers, scaled to the
+  tile's size, lazy with a margin, a job dropped once its tile is gone,
+  <img> as the fallback). 0-1 hitches instead of 10-15 holding down through
+  the library; pixel diff against the <img> tiles: mean 1.4 / 255.
+- Menu music on into a game's loading screen: the WinEvent hook can miss the
+  window's first activation, so a game taking the foreground was "no change"
+  and the page never heard it lost focus. games::recheck_focus reads the
+  focus again after the window shows and 2.5 s after start-up; the music
+  now stops 70 ms after the game takes the foreground.
+- Quick menu's closing sound cut off in game, and its end played with the
+  next opening sound: the overlay page was frozen (TrySuspend) the moment it
+  hid. Now frozen 1.5 s after hiding (overlay::awake_window, sleep_gen), not
+  if it shows again meanwhile.
+- The welcome screen uses the Settings light rays (BootStage { rays: true }).
+- "Close Game" now and then left the game running (user's report: Horizon
+  Forbidden West, close took 5.6 s, no game end, closed fine the second
+  time). The game's folder also holds CRS\crs-handler.exe, a windowless
+  crash reporter running beside it. monitor.rs kept a game's program names
+  in a HashSet (random order per launcher start), so it sometimes followed
+  the helper: WM_CLOSE found no window, taskkill ended the helper, and the
+  next tick found the game again under its own pid. Now the names keep
+  folder order like the JS Set (files before sub-folders), and close()
+  checks afterwards (tick_fresh) and closes the game again if it still runs
+  under another process. Reproduced and fixed with a stand-in game plus a
+  stand-in crs-handler (scratchpad crstest.js): old build, the game stayed;
+  new build, closed in 0.5 s (normal start) or 5.6 s (helper followed).
+  Debug mode notes gameFound (pid, image) and every close step.
+- Closing a game from the quick menu left the focus with the game: the menu
+  took it back from the launcher (its 400 ms loop) and, hidden, handed it to
+  the window under it. overlay::release_focus stops the loop and the home
+  screen gets the focus once the menu is hidden. The menu's reply to the
+  close can arrive late (the hidden menu is frozen); quickmenu.js only
+  closes the menu that asked.
+
 Seen and left as they are: Chromium paces BeginFrames at ~9 ms for a page
 that has nothing to draw and takes ~30 ms after input to reach 360 Hz again
 (Electron the same); the animated background draws at 30 fps by design; the
 first move after start-up does a ~7 ms full layout (once); the launcher holds
 ~440 MB of GPU memory while a game runs (resources, not smoothness).
+
+## Updates (updater.rs)
+
+- Setup copies (an uninstaller next to the exe): as Electron did. The
+  release's `*Setup*.exe`, checked against latest.yml's sha512, run with
+  `/S --updated --force-run`.
+- Portable copies (a writable folder without an uninstaller): the release's
+  `*win*.zip`, checked against its own latest.yml entry (no fallback to the
+  setup's hash), unpacked to %TEMP%\PS5GameLauncher-update\portable. The
+  install writes install.ps1 (log: install.log next to it): waits for the
+  launcher to close, robocopy over the folder, removes files the new layout
+  moved (old root-level licenses and icon), starts the exe with the same
+  arguments. Tested end to end against a local release server (scratchpad
+  updserver.js, `PS5GL_UPDATE_URL`, honoured only with --remote-debug).
+- The install script starts with CREATE_NO_WINDOW (+ breakaway from the
+  launcher's job when allowed). DETACHED_PROCESS PowerShell exits at once
+  without running anything on this PC (Windows 11 26200), tested from the
+  tool's job and from Explorer.
+- Electron 1.2.3 → Rust: latest.yml keeps the setup first and at the top
+  level, the asset name matches 1.2.3's pattern and the setup takes over its
+  install in place (install test below). But 1.2.3 starts its install script
+  as a detached PowerShell, which on this PC closes the launcher without
+  installing (the DETACHED_PROCESS issue above). Not tried on another PC;
+  running the downloaded setup by hand takes over the install.
 
 ## Behaviour checks against Electron (same profile, scratchpad scripts)
 

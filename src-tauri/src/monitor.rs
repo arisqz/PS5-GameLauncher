@@ -59,7 +59,11 @@ pub fn title_score(title: &str, name: &str) -> f64 {
 
 #[derive(Clone)]
 struct Entry {
-    names: HashSet<String>,
+    /// In folder order, files before sub-folders (as the JS Set): the first
+    /// one running is the one followed, so the game's own program comes
+    /// before helpers that run beside it (CRS\crs-handler.exe, a crash
+    /// reporter, was followed instead of the game now and then).
+    names: Vec<String>,
     dir: Option<String>,
     alt: Vec<String>,
     exe: Option<String>,
@@ -100,8 +104,8 @@ pub struct GameMonitor {
 }
 
 /// Exe names in a game folder (files before sub-folders) + anti-cheat check.
-fn scan_dir(dir: &str) -> (HashSet<String>, bool) {
-    let mut names = HashSet::new();
+fn scan_dir(dir: &str) -> (Vec<String>, bool) {
+    let mut names: Vec<String> = Vec::new();
     let mut anti_cheat = false;
     let mut budget: i64 = 6000;
     let mut queue = VecDeque::from([(dir.to_string(), 0u32)]);
@@ -121,7 +125,10 @@ fn scan_dir(dir: &str) -> (HashSet<String>, bool) {
                 anti_cheat = true;
             }
             if ft.is_file() && name.to_lowercase().ends_with(".exe") && !EXE_SKIP.is_match(&name) {
-                names.insert(name[..name.len() - 4].to_lowercase());
+                let n = name[..name.len() - 4].to_lowercase();
+                if !names.contains(&n) {
+                    names.push(n);
+                }
             } else if ft.is_dir() && depth < 4 && !SKIP_DIRS.is_match(&name) {
                 queue.push_back((crate::util::join(&[&d, &name]), depth + 1));
             }
@@ -173,10 +180,13 @@ fn index_for(g: &Value, cached: Option<&Entry>) -> Entry {
     }
     let (mut names, anti_cheat) = match &dir {
         Some(d) => scan_dir(d),
-        None => (HashSet::new(), true),
+        None => (Vec::new(), true),
     };
     if let Some(e) = exe.as_deref().filter(|e| e.to_lowercase().ends_with(".exe")) {
-        names.insert(stem(e).to_lowercase());
+        let n = stem(e).to_lowercase();
+        if !names.contains(&n) {
+            names.push(n);
+        }
     }
     Entry {
         names,
@@ -324,8 +334,19 @@ async fn resolve(app: &AppHandle, pid: u32, ids: &[String]) -> Option<String> {
 }
 
 pub async fn tick(app: &AppHandle) {
+    let Ok(_guard) = monitor(app).ticking.try_lock() else { return };
+    tick_locked(app).await;
+}
+
+/// A tick that waits for one already under way instead of skipping, so the
+/// list is current afterwards.
+async fn tick_fresh(app: &AppHandle) {
+    let _guard = monitor(app).ticking.lock().await;
+    tick_locked(app).await;
+}
+
+async fn tick_locked(app: &AppHandle) {
     let m = monitor(app);
-    let Ok(_guard) = m.ticking.try_lock() else { return };
     let sys = system(app);
     if !sys.available() {
         return;
@@ -403,6 +424,9 @@ pub async fn tick(app: &AppHandle) {
         }
         let Some(id) = resolve(app, pid, &open).await else { continue };
         let since = m.state.lock().unwrap().pid_seen.get(&pid).copied().unwrap_or_else(now_ms);
+        if crate::debug::on() {
+            crate::debug::note("gameFound", json!({ "game": id, "pid": pid, "image": path_of(app, pid).await }));
+        }
         found.push((id.clone(), Running { pid, since }));
         taken.insert(pid);
         m.state.lock().unwrap().launches.remove(&id);
@@ -429,48 +453,62 @@ pub async fn tick(app: &AppHandle) {
 }
 
 /// Close a running game: ask its windows to close, then end the process.
+/// Checked afterwards: a game still running under another process (it was
+/// followed through a helper of its folder, which had no window to close)
+/// gets the same once more, for that process.
 pub async fn close(app: &AppHandle, id: &str) -> bool {
-    let Some(r) = monitor(app).get(id) else {
-        #[cfg(debug_assertions)]
-        eprintln!("[close] {id}: not running");
+    let Some(mut r) = monitor(app).get(id) else {
+        crate::debug::note("close", json!({ "game": id, "running": false }));
         return false;
     };
+    for round in 0..2 {
+        close_pid(app, id, r.pid).await;
+        tick_fresh(app).await;
+        match monitor(app).get(id) {
+            Some(next) if round == 0 && next.pid != r.pid => r = next,
+            _ => break,
+        }
+    }
+    true
+}
+
+async fn close_pid(app: &AppHandle, id: &str, pid: u32) {
     let sys = system(app);
-    #[cfg(debug_assertions)]
     let t0 = std::time::Instant::now();
+    let image = if crate::debug::on() { path_of(app, pid).await } else { String::new() };
     // A paused game can't react to the close request.
-    let _resumed = sys.request("resume", json!({ "pid": r.pid }), 8000).await;
-    let _asked = sys.request("closeWindows", json!({ "pid": r.pid }), 8000).await;
-    #[cfg(debug_assertions)]
-    eprintln!("[close] {id} pid {}: resume {:?}, closeWindows {:?}", r.pid, _resumed, _asked);
+    let _ = sys.request("resume", json!({ "pid": pid }), 8000).await;
+    let asked = sys.request("closeWindows", json!({ "pid": pid }), 8000).await.ok().and_then(|v| v.as_i64());
     let gone = || async {
         sys.request("procs", json!({}), 8000)
             .await
             .ok()
-            .and_then(|v| v.as_array().map(|a| !a.iter().any(|p| p["pid"].as_u64() == Some(r.pid as u64))))
+            .and_then(|v| v.as_array().map(|a| !a.iter().any(|p| p["pid"].as_u64() == Some(pid as u64))))
             .unwrap_or(false)
     };
+    let mut closed = false;
     for _ in 0..10 {
         tokio::time::sleep(Duration::from_millis(500)).await;
         if gone().await {
+            closed = true;
             break;
         }
     }
-    if !gone().await {
-        let pid = r.pid.to_string();
-        let _killed = tauri::async_runtime::spawn_blocking(move || {
+    let mut killed = Value::Null;
+    if !closed && !gone().await {
+        let p = pid.to_string();
+        let out = tauri::async_runtime::spawn_blocking(move || {
             use std::os::windows::process::CommandExt;
-            std::process::Command::new("taskkill").args(["/PID", &pid, "/T", "/F"]).creation_flags(0x0800_0000).output()
+            std::process::Command::new("taskkill").args(["/PID", &p, "/T", "/F"]).creation_flags(0x0800_0000).output()
         })
         .await;
-        #[cfg(debug_assertions)]
-        if let Ok(Ok(o)) = &_killed {
-            eprintln!("[close] {id}: still running after {:?}, taskkill {} {}", t0.elapsed(), o.status, String::from_utf8_lossy(&o.stderr).trim());
-        }
-    } else {
-        #[cfg(debug_assertions)]
-        eprintln!("[close] {id}: closed after {:?}", t0.elapsed());
+        killed = match out {
+            Ok(Ok(o)) => json!({ "code": o.status.code(), "err": String::from_utf8_lossy(&o.stderr).trim() }),
+            _ => json!("not started"),
+        };
     }
-    tick(app).await;
-    true
+    crate::debug::note(
+        "close",
+        json!({ "game": id, "pid": pid, "image": image, "windows": asked, "closed": closed, "killed": killed, "ms": t0.elapsed().as_millis() as u64 }),
+    );
 }

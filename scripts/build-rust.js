@@ -89,24 +89,27 @@ const setup = path.join(out, setupName);
 console.log(`\nMaking ${setupName} ...`);
 run(findMakensis(), ['-V2', `-DVERSION=${version}`, `-DSTAGE=${stage}`, `-DOUT=${setup}`, path.join(tauri, 'installer', 'installer.nsi')]);
 
-// latest.yml, as electron-builder wrote it (the updater reads the sha512).
-const hash = sha512(setup);
-const size = fs.statSync(setup).size;
-fs.writeFileSync(
-  path.join(out, 'latest.yml'),
-  `version: ${version}\nfiles:\n  - url: ${setupName}\n    sha512: ${hash}\n    size: ${size}\npath: ${setupName}\nsha512: ${hash}\nreleaseDate: '${new Date().toISOString()}'\n`
-);
-
+// Portable: the same files without the setup. A portable copy updates itself
+// from this zip (src-tauri/src/updater.rs).
+const zipName = `PS5-Game-Launcher-${version}-win-x64.zip`;
+const zip = path.join(out, zipName);
+fs.rmSync(zip, { force: true });
 if (!process.argv.includes('--no-zip')) {
-  // Portable: the same files without the setup (no uninstaller, so the
-  // updater sends people to the release page instead of updating in place).
-  const zip = path.join(out, `PS5-Game-Launcher-${version}-win-x64.zip`);
-  fs.rmSync(zip, { force: true });
   // Windows' own tar (Compress-Archive in Windows PowerShell 5 writes folders
   // with backslashes, which other unzip tools take as part of the file name).
   const tar = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe');
   run(tar, ['-a', '-c', '-f', zip, '-C', stage, ...fs.readdirSync(stage)]);
 }
+
+// latest.yml, as electron-builder wrote it (the updaters read the sha512):
+// the setup first and at the top level (what the Electron version's updater
+// reads), then the zip.
+const entry = (file) => `  - url: ${path.basename(file)}\n    sha512: ${sha512(file)}\n    size: ${fs.statSync(file).size}\n`;
+const hash = sha512(setup);
+fs.writeFileSync(
+  path.join(out, 'latest.yml'),
+  `version: ${version}\nfiles:\n${entry(setup)}${fs.existsSync(zip) ? entry(zip) : ''}path: ${setupName}\nsha512: ${hash}\nreleaseDate: '${new Date().toISOString()}'\n`
+);
 
 console.log(`\nDone: ${out}`);
 for (const f of fs.readdirSync(out)) {

@@ -302,7 +302,8 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   overflow: hidden;
 }
 
-.tile-art img {
+.tile-art img,
+.tile-art canvas {
   display: block;
 }
 

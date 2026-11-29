@@ -149,6 +149,11 @@ pub fn watch_main_window(app: &AppHandle, win: &WebviewWindow) {
         .stack_size(128 * 1024)
         .spawn(|| winapi::run_win_event_hook(pass_win_event))
         .ok();
+    // Once more after start-up, whatever the hook saw (see recheck_focus).
+    std::thread::spawn(|| {
+        std::thread::sleep(std::time::Duration::from_millis(2500));
+        recheck_focus();
+    });
 }
 
 static WIN_EVENTS: OnceLock<Mutex<std::sync::mpsc::Sender<(winapi::WinEvent, isize)>>> = OnceLock::new();
@@ -157,6 +162,15 @@ fn pass_win_event(kind: winapi::WinEvent, hwnd: isize) {
     if let Some(tx) = WIN_EVENTS.get() {
         let _ = tx.lock().unwrap().send((kind, hwnd));
     }
+}
+
+/// Look at the launcher's focus as Windows has it now, as if it had just
+/// changed. The hook can miss the window's first activation; the focus it
+/// then compared against stayed "not focused", so a game taking the
+/// foreground later was no change: the page never heard it lost the focus,
+/// and the menu music played on into the game's loading screen.
+pub fn recheck_focus() {
+    pass_win_event(winapi::WinEvent::Foreground, 0);
 }
 
 fn on_win_event(kind: winapi::WinEvent, hwnd: isize) {
@@ -722,10 +736,18 @@ pub async fn close(app: &AppHandle, id: &str, from_overlay: bool) -> bool {
     }
     if from_overlay {
         // Put the home screen up in front of the game first and close the game
-        // behind it, so the desktop never shows in between.
+        // behind it, so the desktop never shows in between. The home screen
+        // keeps the focus: the menu took it back from the launcher, and once
+        // hidden it went to the window under it, the game (the launcher then
+        // sat unfocused and fell asleep when a game didn't close).
+        overlay::release_focus(app);
         show_launcher(app, Some(json!({ "view": "home" }))).await;
         tokio::time::sleep(Duration::from_millis(350)).await;
         overlay::hide_now(app, false).await;
+        let h = main_hwnd(app);
+        if h != 0 {
+            l.system.focus_window(h).await;
+        }
     }
     let r = monitor::close(app, id).await;
     *l.games.closing_pid.lock().unwrap() = None;

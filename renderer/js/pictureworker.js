@@ -31,14 +31,18 @@ async function tintOf(bmp) {
 }
 
 self.onmessage = async (e) => {
-  const { id, url, width, cover, tint } = e.data;
+  const { id, url, width, cover, contain, tint } = e.data;
   try {
     const res = await fetch(url);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const full = await createImageBitmap(await res.blob());
-    // width: about that wide; cover: [w, h] just big enough to fill that box.
-    // Never larger than the picture is.
-    let scale = width ? width / full.width : Math.max(cover[0] / full.width, cover[1] / full.height);
+    // width: about that wide; cover: [w, h] just big enough to fill that box;
+    // contain: [w, h] as big as fits in it. Never larger than the picture is.
+    let scale = width
+      ? width / full.width
+      : cover
+        ? Math.max(cover[0] / full.width, cover[1] / full.height)
+        : Math.min(contain[0] / full.width, contain[1] / full.height);
     scale = Math.min(1, scale);
     let bmp = full;
     if (scale < 1) {
