@@ -11,20 +11,27 @@ let volume = 0.6;
 /**
  * The audio graph mixes at the output device's rate, and every decoded sound is
  * kept at it. A device set to 96 or 192 kHz made that 2-4 times the memory
- * (29 MB for a Steam Deck sound pack at 192 kHz) and the work of 48 kHz, for
- * nothing anyone can hear (the sounds are 44.1/48 kHz). There it mixes at
- * 48 kHz, and Chromium converts for the device.
+ * (29 MB for a Steam Deck sound pack at 192 kHz) and the work, for nothing
+ * anyone can hear (the sounds are 44.1/48 kHz). There it mixes at half the
+ * device's rate (48 kHz at least), and Chromium converts for the device.
+ *
+ * Not lower: Chromium opens the device with the graph's buffer size in frames
+ * (10 ms of the graph's rate), and when that lands on the device's smallest
+ * period (2.5 ms: 480 frames at 192 kHz, i.e. a 48 kHz graph), it switches the
+ * device's whole Windows audio engine to it. Every app's sound blipped at that
+ * switch (on opening the launcher and on closing it). Half the rate asks for
+ * 5 ms, which leaves the engine alone with the same 10 ms buffer.
  */
-// (Once a device is known to be faster, the 48 kHz graph is made straight
+// (Once the device's rate is known, the graph is made at its rate straight
 // away: making an audio context takes WebView2 8-20 ms, so not twice.)
-let fastDevice = false;
+let graphRate = 0;
 function newContext() {
-  if (fastDevice) return new AudioContext({ sampleRate: 48000 });
+  if (graphRate) return new AudioContext({ sampleRate: graphRate });
   const c = new AudioContext();
   if (c.sampleRate <= 48000) return c;
-  fastDevice = true;
+  graphRate = Math.max(48000, c.sampleRate / 2);
   c.close().catch(() => {});
-  return new AudioContext({ sampleRate: 48000 });
+  return new AudioContext({ sampleRate: graphRate });
 }
 
 function ensure() {
@@ -582,7 +589,10 @@ export function resetAudio() {
 }
 
 if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
-  navigator.mediaDevices.addEventListener('devicechange', () => resetAudio());
+  navigator.mediaDevices.addEventListener('devicechange', () => {
+    graphRate = 0; // another device: its rate is looked at again
+    resetAudio();
+  });
 }
 
 export function unlockAudio() {

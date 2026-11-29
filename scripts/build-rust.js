@@ -71,13 +71,18 @@ run('cargo', ['build', '--release', '--features', 'custom-protocol'], { cwd: tau
 fs.rmSync(stage, { recursive: true, force: true });
 fs.mkdirSync(stage, { recursive: true });
 fs.copyFileSync(path.join(tauri, 'target', 'release', 'ps5-game-launcher.exe'), path.join(stage, EXE));
-for (const f of ['syshelper.exe', 'libVIIPER.dll', 'libVIIPER-licenses.txt', 'Concentus.dll', 'Concentus-license.txt']) {
+// The stage is the portable layout: programs at the top, the rest in folders.
+for (const [f, dir] of [['syshelper.exe', ''], ['libVIIPER.dll', ''], ['Concentus.dll', ''], ['libVIIPER-licenses.txt', 'licenses'], ['Concentus-license.txt', 'licenses']]) {
   const from = path.join(native, f);
-  if (fs.existsSync(from)) fs.copyFileSync(from, path.join(stage, f));
-  else if (f === 'syshelper.exe') throw new Error('main/native/syshelper.exe is missing');
+  if (!fs.existsSync(from)) {
+    if (f === 'syshelper.exe') throw new Error('main/native/syshelper.exe is missing');
+    continue;
+  }
+  fs.mkdirSync(path.join(stage, dir), { recursive: true });
+  fs.copyFileSync(from, path.join(stage, dir, f));
 }
-fs.copyFileSync(path.join(tauri, 'icons', 'icon.ico'), path.join(stage, 'icon.ico'));
-fs.copyFileSync(path.join(root, 'build', 'deps.ps1'), path.join(stage, 'deps.ps1'));
+fs.mkdirSync(path.join(stage, 'icons'));
+fs.copyFileSync(path.join(tauri, 'icons', 'icon.ico'), path.join(stage, 'icons', 'icon.ico'));
 
 const setupName = `PS5-Game-Launcher-Setup-${version}.exe`;
 const setup = path.join(out, setupName);
@@ -97,8 +102,10 @@ if (!process.argv.includes('--no-zip')) {
   // updater sends people to the release page instead of updating in place).
   const zip = path.join(out, `PS5-Game-Launcher-${version}-win-x64.zip`);
   fs.rmSync(zip, { force: true });
-  const files = fs.readdirSync(stage).filter((f) => f !== 'deps.ps1' && f !== 'icon.ico').map((f) => `'${path.join(stage, f).replace(/'/g, "''")}'`);
-  run('powershell.exe', ['-NoProfile', '-Command', `Compress-Archive -Path ${files.join(',')} -DestinationPath '${zip.replace(/'/g, "''")}' -CompressionLevel Optimal`]);
+  // Windows' own tar (Compress-Archive in Windows PowerShell 5 writes folders
+  // with backslashes, which other unzip tools take as part of the file name).
+  const tar = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe');
+  run(tar, ['-a', '-c', '-f', zip, '-C', stage, ...fs.readdirSync(stage)]);
 }
 
 console.log(`\nDone: ${out}`);

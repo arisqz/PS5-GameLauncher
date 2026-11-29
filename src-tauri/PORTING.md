@@ -42,10 +42,15 @@ share of all cores. Electron 44 vs. this port, same flows:
 
 | | Electron | Rust |
 | --- | --- | --- |
-| Home, after one quick-menu open | 712 MB | 238-264 MB |
+| Home, after one quick-menu open | 712 MB (594-634 MB with today's renderer) | 280-301 MB |
 | In game (launcher asleep behind it) | 112 MB, 0.05% | 33-58 MB, 0.02-0.03% |
 | Minimized | 0.57% | 0.06% |
-| Setup / portable zip | 113.7 / 156 MB | 5.4 / 6.6 MB |
+| Setup / portable zip | 108.5 / 149.0 MB | 5.5 / 6.7 MB |
+
+(MB here = 1,048,576 bytes, as Task Manager and Explorer count. The Home rows
+were measured again on 2026-11-29 after the audio-rate fix below, both builds
+on the same renderer code, 4 runs each: medians 608 vs 288 MB. That pair is
+in the release-page chart: dist/rust/chart/, rendered by its render.ps1.)
 
 Home, Rust: page 112, gpu 60, WebView2 browser (with audio and network
 services) 33, helper 12-17, launcher 11, storage service 3, crashpad 2,
@@ -64,8 +69,21 @@ Found with Chromium's memory-infra dumps over CDP (scratchpad memdump.js):
 - Web Audio mixes at the output device's rate. At 192 kHz (this PC) every
   decoded sound was 4x the size of 48 kHz (a Steam Deck pack: 29 MB instead of
   7), the audio thread did 4x the work, and Blink's buffer partition held
-  another ~65 MB. sound.js mixes at 48 kHz when the device is faster
-  (inaudible: the sounds are 44.1/48 kHz). Helps Electron too.
+  another ~65 MB. sound.js mixes at half the device's rate when the device
+  is faster than 48 kHz (inaudible: the sounds are 44.1/48 kHz). Helps
+  Electron too. On this PC, whole launcher: 451 MB at 192 kHz, 332 at 96,
+  271 at 48 (debug build, overlay awake).
+  Not 48 kHz: Chromium opens the device with the graph's buffer in frames
+  (10 ms of the graph's rate, not rescaled), and when that equals the
+  device's smallest period it asks Windows for it (IAudioClient3). A 48 kHz
+  graph on a 192 kHz device asks for 480 frames = 2.5 ms, this device's
+  minimum, so Windows switched the whole device's engine from 10 to 2.5 ms
+  while the launcher ran: every app's sound blipped at the switch (the user
+  heard it in Spotify on opening the launcher). Half the rate asks for 5 ms
+  and leaves the engine at 10 ms, with the same 10 ms buffer as before.
+  A 20 ms buffer at 48 kHz (latencyHint 0.02) also avoids it, but adds the
+  delay to every UI sound. Checked with scratchpad engineperiod.ps1
+  (IAudioClient3::GetCurrentSharedModeEnginePeriod, polled).
 - The welcome screen's particle canvas (2560x1440, redrawn every frame) kept 4
   full-screen buffers (56 MB of GPU memory) until garbage collection got to
   it; BootStage.destroy() sets its size to 0.
@@ -110,7 +128,7 @@ Left as is:
 Also done: the audio and network services run inside WebView2's browser
 process (`--disable-features=AudioServiceOutOfProcess`,
 `--enable-features=NetworkServiceInProcess2`): 2 processes and ~10-25 MB
-less (Home 238-264 MB in 8 processes over several runs; the page alone
+less (Home 238-264 MB in 8 processes over several runs, then with a 48 kHz audio graph; the page alone
 varies 110-133 MB run to run); Web Audio, streamed <audio> and web images
 checked the same as before.
 
@@ -118,8 +136,8 @@ First input after coming back (found with the user's Xbox pad, 2026-11-29):
 the launcher throws its audio graph away after being away > 5 s (app.js),
 and the first button press built a new one. Making an audio context takes
 WebView2 8-20 ms (Electron 0.1 ms, either audio-service mode), and the
-48 kHz cap made two: a 54 ms long task on that press (profiled). sound.js
-now remembers a fast device (one context), keeps the reverb's noise, and
+rate cap made two: a 54 ms long task on that press (profiled). sound.js
+now remembers the graph's rate (one context), keeps the reverb's noise, and
 app.js builds the fresh graph when the launcher comes back instead of on the
 press: no long task on the first press after a restore, and the user found
 it instant.
@@ -177,7 +195,9 @@ keyboard focus (WebView2 needs MoveFocus; Escape didn't close the menu).
       the script in a worker of its page (jsruntime.rs)
 - [x] single instance per data folder (as Electron's lock), not per app id
 - [x] packaging: `npm run dist:rust` (scripts/build-rust.js ->
-      dist/rust: setup, portable zip, latest.yml). src-tauri/installer/installer.nsi:
+      dist/rust: setup, portable zip, latest.yml; the stage folder is the
+      portable layout: the programs at the top, licenses\ and icons\ below,
+      zipped with Windows' tar for standard / paths). src-tauri/installer/installer.nsi:
       Extras page (build/deps.ps1, + WebView2 when missing), per-user install
       that takes over the Electron install in place (same folder, exe and
       uninstaller names), `/S --updated --force-run` for the updater. Compiled
