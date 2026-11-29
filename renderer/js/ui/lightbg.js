@@ -39,16 +39,51 @@ const LUT = 512;
 
 let field = null; // the fixed part and the lit part of every pixel
 
-function build() {
+/*
+ * Working the model out for every pixel takes ~20 ms: on the first frame of
+ * Settings that was a hitch (debug mode trace). prepareLightBackground() does
+ * it a few rows at a time in idle moments after start-up; whatever is left
+ * when the picture is first needed is finished then.
+ */
+let pending = null;
+
+function startBuild() {
   const n = W * H;
-  const still = new Float32Array(n * 3);
-  const lit = new Float32Array(n * 3);
-  const depth = new Float32Array(n);
+  pending = { j: 0, still: new Float32Array(n * 3), lit: new Float32Array(n * 3), depth: new Float32Array(n), phis: new Float32Array(n), lo: Infinity, hi: -Infinity };
+}
+
+function build() {
+  if (!pending) startBuild();
+  buildRows(pending, H);
+  finishBuild(pending);
+}
+
+export function prepareLightBackground() {
+  if (field || pending) return;
+  startBuild();
+  const idle = window.requestIdleCallback || ((fn) => setTimeout(() => fn({ timeRemaining: () => 4 }), 40));
+  const step = (deadline) => {
+    if (!pending) return; // finished meanwhile, for a first frame
+    while (pending.j < H && deadline.timeRemaining() > 1) buildRows(pending, 4);
+    if (pending.j < H) idle(step);
+    else finishBuild(pending);
+  };
+  idle(step);
+}
+
+function finishBuild(p) {
+  const n = W * H;
   const angle = new Uint16Array(n);
-  const phis = new Float32Array(n);
-  let lo = Infinity;
-  let hi = -Infinity;
-  for (let j = 0; j < H; j++) {
+  for (let k = 0; k < n; k++) angle[k] = Math.round(((p.phis[k] - p.lo) / (p.hi - p.lo)) * (LUT - 1));
+  field = { still: p.still, lit: p.lit, depth: p.depth, angle, lo: p.lo, hi: p.hi, beams: new Float32Array(LUT) };
+  pending = null;
+}
+
+function buildRows(p, rows) {
+  const { still, lit, depth, phis } = p;
+  let { lo, hi } = p;
+  for (const end = Math.min(H, p.j + rows); p.j < end; p.j++) {
+    const j = p.j;
     for (let i = 0; i < W; i++) {
       const k = j * W + i;
       const u = (i + 0.5) / W;
@@ -79,8 +114,8 @@ function build() {
       if (phi > hi) hi = phi;
     }
   }
-  for (let k = 0; k < n; k++) angle[k] = Math.round(((phis[k] - lo) / (hi - lo)) * (LUT - 1));
-  field = { still, lit, depth, angle, lo, hi, beams: new Float32Array(LUT) };
+  p.lo = lo;
+  p.hi = hi;
 }
 
 // Brighter and darker directions across the cone at time t: three widths of

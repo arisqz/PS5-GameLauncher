@@ -10,6 +10,7 @@ import { topOverlay } from './ui/overlay.js';
 import { watchFocusRings } from './ui/focusfx.js';
 import { QuickMenu } from './views/quickmenu.js';
 import { loadDiscord } from './discord.js';
+import { startDebug } from './debug.js';
 import { loadFriends } from './steamfriends.js';
 import { setLanguage, language } from './i18n.js';
 import { toast } from './ui/toast.js';
@@ -55,6 +56,7 @@ async function main() {
   loadDiscord();
   loadFriends();
   applySettings();
+  startDebug('overlay');
   // Controller input comes from the native helper (the browser only sees
   // gamepads while this window is focused, which a game may not allow).
   setGamepadPolling(false);

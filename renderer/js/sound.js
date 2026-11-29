@@ -1,6 +1,8 @@
 // Synthesised UI sounds + an optional generative ambient pad (no audio files),
 // and the player for game theme music.
 
+import { probe } from './probe.js';
+
 let ctx = null;
 let master = null;
 let sfxBus = null;
@@ -26,6 +28,12 @@ let volume = 0.6;
 // away: making an audio context takes WebView2 8-20 ms, so not twice.)
 let graphRate = 0;
 function newContext() {
+  const t0 = performance.now();
+  const c = makeContext();
+  probe('audioContext', { ms: Math.round((performance.now() - t0) * 100) / 100, rate: c.sampleRate });
+  return c;
+}
+function makeContext() {
   if (graphRate) return new AudioContext({ sampleRate: graphRate });
   const c = new AudioContext();
   if (c.sampleRate <= 48000) return c;

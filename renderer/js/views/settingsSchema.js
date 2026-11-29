@@ -1220,6 +1220,15 @@ export function buildSchema(router) {
             { type: 'note', label: 'Play time is tracked for games started directly from an executable. Steam play time is read from your Steam client.' },
           ],
         },
+        {
+          label: 'Debug',
+          items: () => [
+            onOff('debugMode', 'Debug Mode', 'Records how smoothly the launcher runs (every frame, button presses, CPU and GPU use), so a hitch can be looked into afterwards without making it happen again. Right after a hitch, press F8 or both stick buttons (L3 + R3) to save a report of the last 30 seconds. Recording costs a little CPU. The next time the launcher starts, it also opens a debugging port that only programs on this PC can reach.'),
+            state.settings.debugMode ? onOff('debugHud', 'Performance Overlay', 'Frame rate, the slowest frames, and CPU and GPU use in the top-left corner.') : null,
+            state.settings.debugMode ? onOff('debugTrace', 'Record Chromium Trace', 'Also keeps a full trace of the last 20 seconds or so (rendering, GPU and compositing) and saves it with each report. Uses about 100 MB more memory and some CPU. Works after a restart with Debug Mode on.') : null,
+            { type: 'action', icon: 'folder', label: 'Open Debug Logs', run: () => api.debugOpenFolder() },
+          ],
+        },
       ],
     },
     {

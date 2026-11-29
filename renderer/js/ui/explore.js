@@ -14,6 +14,7 @@ import { sfx } from '../sound.js';
 import { mouseActive, connectedPads } from '../input.js';
 import { glyph } from './glyphs.js';
 import { tileArt } from './tiles.js';
+import { fillPicture } from './pictures.js';
 import { progressOf } from './downloads.js';
 import { loadStorage, fmtSize, driveName } from '../views/storage.js';
 import { steam, friendsList, onlineCount, presenceText } from '../steamfriends.js';
@@ -122,6 +123,7 @@ export class ExploreHub {
       w.el._html = html;
       w.el.innerHTML = html;
       if (id === 'recent' && this.recentGame) w.el.querySelector('.ex-recent-art')?.append(tileArt(this.recentGame));
+      w.el.querySelectorAll('canvas[data-pic]').forEach((c) => fillPicture(c, c.dataset.pic));
     }
     if (id === 'storage') this.paintStorage(w.el);
   }
@@ -255,7 +257,9 @@ export class ExploreHub {
   buildCaptures() {
     const last = (this.captures || []).slice().sort((a, b) => b.time - a.time)[0];
     const pic = last && (last.kind === 'image' ? last.url : last.thumbUrl);
-    return `${pic ? `<img class="ex-cap-img" decoding="async" alt="" src="${escapeHtml(pic)}">` : `<span class="ex-cap-empty">${icon('gallery')}<span>${escapeHtml(t(this.captures ? 'No captures yet' : 'Loading…'))}</span></span>`}
+    // A canvas filled from a worker (ui/pictures.js): a screenshot is full
+    // size, and decoding it here held a frame each time Home came back.
+    return `${pic ? `<canvas class="ex-cap-img" data-pic="${escapeHtml(pic)}"></canvas>` : `<span class="ex-cap-empty">${icon('gallery')}<span>${escapeHtml(t(this.captures ? 'No captures yet' : 'Loading…'))}</span></span>`}
       <span class="ex-cap-shade"></span>
       <span class="ex-cap-label">${icon('screenshot')}<span>${escapeHtml(t('Game Captures'))}</span></span>
       ${last && last.game ? `<span class="ex-cap-game">${escapeHtml(last.game)}</span>` : ''}`;

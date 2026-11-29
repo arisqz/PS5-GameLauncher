@@ -43,7 +43,7 @@ share of all cores. Electron 44 vs. this port, same flows:
 | | Electron | Rust |
 | --- | --- | --- |
 | Home, after one quick-menu open | 712 MB (594-634 MB with today's renderer) | 280-301 MB |
-| In game (launcher asleep behind it) | 112 MB, 0.05% | 33-58 MB, 0.02-0.03% |
+| In game (launcher asleep behind it) | 112 MB, 0.05% | 110-130 MB (33-58 MB with the low-memory request, dropped for smoothness: see below), 0.02-0.03% |
 | Minimized | 0.57% | 0.06% |
 | Setup / portable zip | 108.5 / 149.0 MB | 5.5 / 6.7 MB |
 
@@ -145,6 +145,94 @@ it instant.
 Port bugs found on the way: the overlay's navigation guard refused its own
 first load (it stayed blank: no in-game menu), and its page didn't get the
 keyboard focus (WebView2 needs MoveFocus; Escape didn't close the menu).
+
+## Debug mode (Settings › System › Debug)
+
+A flight recorder for hitches that come and go: nothing has to be
+reproduced. Off by default; off it costs nothing (no listeners, no loops).
+
+- Page (renderer/js/debug.js, both windows): every frame's time; Chromium's
+  long-animation-frame breakdown of slow frames (which scripts, forced
+  layouts, style/layout, paint); each button press with its handling time and
+  the next frame; view changes, dialogs, requests (timed in bridge.js) and
+  events from the native side (handling time), image loads, garbage
+  collection, Chromium's event timing, `probe()` points (renderer/js/probe.js).
+- Native (src-tauri/src/debug.rs): every request's handling time and answer
+  size, events sent to the pages and their size, main-thread stalls (a task
+  posted every 50 ms; the main thread hosts the WebView2 windows, so a stall
+  there holds their input), and once a second the CPU and memory of every
+  launcher process (by type: renderer, GPU, ...), the PC's CPU and 3D GPU
+  load, and the other programs using the most of either.
+- Files in `<data>\logs\debug`: session-<time>.jsonl (all of it, a JSON object
+  per line, times in ms since 1970 on both sides; a hitch is written at once
+  with the 3 s before it), report-<time>.json (F8 or L3 + R3: the last 30 s of
+  everything), trace-<time>.json.gz with "Record Chromium Trace" (a rolling
+  Chromium trace of the last ~20 s with GPU and compositor work; open in Edge
+  DevTools › Performance or ui.perfetto.dev). Newest 20 sessions / reports
+  and 3 traces are kept.
+- A hitch: a frame of max(20 ms, 2.5 × the frames just before it). Chromium
+  paces an idle page at ~10 ms (sometimes 20) on a 360 Hz screen and runs
+  compositor animations without it, so the page's frame rate alone isn't
+  what's on screen; the trace's frame verdicts (presented / dropped) are.
+- The debugging port (127.0.0.1:9334) opens at the next start while debug
+  mode is on; the trace needs it.
+- Performance Overlay: page frame rate, slowest frame, hitches, heap, CPU,
+  GPU, host lag, and a frame-time graph (top left).
+- Reading it: `node scripts/debug-summary.js` (newest session of the
+  installed launcher), or give it a data folder, session, report or trace:
+  each hitch with what Chromium says ran, what came just before, the native
+  side's stalls and slow requests, and that second's CPU / GPU use by the
+  launcher and other programs.
+
+## Smoothness (hitch hunt with debug mode, 2026-11-29)
+
+Scripted tours (keyboard, never Enter on a game tile) through every view,
+with the user's visual settings (animated background, hero motion), plus a
+"game" (stand-in exe) started and closed through the launcher. Before → after:
+
+- Every move on Home: a 40-55 ms frame ~130 ms after the press. The hero
+  swap decoded the 3840 × 1240 picture twice and scaled it on the main thread
+  (createImageBitmap of an <img>). Now a worker (pictureworker.js via
+  ui/pictures.js) loads, decodes, scales and reads the tint; the page shows
+  the finished bitmap (bitmaprenderer canvas, same look).
+- Home's captures card and the gallery's screenshot previews were full-size
+  PNGs (14 MB each here): ~20 ms decodes the frame waited on, again each time
+  Home came back. Now worker-made canvases (object-fit as before).
+- Files (pictures, sounds, captures) went through the app protocol, which
+  wry hands over on the main thread (SHCreateMemStream copy): 48 + 82 ms stalls
+  opening the gallery, and main-thread work for every picture. Those folders
+  are now served by WebView2 itself (SetVirtualHostNameToFolderMapping,
+  https://<root>.ps5launcher.example/, protocol::FOLDERS; the pages' CSP
+  allows them; stored data keeps app:// URLs).
+- Settings' first frame built its light model (130,000 pixels): 22.8 ms.
+  Now built in idle slices after start-up (lightbg.js).
+- The home intro (after the welcome screen): 44 / 83-104 / 44 ms frames while
+  the GPU painted the whole home screen in its first frames. Now the home
+  screen is drawn behind the (opaque) welcome stage 1.5 s in (boot.css
+  .views-ready); the intro runs at 360 fps. The cost is one frame early in
+  the welcome screen.
+- Back from a game (stand-in, 40 s in game): 6-11 hitches of 22-98 ms.
+  1. Minimized, the window's client area is 160 × 28 and the WebView
+     followed it: the page was laid out at that size and, back, laid out and
+     painted again at full size (a 57 ms layout, ~90 ms of GPU work).
+     winapi::keep_size_when_minimized drops that one WM_SIZE (Electron never
+     resized its page there).
+  2. The sleep asked WebView2 for low memory: Chromium dropped its caches
+     and decoded pictures and rebuilt them on return. Without it: in game
+     ~110-130 MB private instead of ~46-48 MB (it gets there over ~30 s; the
+     same ~440 MB of GPU memory either way), and 1-2 hitches instead of
+     6-11. Off now (testing builds: PS5GL_SLEEP=low).
+  3. The audio graph is made in the first idle moment once the launcher is
+     awake and focused again (made right away it was a 14-35 ms task in the
+     return; made by the first press, that press took 38 ms).
+  Now: one ~31 ms frame (the return itself); the first press 2.9 ms.
+- Whole tour, release build: 2 frames of 20-21 ms left (were a dozen of 25-104 ms).
+
+Seen and left as they are: Chromium paces BeginFrames at ~9 ms for a page
+that has nothing to draw and takes ~30 ms after input to reach 360 Hz again
+(Electron the same); the animated background draws at 30 fps by design; the
+first move after start-up does a ~7 ms full layout (once); the launcher holds
+~440 MB of GPU memory while a game runs (resources, not smoothness).
 
 ## Behaviour checks against Electron (same profile, scratchpad scripts)
 

@@ -78,5 +78,8 @@
   "avatar": 0,
   "avatarImage": null,
   "profiles": [],
-  "profileId": null
+  "profileId": null,
+  "debugMode": false,
+  "debugHud": false,
+  "debugTrace": false
 }

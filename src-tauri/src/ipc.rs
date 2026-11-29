@@ -150,6 +150,12 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
                 }
             }
             let has = |k: &str| patch.get(k).is_some();
+            if has("captureDir") {
+                crate::protocol::remap_folders(&app);
+            }
+            if has("debugMode") || has("debugHud") || has("debugTrace") {
+                crate::debug::apply(&app);
+            }
             if has("overlayHotkey") {
                 controller::apply_hotkey(&app);
             }
@@ -579,6 +585,7 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             }
             let d = crate::util::resolve(&d);
             save_settings(&app, |s| s["captureDir"] = json!(d));
+            crate::protocol::remap_folders(&app);
             settings_changed(&app);
             let a = app.clone();
             tauri::async_runtime::spawn(async move { obs::on_settings(&a).await });
@@ -751,6 +758,20 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             if ALLOWED.is_match(&url) {
                 winapi::open_external(&url);
             }
+            Ok(Value::Null)
+        }
+
+        /* ---------------- Debug mode (debug.rs, renderer/js/debug.js) ---------------- */
+        "debug:record" => {
+            crate::debug::record(&from, &arg(&args, 0));
+            Ok(Value::Null)
+        }
+        "debug:report" => crate::debug::report(&app, &from, arg(&args, 0)).await,
+        "debug:state" => Ok(crate::debug::state(&app)),
+        "debug:openFolder" => {
+            let dir = crate::debug::dir(&app);
+            let _ = std::fs::create_dir_all(&dir);
+            winapi::open_path(&dir.to_string_lossy());
             Ok(Value::Null)
         }
 

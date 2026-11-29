@@ -140,6 +140,10 @@ contextBridge.exposeInMainWorld('api', {
   windowAction: invoke('window:action'),
   clipboardText: invoke('clipboard:text'),
   perfHitch: invoke('perf:hitch'),
+  debugRecord: invoke('debug:record'),
+  debugReport: invoke('debug:report'),
+  debugState: invoke('debug:state'),
+  debugOpenFolder: invoke('debug:openFolder'),
   power: invoke('power:action'),
 
   pathForFile: (file) => webUtils.getPathForFile(file),

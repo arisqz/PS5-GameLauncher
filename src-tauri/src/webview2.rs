@@ -63,3 +63,22 @@ pub fn suspend<R: Runtime>(win: &WebviewWindow<R>) {
     });
 }
 
+
+/// Folders WebView2 serves itself under a host name (protocol::FOLDERS):
+/// the browser process reads them from disk, with nothing passing through
+/// the launcher's main thread. Any page in the window may read them (CORS
+/// allowed, for the picture worker's fetch).
+pub fn map_folders<R: Runtime>(win: &WebviewWindow<R>, folders: Vec<(&'static str, std::path::PathBuf)>) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2_3, COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW};
+    let _ = win.with_webview(move |w| unsafe {
+        let Ok(core) = w.controller().CoreWebView2() else { return };
+        let Ok(c3) = core.cast::<ICoreWebView2_3>() else { return };
+        for (host, path) in &folders {
+            let host = windows::core::HSTRING::from(*host);
+            let _ = c3.ClearVirtualHostNameToFolderMapping(&host);
+            if let Err(e) = c3.SetVirtualHostNameToFolderMapping(&host, &windows::core::HSTRING::from(path.as_os_str()), COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW) {
+                eprintln!("folder mapping {host} -> {}: {e}", path.display());
+            }
+        }
+    });
+}

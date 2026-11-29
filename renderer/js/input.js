@@ -69,8 +69,34 @@ export function setHandler(fn) {
     if (REPEATABLE.has(action)) lastMove = { dir: action, at: performance.now() };
     lastDir = Object.hasOwn(DIR_ANGLE, action) ? { angle: DIR_ANGLE[action], at: performance.now() } : null;
     lastAny = { action, at: performance.now() };
-    return fn(action, info);
+    if (!inputTap) return fn(action, info);
+    const t0 = performance.now();
+    const r = fn(action, info);
+    inputTap(action, info && info.source, t0, performance.now());
+    return r;
   };
+}
+
+// Debug mode (debug.js): every press with its handling time, and "that was a
+// hitch" (F8, or L3 + R3 together outside the on-screen keyboard, which uses
+// that pair itself).
+let inputTap = null;
+let markTap = null;
+export function setInputTap(fn) {
+  inputTap = fn || null;
+}
+export function setMarkTap(fn) {
+  markTap = fn || null;
+}
+const stickAt = { l3: 0, r3: 0 };
+function markCombo(action) {
+  if (!markTap || (action !== 'l3' && action !== 'r3')) return;
+  const now = performance.now();
+  stickAt[action] = now;
+  if (now - stickAt[action === 'l3' ? 'r3' : 'l3'] < 300 && !document.querySelector('.osk')) {
+    stickAt.l3 = stickAt.r3 = 0;
+    markTap('controller');
+  }
 }
 
 let lastAny = { action: null, at: 0 };
@@ -118,6 +144,7 @@ function setDevice(d, kind) {
 let lastGuideAt = 0;
 
 function fire(action, source) {
+  markCombo(action);
   if (action === 'guide') {
     const now = performance.now();
     if (now - lastGuideAt < 350) return;
@@ -151,6 +178,11 @@ window.addEventListener(
   'keydown',
   (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'F8' && markTap) {
+      e.preventDefault();
+      if (!e.repeat) markTap('key');
+      return;
+    }
     const typing = isTyping();
     let action = KEYS[e.key];
     if (typing) {

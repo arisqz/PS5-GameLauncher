@@ -14,6 +14,9 @@ const MAIN_ONLY: [&str; 5] = ["window:state", "notify", "scan:progress", "naviga
 pub fn send<S: Serialize + Clone>(app: &AppHandle, channel: &str, payload: S) {
     let mut v = serde_json::to_value(payload).unwrap_or(Value::Null);
     web_urls(&mut v);
+    if crate::debug::on() {
+        crate::debug::emit(if MAIN_ONLY.contains(&channel) { "main" } else { "both" }, channel, &v);
+    }
     let _ = if MAIN_ONLY.contains(&channel) {
         app.emit_to(EventTarget::webview_window("main"), channel, v)
     } else {
@@ -25,13 +28,17 @@ pub fn send<S: Serialize + Clone>(app: &AppHandle, channel: &str, payload: S) {
 pub fn send_to<S: Serialize + Clone>(app: &AppHandle, label: &str, channel: &str, payload: S) {
     let mut v = serde_json::to_value(payload).unwrap_or(Value::Null);
     web_urls(&mut v);
+    if crate::debug::on() && channel != "debug:sample" {
+        crate::debug::emit(label, channel, &v);
+    }
     let _ = app.emit_to(EventTarget::webview_window(label), channel, v);
 }
 
-/// app://x/y -> http://app.localhost/x/y in everything going to the page.
+/// app://x/y -> the URL the page reaches it at (protocol::web_url) in
+/// everything going to the page.
 pub fn web_urls(v: &mut Value) {
     match v {
-        Value::String(s) if s.starts_with("app://") => *s = format!("{}/{}", crate::protocol::ORIGIN, &s[6..]),
+        Value::String(s) if s.starts_with("app://") => *s = crate::protocol::web_url(&s[6..]),
         Value::Array(a) => a.iter_mut().for_each(web_urls),
         Value::Object(m) => m.values_mut().for_each(web_urls),
         _ => {}
@@ -42,8 +49,8 @@ pub fn web_urls(v: &mut Value) {
 pub fn app_urls(v: &mut Value) {
     match v {
         Value::String(s) => {
-            if let Some(rest) = s.strip_prefix(crate::protocol::ORIGIN).and_then(|r| r.strip_prefix('/')) {
-                *s = format!("app://{rest}");
+            if let Some(u) = crate::protocol::app_url(s) {
+                *s = u;
             }
         }
         Value::Array(a) => a.iter_mut().for_each(app_urls),

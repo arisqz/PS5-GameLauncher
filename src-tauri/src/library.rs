@@ -186,6 +186,7 @@ fn delete_art(app: &AppHandle, id: &str) {
 /// Scan every enabled store and folder, merge, then fetch missing artwork.
 /// A second call while a scan runs gets that scan's result.
 pub async fn scan(app: &AppHandle, silent: bool) -> Value {
+    crate::debug::note("scan", serde_json::json!({ "silent": silent }));
     let l = launcher(app);
     let guard = match l.lib.scan.try_lock() {
         Ok(g) => g,

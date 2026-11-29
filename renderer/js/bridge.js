@@ -17,7 +17,22 @@
     return;
   }
 
-  window.appUrl = (url) => (typeof url === 'string' ? url.replace(/^app:\/\//, 'http://app.localhost/') : url);
+  // Folders WebView2 serves itself from disk (src-tauri/src/protocol.rs
+  // FOLDERS, keep in step); the rest through the app protocol.
+  const FOLDERS = {
+    art: 'art.ps5launcher.example',
+    avatar: 'avatar.ps5launcher.example',
+    sounds: 'sounds.ps5launcher.example',
+    captures: 'captures.ps5launcher.example',
+    capthumbs: 'capthumbs.ps5launcher.example',
+  };
+  window.appUrl = (url) => {
+    if (typeof url !== 'string' || !url.startsWith('app://')) return url;
+    const rest = url.slice(6);
+    const slash = rest.indexOf('/');
+    const host = FOLDERS[slash < 0 ? rest : rest.slice(0, slash)];
+    return host ? `https://${host}/${slash < 0 ? '' : rest.slice(slash + 1)}` : `http://app.localhost/${rest}`;
+  };
 
   // The same names and channels as main/preload.js.
   const CHANNELS = {
@@ -158,9 +173,13 @@
     clipboardText: 'clipboard:text',
     perfHitch: 'perf:hitch',
     power: 'power:action',
+    debugRecord: 'debug:record',
+    debugReport: 'debug:report',
+    debugState: 'debug:state',
+    debugOpenFolder: 'debug:openFolder',
   };
 
-  const EVENTS = ['library:changed', 'scan:progress', 'notify', 'game:exited', 'game:running', 'window:state', 'settings:changed', 'discord:state', 'steamfriends:state', 'update:state', 'ytdlp:state', 'theme:fetch', 'navigate', 'pad:action', 'pad:stick', 'overlay:open', 'overlay:close', 'overlay:hidden', 'overlay:toast', 'game:started', 'discord:message', 'discord:chat', 'passthrough:state', 'dualsense:state', 'storage:changed', 'capture:state', 'capture:saved', 'app:sleep', 'downloads:state'];
+  const EVENTS = ['library:changed', 'scan:progress', 'notify', 'game:exited', 'game:running', 'window:state', 'settings:changed', 'discord:state', 'steamfriends:state', 'update:state', 'ytdlp:state', 'theme:fetch', 'navigate', 'pad:action', 'pad:stick', 'overlay:open', 'overlay:close', 'overlay:hidden', 'overlay:toast', 'game:started', 'discord:message', 'discord:chat', 'passthrough:state', 'dualsense:state', 'storage:changed', 'capture:state', 'capture:saved', 'app:sleep', 'downloads:state', 'debug:sample'];
 
   // Answers that are raw bytes (theme music audio): an ArrayBuffer, or null.
   const BINARY = new Set(['theme:audio', 'theme:trackAudio']);
@@ -170,11 +189,25 @@
   for (const [name, channel] of Object.entries(CHANNELS)) {
     const bin = BINARY.has(channel);
     // Rust errors arrive as strings; the UI expects Error objects (err.message).
-    api[name] = (...args) =>
+    const call = (...args) =>
       invoke(bin ? 'ipc_bin' : 'ipc', { channel, args }).catch((e) => {
         if (bin && e === '__null__') return null;
         throw e instanceof Error ? e : new Error(typeof e === 'string' ? e : (e && e.message) || String(e));
       });
+    // Debug mode (debug.js) times every request.
+    const own = channel.startsWith('debug:');
+    api[name] = (...args) => {
+      const tap = !own && window.__ipcTap;
+      if (!tap) return call(...args);
+      const t0 = performance.now();
+      return call(...args).then(
+        (v) => (tap(channel, t0, true), v),
+        (e) => {
+          tap(channel, t0, false);
+          throw e;
+        }
+      );
+    };
   }
 
   // One listener per channel for this window (Electron's ipcRenderer.on).
@@ -187,7 +220,11 @@
       set = new Set();
       handlers.set(channel, set);
       thisWindow.listen(channel, (e) => {
+        // Debug mode (debug.js): how long the page took over each event.
+        const tap = channel !== 'debug:sample' && window.__evTap;
+        const t0 = tap ? performance.now() : 0;
         for (const fn of [...set]) fn(e.payload);
+        if (tap) tap(channel, t0);
       });
     }
     set.add(cb);

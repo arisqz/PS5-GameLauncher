@@ -190,6 +190,7 @@ fn on_win_event(kind: winapi::WinEvent, hwnd: isize) {
 }
 
 fn on_blur(app: &AppHandle) {
+    crate::debug::note("focus", serde_json::json!({ "focused": false }));
     watch_occlusion(app);
     {
         let app = app.clone();
@@ -201,6 +202,7 @@ fn on_blur(app: &AppHandle) {
 }
 
 fn on_focus(app: &AppHandle) {
+    crate::debug::note("focus", serde_json::json!({ "focused": true }));
     set_occluded(app, false);
     set_sleep(app, false);
     controller::update_passthrough_mute(app);
@@ -238,6 +240,7 @@ pub fn update_occlusion(app: &AppHandle) {
 
 pub fn set_occluded(app: &AppHandle, out: bool) {
     if launcher(app).games.occluded.swap(out, Ordering::SeqCst) != out {
+        crate::debug::note("occluded", serde_json::json!({ "out": out }));
         crate::util::send_to(app, "main", "window:occluded", out);
     }
 }
@@ -270,8 +273,8 @@ fn watch_occlusion(app: &AppHandle) {
 // While a game is in front (launcher minimized or behind it, no menu or
 // notification over the game) the launcher's renderer, GPU and service
 // processes run in Windows' efficiency mode at a lower priority, all of its
-// memory is trimmed, both pages drop their audio output and polling, and
-// WebView2 is asked to keep its memory low. It all comes back the moment the
+// memory is trimmed, and both pages drop their audio output and polling (the
+// hidden overlay page is also frozen). It all comes back the moment the
 // launcher, a menu or a notification needs it (set_sleep(false) runs before
 // anything shows).
 
@@ -297,20 +300,34 @@ pub fn set_sleep(app: &AppHandle, on: bool) {
     if !on {
         l.games.sleep_gen.fetch_add(1, Ordering::SeqCst);
     }
+    if l.games.asleep.load(Ordering::SeqCst) != on {
+        crate::debug::note("sleep", serde_json::json!({ "asleep": on }));
+    }
     if l.games.asleep.swap(on, Ordering::SeqCst) == on {
         return;
     }
-    // (The overlay keeps its memory low whenever it is hidden: overlay.rs.)
-    if let Some(w) = main_window(app) {
-        crate::webview2::memory_low(&w, on);
+    // The page is not asked to keep its memory low (WebView2's memory target):
+    // in game that saved next to nothing (115 vs 119 MB private, the same
+    // 438 MB of GPU memory; the trimming below does the work), but Chromium
+    // dropped its decoded pictures and caches, and coming back rebuilt them
+    // while the frames waited: 9 hitches of 21-89 ms in the first seconds,
+    // against 2 of 22-36 ms without it (debug mode, 2026-11-29). Testing
+    // builds can still try it: PS5GL_SLEEP=low.
+    let testing = cfg!(debug_assertions) || std::env::args().any(|x| x == "--remote-debug");
+    let depth = if testing { std::env::var("PS5GL_SLEEP").unwrap_or_default() } else { String::new() };
+    let trim = depth != "none";
+    if depth == "low" {
+        if let Some(w) = main_window(app) {
+            crate::webview2::memory_low(&w, on);
+        }
     }
     // WebView2's browser process (it passes our messages to the pages) and
     // this process keep their priority (the PS button); only their memory is trimmed.
     let (browser, helpers) = winapi::webview_processes(std::process::id());
     let sys = l.system.clone();
     tauri::async_runtime::spawn(async move {
-        let _ = sys.request("procQos", json!({ "pids": helpers, "eco": on, "lower": on, "trim": on }), 8000).await;
-        if on {
+        let _ = sys.request("procQos", json!({ "pids": helpers, "eco": on, "lower": on, "trim": on && trim }), 8000).await;
+        if on && trim {
             let mut own = vec![std::process::id()];
             own.extend(browser);
             let _ = sys.request("procQos", json!({ "pids": own, "eco": false, "trim": true }), 8000).await;
@@ -443,6 +460,7 @@ pub fn on_change(app: &AppHandle, list: Value) {
 
 /// Monitor hook: a game ended after `minutes`.
 pub fn on_ended(app: &AppHandle, id: &str, minutes: i64) {
+    crate::debug::note("gameEnded", serde_json::json!({ "game": id, "minutes": minutes }));
     let l = launcher(app);
     // It quit while still starting: stop keeping the launcher on top for it.
     // The watch itself goes on for a moment, in case a launcher process handed over.
@@ -495,6 +513,7 @@ pub async fn continue_game(app: &AppHandle, id: &str) -> Value {
 }
 
 pub async fn launch(app: &AppHandle, id: &str) -> Result<Value, String> {
+    crate::debug::note("launch", serde_json::json!({ "game": id }));
     let l = launcher(app);
     let Some(g) = library::find(app, id) else { return Err("Game not found".into()) };
     // Already running: bring it back instead of starting a second copy.

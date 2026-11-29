@@ -7,8 +7,9 @@
 //!   sounds/    installed sound packs
 //!   captures/  clips and screenshots, capthumbs/ their thumbnails
 //!
-//! Everything the interface loads comes from this one origin, so pictures,
-//! sounds and videos are never cross-origin for it.
+//! The folders (all but ui/) are also mapped as host names that WebView2
+//! serves itself (FOLDERS), and the page is given those URLs; this handler
+//! still answers the old form (and when a mapping couldn't be made).
 
 use crate::Launcher;
 use std::{
@@ -23,6 +24,54 @@ use tauri::{
 };
 
 pub const ORIGIN: &str = "http://app.localhost";
+
+/// Folders WebView2 serves itself, straight from disk
+/// (SetVirtualHostNameToFolderMapping, on the launcher's own windows only).
+/// Through this protocol every file was handed over on the main thread
+/// (wry copies it there): a hero picture on each move on Home, 84 MB of
+/// screenshots when the gallery opened (an 82 ms stall, debug mode).
+/// Reserved ".example" names never reach the network. Keep in step with
+/// FOLDERS in renderer/js/bridge.js.
+pub const FOLDERS: &[(&str, &str)] = &[
+    ("art", "art.ps5launcher.example"),
+    ("avatar", "avatar.ps5launcher.example"),
+    ("sounds", "sounds.ps5launcher.example"),
+    ("captures", "captures.ps5launcher.example"),
+    ("capthumbs", "capthumbs.ps5launcher.example"),
+];
+
+/// app://<rest> as the page reaches it.
+pub fn web_url(rest: &str) -> String {
+    let (root, tail) = rest.split_once('/').unwrap_or((rest, ""));
+    match FOLDERS.iter().find(|(r, _)| *r == root) {
+        Some((_, host)) => format!("https://{host}/{tail}"),
+        None => format!("{ORIGIN}/{rest}"),
+    }
+}
+
+/// A URL from the page back in its app:// form (None when it isn't one of ours).
+pub fn app_url(s: &str) -> Option<String> {
+    if let Some(rest) = s.strip_prefix(ORIGIN).and_then(|r| r.strip_prefix('/')) {
+        return Some(format!("app://{rest}"));
+    }
+    let (host, tail) = s.strip_prefix("https://")?.split_once('/')?;
+    let (root, _) = FOLDERS.iter().find(|(_, h)| *h == host)?;
+    Some(format!("app://{root}/{tail}"))
+}
+
+/// Map FOLDERS in a window of the launcher (again when the capture folder changes).
+pub fn map_folders<R: tauri::Runtime>(app: &AppHandle, win: &tauri::WebviewWindow<R>) {
+    let folders: Vec<(&'static str, PathBuf)> = FOLDERS.iter().filter_map(|(root, host)| root_dir(app, root).map(|p| (*host, p))).collect();
+    crate::webview2::map_folders(win, folders);
+}
+
+pub fn remap_folders(app: &AppHandle) {
+    for label in ["main", "overlay"] {
+        if let Some(w) = app.get_webview_window(label) {
+            map_folders(app, &w);
+        }
+    }
+}
 
 fn mime(path: &str) -> &'static str {
     let ext = path.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();

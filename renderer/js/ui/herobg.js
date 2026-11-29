@@ -1,6 +1,7 @@
 // Full-screen hero artwork with cross-fades and tint extraction.
 
 import { background } from '../background.js';
+import { preparePicture } from './pictures.js';
 
 const root = document.getElementById('hero-bg');
 const layers = [...root.querySelectorAll('.hero-layer')];
@@ -92,27 +93,46 @@ export const heroBg = {
       background.setVisible(true);
       return;
     }
-    const img = await load(url);
-    if (my !== token) return;
-    if (!img) {
-      layers.forEach((l) => l.classList.remove('show'));
-      root.classList.remove('has-image');
-      background.setVisible(true);
+    // On screen as a canvas, decoded and scaled to the screen beforehand. An
+    // <img> or CSS background is decoded again by the compositor the first
+    // time it's drawn, and the frame waits for it: a 3840 × 1240 PNG hero
+    // (Fortnite's) held one for 210 ms (startup trace).
+    // Made ready in a worker (ui/pictures.js): loaded, decoded, scaled and
+    // its tint read there; here only the finished bitmap is shown. (Done
+    // here, it was decoded twice and scaled on the main thread: a 40-55 ms
+    // frame after every move on Home.) The way below is the fallback.
+    let pic = null;
+    const ready = await preparePicture(url, { width: window.innerWidth * Math.min(window.devicePixelRatio || 1, 2) * 1.12, tint: !tintCache.has(url) });
+    if (my !== token) {
+      if (ready) ready.bmp.close();
       return;
     }
-    if (!tintCache.has(url)) tintCache.set(url, await extractTint(img));
-    if (my !== token) return;
+    if (ready) {
+      if (ready.tint !== undefined) tintCache.set(url, ready.tint);
+      pic = document.createElement('canvas');
+      pic.className = 'hero-img';
+      pic.width = ready.bmp.width;
+      pic.height = ready.bmp.height;
+      pic.getContext('bitmaprenderer').transferFromImageBitmap(ready.bmp);
+    } else {
+      const img = await load(url);
+      if (my !== token) return;
+      if (!img) {
+        layers.forEach((l) => l.classList.remove('show'));
+        root.classList.remove('has-image');
+        background.setVisible(true);
+        return;
+      }
+      if (!tintCache.has(url)) tintCache.set(url, await extractTint(img));
+      if (my !== token) return;
+      pic = await heroCanvas(img);
+      if (my !== token) return;
+    }
     const tint = tintCache.get(url);
     if (tint) appEl.style.setProperty('--tint', tint);
 
     const next = layers[active ^ 1];
     const prev = layers[active];
-    // On screen as a canvas, decoded (off the main thread) and scaled to the
-    // screen beforehand. An <img> or CSS background is decoded again by the
-    // compositor the first time it's drawn, and the frame waits for it: a
-    // 3840 × 1240 PNG hero (Fortnite's) held one for 210 ms (startup trace).
-    const pic = await heroCanvas(img);
-    if (my !== token) return;
     next.replaceChildren(pic);
     // Keep each image's treatment through its entire fade, including hide().
     next.classList.toggle('blur-art', blur);

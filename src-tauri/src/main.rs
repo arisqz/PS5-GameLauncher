@@ -3,6 +3,7 @@
 
 mod controller;
 mod data;
+mod debug;
 mod discord;
 mod emulators;
 mod encoders;
@@ -90,7 +91,7 @@ pub fn stay_in_app(url: &tauri::Url) -> bool {
 /// takes WebView2 8-20 ms either way, so sound.js builds it ahead of input.)
 static BROWSER_ARGS: OnceLock<String> = OnceLock::new();
 
-fn browser_args_for(hardware_acceleration: bool) -> String {
+fn browser_args_for(hardware_acceleration: bool, debug_mode: bool) -> String {
     let testing = cfg!(debug_assertions) || std::env::args().any(|x| x == "--remote-debug");
     // Tuning experiments (debug builds or --remote-debug only): more switches.
     let env = |k: &str| if testing { std::env::var(k).ok().filter(|v| !v.is_empty()) } else { None };
@@ -111,8 +112,11 @@ fn browser_args_for(hardware_acceleration: bool) -> String {
         // Settings › Screen › Launcher GPU.
         a.push_str(&gpu::adapter_switch());
     }
-    if testing {
+    // Debug mode (Settings › System › Debug): a troubleshooter can attach, and
+    // debug.rs can keep a Chromium trace. Local connections only.
+    if testing || debug_mode {
         a.push_str(" --remote-debugging-port=9334");
+        debug::PORT_OPEN.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     a
 }
@@ -136,7 +140,12 @@ pub fn ui_url(page: &str) -> WebviewUrl {
 async fn ipc(app: tauri::AppHandle, webview: tauri::Webview, channel: String, args: Vec<Value>) -> Result<Value, String> {
     let mut args = args;
     args.iter_mut().for_each(util::app_urls);
-    let mut r = ipc::dispatch(app, webview.label().to_string(), &channel, args).await;
+    let from = webview.label().to_string();
+    let started = std::time::Instant::now();
+    let mut r = ipc::dispatch(app, from.clone(), &channel, args).await;
+    if debug::on() {
+        debug::ipc(&from, &channel, started, &r);
+    }
     if let Ok(v) = &mut r {
         util::web_urls(v);
     }
@@ -225,7 +234,7 @@ fn main() {
             library.data[k] = json!([]);
         }
     }
-    let _ = BROWSER_ARGS.set(browser_args_for(settings.data["hardwareAcceleration"] != false));
+    let _ = BROWSER_ARGS.set(browser_args_for(settings.data["hardwareAcceleration"] != false, debug::at_start(&settings.data)));
     let ytdlp = ytdlp::YtDlp::new(&dirs.data);
     // Game theme music starts on when setup installed yt-dlp (its Extras page);
     // otherwise turning it on in Settings downloads yt-dlp first.
@@ -283,6 +292,7 @@ fn main() {
             let handle = app.handle().clone();
             let _ = APP.set(handle.clone());
             create_window(&handle)?;
+            debug::apply(&handle);
             let l = launcher(&handle);
             library::init(&handle);
             thememusic::init(&handle);
@@ -383,6 +393,8 @@ fn create_window(app: &tauri::AppHandle) -> tauri::Result<WebviewWindow> {
         });
     let win = browser_args(builder).build()?;
     webview2::tune(&win, true);
+    protocol::map_folders(app, &win);
+    winapi::keep_size_when_minimized(games::hwnd_of(&win));
     games::watch_main_window(app, &win);
     Ok(win)
 }

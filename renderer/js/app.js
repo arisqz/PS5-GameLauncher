@@ -5,6 +5,7 @@ import { sfx, configureSound, setAmbient, unlockAudio, resetAudio, setSoundPacks
 import { themeActive, setThemeConditions } from './thememusic.js';
 import { background } from './background.js';
 import { heroBg } from './ui/herobg.js';
+import { prepareLightBackground } from './ui/lightbg.js';
 import { topOverlay, initFocusWave } from './ui/overlay.js';
 import { initToasts } from './ui/toast.js';
 import { watchFocusRings } from './ui/focusfx.js';
@@ -19,6 +20,8 @@ import { GalleryView } from './views/gallery.js';
 import { runBoot } from './views/boot.js';
 import { runSetup, setupResume } from './views/setup.js';
 import { startHitchLog } from './perflog.js';
+import { startDebug } from './debug.js';
+import { probe } from './probe.js';
 import { loadDiscord } from './discord.js';
 import { loadFriends } from './steamfriends.js';
 import { initDualsense } from './dualsense.js';
@@ -180,6 +183,27 @@ function updateClocks() {
 
 let awaySince = 0;
 
+/*
+ * A fresh audio output made ahead, not by the first button press (making an
+ * audio context takes WebView2 8-20 ms: that press lagged), in the first idle
+ * moment (right away it was a hitch in the return itself). Not while the
+ * launcher still counts as asleep (it's called again when it wakes); before
+ * its window has the focus again, a little later (the wake and the focus
+ * arrive in either order).
+ */
+function warmAudio(tries = 0) {
+  const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 300));
+  idle(() => {
+    probe('warmAudio', { asleep: !!state.asleep, focused: state.window.focused });
+    if (state.asleep) return;
+    if (state.window.focused === false) {
+      if (tries < 10) setTimeout(() => warmAudio(tries + 1), 300);
+      return;
+    }
+    unlockAudio();
+  }, { timeout: 1500 });
+}
+
 function applyWindow() {
   // Back from a game (or anything else that kept the launcher in the background
   // for a while): start with a fresh audio output.
@@ -187,9 +211,7 @@ function applyWindow() {
   else if (awaySince) {
     if (Date.now() - awaySince > 5000) {
       resetAudio();
-      // The fresh one is made now, not by the first button press (making an
-      // audio context takes WebView2 8-20 ms: that press lagged).
-      setTimeout(() => !state.asleep && unlockAudio(), 0);
+      warmAudio();
     }
     awaySince = 0;
   }
@@ -265,7 +287,7 @@ async function main() {
   on('window', applyWindow);
   on('theme-music', updateAmbient);
   // In-game sleep: close the audio output (the next sound opens a fresh one).
-  on('sleep', (asleep) => asleep && resetAudio());
+  on('sleep', (asleep) => (asleep ? resetAudio() : warmAudio()));
   on('clock', updateClocks);
   setInterval(updateClocks, 5000);
 
@@ -346,6 +368,7 @@ async function main() {
   setupDragDrop();
   window.__app = { router, state };
   startHitchLog(router);
+  startDebug('main', router);
 
   router.stack = ['home'];
   document.body.classList.add('booting');
@@ -358,8 +381,13 @@ async function main() {
   // The first-time setup comes first (and again after its language step reloads the window).
   const resumeSetup = reopen && typeof reopen.setup === 'number' ? reopen.setup : null;
   const needSetup = resumeSetup !== null || !state.settings.setupDone;
+  const welcome = state.settings.welcomeScreen !== false && !reopen && !needSetup;
+  // The home screen is drawn behind the stage before its intro, so the intro
+  // doesn't wait for it (css/boot.css): once the welcome screen has come in,
+  // or at once when the intro follows in a moment.
+  setTimeout(() => document.body.classList.add('views-ready'), welcome ? 1500 : 0);
   await runBoot({
-    welcome: state.settings.welcomeScreen !== false && !reopen && !needSetup,
+    welcome,
     quiet: resumeSetup !== null,
     setup: needSetup ? (stage) => runSetup({ stage, start: resumeSetup || 0 }) : null,
     setHandler: (fn) => {
@@ -369,6 +397,8 @@ async function main() {
   });
   booting = false;
   bootHandler = null;
+  // Settings' background, worked out in idle moments (its first frame was a hitch).
+  setTimeout(prepareLightBackground, 3000);
   ambientReady = true;
   updateAmbient();
   if (reopen && reopen.category) router.open('settings', reopen);

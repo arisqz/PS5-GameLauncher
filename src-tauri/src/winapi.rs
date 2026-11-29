@@ -220,6 +220,31 @@ pub fn is_iconic(h: isize) -> bool {
     h != 0 && unsafe { windows::Win32::UI::WindowsAndMessaging::IsIconic(hwnd(h)).as_bool() }
 }
 
+/// The page keeps its size while the window is minimized. Windows sizes a
+/// minimized window's client area to 160 × 28, and the WebView followed it:
+/// the page was laid out at that size and, back from the game, laid out and
+/// painted again at full size while the first frames waited (a 57 ms layout
+/// and ~90 ms of GPU work, debug mode trace). Electron never resized its
+/// page there. That one size message is not passed on (tao tracks the
+/// minimized state from WM_SYSCOMMAND, not from it); restoring sends the
+/// same size as before, so nothing changes.
+pub fn keep_size_when_minimized(h: isize) {
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+    use windows::Win32::UI::WindowsAndMessaging::{SIZE_MINIMIZED, WM_SIZE};
+    unsafe extern "system" fn keep(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _id: usize, _data: usize) -> LRESULT {
+        if msg == WM_SIZE && wp.0 as u32 == SIZE_MINIMIZED {
+            return LRESULT(0);
+        }
+        unsafe { DefSubclassProc(w, msg, wp, lp) }
+    }
+    if h != 0 {
+        unsafe {
+            let _ = SetWindowSubclass(hwnd(h), Some(keep), 0x5053_6b73, 0);
+        }
+    }
+}
+
 /// Whether window `top` hides all of window `h`, as Chromium's occlusion
 /// tracking decides it (native_window_occlusion_tracker_win.cc): a visible,
 /// opaque window of another program whose rectangle covers `h`'s. See-through

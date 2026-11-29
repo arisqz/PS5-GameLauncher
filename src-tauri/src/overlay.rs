@@ -92,6 +92,7 @@ pub fn create(app: &AppHandle) -> Option<WebviewWindow> {
         }
     };
     crate::webview2::tune(&win, false);
+    crate::protocol::map_folders(app, &win);
     awake_window(&win, false);
     Some(win)
 }
@@ -321,6 +322,7 @@ pub async fn toggle(app: &AppHandle, info: Value) {
 
 /// main.js onVisibility: mute the virtual controller, sleep, pause / resume the game.
 async fn on_visibility(app: &AppHandle, shown: bool) {
+    crate::debug::note("overlay", serde_json::json!({ "shown": shown }));
     crate::controller::update_passthrough_mute(app);
     games::update_sleep(app);
     if shown {

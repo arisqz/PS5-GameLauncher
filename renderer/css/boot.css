@@ -114,9 +114,19 @@
 }
 
 /* While the stage is up the views stay hidden; the home screen builds in
-   over it once a user is chosen. */
-body.booting #views {
+   over it once a user is chosen. A moment into the welcome screen they are
+   drawn behind the stage (it is opaque): otherwise Chromium painted the whole
+   home screen in the intro's first frames (~100 ms of GPU work, the intro
+   stuttered). */
+body.booting:not(.views-ready) #views {
   visibility: hidden;
+}
+/* (The stage stays above all of them until the intro starts; then the usual order.) */
+body.booting.views-ready #views {
+  z-index: 0;
+}
+body.booting.views-ready .boot-stage {
+  z-index: 1;
 }
 
 /* ------------------------------------------------------------------ */

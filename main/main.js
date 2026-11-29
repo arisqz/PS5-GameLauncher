@@ -125,6 +125,10 @@ const DEFAULT_SETTINGS = {
   avatarImage: null,
   profiles: [],
   profileId: null,
+  // Debug mode (renderer/js/debug.js): records hitches for troubleshooting
+  debugMode: false,
+  debugHud: false, // performance overlay on screen
+  debugTrace: false, // keep a Chromium trace (Rust build; after a restart)
 };
 
 protocol.registerSchemesAsPrivileged([
@@ -1547,6 +1551,32 @@ function start() {
       expect = Date.now() + 100;
     }, 100).unref();
   }
+
+  /* ---- Debug mode (renderer/js/debug.js): the page's records only here;
+     the Rust build adds CPU, GPU and main-thread data (src-tauri/src/debug.rs) ---- */
+  const debugDir = path.join(dataDir, 'logs', 'debug');
+  let debugSession = null;
+  const debugStamp = () => new Date().toISOString().replace(/[:.]/g, '-').replace('T', '_').replace('Z', '');
+  ipcMain.handle('debug:record', async (e, recs) => {
+    if (!settings.data.debugMode || !Array.isArray(recs)) return;
+    const who = overlay.win && !overlay.win.isDestroyed() && e.sender === overlay.win.webContents ? 'overlay' : 'main';
+    if (!debugSession) {
+      await fs.promises.mkdir(debugDir, { recursive: true });
+      debugSession = path.join(debugDir, `session-${debugStamp()}.jsonl`);
+    }
+    await fs.promises.appendFile(debugSession, recs.map((r) => JSON.stringify({ ...r, src: who })).join('\n') + '\n').catch(() => {});
+  });
+  ipcMain.handle('debug:report', async (e, page) => {
+    await fs.promises.mkdir(debugDir, { recursive: true });
+    const file = path.join(debugDir, `report-${debugStamp()}.json`);
+    await fs.promises.writeFile(file, JSON.stringify({ t: Date.now(), from: 'electron', session: debugSession && path.basename(debugSession), page }));
+    return { file, trace: null };
+  });
+  ipcMain.handle('debug:state', () => ({ on: !!settings.data.debugMode, dir: debugDir, session: debugSession, port: false, trace: false }));
+  ipcMain.handle('debug:openFolder', async () => {
+    await fs.promises.mkdir(debugDir, { recursive: true });
+    return shell.openPath(debugDir);
+  });
 
   // The on-screen keyboard's Paste: plain text only, and only when asked.
   ipcMain.handle('clipboard:text', () => require('electron').clipboard.readText().slice(0, 4096));
