@@ -2,7 +2,7 @@
 
 A controller-first game launcher for Windows with a PS5-style interface: the welcome screen, the home carousel, the quick menu, the in-game overlay and the settings pages all look and move like the console's. It finds your Steam, Epic, Xbox, Ubisoft and shortcut-folder games, fetches their artwork, and starts them full screen.
 
-Built with Electron and plain HTML, CSS and JavaScript (no framework, no build step), plus a small native helper for the Windows features a browser can't reach.
+Built with Rust ([Tauri](https://tauri.app) on Windows' WebView2) and plain HTML, CSS and JavaScript (no framework, no build step), plus a small native helper for the Windows features a browser can't reach. Since 1.3.0 it uses about half the memory of the earlier Electron builds, and the installer is about 5 MB.
 
 > Not affiliated with or endorsed by Sony Interactive Entertainment. "PlayStation" and "PS5" are trademarks of Sony Interactive Entertainment Inc. Game artwork belongs to its respective owners.
 
@@ -51,22 +51,22 @@ Get the latest build from the **Releases** page:
 - `PS5-Game-Launcher-Setup-x.y.z.exe`: an installer with Start menu and desktop shortcuts. Recommended.
 - `PS5-Game-Launcher-x.y.z-win-x64.zip`: no installation. Unzip it anywhere and run `PS5 Game Launcher.exe`.
 
-It runs on Windows 10 and 11 (64-bit). The builds aren't code-signed, so Windows SmartScreen may say *"Windows protected your PC"* the first time. Choose **More info › Run anyway**.
+It runs on Windows 10 and 11 (64-bit) and uses the Microsoft Edge WebView2 Runtime, which Windows 11 already has (the installer adds it when it's missing). Both the installed and the zip copy update themselves from **Settings › System › Software Update**. The builds aren't code-signed, so Windows SmartScreen may say *"Windows protected your PC"* the first time. Choose **More info › Run anyway**.
 
 ## Building from source
 
-You need [Node.js](https://nodejs.org) 20 or newer on Windows.
+You need [Node.js](https://nodejs.org) 20 or newer and [Rust](https://rustup.rs) (stable, MSVC) on Windows.
 
 ```bash
 npm install
-npm start
+npm run rust
 ```
 
-- `npm run dev` adds DevTools (F12) and Ctrl+R reload. Append `-- --windowed` to start in a window instead of full screen.
-- `npm run dist` builds the installer and the zip into `dist/`.
-- `npm run dist:dir` builds just the unpacked app (`dist/win-unpacked`), which is quicker for testing.
+- `npm run rust` builds and starts a debug build (it reads `renderer/` from disk, so a page reload picks up changes; DevTools protocol on port 9334). Add `-- -- --windowed` to start in a window instead of full screen.
+- `npm run dist:rust` builds the release into `dist/rust/`: the installer, the portable zip and `latest.yml` (upload all three to a release; the in-app updater needs `latest.yml` for the checksums). It needs NSIS's `makensis` (on PATH, in Tauri's or electron-builder's cache, or set `MAKENSIS`).
+- The Electron build still runs from the same `renderer/` with `npm start` / `npm run dist`, but releases are the Rust build. `src-tauri/PORTING.md` describes how the two fit together.
 
-The native helper (`main/native/syshelper.exe`) is compiled automatically from `syshelper.cs` before `start`, `dev` and `dist`. It uses the C# compiler that ships with Windows, so no Visual Studio or .NET SDK is needed. To rebuild it by hand, run `npm run build:native`.
+The native helper (`main/native/syshelper.exe`) is compiled automatically from `syshelper.cs` before every build. It uses the C# compiler that ships with Windows, so no Visual Studio or .NET SDK is needed. To rebuild it by hand, run `npm run build:native`.
 
 ## Adding games
 
@@ -136,7 +136,7 @@ Many multiplayer games first show a small anti-cheat window (Easy Anti-Cheat, EA
 
 ## The native helper
 
-The things Electron can't do on its own are handled by `main/native/syshelper.exe`, a small C# program that talks to the app over stdin/stdout:
+The things the web view can't do on its own are handled by `main/native/syshelper.exe`, a small C# program that talks to the app over stdin/stdout:
 
 - **Media:** Windows media sessions, the same source as the volume flyout.
 - **Volume and output device:** Core Audio. Choosing an output device makes it the Windows default playback device.
@@ -196,7 +196,12 @@ If you used the launcher when it was still called *ClaudeLauncher*, its data fol
 ## Project layout
 
 ```
-main/                 Electron main process
+src-tauri/            the launcher (Rust, Tauri 2)
+  src/main.rs         windows, focus, sleep, launching and pausing games
+  src/ipc.rs          every call the pages make (same channel names as main/)
+  src/<name>.rs       one file per main/<name>.js (library, scanner, monitor, overlay, updater, …)
+  installer/          the NSIS setup (takes over an Electron install in place)
+main/                 Electron main process (the earlier build; native/ is shared)
   main.js             window, app:// protocol, IPC, launching and pausing games
   library.js          scanning → merge → metadata/artwork pipeline
   scanner.js          shortcut folders, Steam, Epic
@@ -223,6 +228,7 @@ renderer/
   js/sound.js         synthesized UI sounds and ambient music
 scripts/
   build-native.js     compiles the native helper when needed
+  build-rust.js       the release: setup, portable zip, latest.yml
 ```
 
 ## Translations

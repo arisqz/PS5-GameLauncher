@@ -15,6 +15,7 @@ import { optionsMenu, confirmDialog, filterPanel, checkMenu } from '../ui/dialog
 import { renderHints } from '../ui/glyphs.js';
 import { t } from '../i18n.js';
 import { showFolder } from '../ui/filebrowser.js';
+import { fillPicture } from '../ui/pictures.js';
 
 const COLS = 3;
 const TABS = [
@@ -40,10 +41,19 @@ const fmtDuration = (s) => {
 };
 
 function previewHtml(c) {
-  if (c.kind === 'image') return `<img src="${escapeHtml(url(c.url))}" alt="" loading="lazy" decoding="async">`;
+  // A screenshot is full size: decoded and scaled in a worker (ui/pictures.js),
+  // shown as a canvas. As an <img> the frame waited on its decode (38 ms
+  // opening the gallery, debug mode). fillPreviews() fills these in.
+  if (c.kind === 'image') return `<canvas data-pic="${escapeHtml(url(c.url))}"></canvas>`;
   if (c.thumbUrl) return `<img src="${escapeHtml(url(c.thumbUrl))}" alt="" loading="lazy" decoding="async">`;
   // No saved thumbnail: the browser shows the video's first frame.
   return `<video src="${escapeHtml(url(c.url))}#t=0.5" preload="metadata" muted></video>`;
+}
+
+/** The screenshots in a tile made by previewHtml, once they near the screen. */
+function fillPreviews(el) {
+  el.querySelectorAll('canvas[data-pic]').forEach((c) => fillPicture(c, c.dataset.pic, { lazy: true }));
+  return el;
 }
 
 let galleryRouter = null;
@@ -237,7 +247,7 @@ export class GalleryView {
 
   captureTile(c) {
     const video = c.kind === 'video';
-    return h('button', {
+    return fillPreviews(h('button', {
       class: 'gal-tile fx',
       html: `<div class="gt-art">${previewHtml(c)}
         ${video && c.seconds ? `<span class="gt-dur">${fmtDuration(c.seconds)}</span>` : ''}
@@ -247,19 +257,19 @@ export class GalleryView {
           [timeAgo(c.time), this.sort === 'size' && c.size ? fmtBytes(c.size) : ''].filter(Boolean).join(' · ')
         )}</span></div>
       </div>`,
-    });
+    }));
   }
 
   albumTile(a) {
     const n = a.items.length;
-    return h('button', {
+    return fillPreviews(h('button', {
       class: 'gal-tile gal-album fx',
       html: `<div class="gt-art">${previewHtml(a.items[0])}
         <div class="gt-info always"><span class="gt-game">${escapeHtml(a.album || t('Captures'))}</span><span class="gt-meta">${escapeHtml(
           t(n === 1 ? '1 item' : '{n} items', { n })
         )}</span></div>
       </div>`,
-    });
+    }));
   }
 
   renderHints() {
@@ -612,6 +622,7 @@ function openSelect(list) {
           ${video ? `<span class="gt-play">${icon('playSolid')}</span>` : ''}
         </div>`,
       });
+      fillPreviews(el);
       el.addEventListener('mouseenter', () => mouseActive() && focus('grid', i));
       el.addEventListener('click', () => {
         focus('grid', i);

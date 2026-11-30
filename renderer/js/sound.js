@@ -1,6 +1,8 @@
 // Synthesised UI sounds + an optional generative ambient pad (no audio files),
 // and the player for game theme music.
 
+import { probe } from './probe.js';
+
 let ctx = null;
 let master = null;
 let sfxBus = null;
@@ -8,9 +10,41 @@ let reverb = null;
 let enabled = true;
 let volume = 0.6;
 
+/**
+ * The audio graph mixes at the output device's rate, and every decoded sound is
+ * kept at it. A device set to 96 or 192 kHz made that 2-4 times the memory
+ * (29 MB for a Steam Deck sound pack at 192 kHz) and the work, for nothing
+ * anyone can hear (the sounds are 44.1/48 kHz). There it mixes at half the
+ * device's rate (48 kHz at least), and Chromium converts for the device.
+ *
+ * Not lower: Chromium opens the device with the graph's buffer size in frames
+ * (10 ms of the graph's rate), and when that lands on the device's smallest
+ * period (2.5 ms: 480 frames at 192 kHz, i.e. a 48 kHz graph), it switches the
+ * device's whole Windows audio engine to it. Every app's sound blipped at that
+ * switch (on opening the launcher and on closing it). Half the rate asks for
+ * 5 ms, which leaves the engine alone with the same 10 ms buffer.
+ */
+// (Once the device's rate is known, the graph is made at its rate straight
+// away: making an audio context takes WebView2 8-20 ms, so not twice.)
+let graphRate = 0;
+function newContext() {
+  const t0 = performance.now();
+  const c = makeContext();
+  probe('audioContext', { ms: Math.round((performance.now() - t0) * 100) / 100, rate: c.sampleRate });
+  return c;
+}
+function makeContext() {
+  if (graphRate) return new AudioContext({ sampleRate: graphRate });
+  const c = new AudioContext();
+  if (c.sampleRate <= 48000) return c;
+  graphRate = Math.max(48000, c.sampleRate / 2);
+  c.close().catch(() => {});
+  return new AudioContext({ sampleRate: graphRate });
+}
+
 function ensure() {
   if (!ctx) {
-    ctx = new AudioContext();
+    ctx = newContext();
     master = ctx.createGain();
     master.gain.value = 1;
     master.connect(ctx.destination);
@@ -26,13 +60,22 @@ function ensure() {
   return ctx;
 }
 
+// The reverb's decaying noise, made once per rate (a fresh graph reuses it).
+const reverbNoise = new Map();
 function makeReverb(seconds) {
   const len = Math.floor(ctx.sampleRate * seconds);
   const buf = ctx.createBuffer(2, len, ctx.sampleRate);
-  for (let c = 0; c < 2; c++) {
-    const d = buf.getChannelData(c);
-    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.2);
+  const key = `${ctx.sampleRate}:${seconds}`;
+  let noise = reverbNoise.get(key);
+  if (!noise) {
+    noise = [0, 1].map(() => {
+      const d = new Float32Array(len);
+      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.2);
+      return d;
+    });
+    reverbNoise.set(key, noise);
   }
+  noise.forEach((d, c) => buf.copyToChannel(d, c));
   const conv = ctx.createConvolver();
   conv.buffer = buf;
   return conv;
@@ -125,7 +168,7 @@ let pack = null; // { id, files: Set, ignore: Set, mappings, buffers: Map }
 let music = null; // { id, buffer }
 
 async function loadBuffer(id, file) {
-  const res = await fetch(`app://sounds/${encodeURIComponent(id)}/${encodeURIComponent(file)}`);
+  const res = await fetch(window.appUrl(`app://sounds/${encodeURIComponent(id)}/${encodeURIComponent(file)}`));
   if (!res.ok) throw new Error(file);
   return ensure().decodeAudioData(await res.arrayBuffer());
 }
@@ -311,6 +354,7 @@ function rememberMusicPosition() {
 
 function stopAmbient() {
   if (!amb) return;
+  probe('ambientStop');
   rememberMusicPosition();
   const a = amb;
   amb = null;
@@ -554,7 +598,10 @@ export function resetAudio() {
 }
 
 if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
-  navigator.mediaDevices.addEventListener('devicechange', () => resetAudio());
+  navigator.mediaDevices.addEventListener('devicechange', () => {
+    graphRate = 0; // another device: its rate is looked at again
+    resetAudio();
+  });
 }
 
 export function unlockAudio() {

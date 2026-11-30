@@ -147,7 +147,7 @@ async function changeArtwork(game, anchor) {
     title: 'Change Artwork',
     anchor,
     items: [
-      ...(state.settings.sgdbKey?.trim() ? [{ label: 'Choose from SteamGridDB…', icon: 'image', run: () => steamGridDBPicker(game) }] : []),
+      ...(state.settings.sgdbKey?.trim() || state.info?.sgdb ? [{ label: 'Choose from SteamGridDB…', icon: 'image', run: () => steamGridDBPicker(game) }] : []),
       {
         label: 'Find on Steam…',
         icon: 'search',
@@ -369,7 +369,7 @@ async function manageGame(game, anchor) {
         label: 'Rename…',
         icon: 'edit',
         run: async () => {
-          const name = await textDialog({ title: 'Rename', value: game.name });
+          const name = await textDialog({ title: 'Rename', value: game.name, capitalize: true });
           if (name && name.trim()) await api.updateGame(id, { name: name.trim() });
         },
       },

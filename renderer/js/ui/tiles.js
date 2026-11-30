@@ -4,6 +4,7 @@ import { h, escapeHtml, hashHue } from '../util.js';
 import { icon } from '../icons.js';
 import { artUrl, state } from '../state.js';
 import { t } from '../i18n.js';
+import { fillPicture, picturesSupported } from './pictures.js';
 
 // Watch visible artwork only; detached/offscreen tiles must not keep retrying.
 const imageLoaders = new WeakMap();
@@ -84,6 +85,21 @@ function img(src, cls) {
   return el;
 }
 
+/*
+ * Tile art as a canvas filled from a worker (ui/pictures.js), scaled to the
+ * tile: a hero is 3840 × 1240 and a logo 1280 × 720, and as <img> Chromium
+ * decoded each at full size (~17 MB a tile) and parked their data on disk when
+ * unused. Scrolling the library through 59 games then waited on that, up to
+ * 1.2 s at a time (debug mode). `margin`: art shown scaled up (focus, the
+ * composite's zoom) keeps its sharpness. Without workers, the <img> above.
+ */
+function art(src, cls, { fit = 'cover', margin = 1.1 } = {}) {
+  if (!picturesSupported()) return img(src, cls);
+  const c = h('canvas', { class: cls });
+  fillPicture(c, src, { lazy: true, fit, margin, fallback: () => c.parentNode && c.replaceWith(img(src, cls)) });
+  return c;
+}
+
 export function placeholder(game) {
   const hue = hashHue(game.name);
   const iconUrl = artUrl(game, 'icon');
@@ -107,8 +123,8 @@ export function tileArt(game, style = state.settings.tileStyle || 'auto') {
   const banner = artUrl(game, 'banner');
 
   const composite = () =>
-    hero && logo ? h('div', { class: 'tile-art composite' }, img(hero, 'ta-bg'), h('div', { class: 'ta-shade' }), img(logo, 'ta-logo')) : null;
-  const cover = (src, pos = 'center') => (src ? h('div', { class: `tile-art cover pos-${pos}` }, img(src, 'ta-img')) : null);
+    hero && logo ? h('div', { class: 'tile-art composite' }, art(hero, 'ta-bg', { margin: 1.27 }), h('div', { class: 'ta-shade' }), art(logo, 'ta-logo', { fit: 'contain' })) : null;
+  const cover = (src, pos = 'center') => (src ? h('div', { class: `tile-art cover pos-${pos}` }, art(src, 'ta-img')) : null);
 
   const orders = {
     auto: [() => (grid ? cover(grid) : null), composite, () => cover(capsule, 'top'), () => cover(banner), () => cover(hero)],
@@ -128,8 +144,8 @@ export function specialArt(kind) {
   if (kind === 'library') {
     return h('div', { class: 'tile-art special library-art', html: icon('library') });
   }
-  if (kind === 'store') {
-    return h('div', { class: 'tile-art special store-art', html: icon('bag') });
+  if (kind === 'explore') {
+    return h('div', { class: 'tile-art special explore-art', html: icon('explore') });
   }
   if (kind === 'media') {
     return h('div', { class: 'tile-art special media-art', html: icon('music') });

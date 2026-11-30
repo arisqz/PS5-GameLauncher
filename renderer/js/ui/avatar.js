@@ -17,7 +17,7 @@ export function avatarHtml(cls = '', profile = null) {
   const s = state.settings;
   const p = profile || { name: s.profileName, avatar: s.avatar, image: s.avatarImage };
   const bg = AVATARS[(p.avatar || 0) % AVATARS.length];
-  if (p.image && /^app:\/\/avatar\//.test(p.image)) {
+  if (p.image && /^(app:\/\/|http:\/\/app\.localhost\/)avatar\//.test(p.image)) {
     return `<div class="avatar has-image ${cls}" style="background:${bg}"><img class="av-img" src="${escapeHtml(p.image)}" alt="" draggable="false"></div>`;
   }
   const initial = escapeHtml((p.name || 'P').trim().charAt(0).toUpperCase() || 'P');

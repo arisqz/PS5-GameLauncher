@@ -1,0 +1,360 @@
+//! Bridge to syshelper.exe (port of main/system.js): media sessions, volume,
+//! playback devices, brightness, Bluetooth, processes, windows and the
+//! controller. The helper is a long-running child process that speaks one
+//! JSON object per line over stdin/stdout. It exits by itself (resuming any
+//! paused game first) as soon as its stdin closes, so the launcher dying
+//! never leaves a game suspended.
+
+use serde_json::{json, Map, Value};
+use std::{
+    collections::HashMap,
+    fs,
+    io::{BufRead, BufReader, Write},
+    os::windows::process::CommandExt,
+    path::PathBuf,
+    process::{Child, ChildStdin, Command, Stdio},
+    sync::{
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        Arc, Mutex,
+    },
+    time::Duration,
+};
+use tokio::sync::oneshot;
+
+/// Node's spawn({ detached: true, windowsHide: true }): outside the launcher's
+/// console and process group, so the helper outlives a crashed launcher long
+/// enough to resume a paused game.
+const DETACHED_PROCESS: u32 = 0x0000_0008;
+const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+type Pending = Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>;
+pub type EventHandler = Arc<dyn Fn(&str, Value) + Send + Sync>;
+
+struct Proc {
+    child: Child,
+    stdin: ChildStdin,
+}
+
+/// One setter queue (see coalesce).
+#[derive(Default)]
+struct Queue {
+    busy: bool,
+    next: Option<Value>,
+    waiters: Vec<oneshot::Sender<Value>>,
+}
+
+pub struct SystemBridge {
+    exe: PathBuf,
+    proc: Mutex<Option<Proc>>,
+    pending: Pending,
+    next_id: AtomicU64,
+    failures: AtomicUsize,
+    stopped: AtomicBool,
+    on_event: Mutex<Option<EventHandler>>,
+    /// Re-sent when the helper (re)starts.
+    pub forward: AtomicBool,
+    pub keep_forward: AtomicBool,
+    pub passthrough_args: Mutex<Option<Value>>,
+    pub capture_button: AtomicBool,
+    queues: Mutex<HashMap<String, Arc<Mutex<Queue>>>>,
+    art: Mutex<(Option<String>, Option<Value>)>,
+}
+
+/// What the helper writes to stderr: only something going wrong, such as a
+/// fatal error in libVIIPER (Go prints it there before it aborts the process).
+fn error_log() -> Stdio {
+    let Some(local) = std::env::var_os("LOCALAPPDATA") else { return Stdio::null() };
+    let file = PathBuf::from(local).join("PS5 Game Launcher").join("helper-errors.log");
+    let open = || -> std::io::Result<fs::File> {
+        fs::create_dir_all(file.parent().unwrap())?;
+        if fs::metadata(&file).map(|m| m.len() > 256 * 1024).unwrap_or(false) {
+            let _ = fs::remove_file(&file);
+        }
+        let mut f = fs::OpenOptions::new().create(true).append(true).open(&file)?;
+        writeln!(f, "--- {} helper started", crate::util::iso_now())?;
+        Ok(f)
+    };
+    open().map(Stdio::from).unwrap_or_else(|_| Stdio::null())
+}
+
+impl SystemBridge {
+    pub fn new(exe: PathBuf) -> Self {
+        Self {
+            exe,
+            proc: Mutex::new(None),
+            pending: Mutex::new(HashMap::new()),
+            next_id: AtomicU64::new(1),
+            failures: AtomicUsize::new(0),
+            stopped: AtomicBool::new(false),
+            on_event: Mutex::new(None),
+            forward: AtomicBool::new(false),
+            keep_forward: AtomicBool::new(false),
+            passthrough_args: Mutex::new(None),
+            capture_button: AtomicBool::new(false),
+            queues: Mutex::new(HashMap::new()),
+            art: Mutex::new((None, None)),
+        }
+    }
+
+    pub fn available(&self) -> bool {
+        self.exe.exists()
+    }
+
+    /// Unsolicited helper events ({ event: 'guide' }, { event: 'pad', action }…).
+    pub fn set_event_handler(&self, f: EventHandler) {
+        *self.on_event.lock().unwrap() = Some(f);
+    }
+
+    pub fn start(self: &Arc<Self>) {
+        // Once stopped (the launcher is quitting) it stays stopped: a request
+        // made on the way out would otherwise start a new helper that dies half set up.
+        if self.stopped.load(Ordering::SeqCst) || !self.available() {
+            return;
+        }
+        let mut guard = self.proc.lock().unwrap();
+        if guard.is_some() {
+            return;
+        }
+        let Ok(mut child) = Command::new(&self.exe)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(error_log())
+            .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW)
+            .spawn()
+        else {
+            self.failures.fetch_add(1, Ordering::SeqCst);
+            return;
+        };
+        let stdout = child.stdout.take().unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let pid = child.id();
+        *guard = Some(Proc { child, stdin });
+        drop(guard);
+
+        let me = self.clone();
+        std::thread::Builder::new()
+            .name("syshelper-out".into())
+            .stack_size(256 * 1024)
+            .spawn(move || {
+                for line in BufReader::new(stdout).lines() {
+                    let Ok(line) = line else { break };
+                    let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
+                    if let Some(event) = msg.get("event").and_then(|e| e.as_str()) {
+                        let handler = me.on_event.lock().unwrap().clone();
+                        if let Some(h) = handler {
+                            h(event, msg.clone());
+                        }
+                        continue;
+                    }
+                    let Some(id) = msg.get("id").and_then(|i| i.as_u64()) else { continue };
+                    let tx = me.pending.lock().unwrap().remove(&id);
+                    if let Some(tx) = tx {
+                        let r = if msg["ok"] == true {
+                            Ok(msg.get("data").cloned().unwrap_or(Value::Null))
+                        } else {
+                            Err(msg["error"].as_str().unwrap_or("helper error").to_string())
+                        };
+                        let _ = tx.send(r);
+                    }
+                }
+                // The helper exited.
+                {
+                    let mut g = me.proc.lock().unwrap();
+                    if g.as_ref().is_some_and(|p| p.child.id() == pid) {
+                        *g = None;
+                    }
+                }
+                for (_, tx) in me.pending.lock().unwrap().drain() {
+                    let _ = tx.send(Err("helper exited".into()));
+                }
+                me.failures.fetch_add(1, Ordering::SeqCst);
+            })
+            .ok();
+
+        // Settings the helper keeps in memory.
+        let me = self.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            if me.forward.load(Ordering::SeqCst) || me.keep_forward.load(Ordering::SeqCst) {
+                let me2 = me.clone();
+                tauri::async_runtime::spawn(async move { me2.set_pad_forward(me2.forward.load(Ordering::SeqCst)).await });
+            }
+            if me.capture_button.load(Ordering::SeqCst) {
+                let me2 = me.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = me2.request("captureButton", json!({ "value": true }), 8000).await;
+                });
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let pt = me.passthrough_args.lock().unwrap().clone();
+            if let Some(args) = pt {
+                let _ = me.request("passthrough", args, 8000).await;
+            }
+        });
+    }
+
+    pub async fn request(self: &Arc<Self>, cmd: &str, args: Value, timeout_ms: u64) -> Result<Value, String> {
+        if !self.available() {
+            return Err("System helper is not available".into());
+        }
+        if self.stopped.load(Ordering::SeqCst) {
+            return Err("System helper is stopped".into());
+        }
+        if self.proc.lock().unwrap().is_none() {
+            if self.failures.load(Ordering::SeqCst) > 5 {
+                return Err("System helper keeps crashing".into());
+            }
+            self.start();
+        }
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        let (tx, rx) = oneshot::channel();
+        self.pending.lock().unwrap().insert(id, tx);
+        // id last: an argument must never overwrite the request id.
+        let mut msg: Map<String, Value> = args.as_object().cloned().unwrap_or_default();
+        msg.insert("id".into(), json!(id));
+        msg.insert("cmd".into(), json!(cmd));
+        let line = format!("{}\n", Value::Object(msg));
+        let written = {
+            let mut guard = self.proc.lock().unwrap();
+            match guard.as_mut() {
+                Some(p) => p.stdin.write_all(line.as_bytes()).and_then(|_| p.stdin.flush()).map_err(|e| e.to_string()),
+                None => Err("System helper is not running".into()),
+            }
+        };
+        if let Err(e) = written {
+            self.pending.lock().unwrap().remove(&id);
+            return Err(e);
+        }
+        match tokio::time::timeout(Duration::from_millis(timeout_ms), rx).await {
+            Ok(Ok(r)) => r,
+            Ok(Err(_)) => Err("helper exited".into()),
+            Err(_) => {
+                self.pending.lock().unwrap().remove(&id);
+                Err(format!("{cmd} timed out"))
+            }
+        }
+    }
+
+    /// Run setters one at a time and only send the newest value (sliders fire
+    /// a lot). Every caller gets the result of the last one sent.
+    async fn coalesce(self: &Arc<Self>, name: &str, cmd: &'static str, args: Value, timeout_ms: u64) -> Value {
+        let q = self.queues.lock().unwrap().entry(name.to_string()).or_default().clone();
+        let (tx, rx) = oneshot::channel();
+        let start = {
+            let mut g = q.lock().unwrap();
+            g.next = Some(args);
+            g.waiters.push(tx);
+            !g.busy
+        };
+        if start {
+            let me = self.clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    let v = {
+                        let mut g = q.lock().unwrap();
+                        match g.next.take() {
+                            Some(v) => {
+                                g.busy = true;
+                                v
+                            }
+                            None => break,
+                        }
+                    };
+                    let result = me.request(cmd, v, timeout_ms).await.unwrap_or(Value::Null);
+                    let mut g = q.lock().unwrap();
+                    g.busy = false;
+                    if g.next.is_none() {
+                        for w in g.waiters.drain(..) {
+                            let _ = w.send(result.clone());
+                        }
+                        break;
+                    }
+                }
+            });
+        }
+        rx.await.unwrap_or(Value::Null)
+    }
+
+    /* ---------------------------------------------------------------- */
+
+    /// Now playing, with cover art only when it changed (knownKey).
+    pub async fn media(self: &Arc<Self>, app: &str, known_key: &str) -> Result<Value, String> {
+        let mut state = self.request("media", json!({ "app": app }), 8000).await?;
+        if !state.is_object() || state["active"] != true {
+            return Ok(if state.is_null() || state == false { json!({ "active": false, "sessions": [] }) } else { state });
+        }
+        let art_key = format!("{}|{}", crate::util::js_str(&state["app"]), crate::util::js_str(&state["key"]));
+        let cached = self.art.lock().unwrap().0.clone();
+        if cached.as_deref() != Some(art_key.as_str()) {
+            let data = self
+                .request("media", json!({ "app": state["app"], "art": true }), 8000)
+                .await
+                .ok()
+                .and_then(|w| w.get("art").cloned())
+                .filter(|a| !a.is_null() && a != "" && a != false);
+            *self.art.lock().unwrap() = (Some(art_key.clone()), data);
+        }
+        let art = self.art.lock().unwrap().1.clone();
+        state["artKey"] = if art.is_some() { json!(art_key) } else { Value::Null };
+        if known_key != art_key {
+            if let Some(a) = art {
+                state["art"] = a;
+            }
+        }
+        Ok(state)
+    }
+
+    pub async fn set_volume(self: &Arc<Self>, v: f64) -> Value {
+        self.coalesce("volume", "setVolume", json!({ "value": crate::util::js_round(v) }), 8000).await
+    }
+
+    pub async fn set_brightness(self: &Arc<Self>, v: f64, index: i64) -> Value {
+        self.coalesce(&format!("brightness:{index}"), "setBrightness", json!({ "value": crate::util::js_round(v), "index": index }), 15000).await
+    }
+
+    pub async fn set_pad_forward(self: &Arc<Self>, on: bool) {
+        self.forward.store(on, Ordering::SeqCst);
+        let value = on || self.keep_forward.load(Ordering::SeqCst);
+        let _ = self.request("padForward", json!({ "value": value }), 8000).await;
+    }
+
+    /// Keep controller buttons coming even without the overlay (controller passthrough).
+    pub async fn keep_pad_forward(self: &Arc<Self>, on: bool) {
+        self.keep_forward.store(on, Ordering::SeqCst);
+        self.set_pad_forward(self.forward.load(Ordering::SeqCst)).await;
+    }
+
+    pub async fn foreground(self: &Arc<Self>) -> Option<Value> {
+        self.request("fgGet", json!({}), 3000).await.ok().filter(|v| v.is_object())
+    }
+
+    pub async fn focus_window(self: &Arc<Self>, hwnd: isize) -> bool {
+        if hwnd == 0 {
+            return false;
+        }
+        self.request("fgSet", json!({ "hwnd": hwnd }), 3000).await.ok().is_some_and(|v| crate::util::truthy(&v))
+    }
+
+    /// Closing stdin makes the helper resume any paused game and exit by itself.
+    pub fn stop(&self) {
+        self.stopped.store(true, Ordering::SeqCst);
+        if let Some(mut p) = self.proc.lock().unwrap().take() {
+            drop(p.stdin);
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(3));
+                let _ = p.child.kill();
+            });
+        }
+    }
+}
+
+/// Where syshelper.exe is: next to the sources while developing, installed
+/// next to the launcher (a bundled resource) in release builds.
+pub fn helper_path() -> PathBuf {
+    if cfg!(debug_assertions) {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("main").join("native").join("syshelper.exe")
+    } else {
+        std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.join("syshelper.exe"))).unwrap_or_default()
+    }
+}

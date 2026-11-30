@@ -5,7 +5,7 @@ import { icon } from '../icons.js';
 import { state, on, api, artUrl, sortGames, gamesIn, setSetting, lastActive, emit, currentGame, activeDownloads, findGame, isInstalled } from '../state.js';
 import { sfx } from '../sound.js';
 import { mouseActive, connectedPads, rumble } from '../input.js';
-import { mountOverlay, FocusList, topOverlay, waveAcross } from '../ui/overlay.js';
+import { mountOverlay, FocusList, topOverlay } from '../ui/overlay.js';
 import { confirmDialog, sliderDialog, optionsMenu, textDialog } from '../ui/dialogs.js';
 import { party, discordCmd, discordConnect, statusText, inCall, conversations, discordGuilds, discordVoiceChannels, discordDirectChats, joinVoice } from '../discord.js';
 import { steam, loadFriends, openFriend, friendsList, onlineCount, presenceText } from '../steamfriends.js';
@@ -20,6 +20,7 @@ import { statusText as dlStatus, progressOf, fmtLeft, pulsing } from '../ui/down
 import {
   sys,
   watchMedia,
+  pollMedia,
   mediaPosition,
   mediaCommand,
   seekLocal,
@@ -117,6 +118,14 @@ export class QuickMenu {
     this.onClosed = null;
     this.ctl = null;
     this.customizing = false;
+    // What's playing is only asked for while the menu is open, so on its first
+    // open after starting the launcher the media card arrived a moment late and
+    // the cards were built twice as they came in. Ask once early, and again
+    // whenever the launcher comes back to the front.
+    if (!overlay) {
+      setTimeout(() => !this.ctl && pollMedia(), 2500);
+      document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && !this.ctl && pollMedia());
+    }
     on('running', () => this.ctl && !this.customizing && !this.panel && this.refreshBar());
     on('settings', (k) => (k === null || k === 'qmHidden') && this.ctl && !this.customizing && !this.panel && this.refreshBar());
     on('notifications', () => this.ctl && this.updateBadge());
@@ -133,7 +142,13 @@ export class QuickMenu {
     on('media', () => this.ctl && this.onMedia());
     on('volume', () => this.ctl && this.refreshRows('sound'));
     on('outputs', () => this.ctl && this.refreshRows('sound'));
-    on('brightness', () => this.ctl && this.panelIs('display') && this.rebuildPanel());
+    on('brightness', () => {
+      if (!this.ctl || !this.panelIs('display')) return;
+      // A slider moved: its rows only (one being moved keeps its state). Displays found or lost: build it again.
+      const n = this.panel.rows.filter((r) => r.type === 'range').length;
+      if (n && sys.displays && n === sys.displays.length) this.panel.nav.els.forEach((el) => this.renderRow(el));
+      else this.rebuildPanel();
+    });
     on('nightlight', () => this.ctl && this.panelIs('display') && this.rebuildPanel());
     on('hdr', () => this.ctl && this.panelIs('display') && this.rebuildPanel());
     on('bluetooth', () => this.ctl && this.panelIs('bluetooth') && this.rebuildPanel());
@@ -156,6 +171,15 @@ export class QuickMenu {
   toggle() {
     if (this.ctl) this.close();
     else this.open();
+  }
+
+  /** Open on one of its cards (id, e.g. 'party'), on a tab of it (Social: 'friends'…). */
+  openTo(id, tab = null) {
+    if (!this.ctl) this.open();
+    const i = this.items.findIndex((it) => it.id === id);
+    if (i < 0) return;
+    if (tab) this.gbTab = tab;
+    if (!(this.panel && this.panel.index === i)) this.openPanel(i);
   }
 
   close({ quiet = false } = {}) {
@@ -329,6 +353,7 @@ export class QuickMenu {
         cap: sessionText(playing),
         title: playing.name,
         playing: true,
+        panel: true,
         run: () => this.openPanel(this.barIndex('game')),
       });
     }
@@ -362,6 +387,7 @@ export class QuickMenu {
         cap: dls.length === 1 ? 'Downloads' : t('Downloads · {n}', { n: dls.length }),
         title: d.name,
         sub: ' ',
+        panel: true,
         run: () => this.openPanel(this.barIndex('notifications')),
       });
     }
@@ -372,6 +398,7 @@ export class QuickMenu {
         cap: `${appName(m.app)} · ${t(m.status === 'Playing' ? 'Now playing' : 'Paused')}`,
         title: m.title || 'Unknown title',
         sub: m.artist || '',
+        panel: true,
         run: () => this.openPanel(this.barIndex('music')),
       });
     }
@@ -379,6 +406,7 @@ export class QuickMenu {
       const st = party.state;
       cards.push({
         party: true,
+        panel: true,
         cap: `${t('Party')} · ${t(st.members.length === 1 ? '1 member' : '{n} members', { n: st.members.length })}`,
         title: st.channel.name,
         sub: st.channel.guild || (st.channel.dm ? 'Direct call' : ''),
@@ -415,16 +443,43 @@ export class QuickMenu {
       icon: n ? n.icon || 'bell' : 'bell',
       cap: n ? `${state.notifications.length} notification${state.notifications.length === 1 ? '' : 's'}` : 'All caught up',
       title: n ? n.title : 'No new notifications',
+      panel: true,
       run: () => this.openPanel(this.barIndex('notifications')),
     });
     return cards.slice(0, 4);
   }
 
+  /** What a card shows: the same means its element can stay as it is. */
+  cardSig1(c) {
+    const st = party.state;
+    const who = c.party && st && st.members ? st.members.map((m) => `${m.id}${m.speaking ? '*' : ''}`).join(',') : '';
+    return [c.media ? 'media' : c.party ? 'party' : c.download ? `dl${c.download}` : c.capture ? 'capture' : c.playing ? 'playing' : 'card', c.cap, c.title, c.sub, c.img, c.logo, c.tile ? c.tile.id : '', c.icon, c.media ? sys.art || '' : '', who].join('\u0001');
+  }
+
   renderCards(animate) {
+    // animate: the menu is opening (everything built afresh).
+    const fresh = animate;
     const keep = this.cardNav ? this.cardNav.index : 0;
     const wasFocused = this.zone === 'cards';
+    // Rebuilt while the menu is still coming in (on the first open, a card's
+    // data often arrives a frame or two late): carry on with the entry
+    // animation from where it is, rather than showing the cards at once.
+    const since = (performance.now() - (this.openedAt || 0)) / 1000;
+    if (animate) this.openedAt = performance.now();
+    else if (since < 0.8) animate = true;
+    const lag = animate && this.openedAt ? (performance.now() - this.openedAt) / 1000 : 0;
+    // On a rebuild, a card that hasn't changed keeps its element: no picture
+    // loading again, no animation starting over (only the new ones come in).
+    const old = new Map();
+    if (!fresh) for (const el of this.cardRow.children) if (el._sig) old.set(el._sig, el);
     this.cards = this.cardDefs();
     const cardEls = this.cards.map((c, i) => {
+      const sig = this.cardSig1(c);
+      const kept = old.get(sig);
+      if (kept) {
+        old.delete(sig);
+        return kept;
+      }
       let img;
       if (c.party) {
         const st = party.state;
@@ -457,13 +512,14 @@ export class QuickMenu {
         );
       }
       if (c.download) img.append(h('div', { class: 'qc-dl-bar' }, h('i')));
-      return h(
+      const at = () => (this.cardNav ? this.cardNav.els.indexOf(el) : -1);
+      const el = h(
         'button',
         {
           class: `qm-card fx${c.media ? ' media' : ''}${c.playing ? ' playing' : ''}${c.download ? ' download' : ''}${c.capture ? ' capture' : ''}${animate ? ' anim' : ''}`,
-          style: { animationDelay: `${0.06 + i * 0.05}s` },
-          onmouseenter: () => mouseActive() && this.focus('cards', i, true),
-          onclick: () => c.run(),
+          style: { animationDelay: `${(0.06 + i * 0.05 - lag).toFixed(3)}s` },
+          onmouseenter: () => mouseActive() && at() >= 0 && this.focus('cards', at(), true),
+          onclick: () => at() >= 0 && this.activateCard(at()),
         },
         img,
         h(
@@ -474,9 +530,17 @@ export class QuickMenu {
           c.sub ? h('div', { class: 'qc-sub', text: t(c.sub) }) : null
         )
       );
+      el._sig = sig;
+      return el;
     });
-    this.cardRow.innerHTML = '';
-    this.cardRow.append(...cardEls);
+    // Into place without moving the cards that stay (moving one would restart its animation).
+    for (const el of old.values()) el.remove();
+    cardEls.forEach((el, i) => {
+      el.classList.remove('focused');
+      const here = this.cardRow.children[i];
+      if (here !== el) this.cardRow.insertBefore(el, here || null);
+    });
+    while (this.cardRow.children.length > cardEls.length) this.cardRow.lastElementChild.remove();
     this.cardNav = new FocusList(cardEls, { index: Math.min(keep, cardEls.length - 1) });
     if (!wasFocused) this.cardNav.blur();
     this.layoutCards();
@@ -654,6 +718,8 @@ export class QuickMenu {
   }
 
   applyFocus() {
+    // The focus left the slider being moved (the mouse, say): it's done.
+    if (this.adjusting && !(this.zone === 'panel' && this.panel && this.panel.nav.current === this.adjusting)) this.endAdjust(true);
     this.layoutCards();
     this.cardNav && this.cardNav.blur();
     this.barNav.blur();
@@ -688,6 +754,14 @@ export class QuickMenu {
     cur.scrollIntoView({ block: 'nearest' });
   }
 
+  /** Cards that open a panel get their select sound from openPanel(); the rest play it here. */
+  activateCard(i) {
+    const c = this.cards[i];
+    if (!c) return;
+    if (!c.panel) sfx.select();
+    c.run();
+  }
+
   activateBar(i) {
     const it = this.items[i];
     if (it.panel) this.openPanel(i);
@@ -704,6 +778,7 @@ export class QuickMenu {
   openPanel(i, { keepIndex = null } = {}) {
     const it = this.items[i];
     if (!it || !it.panel) return;
+    if (this.adjusting) this.endAdjust(true);
     const rebuild = keepIndex !== null && this.panel && this.panel.index === i;
     if (!rebuild && this.panel && this.panel.index === i) {
       this.closePanel();
@@ -844,6 +919,7 @@ export class QuickMenu {
   /** Play the exit animation of a panel element, then remove it. */
   dismissPanelEl(el) {
     if (!el || el._dismissed) return;
+    if (this.adjusting && el.contains(this.adjusting)) this.endAdjust(true);
     el._dismissed = true;
     el.classList.add('out');
     const done = () => el.remove();
@@ -988,7 +1064,8 @@ export class QuickMenu {
     const val = typeof r.value === 'function' ? r.value() : r.value;
     if (r.type === 'range') {
       const ic = typeof r.icon === 'function' ? r.icon() : r.icon;
-      put(`<span class="qp-range-head">${ic ? `<span class="qp-ic">${icon(ic)}</span>` : ''}<span class="qp-label">${escapeHtml(t(r.label))}</span><span class="qp-num">${val}%</span></span>${sliderHtml((val / (r.max || 100)) * 100)}`);
+      // As on the PS5's Sound card: icon, name and the slider on one line.
+      put(`${ic ? `<span class="qp-ic">${icon(ic)}</span>` : ''}<span class="qp-text"><span class="qp-label">${escapeHtml(t(r.label))}</span></span>${sliderHtml((val / (r.max || 100)) * 100)}`);
       return;
     }
     let right = '';
@@ -1008,7 +1085,8 @@ export class QuickMenu {
       await r.toggle();
       this.renderRow(el);
     } else if (r.type === 'range') {
-      sfx.bump();
+      if (this.adjusting === el) this.endAdjust();
+      else this.startAdjust(el);
     } else if (r.type === 'buttons') {
       const b = r.buttons()[r.bi];
       if (!b || b.disabled) return sfx.bump();
@@ -1030,10 +1108,43 @@ export class QuickMenu {
     }
   }
 
+  /**
+   * Moving a slider, as on the PS5: ✕ on it and the rest of the card dims
+   * while its knob grows; ← → move it, ✕ or ○ ends it (css/quickmenu.css).
+   * Without ✕, ← → leave it as it is.
+   */
+  startAdjust(el) {
+    if (!this.panel || this.adjusting === el) return;
+    this.endAdjust(true);
+    this.adjusting = el;
+    sfx.select();
+    clearTimeout(this.adjustOffTimer);
+    this.panel.el.classList.remove('adjust-off');
+    this.panel.el.classList.add('adjust-on');
+    el.classList.add('adjusting');
+  }
+
+  endAdjust(quiet = false) {
+    const el = this.adjusting;
+    if (!el) return false;
+    this.adjusting = null;
+    el.classList.remove('adjusting');
+    const panel = el.closest('.qm-panel');
+    if (panel) {
+      panel.classList.remove('adjust-on');
+      panel.classList.add('adjust-off');
+      clearTimeout(this.adjustOffTimer);
+      this.adjustOffTimer = setTimeout(() => panel.classList.remove('adjust-off'), 150);
+    }
+    if (!quiet) sfx.back();
+    return true;
+  }
+
   adjustRow(delta) {
     const el = this.panel.nav.current;
     const r = el && el._row;
     if (!r) return false;
+    if (r.type === 'range' && this.adjusting !== el) return false;
     if (r.type === 'buttons') {
       const n = r.buttons().length;
       const next = r.bi + delta;
@@ -1206,6 +1317,9 @@ export class QuickMenu {
     sfx.move();
     const zone = this.zone;
     this.openPanel(this.panel.index, { keepIndex: 0 });
+    // As Settings' tabs: the old tab's rows go at once, the new ones fade in a moment later.
+    const main = this.panel.el.querySelector('.gb-main');
+    if (main) main.classList.add('swap');
     // The rows start from the top again; focus stays where it was (the rail).
     this.panel.nav.set(Math.max(0, this.panel.rows.findIndex((r) => r.type !== 'section')));
     this.zone = zone === 'rail' ? 'rail' : this.zone;
@@ -1564,10 +1678,13 @@ export class QuickMenu {
     if (this.overlay) {
       // The launcher hides this window itself once the home screen is in
       // front of the game; closing first would hand focus back to the game.
+      // The answer can come late (hidden, this window is frozen until it
+      // shows again), so only this menu closes, never the next one.
+      const ctl = this.ctl;
       try {
         await api.closeGame(g.id);
       } catch {}
-      this.close();
+      if (this.ctl === ctl) this.close();
       return;
     }
     this.close();
@@ -1848,14 +1965,19 @@ export class QuickMenu {
   handle(action) {
     if (this.customizing) {
       if (action === 'left' || action === 'right') {
-        if (this.barNav.move(action === 'left' ? -1 : 1)) {
-          sfx.move();
-          waveAcross(this.barNav.current, action === 'left' ? -1 : 1);
-        } else sfx.bump();
+        if (this.barNav.move(action === 'left' ? -1 : 1)) sfx.move();
+        else sfx.bump();
       } else if (action === 'confirm') this.toggleCustom(this.barNav.index);
       else if (action === 'back' || action === 'options') this.exitCustomize();
       else sfx.bump();
       return true;
+    }
+    if (this.adjusting) {
+      if (!this.panel || !this.adjusting.isConnected || this.zone !== 'panel') this.endAdjust(true);
+      else if (action === 'confirm' || action === 'back') {
+        this.endAdjust();
+        return true;
+      } else if (action === 'up' || action === 'down' || action === 'options') this.endAdjust(true);
     }
     if (action === 'options') {
       this.enterCustomize();
@@ -1880,10 +2002,8 @@ export class QuickMenu {
         this.layoutCards();
       }
       else if (action === 'down') this.focus('bar', this.barNav.index);
-      else if (action === 'confirm') {
-        sfx.select();
-        this.cards[this.cardNav.index].run();
-      } else if (action === 'up') sfx.bump();
+      else if (action === 'confirm') this.activateCard(this.cardNav.index);
+      else if (action === 'up') sfx.bump();
       return true;
     }
     if (this.zone === 'bar') {
@@ -1936,10 +2056,10 @@ export class QuickMenu {
     }
     if (this.zone === 'panel' && this.panel) {
       const nav = this.panel.nav;
-      // Left from the content goes to the Game Base's rail (sliders keep it, a row of buttons once at its first).
+      // Left from the content goes to the Game Base's rail (a slider being moved keeps it, a row of buttons once at its first).
       if (action === 'left' && this.panel.rail) {
         const r = nav.current && nav.current._row;
-        if (!r || (r.type !== 'range' && !(r.type === 'buttons' && r.bi > 0))) {
+        if (!r || (!(r.type === 'range' && this.adjusting === nav.current) && !(r.type === 'buttons' && r.bi > 0))) {
           this.zone = 'rail';
           sfx.move();
           this.applyFocus();

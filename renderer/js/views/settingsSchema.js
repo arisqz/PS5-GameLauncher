@@ -14,7 +14,7 @@ import { LANGUAGES } from '../i18n.js';
 import { activeProfileId, pickProfileImage, updateProfile } from '../profiles.js';
 import { connectedPads } from '../input.js';
 import { refreshDualsense, modelName, powerLabel, batteryText, connectionLabel } from '../dualsense.js';
-import { loadStorage, storageItems } from './storage.js';
+import { loadStorage, loadCaptureSize, storageItems } from './storage.js';
 import { browseFiles, addGameFolder, addGameFiles, showFolder } from '../ui/filebrowser.js';
 import { loadEmulators, emulatorItems } from './emulators.js';
 import { loadEncoders, encoderItems } from './captureEncoders.js';
@@ -260,6 +260,12 @@ function updateItems() {
       valueClass: s && s.status === 'none' ? 'ok' : '',
       disabled: !!busy,
       run: () => checkUpdate(),
+      desc:
+        s && s.kind === 'portable' && s.installable
+          ? 'Updates come from the Releases page on GitHub. This copy runs from the zip: to install one, the launcher closes, the new files are unpacked over this folder and the launcher starts again. Your settings, library and captures stay.'
+          : s && !s.installable
+            ? 'Updates come from the Releases page on GitHub. This copy runs from the zip, so a new version is downloaded from there and unpacked over it.'
+            : 'Updates come from the Releases page on GitHub. To install one, the launcher closes, the update installs in the background and the launcher starts again. Your settings, library and captures stay.',
     },
   ];
   if (l && (s.status === 'available' || s.status === 'downloading' || s.status === 'error')) {
@@ -290,15 +296,7 @@ function updateItems() {
       run: () => infoDialog({ title: l.name || l.version, html: l.notes.split('\n').map((line) => `<p>${line.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c])}</p>`).join('') }),
     });
   }
-  items.push(
-    onOff('autoUpdateCheck', 'Check for Updates Automatically'),
-    {
-      type: 'note',
-      label: s && !s.installable
-        ? 'Updates come from the Releases page on GitHub. This copy runs from the zip, so a new version is downloaded from there and unpacked over it.'
-        : 'Updates come from the Releases page on GitHub. To install one, the launcher closes, the update installs in the background and the launcher starts again. Your settings, library and captures stay.',
-    }
-  );
+  items.push(onOff('autoUpdateCheck', 'Check for Updates Automatically'));
   return items;
 }
 
@@ -454,8 +452,7 @@ function passthroughItems() {
     }
   }
   return [
-    { type: 'info', label: 'Controller Passthrough', value, valueClass: cls },
-    note ? { type: 'note', label: note } : null,
+    { type: 'info', label: 'Controller Passthrough', value, valueClass: cls, desc: note },
     st && st.enabled && st.xbox ? { type: 'note', label: 'Xbox controllers: games that read them through XInput get a virtual Xbox controller that goes quiet while a menu is open. Games using Windows.Gaming.Input or GameInput still see your Xbox controller (Windows doesn’t let it be hidden from them), but they ignore it while a menu is in front. A game that was already running when this turned on keeps your Xbox controller until you restart it.' } : null,
     {
       type: 'choice',
@@ -466,8 +463,8 @@ function passthroughItems() {
         { value: 'dualshock4', label: 'DualShock 4' },
         { value: 'xbox360', label: 'Xbox Controller' },
       ],
+      desc: 'A game can have its own: Options › Emulated Controller on the game.',
     },
-    { type: 'note', label: 'A game can have its own: Options › Emulated Controller on the game.' },
   ];
 }
 
@@ -835,9 +832,14 @@ export function buildSchema(router) {
               },
             })),
             (state.settings.folders || []).length ? null : { type: 'info', label: 'No folders added yet', value: '' },
-            { type: 'action', label: 'Add Folder…', icon: 'folderPlus', run: () => addGameFolder() },
+            {
+              type: 'action',
+              label: 'Add Folder…',
+              icon: 'folderPlus',
+              run: () => addGameFolder(),
+              desc: 'Shortcuts (.lnk, .url), executables and sub-folders with installed games are detected. You can also drag and drop shortcuts onto the launcher.',
+            },
             { type: 'action', label: 'Add Games from Files…', icon: 'file', run: () => addGameFiles() },
-            { type: 'note', label: 'Shortcuts (.lnk, .url), executables and sub-folders with installed games are detected. You can also drag and drop shortcuts onto the launcher.' },
           ],
         },
         { label: 'Emulators', items: emulatorItems, onEnter: () => loadEmulators() },
@@ -860,6 +862,9 @@ export function buildSchema(router) {
                 ? t(state.info.steam.owned ? '{n} installed · {m} to download' : '{n} installed', { n: state.info.steam.count, m: state.info.steam.owned })
                 : state.settings.scanSteam ? 'Not found' : 'Off',
             },
+            state.info.steam && state.info.steam.ownedError && state.settings.steamOwned !== false
+              ? { type: 'note', label: t('Couldn’t read the Steam games you own that aren’t installed: {e}', { e: state.info.steam.ownedError }) }
+              : null,
             { type: 'info', label: 'Epic Games', value: state.info.epic ? 'Found' : state.settings.scanEpic ? 'Not found' : 'Off' },
             { type: 'info', label: 'Xbox', value: state.info.xbox ? 'Found' : state.settings.scanXbox !== false ? 'Not found' : 'Off' },
             { type: 'info', label: 'Ubisoft Connect', value: state.info.ubisoft ? 'Found' : state.settings.scanUbisoft !== false ? 'Not found' : 'Off' },
@@ -900,7 +905,14 @@ export function buildSchema(router) {
                 { value: 'sgdb', label: 'SteamGridDB' },
               ],
             },
-            { type: 'text', key: 'sgdbKey', label: 'SteamGridDB API Key', secret: true, placeholder: 'Optional — improves artwork for non-Steam games' },
+            {
+              type: 'text',
+              key: 'sgdbKey',
+              label: 'SteamGridDB API Key',
+              secret: true,
+              placeholder: 'Paste or type your key',
+              after: async (v) => (await import('../ui/sgdbkey.js')).sgdbKeyEntered(v),
+            },
             { type: 'action', label: 'Get a SteamGridDB API Key', icon: 'external', run: () => api.openExternal('https://www.steamgriddb.com/profile/preferences/api') },
             {
               type: 'action',
@@ -940,7 +952,6 @@ export function buildSchema(router) {
                 { value: 'playtime', label: 'Most Played' },
               ],
             },
-            onOff('showStore', 'Show Store Tile'),
           ],
         },
         {
@@ -1001,11 +1012,16 @@ export function buildSchema(router) {
             if (sys.displays === null) return [{ type: 'info', label: 'Looking for displays…', value: '' }];
             if (!sys.displays.length) {
               return [
-                { type: 'info', label: 'Brightness control', value: 'Not supported' },
-                { type: 'note', label: 'No display answered over DDC/CI. Turn on “DDC/CI” in your monitor’s on-screen menu, then reopen this page.' },
+                {
+                  type: 'info',
+                  label: 'Brightness control',
+                  value: 'Not supported',
+                  desc: 'No display answered over DDC/CI. Turn on “DDC/CI” in your monitor’s on-screen menu, then reopen this page.',
+                },
               ];
             }
             const many = sys.displays.length > 1;
+            const ddc = 'Brightness is set on the monitor itself over DDC/CI, the same as its own buttons.';
             return [
               many
                 ? {
@@ -1018,6 +1034,7 @@ export function buildSchema(router) {
                     unit: '%',
                     get: () => Math.round(sys.displays.reduce((a, d) => a + d.percent, 0) / sys.displays.length),
                     set: (v) => setBrightness(-1, v),
+                    desc: ddc,
                   }
                 : null,
               ...sys.displays.map((d, i) => ({
@@ -1030,8 +1047,8 @@ export function buildSchema(router) {
                 unit: '%',
                 get: () => (sys.displays[i] ? sys.displays[i].percent : 0),
                 set: (v) => setBrightness(i, v),
+                desc: ddc,
               })),
-              { type: 'note', label: 'Brightness is set on the monitor itself over DDC/CI, the same as its own buttons.' },
             ];
           },
         },
@@ -1049,17 +1066,20 @@ export function buildSchema(router) {
             sys.nightLight === null
               ? null
               : { type: 'toggle', icon: 'nightLight', label: 'Night Light', get: () => !!sys.nightLight, set: (v) => setNightLight(v) },
-            onOff('fullscreen', 'Full Screen'),
+            onOff('fullscreen', 'Full Screen', 'Press F11 at any time to toggle full screen.'),
             onOff('hardwareAcceleration', 'Hardware Acceleration', 'Use GPU acceleration when available. Fully close and reopen the launcher after changing this setting.'),
-            { type: 'action', label: 'Launcher GPU', run: chooseLauncherGpu },
-            { type: 'note', label: 'Fully close and reopen the launcher after changing Hardware Acceleration or Launcher GPU. Windows selects the adapter for each GPU preference.' },
+            {
+              type: 'action',
+              label: 'Launcher GPU',
+              run: chooseLauncherGpu,
+              desc: 'Fully close and reopen the launcher after changing Hardware Acceleration or Launcher GPU. Windows selects the adapter for each GPU preference.',
+            },
             {
               type: 'choice',
               key: 'uiScale',
               label: 'Interface Size',
               options: [80, 90, 100, 110, 125].map((n) => ({ value: n, label: `${n}%` })),
             },
-            { type: 'note', label: 'Press F11 at any time to toggle full screen.' },
           ],
         },
         {
@@ -1137,8 +1157,14 @@ export function buildSchema(router) {
         {
           label: 'Language and Font',
           items: () => [
-            { type: 'choice', key: 'language', label: 'Language', icon: 'globe', options: LANGUAGES },
-            { type: 'note', label: 'The interface reloads in the new language. Game names and descriptions stay as they come from the store.' },
+            {
+              type: 'choice',
+              key: 'language',
+              label: 'Language',
+              icon: 'globe',
+              options: LANGUAGES,
+              desc: 'The interface reloads in the new language. Game names and descriptions stay as they come from the store.',
+            },
             {
               type: 'choice',
               key: 'font',
@@ -1153,14 +1179,18 @@ export function buildSchema(router) {
         },
         {
           label: 'Startup',
-          items: () => [onOff('launchAtStartup', 'Start with Windows'), onOff('welcomeScreen', 'Show Welcome Screen')],
+          items: () => [
+            onOff('launchAtStartup', 'Start with Windows'),
+            onOff('welcomeScreen', 'Show Welcome Screen'),
+            { type: 'action', icon: 'restart', label: 'Run Setup Again', run: async () => (await import('./setup.js')).runSetup() },
+          ],
         },
         {
           label: 'In-Game Overlay',
           items: () => [
-            onOff('overlay', 'Quick Menu Over Games'),
+            onOff('overlay', 'Quick Menu Over Games', 'Press the Guide / PS button while playing to open the quick menu on top of the game. It is a separate window, so nothing is injected into the game. It shows over borderless and most full-screen games; games running in exclusive full screen may minimize while it is open.'),
             onOff('overlayHotkey', 'Keyboard Shortcut (Ctrl+Alt+Home)'),
-            onOff('pauseGames', 'Pause Game While Menus Are Open'),
+            onOff('pauseGames', 'Pause Game While Menus Are Open', 'Pausing keeps your button presses from reaching the game while the quick menu or home screen is in front. Games with anti-cheat are never paused (nothing touches them), and neither are games connected to a server, since pausing would disconnect them. Change it per game in its Options › Pause in Menus.'),
             {
               type: 'toggle',
               label: 'Block Controller in Games While Menus Are Open',
@@ -1172,16 +1202,6 @@ export function buildSchema(router) {
               },
             },
             ...passthroughItems(),
-            {
-              type: 'note',
-              label:
-                'Pausing keeps your button presses from reaching the game while the quick menu or home screen is in front. Games with anti-cheat are never paused (nothing touches them), and neither are games connected to a server, since pausing would disconnect them. Change it per game in its Options › Pause in Menus.',
-            },
-            {
-              type: 'note',
-              label:
-                'Press the Guide / PS button while playing to open the quick menu on top of the game. It is a separate window, so nothing is injected into the game. It shows over borderless and most full-screen games; games running in exclusive full screen may minimize while it is open.',
-            },
           ],
         },
         {
@@ -1198,9 +1218,17 @@ export function buildSchema(router) {
               ],
             },
             onOff('restoreOnExit', 'Return to Launcher When Game Closes'),
-            onOff('preferDirect', 'Start Games Directly'),
-            { type: 'note', label: 'Xbox games always start directly, without the Xbox app. Steam starts hidden in the tray and Epic in silent mode, so no store window opens. With Start Games Directly on, Epic games that run offline start from their own executable without the Epic launcher. Online games still need their store for sign-in. Change it per game in its Options › Launch Method.' },
+            onOff('preferDirect', 'Start Games Directly', 'Xbox games always start directly, without the Xbox app. Steam starts hidden in the tray and Epic in silent mode, so no store window opens. With Start Games Directly on, Epic games that run offline start from their own executable without the Epic launcher. Online games still need their store for sign-in. Change it per game in its Options › Launch Method.'),
             { type: 'note', label: 'Play time is tracked for games started directly from an executable. Steam play time is read from your Steam client.' },
+          ],
+        },
+        {
+          label: 'Debug',
+          items: () => [
+            onOff('debugMode', 'Debug Mode', 'Records how smoothly the launcher runs (every frame, button presses, CPU and GPU use), so a hitch can be looked into afterwards without making it happen again. Right after a hitch, press F8 or both stick buttons (L3 + R3) to save a report of the last 30 seconds. Recording costs a little CPU. The next time the launcher starts, it also opens a debugging port that only programs on this PC can reach.'),
+            state.settings.debugMode ? onOff('debugHud', 'Performance Overlay', 'Frame rate, the slowest frames, and CPU and GPU use in the top-left corner.') : null,
+            state.settings.debugMode ? onOff('debugTrace', 'Record Chromium Trace', 'Also keeps a full trace of the last 20 seconds or so (rendering, GPU and compositing) and saves it with each report. Uses about 100 MB more memory and some CPU. Works after a restart with Debug Mode on.') : null,
+            { type: 'action', icon: 'folder', label: 'Open Debug Logs', run: () => api.debugOpenFolder() },
           ],
         },
       ],
@@ -1259,7 +1287,7 @@ export function buildSchema(router) {
       icon: 'fStorage',
       desc: 'Drives, installed games and library data',
       sections: [
-        { label: 'Games and Apps', items: storageItems, onEnter: () => loadStorage() },
+        { label: 'PC Storage', items: () => storageItems(router), onEnter: () => (loadStorage(), loadCaptureSize()) },
         {
           label: 'Library Data',
           items: () => [
@@ -1306,3 +1334,6 @@ export function buildSchema(router) {
   const order = ['guide', 'library', 'home', 'notifications', 'users', 'system', 'storage', 'sound', 'screen', 'bluetooth', 'accessories', 'captures', 'about'];
   return order.map((id) => cats.find((c) => c.id === id)).filter(Boolean);
 }
+
+// The first-time setup (views/setup.js) shows some of the same rows.
+export { discordItems, themeMusicItems, packChoiceItems, loadPacks };

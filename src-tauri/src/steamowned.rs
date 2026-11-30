@@ -1,0 +1,386 @@
+//! Steam games the user owns but hasn't installed (port of main/steamowned.js),
+//! read from the Steam client's own caches (no sign-in, no Web API key,
+//! nothing sent anywhere):
+//!
+//!  - appcache\packageinfo.vdf: the packages (licences) the client knows, each
+//!    with the app ids it grants. Package 0 is Steam's own base package. The
+//!    cache is shared by every account used on the PC, so with several accounts
+//!    the list is narrowed to apps the signed-in account has in its own
+//!    userdata\<account>\config\localconfig.vdf.
+//!  - appcache\appinfo.vdf: name, type, supported systems, install folder and
+//!    depot sizes of every app the client knows. Since late 2026 Steam splits
+//!    it into 256 shards, appcache\appinfo\appinfo_00.vdf … appinfo_ff.vdf
+//!    (format 42), and deletes appinfo.vdf.
+
+use crate::vdf;
+use regex::Regex;
+use serde_json::{json, Map, Value};
+use std::{
+    collections::HashSet,
+    fs,
+    path::Path,
+    sync::LazyLock,
+};
+
+/// Binary KeyValues reader (types 0 = section, 1 = string, 2 = int32, 3 = float, 7 = uint64, 8 = end).
+struct Reader<'a> {
+    buf: &'a [u8],
+    pos: usize,
+    strings: Option<&'a [String]>,
+}
+
+impl Reader<'_> {
+    fn u32_at(&self, at: usize) -> Result<u32, String> {
+        self.buf.get(at..at + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).ok_or_else(|| "truncated file".to_string())
+    }
+    fn cstr(&mut self) -> Result<String, String> {
+        let rest = self.buf.get(self.pos..).ok_or("truncated file")?;
+        let e = rest.iter().position(|&b| b == 0).ok_or("truncated file")?;
+        let s = String::from_utf8_lossy(&rest[..e]).into_owned();
+        self.pos += e + 1;
+        Ok(s)
+    }
+    fn key(&mut self) -> Result<String, String> {
+        match self.strings {
+            None => self.cstr(),
+            Some(strings) => {
+                let i = self.u32_at(self.pos)? as usize;
+                self.pos += 4;
+                Ok(strings.get(i).cloned().unwrap_or_else(|| "undefined".into()))
+            }
+        }
+    }
+    fn kv(&mut self) -> Result<Map<String, Value>, String> {
+        let mut obj = Map::new();
+        loop {
+            let Some(&t) = self.buf.get(self.pos) else { return Ok(obj) };
+            self.pos += 1;
+            if t == 0x08 {
+                return Ok(obj);
+            }
+            let name = self.key()?;
+            let v = match t {
+                0x00 => Value::Object(self.kv()?),
+                0x01 => Value::String(self.cstr()?),
+                0x02 => {
+                    let v = self.u32_at(self.pos)? as i32;
+                    self.pos += 4;
+                    json!(v)
+                }
+                0x03 => {
+                    let v = f32::from_bits(self.u32_at(self.pos)?);
+                    self.pos += 4;
+                    json!(v as f64)
+                }
+                0x07 => {
+                    let b = self.buf.get(self.pos..self.pos + 8).ok_or("truncated file")?;
+                    self.pos += 8;
+                    json!(u64::from_le_bytes(b.try_into().unwrap()).to_string())
+                }
+                other => return Err(format!("unknown KeyValues type {other}")),
+            };
+            obj.insert(name, v);
+        }
+    }
+}
+
+fn u32_at(buf: &[u8], at: usize) -> Result<u32, String> {
+    buf.get(at..at + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).ok_or_else(|| "truncated file".to_string())
+}
+
+/// Package id -> app ids, from packageinfo.vdf (format 27 / 28).
+fn read_packages(buf: &[u8]) -> Result<Vec<(u32, Vec<u32>)>, String> {
+    let magic = u32_at(buf, 0)?;
+    if magic != 0x06565527 && magic != 0x06565528 {
+        return Err("unknown packageinfo.vdf format".into());
+    }
+    let mut r = Reader { buf, pos: 8, strings: None };
+    let mut out = Vec::new();
+    loop {
+        let id = r.u32_at(r.pos)?;
+        r.pos += 4;
+        if id == 0xffff_ffff {
+            break;
+        }
+        r.pos += 20 + 4 + if magic == 0x06565528 { 8 } else { 0 }; // sha1, change number, PICS token
+        let data = r.kv()?;
+        let p = data.get(&id.to_string()).or_else(|| data.values().next()).cloned().unwrap_or(json!({}));
+        let apps = p["appids"].as_object().map(|a| a.values().map(|v| crate::util::num(v) as u32).collect()).unwrap_or_default();
+        out.push((id, apps));
+    }
+    Ok(out)
+}
+
+fn first_appinfo(data: Map<String, Value>) -> Value {
+    data.get("appinfo").cloned().or_else(|| data.values().next().cloned()).unwrap_or(json!({}))
+}
+
+/// Calls f(id, appinfo) for the apps in `wanted`, from appinfo.vdf (format 28 / 29) or one shard (format 2A).
+fn each_app(buf: &[u8], wanted: &HashSet<u32>, f: &mut dyn FnMut(u32, Value)) -> Result<(), String> {
+    let magic = u32_at(buf, 0)?;
+    if magic == 0x0756442a {
+        return each_shard_app(buf, wanted, f);
+    }
+    let mut strings: Vec<String> = Vec::new();
+    let mut start = 8;
+    if magic == 0x07564429 {
+        // Format 29: key names come from a string table at the offset after the universe.
+        let mut p = buf.get(8..16).map(|b| i64::from_le_bytes(b.try_into().unwrap())).ok_or("truncated file")? as usize;
+        let count = u32_at(buf, p)?;
+        p += 4;
+        for _ in 0..count {
+            let e = buf[p..].iter().position(|&b| b == 0).ok_or("truncated file")? + p;
+            strings.push(String::from_utf8_lossy(&buf[p..e]).into_owned());
+            p = e + 1;
+        }
+        start = 16;
+    } else if magic != 0x07564428 {
+        return Err("unknown appinfo.vdf format".into());
+    }
+    let mut r = Reader { buf, pos: start, strings: (magic == 0x07564429).then_some(strings.as_slice()) };
+    loop {
+        let id = r.u32_at(r.pos)?;
+        if id == 0 {
+            break;
+        }
+        let size = r.u32_at(r.pos + 4)? as usize;
+        let end = r.pos + 8 + size;
+        if wanted.contains(&id) {
+            // info state, last updated, PICS token, sha1, change number, binary sha1
+            r.pos += 8 + 4 + 4 + 8 + 20 + 4 + 20;
+            if let Ok(data) = r.kv() {
+                f(id, first_appinfo(data));
+            }
+        }
+        r.pos = end;
+    }
+    Ok(())
+}
+
+/// One appinfo shard (format 42, see github.com/xPaw/SteamAppInfo): a 44-byte
+/// header, an index of apps, the shard's string table, then each app's data
+/// (a 20-byte SHA-1 and its binary KeyValues, keys from the string table).
+fn each_shard_app(buf: &[u8], wanted: &HashSet<u32>, f: &mut dyn FnMut(u32, Value)) -> Result<(), String> {
+    let count = u32_at(buf, 16)?;
+    let index_size = u32_at(buf, 20)? as usize;
+    let string_count = u32_at(buf, 24)?;
+    let table_size = u32_at(buf, 28)? as usize;
+    let index = 44usize;
+    let mut strings = Vec::with_capacity(string_count as usize);
+    let mut p = index + index_size;
+    for _ in 0..string_count {
+        let e = buf.get(p..).and_then(|r| r.iter().position(|&b| b == 0)).ok_or("truncated file")? + p;
+        strings.push(String::from_utf8_lossy(&buf[p..e]).into_owned());
+        p = e + 1;
+    }
+    let data = index + index_size + table_size;
+    let mut r = Reader { buf, pos: 0, strings: Some(&strings) };
+    let mut p = index;
+    for _ in 0..count {
+        let id = u32_at(buf, p)?;
+        let offset = u32_at(buf, p + 4)? as usize;
+        let summary = u32_at(buf, p + 12)? as usize;
+        p += 16 + summary;
+        if !wanted.contains(&id) {
+            continue;
+        }
+        r.pos = data + offset + 20; // binary SHA-1
+        if let Ok(kv) = r.kv() {
+            f(id, first_appinfo(kv));
+        }
+    }
+    Ok(())
+}
+
+/// The shard an app's info is in: low byte of the MurmurHash3 finalizer of its id.
+fn shard_of(appid: u32) -> String {
+    let mut h = appid;
+    h ^= h >> 16;
+    h = h.wrapping_mul(0x85eb_ca6b);
+    h ^= h >> 13;
+    h = h.wrapping_mul(0xc2b2_ae35);
+    h ^= h >> 16;
+    format!("{:02x}", h & 0xff)
+}
+
+/// Calls f(id, appinfo) for the apps in `wanted`, from the shards when Steam
+/// has them (only the shards those apps are in), else from appinfo.vdf.
+fn read_apps(steam_path: &str, wanted: &HashSet<u32>, f: &mut dyn FnMut(u32, Value)) -> Result<(), String> {
+    let cache = Path::new(steam_path).join("appcache");
+    let dir = cache.join("appinfo");
+    static SHARD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^appinfo_[0-9a-f]{2}\.vdf$").unwrap());
+    let shards: Vec<String> = fs::read_dir(&dir).map(|rd| rd.flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|n| SHARD.is_match(n)).collect()).unwrap_or_default();
+    if shards.is_empty() {
+        let buf = fs::read(cache.join("appinfo.vdf")).map_err(|e| e.to_string())?;
+        return each_app(&buf, wanted, f);
+    }
+    let need: HashSet<String> = wanted.iter().map(|&id| shard_of(id)).collect();
+    let mut seen: HashSet<u32> = HashSet::new();
+    let first: Vec<&String> = shards.iter().filter(|s| need.contains(&s[8..10].to_lowercase())).collect();
+    for s in &first {
+        let Ok(buf) = fs::read(dir.join(s)) else { continue };
+        let _ = each_app(&buf, wanted, &mut |id, a| {
+            seen.insert(id);
+            f(id, a)
+        });
+    }
+    // Not where the hash says (another client build mapping them differently): look in the other shards too.
+    let left: HashSet<u32> = wanted.iter().copied().filter(|id| !seen.contains(id)).collect();
+    if !left.is_empty() {
+        for s in shards.iter().filter(|s| !first.contains(s)) {
+            let Ok(buf) = fs::read(dir.join(s)) else { continue };
+            let _ = each_app(&buf, &left, f);
+        }
+    }
+    Ok(())
+}
+
+/* Accounts -------------------------------------------------------------- */
+
+const ID64_BASE: u64 = 76561197960265728;
+
+/// The account Steam is (or was last) signed in with, and how many accounts
+/// have been used on this PC. From logs\connection_log.txt ("[Logged On, …]
+/// [U:1:<account>]"), else the newest entry of config\loginusers.vdf.
+pub fn steam_accounts(steam_path: &str) -> (Option<String>, usize) {
+    let mut active = None;
+    let mut count = 0;
+    if let Ok(text) = fs::read_to_string(Path::new(steam_path).join("config").join("loginusers.vdf")) {
+        let root = vdf::parse(&text);
+        if let Some(users) = vdf::get_ci(&root, &["users"]).and_then(|u| u.as_object()) {
+            let mut list: Vec<(String, bool, f64)> = users
+                .iter()
+                .filter_map(|(id64, u)| {
+                    let acc = id64.parse::<u64>().ok()?.checked_sub(ID64_BASE)?.to_string();
+                    Some((acc, vdf::str_ci(u, &["MostRecent"]) == Some("1"), vdf::str_ci(u, &["Timestamp"]).and_then(|t| t.parse().ok()).unwrap_or(0.0)))
+                })
+                .collect();
+            count = users.len();
+            let pick = list.iter().find(|u| u.1).cloned().or_else(|| {
+                list.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
+                list.first().cloned()
+            });
+            active = pick.map(|p| p.0);
+        }
+    }
+    if let Ok(mut f) = fs::File::open(Path::new(steam_path).join("logs").join("connection_log.txt")) {
+        use std::io::{Read, Seek, SeekFrom};
+        let size = f.metadata().map(|m| m.len()).unwrap_or(0);
+        let len = size.min(256 * 1024);
+        let mut buf = vec![0u8; len as usize];
+        if f.seek(SeekFrom::Start(size - len)).is_ok() && f.read_exact(&mut buf).is_ok() {
+            static LOGGED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[Logged On, [^\]]*\] \[U:1:(\d+)\]").unwrap());
+            let text = String::from_utf8_lossy(&buf);
+            if let Some(c) = LOGGED.captures_iter(&text).last() {
+                active = Some(c[1].to_string());
+            }
+        }
+    }
+    (active, count)
+}
+
+/// App ids the account has its own settings for (played, installed, updated…).
+fn account_apps(steam_path: &str, account: &str) -> Option<HashSet<String>> {
+    let text = fs::read_to_string(Path::new(steam_path).join("userdata").join(account).join("config").join("localconfig.vdf")).ok()?;
+    let root = vdf::parse(&text);
+    let apps = vdf::get_ci(&root, &["UserLocalConfigStore", "Software", "Valve", "Steam", "apps"]).and_then(|a| a.as_object()).cloned().unwrap_or_default();
+    Some(apps.keys().cloned().collect())
+}
+
+/* Owned games ----------------------------------------------------------- */
+
+// Not games to show: test and experimental servers, dedicated servers, playtests.
+static NOT_GAMES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(test server|experimental server|public test|dedicated server|playtest)\b").unwrap());
+
+pub struct Owned {
+    pub appid: String,
+    pub name: String,
+}
+
+/// Owned games (and demos) that aren't installed. installed: the app ids that have an appmanifest.
+pub fn owned_not_installed(steam_path: &str, installed: &HashSet<String>, exclude: impl Fn(&str, &str) -> bool) -> Result<Vec<Owned>, String> {
+    let cache = Path::new(steam_path).join("appcache");
+    let pk = fs::read(cache.join("packageinfo.vdf")).map_err(|e| e.to_string())?;
+    let mut owned: HashSet<u32> = HashSet::new();
+    for (id, apps) in read_packages(&pk)? {
+        if id != 0 {
+            owned.extend(apps);
+        }
+    }
+    // Several accounts on this PC share the cache: leave out what only another
+    // account knows. A game no account knows yet stays: Steam lists a game in an
+    // account's localconfig.vdf only once it's been used (or Steam closes), so
+    // one just added to the library would otherwise never show.
+    let (active, count) = steam_accounts(steam_path);
+    let mine = match (&active, count > 1) {
+        (Some(a), true) => account_apps(steam_path, a),
+        _ => None,
+    };
+    let mut others: HashSet<String> = HashSet::new();
+    if let (Some(mine), Some(active)) = (&mine, &active) {
+        for d in fs::read_dir(Path::new(steam_path).join("userdata")).map(|rd| rd.flatten().filter_map(|e| e.file_name().into_string().ok()).collect::<Vec<_>>()).unwrap_or_default() {
+            if d == *active || !d.chars().all(|c| c.is_ascii_digit()) || d.is_empty() {
+                continue;
+            }
+            for id in account_apps(steam_path, &d).unwrap_or_default() {
+                if !mine.contains(&id) {
+                    others.insert(id);
+                }
+            }
+        }
+    }
+    let mut out: Vec<(u32, Owned)> = Vec::new();
+    read_apps(steam_path, &owned, &mut |id, a| {
+        let c = &a["common"];
+        let kind = crate::util::js_str(&c["type"]).to_lowercase();
+        let name = match &c["name"] {
+            Value::String(s) if !s.is_empty() => s.clone(),
+            _ => return,
+        };
+        if kind != "game" && kind != "demo" {
+            return;
+        }
+        if crate::util::truthy(&c["oslist"]) && !crate::util::js_str(&c["oslist"]).to_lowercase().contains("windows") {
+            return;
+        }
+        let sid = id.to_string();
+        if installed.contains(&sid) || NOT_GAMES.is_match(&name) || exclude(&sid, &name) || others.contains(&sid) {
+            return;
+        }
+        out.push((id, Owned { appid: sid, name }));
+    })?;
+    Ok(out.into_iter().map(|(_, o)| o).collect())
+}
+
+/// What installing a game needs: its install folder and sizes (Windows, public branch).
+pub fn app_details(steam_path: &str, appid: &str) -> Option<Value> {
+    let id: u32 = appid.parse().ok()?;
+    let mut found: Option<Value> = None;
+    let _ = read_apps(steam_path, &HashSet::from([id]), &mut |_, a| found = Some(a));
+    let found = found?;
+    let c = &found["common"];
+    let (mut size, mut download) = (0f64, 0f64);
+    if let Some(depots) = found["depots"].as_object() {
+        for (id, d) in depots {
+            if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) || !d.is_object() {
+                continue;
+            }
+            if crate::util::truthy(&d["dlcappid"]) || crate::util::truthy(&d["depotfromapp"]) || crate::util::truthy(&d["sharedinstall"]) {
+                continue; // DLC, redistributables
+            }
+            let os = &d["config"]["oslist"];
+            if crate::util::truthy(os) && !crate::util::js_str(os).to_lowercase().contains("windows") {
+                continue;
+            }
+            let m = &d["manifests"]["public"];
+            if !m.is_object() {
+                continue;
+            }
+            size += crate::util::num(&m["size"]);
+            download += crate::util::num(&m["download"]);
+        }
+    }
+    let name = c["name"].as_str().unwrap_or("").to_string();
+    let installdir = found["config"]["installdir"].as_str().filter(|s| !s.is_empty()).map(str::to_string).unwrap_or_else(|| name.clone());
+    Some(json!({ "name": name, "installdir": installdir, "size": size, "download": download }))
+}

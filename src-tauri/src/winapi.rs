@@ -1,0 +1,626 @@
+//! Windows shell bits the library needs: reading .lnk shortcuts (what
+//! Electron's shell.readShortcutLink did) and an executable's icon as PNG
+//! (what app.getFileIcon did). Both are called from blocking threads.
+
+use std::{ffi::c_void, path::Path};
+use windows::core::{Interface, HSTRING};
+use windows::Win32::Graphics::Gdi::{
+    CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, GetObjectW, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HGDIOBJ,
+};
+use windows::Win32::Storage::FileSystem::WIN32_FIND_DATAW;
+use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, STGM_READ};
+use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO};
+
+pub struct Shortcut {
+    pub target: String,
+    pub args: String,
+    pub cwd: String,
+}
+
+fn from_wide(buf: &[u16]) -> String {
+    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    String::from_utf16_lossy(&buf[..end])
+}
+
+/// COM for the current (blocking) thread, undone when dropped.
+struct Com(bool);
+impl Com {
+    fn init() -> Self {
+        Com(unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok())
+    }
+}
+impl Drop for Com {
+    fn drop(&mut self) {
+        if self.0 {
+            unsafe { CoUninitialize() };
+        }
+    }
+}
+
+pub fn read_shortcut(path: &Path) -> Option<Shortcut> {
+    let _com = Com::init();
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        let file: IPersistFile = link.cast().ok()?;
+        file.Load(&HSTRING::from(path.as_os_str()), STGM_READ).ok()?;
+        let mut target = [0u16; 1024];
+        let mut fd = WIN32_FIND_DATAW::default();
+        let _ = link.GetPath(&mut target, &mut fd, 0);
+        let mut args = [0u16; 4096];
+        let _ = link.GetArguments(&mut args);
+        let mut cwd = [0u16; 1024];
+        let _ = link.GetWorkingDirectory(&mut cwd);
+        Some(Shortcut { target: from_wide(&target), args: from_wide(&args), cwd: from_wide(&cwd) })
+    }
+}
+
+/// The executable's icon as a PNG, as Electron's app.getFileIcon(file, { size: 'large' })
+/// gave it: 48 x 48 (the shell's 32 x 32 one when that can't be had).
+pub fn exe_icon_png(path: &Path) -> Option<Vec<u8>> {
+    use windows::Win32::UI::Shell::SHDefExtractIconW;
+    let _com = Com::init();
+    unsafe {
+        let mut icon = HICON::default();
+        let size = 48u32 | (16u32 << 16);
+        if SHDefExtractIconW(&HSTRING::from(path.as_os_str()), 0, 0, Some(&mut icon), None, size).is_ok() && !icon.is_invalid() {
+            let png = icon_to_png(icon);
+            let _ = DestroyIcon(icon);
+            if png.is_some() {
+                return png;
+            }
+        }
+    }
+    file_icon_png(path)
+}
+
+/// A file's shell icon (programs, shortcuts, documents) as a PNG.
+pub fn file_icon_png(path: &Path) -> Option<Vec<u8>> {
+    use windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES;
+    use windows::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON};
+    let _com = Com::init();
+    unsafe {
+        let mut info = SHFILEINFOW::default();
+        let r = SHGetFileInfoW(&HSTRING::from(path.as_os_str()), FILE_FLAGS_AND_ATTRIBUTES(0), Some(&mut info), std::mem::size_of::<SHFILEINFOW>() as u32, SHGFI_ICON | SHGFI_LARGEICON);
+        if r == 0 || info.hIcon.is_invalid() {
+            return None;
+        }
+        let png = icon_to_png(info.hIcon);
+        let _ = DestroyIcon(info.hIcon);
+        png
+    }
+}
+
+/// A known folder's path (Desktop, Downloads, Videos…).
+pub fn known_folder(id: &windows::core::GUID) -> Option<String> {
+    use windows::Win32::UI::Shell::{SHGetKnownFolderPath, KF_FLAG_DEFAULT};
+    unsafe {
+        let p = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok()?;
+        let s = p.to_string().ok();
+        windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as _));
+        s.filter(|s| !s.is_empty())
+    }
+}
+unsafe fn bitmap_bits(dc: windows::Win32::Graphics::Gdi::HDC, bmp: windows::Win32::Graphics::Gdi::HBITMAP, w: i32, h: i32) -> Option<Vec<u8>> {
+    let mut bmi = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: w,
+            biHeight: -h, // top-down
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut buf = vec![0u8; (w * h * 4) as usize];
+    let lines = GetDIBits(dc, bmp, 0, h as u32, Some(buf.as_mut_ptr() as *mut c_void), &mut bmi, DIB_RGB_COLORS);
+    (lines == h).then_some(buf)
+}
+
+unsafe fn icon_to_png(icon: HICON) -> Option<Vec<u8>> {
+    let mut info = ICONINFO::default();
+    GetIconInfo(icon, &mut info).ok()?;
+    let color = info.hbmColor;
+    let mask = info.hbmMask;
+    let cleanup = || {
+        let _ = DeleteObject(HGDIOBJ(color.0));
+        let _ = DeleteObject(HGDIOBJ(mask.0));
+    };
+    if color.is_invalid() {
+        cleanup();
+        return None;
+    }
+    let mut bm = BITMAP::default();
+    if GetObjectW(HGDIOBJ(color.0), std::mem::size_of::<BITMAP>() as i32, Some(&mut bm as *mut _ as *mut c_void)) == 0 {
+        cleanup();
+        return None;
+    }
+    let (w, h) = (bm.bmWidth, bm.bmHeight);
+    let dc = CreateCompatibleDC(None);
+    let bgra = bitmap_bits(dc, color, w, h);
+    let mask_bits = bitmap_bits(dc, mask, w, h);
+    let _ = DeleteDC(dc);
+    cleanup();
+    let mut px = bgra?;
+    // Old icons have no alpha channel: take transparency from the mask.
+    if px.chunks(4).all(|p| p[3] == 0) {
+        if let Some(m) = mask_bits {
+            for (p, mp) in px.chunks_mut(4).zip(m.chunks(4)) {
+                p[3] = if mp[0] == 0 { 255 } else { 0 };
+            }
+        }
+    }
+    for p in px.chunks_mut(4) {
+        p.swap(0, 2); // BGRA -> RGBA
+    }
+    let mut out = Vec::new();
+    {
+        let mut enc = png::Encoder::new(&mut out, w as u32, h as u32);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut writer = enc.write_header().ok()?;
+        writer.write_image_data(&px).ok()?;
+    }
+    Some(out)
+}
+
+/* ---------------- Overlay window placement ---------------- */
+
+use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromRect, MONITORINFO, MONITOR_DEFAULTTOPRIMARY};
+use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW};
+
+/// The full rectangle (physical pixels) of the monitor showing most of the
+/// given rectangle; the primary monitor when there is none.
+pub fn monitor_rect(x: i32, y: i32, w: i32, h: i32) -> (i32, i32, i32, i32) {
+    unsafe {
+        let r = RECT { left: x, top: y, right: x + w.max(1), bottom: y + h.max(1) };
+        let mon = MonitorFromRect(&r, MONITOR_DEFAULTTOPRIMARY);
+        let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if GetMonitorInfoW(mon, &mut info).as_bool() {
+            let m = info.rcMonitor;
+            (m.left, m.top, m.right - m.left, m.bottom - m.top)
+        } else {
+            (0, 0, 1920, 1080)
+        }
+    }
+}
+
+fn hwnd(h: isize) -> HWND {
+    HWND(h as *mut c_void)
+}
+
+/// Show a window over a rectangle, topmost, without activating it.
+pub fn show_topmost_at(h: isize, (x, y, w, ht): (i32, i32, i32, i32)) {
+    unsafe {
+        let _ = SetWindowPos(hwnd(h), Some(HWND_TOPMOST), x, y, w, ht, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
+}
+
+/// Hide a window shown with show_topmost_at (Tauri doesn't know it is visible).
+pub fn hide_window(h: isize) {
+    unsafe {
+        let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(hwnd(h), windows::Win32::UI::WindowsAndMessaging::SW_HIDE);
+    }
+}
+
+/* ---------------- Launcher window state ---------------- */
+
+pub fn foreground_hwnd() -> isize {
+    unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow().0 as isize }
+}
+
+pub fn is_visible(h: isize) -> bool {
+    h != 0 && unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(hwnd(h)).as_bool() }
+}
+
+pub fn is_iconic(h: isize) -> bool {
+    h != 0 && unsafe { windows::Win32::UI::WindowsAndMessaging::IsIconic(hwnd(h)).as_bool() }
+}
+
+/// The page keeps its size while the window is minimized. Windows sizes a
+/// minimized window's client area to 160 × 28, and the WebView followed it:
+/// the page was laid out at that size and, back from the game, laid out and
+/// painted again at full size while the first frames waited (a 57 ms layout
+/// and ~90 ms of GPU work, debug mode trace). Electron never resized its
+/// page there. That one size message is not passed on (tao tracks the
+/// minimized state from WM_SYSCOMMAND, not from it); restoring sends the
+/// same size as before, so nothing changes.
+pub fn keep_size_when_minimized(h: isize) {
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+    use windows::Win32::UI::WindowsAndMessaging::{SIZE_MINIMIZED, WM_SIZE};
+    unsafe extern "system" fn keep(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _id: usize, _data: usize) -> LRESULT {
+        if msg == WM_SIZE && wp.0 as u32 == SIZE_MINIMIZED {
+            return LRESULT(0);
+        }
+        unsafe { DefSubclassProc(w, msg, wp, lp) }
+    }
+    if h != 0 {
+        unsafe {
+            let _ = SetWindowSubclass(hwnd(h), Some(keep), 0x5053_6b73, 0);
+        }
+    }
+}
+
+/// Whether window `top` hides all of window `h`, as Chromium's occlusion
+/// tracking decides it (native_window_occlusion_tracker_win.cc): a visible,
+/// opaque window of another program whose rectangle covers `h`'s. See-through
+/// windows (click-through, layered with transparency, per-pixel alpha, no
+/// redirection surface such as Game Bar), shaped and cloaked ones (another
+/// desktop) and the launcher's own windows never count.
+pub fn covers(top: isize, h: isize) -> bool {
+    #[repr(C)]
+    #[derive(Default)]
+    struct Rect {
+        l: i32,
+        t: i32,
+        r: i32,
+        b: i32,
+    }
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetWindowRect(h: isize, r: *mut Rect) -> i32;
+        fn GetWindowLongPtrW(h: isize, index: i32) -> isize;
+        fn GetWindowThreadProcessId(h: isize, pid: *mut u32) -> u32;
+        fn GetLayeredWindowAttributes(h: isize, key: *mut u32, alpha: *mut u8, flags: *mut u32) -> i32;
+        fn GetWindowRgnBox(h: isize, r: *mut Rect) -> i32;
+    }
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmGetWindowAttribute(h: isize, attr: u32, out: *mut c_void, size: u32) -> i32;
+    }
+    const GWL_EXSTYLE: i32 = -20;
+    const WS_EX_TRANSPARENT: isize = 0x20;
+    const WS_EX_LAYERED: isize = 0x80000;
+    const WS_EX_NOREDIRECTIONBITMAP: isize = 0x200000;
+    const LWA_COLORKEY: u32 = 1;
+    const LWA_ALPHA: u32 = 2;
+    const DWMWA_CLOAKED: u32 = 14;
+    const NULLREGION: i32 = 1;
+    if top == 0 || h == 0 || top == h || !is_visible(top) || is_iconic(top) {
+        return false;
+    }
+    unsafe {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(top, &mut pid);
+        if pid == std::process::id() {
+            return false;
+        }
+        let ex = GetWindowLongPtrW(top, GWL_EXSTYLE);
+        if ex & (WS_EX_TRANSPARENT | WS_EX_NOREDIRECTIONBITMAP) != 0 {
+            return false;
+        }
+        if ex & WS_EX_LAYERED != 0 {
+            let (mut key, mut alpha, mut flags) = (0u32, 0u8, 0u32);
+            // Fails for per-pixel alpha (UpdateLayeredWindow): see-through.
+            if GetLayeredWindowAttributes(top, &mut key, &mut alpha, &mut flags) == 0 || flags & LWA_COLORKEY != 0 || (flags & LWA_ALPHA != 0 && alpha != 255) {
+                return false;
+            }
+        }
+        let mut cloaked = 0u32;
+        if DwmGetWindowAttribute(top, DWMWA_CLOAKED, &mut cloaked as *mut u32 as *mut c_void, 4) == 0 && cloaked != 0 {
+            return false;
+        }
+        let mut rgn = Rect::default();
+        let kind = GetWindowRgnBox(top, &mut rgn);
+        if kind != 0 && kind != NULLREGION {
+            return false;
+        }
+        let (mut a, mut b) = (Rect::default(), Rect::default());
+        if GetWindowRect(top, &mut a) == 0 || GetWindowRect(h, &mut b) == 0 {
+            return false;
+        }
+        a.l <= b.l && a.t <= b.t && a.r >= b.r && a.b >= b.b
+    }
+}
+
+/// win.restore() if minimized, then win.show().
+pub fn restore_and_show(h: isize) {
+    use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_RESTORE, SW_SHOW};
+    if h == 0 {
+        return;
+    }
+    unsafe {
+        if is_iconic(h) {
+            let _ = ShowWindow(hwnd(h), SW_RESTORE);
+        }
+        if !is_visible(h) {
+            let _ = ShowWindow(hwnd(h), SW_SHOW);
+        }
+    }
+}
+
+pub fn set_topmost(h: isize, on: bool) {
+    use windows::Win32::UI::WindowsAndMessaging::HWND_NOTOPMOST;
+    unsafe {
+        let _ = SetWindowPos(hwnd(h), Some(if on { HWND_TOPMOST } else { HWND_NOTOPMOST }), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
+    }
+}
+
+/// win.moveTop()
+pub fn move_top(h: isize) {
+    use windows::Win32::UI::WindowsAndMessaging::HWND_TOP;
+    unsafe {
+        let _ = SetWindowPos(hwnd(h), Some(HWND_TOP), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum WinEvent {
+    Foreground,
+    MinimizeStart,
+    MinimizeEnd,
+}
+
+static WIN_EVENT_CB: std::sync::OnceLock<fn(WinEvent, isize)> = std::sync::OnceLock::new();
+
+unsafe extern "system" fn win_event_proc(
+    _hook: windows::Win32::UI::Accessibility::HWINEVENTHOOK,
+    event: u32,
+    h: HWND,
+    id_object: i32,
+    _child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    use windows::Win32::UI::WindowsAndMessaging::{EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, OBJID_WINDOW};
+    if id_object != OBJID_WINDOW.0 {
+        return;
+    }
+    let kind = match event {
+        EVENT_SYSTEM_FOREGROUND => WinEvent::Foreground,
+        EVENT_SYSTEM_MINIMIZESTART => WinEvent::MinimizeStart,
+        EVENT_SYSTEM_MINIMIZEEND => WinEvent::MinimizeEnd,
+        _ => return,
+    };
+    if let Some(cb) = WIN_EVENT_CB.get() {
+        cb(kind, h.0 as isize);
+    }
+}
+
+/// Foreground and minimize events for every window, on this thread (it runs
+/// a message loop for them and never returns).
+pub fn run_win_event_hook(cb: fn(WinEvent, isize)) {
+    use windows::Win32::UI::Accessibility::SetWinEventHook;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        DispatchMessageW, GetMessageW, TranslateMessage, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, MSG, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
+    };
+    let _ = WIN_EVENT_CB.set(cb);
+    unsafe {
+        let _ = WINEVENT_SKIPOWNPROCESS; // our own windows count too
+        let _fg = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(win_event_proc), 0, 0, WINEVENT_OUTOFCONTEXT);
+        let _min = SetWinEventHook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, None, Some(win_event_proc), 0, 0, WINEVENT_OUTOFCONTEXT);
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+}
+
+/// The process list: (pid, parent pid, exe name).
+pub fn processes() -> Vec<(u32, u32, String)> {
+    use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
+    let mut out = Vec::new();
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return out };
+        let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        if Process32FirstW(snap, &mut e).is_ok() {
+            loop {
+                out.push((e.th32ProcessID, e.th32ParentProcessID, from_wide(&e.szExeFile)));
+                if Process32NextW(snap, &mut e).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = windows::Win32::Foundation::CloseHandle(snap);
+    }
+    out
+}
+
+/// WebView2's processes under this one: (its browser processes, everything
+/// they started: renderers, GPU, utilities).
+pub fn webview_processes(own: u32) -> (Vec<u32>, Vec<u32>) {
+    let procs = processes();
+    let browser: Vec<u32> = procs.iter().filter(|(_, ppid, name)| *ppid == own && name.eq_ignore_ascii_case("msedgewebview2.exe")).map(|p| p.0).collect();
+    let mut helpers: Vec<u32> = Vec::new();
+    let mut frontier = browser.clone();
+    while let Some(parent) = frontier.pop() {
+        for (pid, ppid, _) in &procs {
+            if *ppid == parent && !helpers.contains(pid) && !browser.contains(pid) {
+                helpers.push(*pid);
+                frontier.push(*pid);
+            }
+        }
+    }
+    (browser, helpers)
+}
+
+/* ---------------- Shell, clipboard, time ---------------- */
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// "10.0.26200" (process.getSystemVersion()).
+pub fn os_version() -> String {
+    #[repr(C)]
+    struct OsVersionInfo {
+        size: u32,
+        major: u32,
+        minor: u32,
+        build: u32,
+        platform: u32,
+        csd: [u16; 128],
+    }
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn RtlGetVersion(info: *mut OsVersionInfo) -> i32;
+    }
+    let mut v = OsVersionInfo { size: std::mem::size_of::<OsVersionInfo>() as u32, major: 0, minor: 0, build: 0, platform: 0, csd: [0; 128] };
+    unsafe { RtlGetVersion(&mut v) };
+    format!("{}.{}.{}", v.major, v.minor, v.build)
+}
+
+/// The clipboard's text ("" when it has none).
+pub fn clipboard_text() -> String {
+    use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
+    use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+    const CF_UNICODETEXT: u32 = 13;
+    unsafe {
+        if OpenClipboard(None).is_err() {
+            return String::new();
+        }
+        let mut out = String::new();
+        if let Ok(h) = GetClipboardData(CF_UNICODETEXT) {
+            let g = windows::Win32::Foundation::HGLOBAL(h.0);
+            let p = GlobalLock(g) as *const u16;
+            if !p.is_null() {
+                let mut len = 0;
+                while *p.add(len) != 0 {
+                    len += 1;
+                }
+                out = String::from_utf16_lossy(std::slice::from_raw_parts(p, len));
+                let _ = GlobalUnlock(g);
+            }
+        }
+        let _ = CloseClipboard();
+        out
+    }
+}
+
+/// shell.trashItem: to the Recycle Bin. True when it went.
+pub fn trash(path: &str) -> bool {
+    use windows::Win32::UI::Shell::{SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE, SHFILEOPSTRUCTW};
+    let mut from: Vec<u16> = path.encode_utf16().collect();
+    from.push(0);
+    from.push(0); // double-null terminated list
+    let mut op = SHFILEOPSTRUCTW {
+        wFunc: FO_DELETE,
+        pFrom: windows::core::PCWSTR(from.as_ptr()),
+        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT).0 as u16,
+        ..Default::default()
+    };
+    unsafe { SHFileOperationW(&mut op) == 0 && !op.fAnyOperationsAborted.as_bool() }
+}
+
+fn shell_execute(verb: &str, file: &str, params: Option<&str>) {
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let (v, f) = (wide(verb), wide(file));
+    let p = params.map(wide);
+    unsafe {
+        ShellExecuteW(None, windows::core::PCWSTR(v.as_ptr()), windows::core::PCWSTR(f.as_ptr()), p.as_ref().map(|p| windows::core::PCWSTR(p.as_ptr())).unwrap_or(windows::core::PCWSTR::null()), windows::core::PCWSTR::null(), SW_SHOWNORMAL);
+    }
+}
+
+/// shell.openExternal: a link (https, steam://, discord://…) with its program.
+pub fn open_external(url: &str) {
+    let url = url.to_string();
+    std::thread::spawn(move || {
+        let _com = Com::init();
+        shell_execute("open", &url, None);
+    });
+}
+
+/// shell.openPath: a file with its program, or a folder in Explorer.
+pub fn open_path(p: &str) {
+    open_external(p);
+}
+
+/// shell.showItemInFolder: Explorer with the item selected.
+pub fn show_in_folder(p: &str) {
+    let arg = format!("/select,\"{p}\"");
+    std::thread::spawn(move || {
+        let _com = Com::init();
+        shell_execute("open", "explorer.exe", Some(&arg));
+    });
+}
+
+/// (total, free for the user) bytes of the drive a path is on.
+pub fn disk_space(root: &str) -> Option<(u64, u64)> {
+    use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let w = wide(root);
+    let (mut free, mut total) = (0u64, 0u64);
+    unsafe { GetDiskFreeSpaceExW(windows::core::PCWSTR(w.as_ptr()), Some(&mut free), Some(&mut total), None).ok()? };
+    Some((total, free))
+}
+
+/// Local time now: (year, month, day, hour, minute, second).
+pub fn local_now() -> (u16, u16, u16, u16, u16, u16) {
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    (t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
+}
+
+/// A local date and time as epoch milliseconds (new Date(y, m - 1, d, h, mi, s)).
+pub fn local_to_utc_ms(y: i32, mo: i32, d: i32, h: i32, mi: i32, s: i32) -> Option<i64> {
+    use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
+    use windows::Win32::System::Time::{SystemTimeToFileTime, TzSpecificLocalTimeToSystemTime};
+    let local = SYSTEMTIME { wYear: y as u16, wMonth: mo as u16, wDay: d as u16, wHour: h as u16, wMinute: mi as u16, wSecond: s as u16, ..Default::default() };
+    let mut utc = SYSTEMTIME::default();
+    let mut ft = FILETIME::default();
+    unsafe {
+        TzSpecificLocalTimeToSystemTime(None, &local, &mut utc).ok()?;
+        SystemTimeToFileTime(&utc, &mut ft).ok()?;
+    }
+    let ticks = ((ft.dwHighDateTime as u64) << 32) | ft.dwLowDateTime as u64;
+    Some((ticks / 10_000) as i64 - 11_644_473_600_000)
+}
+
+/// Sleep (Power › Sleep), as Windows Forms' SetSuspendState("Suspend").
+pub fn sleep_pc() {
+    std::thread::spawn(|| {
+        #[link(name = "powrprof")]
+        extern "system" {
+            fn SetSuspendState(hibernate: u8, force: u8, wake_events_disabled: u8) -> u8;
+        }
+        unsafe { SetSuspendState(0, 0, 0) };
+    });
+}
+
+/// Electron's single-instance lock: one launcher per data folder, so a copy
+/// started with --user-data-dir runs beside the real one. False when another
+/// launcher already runs on this folder (it has been told to come forward,
+/// and `on_second` runs in it).
+pub fn single_instance(dir: &Path, on_second: impl Fn() + Send + 'static) -> bool {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateMutexW(attrs: *const c_void, owner: i32, name: *const u16) -> isize;
+        fn CreateEventW(attrs: *const c_void, manual: i32, initial: i32, name: *const u16) -> isize;
+        fn SetEvent(h: isize) -> i32;
+        fn WaitForSingleObject(h: isize, ms: u32) -> u32;
+        fn GetLastError() -> u32;
+    }
+    #[link(name = "user32")]
+    extern "system" {
+        fn AllowSetForegroundWindow(pid: u32) -> i32;
+    }
+    let key = crate::util::hash_id("PS5GameLauncher", &dir.to_string_lossy());
+    let event = wide(&format!(r"Local\{key}-show"));
+    let mutex = wide(&format!(r"Local\{key}"));
+    unsafe {
+        let e = CreateEventW(std::ptr::null(), 0, 0, event.as_ptr());
+        // The mutex stays open while the launcher runs: that is the lock.
+        let m = CreateMutexW(std::ptr::null(), 0, mutex.as_ptr());
+        if m != 0 && GetLastError() == 183 {
+            // ERROR_ALREADY_EXISTS: the running one comes forward (it may take
+            // the foreground, as this start was the user's).
+            if e != 0 {
+                AllowSetForegroundWindow(u32::MAX);
+                SetEvent(e);
+            }
+            return false;
+        }
+        if e != 0 {
+            std::thread::spawn(move || {
+                while WaitForSingleObject(e, u32::MAX) == 0 {
+                    on_second();
+                }
+            });
+        }
+    }
+    true
+}

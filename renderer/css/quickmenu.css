@@ -212,7 +212,6 @@
 }
 
 .qm-btn.focused {
-  background: rgba(255, 255, 255, 0.16);
   box-shadow: 0 0 0 0.3rem #fff, 0 0 2.4rem rgba(255, 255, 255, 0.25);
   color: #fff;
   transform: scale(1.06);
@@ -339,8 +338,8 @@
   transition: background 0.18s, box-shadow 0.18s;
 }
 
+/* Focused: only the ring, no fill. */
 .qp-row.focused {
-  background: rgba(255, 255, 255, 0.09);
   box-shadow: inset 0 0 0 0.2rem #fff;
 }
 
@@ -382,8 +381,7 @@
   text-overflow: ellipsis;
 }
 
-.qp-val,
-.qp-num {
+.qp-val {
   font-size: 2.1rem;
   color: var(--text-2);
 }
@@ -406,26 +404,12 @@
   color: var(--text-4);
 }
 
-/* Range rows: label line + slider */
-.qp-row.t-range {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 0.6rem;
-  padding-bottom: 1rem;
-}
-
-.qp-range-head {
-  display: flex;
-  align-items: center;
-  gap: 1.8rem;
-}
-
-.qp-range-head .qp-label {
-  flex: 1;
-}
-
+/* Range rows, as the PS5's Sound card: icon and name, the slider at the right
+   (23rem, measured), no number. */
 .qp-row.t-range .ps-slider {
-  margin: 0 0.4rem;
+  flex: none;
+  width: 23rem;
+  min-width: 0;
   cursor: pointer;
 }
 
@@ -457,7 +441,7 @@
   font-size: 3rem;
   background: rgba(255, 255, 255, 0.08);
   color: #fff;
-  transition: background 0.18s, box-shadow 0.18s, transform 0.25s var(--ease-out), color 0.18s;
+  transition: background 0.18s, box-shadow 0.18s, transform 0.25s var(--ease-out), color 0.054s steps(1, end);
 }
 
 .qp-btn.big {
@@ -702,8 +686,10 @@
 
 .qm-eq i {
   width: 0.3rem;
+  height: 1.4rem;
   background: var(--green);
   border-radius: 0.15rem;
+  transform-origin: 50% 100%;
   animation: eq 0.9s ease-in-out infinite alternate;
 }
 
@@ -711,8 +697,8 @@
 .qm-eq i:nth-child(3) { animation-delay: -0.6s; }
 
 @keyframes eq {
-  from { height: 0.3rem; }
-  to { height: 1.4rem; }
+  from { transform: scaleY(0.21); }
+  to { transform: none; }
 }
 
 /* ---- Focus ring / glint integration ---------------------------------- */
@@ -730,8 +716,25 @@
   box-shadow: none;
 }
 
-/* Selected control-centre icon: colours invert (light disc, dark glyph). */
+/* Selected control-centre icon: colours invert (light disc, dark glyph).
+   The disc fades in and out through --qm-disc (a gradient can't transition
+   itself), and the glyph flips colour once the disc is about half lit, so it always stands out:
+   no blank white disc when an icon gains focus, no dark glyph on the dark
+   bar when it loses it. */
+@property --qm-disc {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
 .qm-btn {
+  --qm-disc: 0;
+  background: radial-gradient(
+    circle at 50% 30%,
+    rgb(255 255 255 / var(--qm-disc)) 0%,
+    rgb(230 231 234 / var(--qm-disc)) 55%,
+    rgb(201 203 208 / var(--qm-disc)) 100%
+  );
   --fx-r: 3.3rem;
   --fx-gap: 0.42rem;
   --fx-w: 0.26rem;
@@ -741,7 +744,13 @@
 
 .qm-btn.focused {
   --qm-indicator-shift: calc(0.9rem + var(--fx-gap) + var(--fx-w) + 0.45rem);
-  background: radial-gradient(circle at 50% 30%, #ffffff 0%, #e6e7ea 55%, #c9cbd0 100%);
+  --qm-disc: 1;
+  background: radial-gradient(
+    circle at 50% 30%,
+    rgb(255 255 255 / var(--qm-disc)) 0%,
+    rgb(230 231 234 / var(--qm-disc)) 55%,
+    rgb(201 203 208 / var(--qm-disc)) 100%
+  );
   color: #16181d;
   box-shadow: 0 0.6rem 1.8rem rgba(0, 0, 0, 0.45);
   transform: scale(1.05);
@@ -1138,7 +1147,10 @@
   --glint: 0.1;
 }
 
+/* No light disc while customizing; --qm-disc stays 0 too, or the disc would
+   flash back in and fade out on the button focus leaves. */
 .qm.customizing .qm-btn.focused {
+  --qm-disc: 0;
   background: none;
   color: #fff;
   box-shadow: none;
@@ -1147,7 +1159,7 @@
 
 /* Selected: the ring gives a little press and springs back. */
 .qm.customizing .qm-btn.press::before {
-  animation: qmPress 0.34s cubic-bezier(0.3, 0.6, 0.35, 1), ringSwing 3.5s steps(105) infinite alternate;
+  animation: qmPress 0.34s cubic-bezier(0.3, 0.6, 0.35, 1);
 }
 
 @keyframes qmPress {
@@ -1324,6 +1336,11 @@
   background: rgba(36, 37, 41, 0.98);
 }
 
+/* Another Social tab: its content fades in 0.11 s later over 0.21 s (Settings' tabs, measured on the PS5). */
+.gb-main.swap {
+  animation: listIn 0.21s linear 0.11s both;
+}
+
 .gb-rail {
   flex: none;
   width: 13rem;
@@ -1360,7 +1377,7 @@
 }
 
 .gb-tab.focused {
-  --gb-cut: rgb(55, 56, 60);
+  --gb-cut: rgb(30, 31, 34);
 }
 
 .gb-tab.on {
@@ -1368,7 +1385,7 @@
 }
 
 .gb-tab.focused {
-  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
 }
 
 .gb-dot {
@@ -1445,7 +1462,7 @@
   place-items: center;
   background: rgba(255, 255, 255, 0.13);
   color: #fff;
-  transition: background 0.18s, color 0.18s, transform 0.18s;
+  transition: background 0.18s, color 0.054s steps(1, end), transform 0.18s;
 }
 
 .gb-pill {
@@ -1807,11 +1824,27 @@
 
 /* A panel open: the other controls in the bar step back (as on the PS5), its own stays lit. */
 .qm-btn {
-  transition: background 0.2s, box-shadow 0.2s, color 0.2s, opacity 0.25s var(--ease), transform 0.25s var(--ease-out);
+  transition: --qm-disc 0.2s var(--ease), box-shadow 0.2s, color 0.03s steps(1, end), opacity 0.25s var(--ease), transform 0.25s var(--ease-out);
 }
 
 .qm.panel-open .qm-btn:not(.active):not(.focused) {
   opacity: 0.35;
+}
+
+/* Its card open with nothing in it to choose (no notifications, say), so the
+   focus stays on the control: it shows as open (white, the dot under it), as
+   the others do with their card open, not as a lit button. */
+.qm.panel-open .qm-btn.active.focused {
+  --qm-disc: 0;
+  --qm-indicator-shift: 0rem;
+  color: #fff;
+  box-shadow: none;
+  transform: none;
+}
+
+.qm.panel-open .qm-btn.active.focused::before,
+.qm.panel-open .qm-btn.active.focused::after {
+  opacity: 0 !important;
 }
 
 /* Customize: the controls that are always there (no checkbox) are greyed, as on the PS5. */
@@ -1822,4 +1855,74 @@
 /* The message sits on the black band, not under it. */
 .qm-custom-msg {
   z-index: 2;
+}
+
+/* These buttons grow when focused, and the ring grows with them (it is drawn
+   by the button), so it doesn't also shrink into place on its own, which
+   would go on after the button has settled. It still goes at once when focus
+   moves on (base.css). */
+.qp-btn::before,
+.qm-btn::before {
+  transform: none;
+}
+
+
+/* The quick menu's cards, as on the PS5 (measured from a PS5 screenshot of
+   its Sound card): a smooth fade from a light slate grey at the bottom-left
+   corner, rgb(41,43,47), through a bluer grey, to rgb(25,26,31) a little past
+   the middle of the card, which stays that colour to the top-right. Sized to
+   the card, so every card fades the same way. Moving a slider (.adjust-on,
+   quickmenu.js) flattens it to rgb(18,20,26) and dims everything but that row
+   to 47% in 0.15 s (from a PS5 video). */
+.qm-panel {
+  border-radius: 1.2rem;
+  background: radial-gradient(
+    ellipse farthest-corner at 3.2% 97.5%,
+    rgb(40.5, 43.4, 46.8) 0%,
+    rgb(40.2, 43, 46.2) 6%,
+    rgb(39.9, 42.6, 46) 10%,
+    rgb(39, 41.2, 45) 14%,
+    rgb(38.4, 39.6, 44.2) 18%,
+    rgb(37.5, 38.4, 42.5) 22%,
+    rgb(36.3, 36.9, 41.5) 26%,
+    rgb(34.4, 35.9, 40.4) 30%,
+    rgb(33, 34.1, 39.1) 34%,
+    rgb(31.2, 32.5, 37.4) 38%,
+    rgb(29.2, 31.4, 36.2) 42%,
+    rgb(27.8, 30.3, 35) 46%,
+    rgb(25.9, 28.6, 34) 50%,
+    rgb(24.6, 27.3, 32.3) 54%,
+    rgb(24.3, 26.4, 31.4) 58%,
+    rgb(24.6, 25.8, 30.9) 64%,
+    rgb(24.8, 25.9, 30.9) 100%
+  );
+  box-shadow: 0 2rem 6rem rgba(0, 0, 0, 0.55), inset 0 0 0 200rem rgba(18, 20, 26, 0);
+  transition: box-shadow 0.1s linear;
+}
+
+.qm-panel.adjust-on {
+  box-shadow: 0 2rem 6rem rgba(0, 0, 0, 0.55), inset 0 0 0 200rem rgb(18, 20, 26);
+  transition: box-shadow 0.15s cubic-bezier(0.38, 0.55, 0.35, 1);
+}
+
+/* Back in 0.1 s (.adjust-off for a moment after). */
+.qm-panel.adjust-off .qp-head,
+.qm-panel.adjust-off .mp,
+.qm-panel.adjust-off .qp-row > * {
+  transition: opacity 0.1s linear;
+}
+
+.qm-panel.adjust-on .qp-head,
+.qm-panel.adjust-on .mp,
+.qm-panel.adjust-on .qp-row:not(.adjusting) > * {
+  opacity: 0.47;
+  transition: opacity 0.15s cubic-bezier(0.38, 0.55, 0.35, 1);
+}
+
+/* The row being moved shows no ring, only its knob. */
+.qp-row.adjusting.fx::before,
+.qp-row.adjusting.fx::after,
+.qp-row.adjusting > .fx-wave {
+  opacity: 0 !important;
+  transition: none !important;
 }

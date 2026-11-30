@@ -17,14 +17,25 @@ import { t } from '../i18n.js';
 const STEP = 35.2; // rem between avatar centres
 
 /**
- * @param {{ welcome: boolean, setHandler: Function, intro: (stage: BootStage) => Promise<void> }} o
+ * @param {{ welcome: boolean, setHandler: Function, intro: (stage: BootStage) => Promise<void>, setup?: (stage: BootStage) => Promise<void>, quiet?: boolean }} o
  *   intro plays the home screen's build-in; it resolves once the home screen
- *   can take input.
+ *   can take input. setup: the first-time setup, run over the stage (which
+ *   then shows the Settings light rays) before the home screen comes in.
+ *   quiet: no start-up sound (the window was only reloaded).
  */
-export async function runBoot({ welcome, setHandler, intro }) {
-  const stage = new BootStage().mount();
-  sfx.boot();
+export async function runBoot({ welcome, setHandler, intro, setup = null, quiet = false }) {
+  // The Settings light rays (ui/lightbg.js) behind the welcome screen too,
+  // not the spotlight (the user's choice, 2026-11-29).
+  const stage = new BootStage({ rays: true }).mount();
+  if (!quiet) sfx.boot();
   setHandler(() => {});
+  if (setup) {
+    await setup(stage);
+    stage.dimParticles();
+    await sleep(500);
+    await intro(stage);
+    return;
+  }
   if (!welcome) {
     stage.dimParticles();
     await sleep(700);
@@ -175,7 +186,7 @@ class Welcome {
     if (it.type === 'add') {
       sfx.select();
       this.busy = true;
-      const name = await textDialog({ title: 'Add User', placeholder: 'Name', okLabel: 'Add' });
+      const name = await textDialog({ title: 'Add User', placeholder: 'Name', okLabel: 'Add', capitalize: true });
       this.busy = false;
       if (name && name.trim()) {
         const p = await addProfile(name.trim());
@@ -209,7 +220,7 @@ class Welcome {
           label: 'Change Name…',
           icon: 'edit',
           run: async () => {
-            const name = await textDialog({ title: 'Profile Name', value: p.name });
+            const name = await textDialog({ title: 'Profile Name', value: p.name, capitalize: true });
             if (name && name.trim()) await updateProfile(p.id, { name: name.trim() });
           },
         },
