@@ -19,16 +19,22 @@
 
 .tb-tabs {
   display: flex;
-  /* "Media" starts 8.6rem after "Games", as on the PS5. */
-  gap: 3.3rem;
+  /* "Media" starts 8.6rem after "Games", as on the PS5 (the names stay where
+     they were with the measured ring below). */
+  gap: 4.96rem;
+  margin-left: 0.83rem;
 }
 
+/* The focused tab's ring, measured on a PS5 screenshot: 14.3 x 7.6rem round
+   "Games", square-ish corners (0.4rem), 1.45rem from the name on either side. */
 .tb-tab {
   font-size: 3.7rem;
   font-weight: 400;
   color: var(--text-3);
-  padding: 0.6rem 2rem;
-  border-radius: 1.2rem;
+  height: 7.04rem;
+  padding: 0 1.17rem;
+  align-items: center;
+  border-radius: 0.4rem;
   letter-spacing: 0.005em;
   transition: color 0.25s, box-shadow 0.25s, background 0.25s;
 }
@@ -77,8 +83,6 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
 }
 
 .tb-tab.focused {
-  box-shadow: var(--ring);
-  background: rgba(255, 255, 255, 0.08);
   color: #fff;
 }
 
@@ -849,10 +853,11 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
 }
 
 /* ---- Focus ring / glint integration ---------------------------------- */
+/* (The tabs' ring: measured on the PS5, see .tb-tab above.) */
 .tb-tab {
   position: relative;
-  --fx-r: 1.2rem;
-  --fx-gap: 0.25rem;
+  --fx-r: 0.4rem;
+  --fx-gap: 0rem;
 }
 
 .tb-tab.focused {
@@ -935,15 +940,21 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   border-radius: inherit;
 }
 
-/* Game Library tile: see-through glass instead of a solid grey */
+/* Game Library tile, as the PS5's (measured from a screenshot): a dark
+   see-through square, the art behind it at about 40% (no blur, no edge), and
+   its glyph (icons.js psLibrary) half the tile wide, in a light grey. */
 .tile-library .tile-inner {
-  background: rgba(255, 255, 255, 0.1);
-  backdrop-filter: blur(1.4rem) saturate(1.3);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+  background: rgba(8, 9, 12, 0.62);
 }
 
 .library-art {
   background: transparent;
+  color: #dedddc;
+}
+
+.tile-art.library-art svg {
+  width: 54.5%;
+  height: 54.5%;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1900,6 +1911,7 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
 
 /* These buttons grow when focused, and the ring grows with them (it is drawn
    by the button), so it doesn't also shrink into place on its own, which
@@ -1907,5 +1919,49 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
    moves on (base.css). */
 .tb-icon::before,
 .hub-btn::before {
+  transform: none;
+}
+
+/* The Game Library tile (PS5, measured from a video): 0.45 s after the tile
+   is reached, the library's background fades in over the home one and, under
+   the tile, the library's first two rows of covers with "All" and "Sort by",
+   exactly where the library has them but 11.2rem lower. Down goes in: the
+   library takes over in place (library.js playEntry). Leaving the tile, they
+   go at once. */
+.home-libbg {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(70% 80% at 85% 10%, rgba(70, 80, 110, 0.18), transparent 60%),
+    linear-gradient(180deg, rgba(4, 5, 10, 0.86), rgba(2, 3, 7, 0.94));
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s linear;
+}
+
+.home-libpreview {
+  position: absolute;
+  top: 39rem;
+  left: 17.4rem;
+  display: grid;
+  grid-template-columns: repeat(5, 29.6rem);
+  gap: 2.5rem;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.12s linear;
+}
+
+.home-view.lib-on .home-libbg {
+  opacity: 1;
+  transition: opacity 0.25s linear 0.45s;
+}
+
+.home-view.lib-on .home-libpreview {
+  opacity: 1;
+  transition: opacity 0.3s linear 0.5s;
+}
+
+/* Its covers don't take focus here. */
+.home-libpreview .lib-tile {
   transform: none;
 }

@@ -120,8 +120,13 @@ export class HomeView {
     // Explore scrolled in (its widgets focused): its name top left, as on the PS5.
     this.exploreHead = h('div', { class: 'explore-head', html: `<span class="eh-icon">${icon('explore')}</span><span>${t('Explore')}</span>` });
 
+    // On the Game Library tile, as on the PS5: the library's own background
+    // and, under the tile, its first covers where the library will have them
+    // (11.2rem lower); Down goes in (enterLibrary).
+    this.libBg = h('div', { class: 'home-libbg' });
+    this.libPreview = h('div', { class: 'home-libpreview' });
     this.scroller = h('div', { class: 'home-scroller' }, this.carousel, this.titleEl, this.hub.el);
-    this.el = h('section', { class: 'view home-view' }, this.topbar, this.scroller, this.exploreHead);
+    this.el = h('section', { class: 'view home-view' }, this.libBg, this.topbar, this.scroller, this.libPreview, this.exploreHead);
     this.el.addEventListener(
       'wheel',
       (e) => {
@@ -175,6 +180,8 @@ export class HomeView {
       items.map((i) => `${i.key}|${i.game ? `${i.game.artVersion}|${i.game.name}|${isRunning(i.game)}` : ''}`).join(',') +
       state.settings.tileStyle +
       (this.tab === 'media' && sys.media && sys.media.active ? `|${sys.media.app}|${sys.media.key}|${sys.artKey}` : '');
+    // The library preview follows the games (a new sort, artwork).
+    if (this.items[this.sel]?.type === 'library') this.renderLibraryPreview();
     if (!force && sig === this.sig) {
       // Data may still have changed (playtime etc.) — refresh hub quietly.
       const cur = this.items[this.sel];
@@ -205,6 +212,7 @@ export class HomeView {
     this.hub.setItem(cur, { animate: cur && cur.key !== this.hubKey });
     this.hubKey = cur && cur.key;
     if (this.zone === 'cards' && !this.hub.hasCards()) this.zone = 'actions';
+    this.syncLibrary();
     this.restoreFocusVisual();
     this.updateHeroSoon();
     // The logos of the games on Home, decoded ahead (selecting one then doesn't wait for it).
@@ -359,9 +367,44 @@ export class HomeView {
     const cur = this.items[i];
     this.hub.setItem(cur);
     this.hubKey = cur.key;
+    this.syncLibrary();
     this.restoreFocusVisual();
     this.updateHeroSoon();
     return true;
+  }
+
+  /** On the Game Library tile: its preview (see build). */
+  syncLibrary() {
+    const on = this.items[this.sel]?.type === 'library';
+    if (on) this.renderLibraryPreview();
+    this.el.classList.toggle('lib-on', on);
+  }
+
+  renderLibraryPreview() {
+    const lib = this.router.views.library;
+    if (!lib || !lib.preview) return;
+    const p = lib.preview(10);
+    const sig = `${p.total}|${p.sort}|${state.settings.tileStyle}|` + p.games.map((g) => `${g.id}:${g.artVersion}`).join(',');
+    if (sig === this.previewSig) return;
+    this.previewSig = sig;
+    this.libPreview.replaceChildren(
+      h('div', { class: 'lib-count' }, h('span', { class: 'lc-all', text: t('All: {n}', { n: p.total }) }), h('span', { class: 'lc-sort', text: t('Sort by: {sort}', { sort: t(p.sort) }) })),
+      ...p.games.map((g) => h('div', { class: 'lib-tile' }, h('div', { class: 'lt-art' }, tileArt(g))))
+    );
+    this.libPreview.style.display = p.total ? '' : 'none';
+  }
+
+  /** Down (or ✕) on the Game Library tile: into the library, its covers sliding up into place. */
+  enterLibrary() {
+    const tile = this.tileEls.get('library');
+    const inner = tile && (tile.querySelector('.tile-inner') || tile);
+    const name = this.titleEl.querySelector('.tt-name');
+    sfx.select();
+    this.router.open('library', {
+      tab: 'game',
+      morph: true,
+      fromHome: { tile: inner ? inner.getBoundingClientRect() : null, title: name ? name.getBoundingClientRect() : null },
+    });
   }
 
   moveSel(d) {
@@ -473,9 +516,10 @@ export class HomeView {
     // A game: what its main button says (Play, Continue, or Update when one is waiting).
     // Started from its cover: the launch screen comes out of the cover.
     if (it.type === 'game') this.hub.item && this.hub.item.key === it.key ? this.hub.activateAction(0, el) : launchGame(it.game, { from: el });
-    else if (it.type === 'library' || it.type === 'media-empty') {
+    else if (it.type === 'library') this.enterLibrary();
+    else if (it.type === 'media-empty') {
       sfx.select();
-      this.router.open('library', { tab: it.type === 'media-empty' ? 'media' : 'game' });
+      this.router.open('library', { tab: 'media' });
     } else if (it.type === 'explore') {
       this.focusZone('widgets');
     } else if (it.type === 'add') {
@@ -505,6 +549,8 @@ export class HomeView {
       if (!this.hub.explore.shoulder(action === 'l1' ? -1 : 1)) sfx.bump();
       return true;
     }
+    // Not while Games / Media itself has the focus: there ✕ chooses one (PS5).
+    if ((action === 'l1' || action === 'r1') && this.zone === 'top' && this.topItems[this.topNav.index]?.dataset.tab) return true;
     if (action === 'l1') return this.switchTab('game'), true;
     if (action === 'r1') return this.switchTab('media'), true;
     if (action === 'search') return this.router.openSearch(), true;
@@ -578,6 +624,7 @@ export class HomeView {
         break;
       case 'down':
         if (this.items[this.sel]?.type === 'explore') this.focusZone('widgets');
+        else if (this.items[this.sel]?.type === 'library') this.enterLibrary();
         else this.focusZone('actions', 0);
         break;
       case 'confirm':
@@ -675,6 +722,8 @@ export class HomeView {
     this.syncMediaWatch();
     if (!this.items.length) this.refresh(true);
     if (params.focusGame) this.focusGame(params.focusGame);
+    this.previewSig = null;
+    this.syncLibrary();
     this.restoreFocusVisual();
     this.updateHero();
   }

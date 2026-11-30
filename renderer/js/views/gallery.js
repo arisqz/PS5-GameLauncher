@@ -87,12 +87,13 @@ export class GalleryView {
     this.tabEls = TABS.map((tab, i) =>
       h('button', {
         class: 'lib-tab fx',
-        text: t(tab.label),
+        'aria-label': t(tab.label),
+        html: `<span class="lib-tab-name">${escapeHtml(t(tab.label))}</span><span class="lib-tab-name sel" aria-hidden="true">${escapeHtml(t(tab.label))}</span>`,
         onclick: () => {
-          this.setZone('tabs', i, true);
+          this.setZone('tabs', i, true, 'mouse');
           this.setTab(tab.key);
         },
-        onmouseenter: () => mouseActive() && this.setZone('tabs', i, true),
+        onmouseenter: () => mouseActive() && this.setZone('tabs', i, true, 'mouse'),
       })
     );
     this.tabNav = new FocusList(this.tabEls);
@@ -215,7 +216,13 @@ export class GalleryView {
     let idx = prev ? this.items.findIndex((it) => this.keyOf(it) === prev) : 0;
     if (idx < 0) idx = clamp(this.gridIndex || 0, 0, Math.max(0, this.items.length - 1));
     this.gridNav = new FocusList(this.tileEls, { index: idx, onChange: () => this.scrollToFocus() });
-    if (!this.items.length && this.zone === 'grid' && !this.loading) this.zone = 'tabs';
+    if (!this.items.length && this.zone === 'grid' && !this.loading) {
+      // Nothing to focus in it: the tab row has the focus, but quietly (no ring,
+      // L1 / R1 still switch), as after switching with them.
+      this.zone = 'tabs';
+      this.tabsRing = false;
+      this.tabsByPad = false;
+    }
 
     const n = this.items.length;
     this.empty.style.display = n || this.loading ? 'none' : '';
@@ -308,16 +315,23 @@ export class GalleryView {
   /* Focus                                                             */
   /* ---------------------------------------------------------------- */
 
-  setTab(key) {
+  /** sound: 'tab' (L1 / R1, a click, as Home's Games / Media), or null when the caller already played one. */
+  setTab(key, sound = 'tab') {
     if (key === this.tab && this.album === null) return;
     this.tab = key;
     this.album = null;
-    sfx.select();
+    if (sound) sfx[sound]();
     this.gridNav = null;
     this.render();
   }
 
-  setZone(zone, index = null, silent = false) {
+  /**
+   * how: 'pad' (moved there with the controller or keys: the ring, and L1 / R1
+   * leave the tab row alone), 'mouse' (pointed at: the ring only) or 'auto'.
+   */
+  setZone(zone, index = null, silent = false, how = 'pad') {
+    this.tabsRing = zone === 'tabs' && how !== 'auto';
+    this.tabsByPad = zone === 'tabs' && how === 'pad';
     if (zone === 'grid' && !this.items.length) return;
     const changed = zone !== this.zone;
     this.zone = zone;
@@ -331,7 +345,7 @@ export class GalleryView {
     this.tabNav.blur();
     this.sideEls.forEach((el, i) => el.classList.toggle('focused', this.zone === 'side' && i === this.sideIndex));
     if (this.gridNav) this.gridNav.blur();
-    if (this.zone === 'tabs') this.tabNav.refocus();
+    if (this.zone === 'tabs') this.tabsRing && this.tabNav.refocus();
     else if (this.zone === 'grid' && this.gridNav) this.gridNav.refocus();
     this.renderHints();
   }
@@ -482,11 +496,15 @@ export class GalleryView {
   }
 
   handle(action) {
+    // L1 / R1 switch tabs from the content, not while the tab row itself has the focus (PS5).
+    if ((action === 'l1' || action === 'r1') && this.zone === 'tabs' && this.tabsByPad) return true;
     if (action === 'l1' || action === 'r1') {
       const k = TABS.findIndex((x) => x.key === this.tab) + (action === 'l1' ? -1 : 1);
       if (k >= 0 && k < TABS.length) {
         this.tabNav.set(k, { silent: true });
         this.setTab(TABS[k].key);
+        // Left quietly on the tab row by an empty tab: back to the captures once there are some.
+        if (this.zone === 'tabs' && !this.tabsRing && this.items.length) this.setZone('grid', null, true, 'auto');
       } else sfx.bump();
       return true;
     }
@@ -504,12 +522,17 @@ export class GalleryView {
       return true;
     }
     if (this.zone === 'tabs') {
+      // On the tab row without its ring (after L1 / R1 to an empty tab): moving along it shows it.
+      if ((action === 'left' || action === 'right') && !this.tabsRing) {
+        this.tabsRing = this.tabsByPad = true;
+        this.tabNav.refocus();
+      }
       if (action === 'left' || action === 'right') {
         const ni = this.tabNav.index + (action === 'left' ? -1 : 1);
         if (ni >= 0 && ni < TABS.length) {
           this.tabNav.set(ni);
           sfx.move();
-          this.setTab(TABS[ni].key);
+          this.setTab(TABS[ni].key, null);
         } else sfx.bump();
       } else if (action === 'confirm') this.setTab(TABS[this.tabNav.index].key);
       else if (action === 'down') this.setZone(this.items.length ? 'grid' : 'side', this.items.length ? null : 0);

@@ -5,7 +5,7 @@ import { h, escapeHtml, clamp } from '../util.js';
 import { icon } from '../icons.js';
 import { sfx } from '../sound.js';
 import { api } from '../state.js';
-import { mountOverlay, FocusList } from './overlay.js';
+import { mountOverlay, FocusList, playWave } from './overlay.js';
 import { renderHints } from './glyphs.js';
 import { createOSK } from './osk.js';
 import { mouseActive } from '../input.js';
@@ -19,106 +19,200 @@ import { selectMenu } from './psselect.js';
 /* ------------------------------------------------------------------ */
 
 /**
- * items: [{ label, icon?, value?, run?, danger?, disabled?, checked?, hint? }]
- * anchor: DOMRect | Element | null  (null = centred)
+ * The PS5's options menu (measured from PS5 videos of a game's options, frame
+ * by frame): the screen dims to half; the ring on what it is for (the tile)
+ * grows a little and fades as it leaves (0.1 s); a panel with the drop-down's
+ * grey comes in beside it (1.5rem right, 0.75rem above its top), fading in and
+ * settling from a touch smaller; rows 7.2rem apart with only their names (no
+ * title, icons or subtext), an arrow on the ones that lead to more choices.
+ * The ring comes on the focused row 0.25 s later, from a touch larger. A
+ * { section: true } entry starts a block of its own below (where the PS5 has
+ * Eject Disc). A row's further choices open in a second panel to the right,
+ * the ticked (or first) one level with that row, a wave of light crossing it;
+ * the first panel greys out, its row's ring leaving as the tile's did. Back
+ * returns to the first panel.
+ *
+ * items: [{ label, value?, run?, submenu?, disabled?, checked? } | { section: true }]
+ * anchor: DOMRect | Element | null (null = centred); wide: the game menu's width.
  * Resolves with the chosen item (after running item.run) or null.
  */
-export function optionsMenu({ title = '', items, anchor = null, index = 0, side = 'right' }) {
-  // Picking one value for a settings row (a list with a tick): the PS5's drop-down instead.
-  if (anchor instanceof Element && anchor.classList.contains('set-item') && anchor.isConnected && items.some((it) => it.checked)) return selectMenu({ anchor, items, index });
-  return new Promise((resolve) => {
-    const list = h('div', { class: 'menu-list' });
-    const panel = h('div', { class: 'menu-panel' }, title ? h('div', { class: 'menu-title', text: t(title) }) : null, list);
-    const root = h('div', { class: 'overlay menu-overlay' }, panel);
+let openingParent = null; // the menu whose submenu row is being opened (its run() makes the next menu)
 
-    const els = items.map((it, i) =>
-      h(
-        'button',
-        {
-          class: `menu-item fx fx-in${it.danger ? ' danger' : ''}${it.disabled ? ' disabled' : ''}`,
-          onmouseenter: () => {
-            if (mouseActive() && !it.disabled) nav.set(i);
-          },
-          onclick: (e) => {
-            e.stopPropagation();
-            if (!it.disabled) choose(i);
-          },
-          html: `
-            <span class="mi-icon">${it.icon ? icon(it.icon) : ''}</span>
-            <span class="mi-label">${escapeHtml(t(it.label))}</span>
-            ${it.hint ? `<span class="mi-hint">${escapeHtml(t(it.hint))}</span>` : ''}
-            ${it.checked ? `<span class="mi-check">${icon('check')}</span>` : ''}
-            ${it.submenu ? `<span class="mi-check">${icon('chevronRight')}</span>` : ''}`,
-        }
-      )
-    );
-    list.append(...els);
+const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 10;
+
+export function optionsMenu({ items: all, anchor = null, index = 0, side = 'right', wide = false }) {
+  const items = all.filter((it) => !it.section);
+  // From a settings row: the PS5's drop-down beside it, as every other choice there.
+  if (anchor instanceof Element && anchor.classList.contains('set-item') && anchor.isConnected && !items.some((it) => it.submenu)) return selectMenu({ anchor, items, index });
+  const parent = openingParent && !openingParent.closed ? openingParent : null;
+  openingParent = null;
+  if (parent) parent.child = { back: false };
+  return new Promise((resolve) => {
+    const checks = items.some((it) => it.checked);
+    const lists = [h('div', { class: 'pom-list' })];
+    const els = [];
+    for (const it of all) {
+      if (it.section) {
+        lists.push(h('div', { class: 'pom-list' }));
+        continue;
+      }
+      const i = els.length;
+      const el = h('button', {
+        class: `pom-item fx fx-in${it.disabled ? ' disabled' : ''}`,
+        html: `${checks ? `<span class="pom-check">${it.checked ? icon('check') : ''}</span>` : ''}<span class="pom-label">${escapeHtml(t(it.label))}</span>${it.submenu ? `<span class="pom-chev">${icon('chevronRight')}</span>` : ''}`,
+        onmouseenter: () => mouseActive() && !it.disabled && !busy && nav.set(i),
+        onclick: (e) => {
+          e.stopPropagation();
+          if (!it.disabled && !busy) {
+            nav.set(i, { silent: true });
+            choose(i);
+          }
+        },
+      });
+      els.push(el);
+      lists[lists.length - 1].append(el);
+    }
+    const list = lists[0];
+    const box = h('div', { class: `pom-box${parent ? ' pom-sub' : ''}${checks ? ' has-checks' : ''}${wide ? ' wide' : ''}` }, ...lists.filter((l) => l.childElementCount).map((l) => h('div', { class: 'pom-panel' }, l)));
+    const dim = parent ? null : h('div', { class: 'psel-dim' });
+    const root = h('div', { class: `overlay psel-overlay pom-overlay${parent ? ' pom-child' : ''}` }, dim, box);
+    const me = { closed: false, closeAll: () => closeAll(), panel: box };
+    let busy = false;
+
     const firstEnabled = items.findIndex((it) => !it.disabled);
     const nav = new FocusList(els, {
       index: items[index] && !items[index].disabled ? index : Math.max(0, firstEnabled),
-      onChange: (el) => el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }),
+      onChange: (el) => show(el),
     });
     root.addEventListener('click', (e) => {
-      if (e.target === root) close(null);
+      if (e.target !== root && e.target !== dim) return;
+      sfx.back();
+      if (parent) close(null);
+      else closeAll(null);
     });
 
-    // Position next to the anchor.
-    requestAnimationFrame(() => {
+    // What it is for loses its ring (it grows a little and fades as it leaves).
+    const src = !parent && anchor instanceof Element ? anchor : null;
+    if (src) src.classList.add('menu-src');
+    const ctl = mountOverlay(
+      root,
+      (action) => {
+        if (busy) return true;
+        if (action === 'up' || action === 'down') {
+          if (nav.move(action === 'up' ? -1 : 1)) sfx.move();
+          else sfx.bump();
+        } else if (action === 'confirm' || (action === 'right' && items[nav.index] && items[nav.index].submenu)) choose(nav.index);
+        else if (action === 'back' || action === 'options' || (action === 'left' && parent)) {
+          sfx.back();
+          close(null);
+        } else if (action === 'left' || action === 'right') sfx.bump();
+        return true;
+      },
+      { closeDelay: 110, onClose: () => src && src.classList.remove('menu-src') }
+    );
+    // Where it goes (it is in the page already, so it can be measured).
+    const u = rem();
+    const m = 3 * u;
+    const pw = box.offsetWidth;
+    const full = box.offsetHeight;
+    const ph = Math.min(full, innerHeight - 2 * m);
+    if (ph < full && lists.length === 1) list.style.maxHeight = `${ph}px`;
+    let x;
+    let y;
+    if (parent) {
+      // Beside the first panel, the ticked (or first) choice level with the row it came from.
+      const pr = parent.panel.getBoundingClientRect();
+      const row = parent.panel.querySelector('.active') || parent.panel;
+      const rr = row.getBoundingClientRect();
+      const cur = nav.current;
+      const br = box.getBoundingClientRect();
+      x = pr.right + 1 * u;
+      if (x + pw > innerWidth - m) x = pr.left - pw - 1 * u;
+      y = rr.top + rr.height / 2 - (cur ? cur.getBoundingClientRect().top - br.top + cur.offsetHeight / 2 : rr.height / 2);
+    } else {
       const rect = anchor instanceof Element ? anchor.getBoundingClientRect() : anchor;
-      const pw = panel.offsetWidth;
-      const ph = panel.offsetHeight;
-      const vw = window.innerWidth;
-      const vh = window.innerHeight;
-      const m = 16;
-      let x;
-      let y;
       if (!rect) {
-        x = (vw - pw) / 2;
-        y = (vh - ph) / 2;
+        x = (innerWidth - pw) / 2;
+        y = (innerHeight - ph) / 2;
       } else if (side === 'above') {
         x = rect.left + rect.width / 2 - pw / 2;
-        y = rect.top - ph - m;
+        y = rect.top - ph - 1.6 * u;
       } else if (side === 'below-right') {
         x = rect.right - pw;
-        y = rect.bottom + m * 0.6;
-        if (y + ph > vh - m) y = rect.top - ph - m * 0.6;
+        y = rect.bottom + u;
+        if (y + ph > innerHeight - m) y = rect.top - ph - u;
       } else {
-        x = rect.right + m * 1.5;
-        if (x + pw > vw - m) x = rect.left - pw - m * 1.5;
-        y = rect.top;
+        x = rect.right + 1.5 * u;
+        if (x + pw > innerWidth - m) x = rect.left - pw - 1.5 * u;
+        y = rect.top - 0.75 * u;
       }
-      panel.style.left = `${clamp(x, m, vw - pw - m)}px`;
-      panel.style.top = `${clamp(y, m, vh - ph - m)}px`;
-    });
-
-    const ctl = mountOverlay(root, (action) => {
-      if (action === 'up' || action === 'down') {
-        if (nav.move(action === 'up' ? -1 : 1)) sfx.move();
-        else sfx.bump();
-        return true;
-      }
-      if (action === 'confirm') {
-        choose(nav.index);
-        return true;
-      }
-      if (action === 'back' || action === 'options') {
-        sfx.back();
-        close(null);
-        return true;
-      }
-      return true;
-    });
+    }
+    box.style.left = `${clamp(x, m, innerWidth - pw - m)}px`;
+    box.style.top = `${clamp(y, m, innerHeight - ph - m)}px`;
+    // Choices beside a row: a wave of light crosses the focused one as they come in.
+    if (parent) requestAnimationFrame(() => !me.closed && nav.current && playWave(nav.current, 0));
+    // The ring on the focused choice comes on once the panel is in, from a touch larger.
+    setTimeout(() => {
+      if (me.closed) return;
+      root.classList.add('ready', 'ring-in');
+      setTimeout(() => root.classList.remove('ring-in'), 260);
+    }, parent ? 170 : 250);
     sfx.open();
 
+    function show(el) {
+      const l = el.parentElement;
+      const a = el.offsetTop;
+      const b = a + el.offsetHeight;
+      if (a < l.scrollTop) l.scrollTop = a;
+      else if (b > l.scrollTop + l.clientHeight) l.scrollTop = b - l.clientHeight;
+    }
     function close(v) {
+      if (me.closed) return;
+      me.closed = true;
+      if (parent && v === null) parent.child.back = true;
+      root.classList.remove('ready');
       ctl.close();
       resolve(v);
     }
+    // Choosing an action closes every panel, so what it opens comes up on its own.
+    function closeAll(v) {
+      if (parent) parent.closeAll();
+      if (me.closed) return;
+      me.closed = true;
+      root.classList.remove('ready');
+      ctl.close();
+      if (v !== undefined) resolve(v);
+    }
     async function choose(i) {
       const it = items[i];
-      if (!it || it.disabled) return;
+      if (!it || it.disabled || me.closed) return;
       sfx.select();
-      ctl.close();
+      if (it.submenu) {
+        // Stays open, greyed, while its choices are made beside it; the row's ring leaves.
+        busy = true;
+        const el = els[i];
+        el.classList.add('active');
+        box.classList.add('open-sub');
+        openingParent = me;
+        me.child = null;
+        try {
+          const run = it.run ? it.run() : null;
+          openingParent = null;
+          // It opened something else than choices beside it (a dialog): this menu goes.
+          if (!me.child) closeAll();
+          await run;
+        } finally {
+          openingParent = null;
+          busy = false;
+          el.classList.remove('active');
+          box.classList.remove('open-sub');
+        }
+        if (!me.closed && me.child && me.child.back) return; // back from its choices: this panel again
+        closeAll();
+        resolve(it);
+        return;
+      }
+      closeAll();
       try {
         if (it.run) await it.run();
       } finally {
@@ -133,9 +227,12 @@ export function optionsMenu({ title = '', items, anchor = null, index = 0, side 
 /* ------------------------------------------------------------------ */
 
 /**
- * The panel that opens beside the round sort button: "Sort by  Date", a line,
- * "Filters", filter rows and a "Reset Filters" button. It stays open while
- * choices are made (each row opens its own small menu) and closes with Back.
+ * The panel that opens beside the round sort button, as the PS5's (measured
+ * from a PS5 video of the Game Library's): the screen dims (no blur), a flat
+ * panel 1rem right of the button with "Sort by  Most Recent", a line,
+ * "Filters", filter rows and a "Reset Filters" pill. It stays open while
+ * choices are made: each row's choices open beside it (optionsMenu or
+ * checkMenu, level with the row), the panel greying out meanwhile. Back closes.
  * rows(): [{ type: 'value', label, value?: () => string, run(el, close) },
  *          { type: 'divider' }, { type: 'header', label },
  *          { type: 'button', label, disabled?: () => bool, run() }]
@@ -144,7 +241,10 @@ export function filterPanel({ anchor = null, rows }) {
   return new Promise((resolve) => {
     const list = h('div', { class: 'fp-list' });
     const panel = h('div', { class: 'fp-panel' }, list);
-    const root = h('div', { class: 'overlay menu-overlay fp-overlay' }, panel);
+    const dim = h('div', { class: 'psel-dim fp-dim' });
+    const root = h('div', { class: 'overlay psel-overlay fp-overlay' }, dim, panel);
+    // What the choices beside it attach to (see optionsMenu): it stays open after a choice.
+    const host = { closed: false, closeAll: () => {}, panel, child: null };
     let defs = [];
     let nav = new FocusList([]);
     let busy = false;
@@ -157,21 +257,23 @@ export function filterPanel({ anchor = null, rows }) {
           if (r.type === 'divider') return h('i', { class: 'fp-divider' });
           if (r.type === 'header') return h('div', { class: 'fp-header', text: t(r.label) });
           const disabled = !!(r.disabled && r.disabled());
+          const value = r.value ? t(r.value() || '') : '';
           const el =
             r.type === 'button'
               ? h('button', { class: `fp-btn fx${disabled ? ' disabled' : ''}`, text: t(r.label) })
               : h(
                   'button',
-                  { class: 'fp-row fx' },
+                  { class: `fp-row fx fx-in${value ? ' has-value' : ''}` },
                   h('span', { class: 'fp-label', text: t(r.label) }),
-                  h('span', { class: 'fp-value', text: r.value ? t(r.value() || '') : '' })
+                  h('span', { class: 'fp-value', text: value })
                 );
           const i = els.length;
           el._def = r;
-          el.addEventListener('mouseenter', () => mouseActive() && !el.classList.contains('disabled') && nav.set(i));
+          el.addEventListener('mouseenter', () => mouseActive() && !busy && !el.classList.contains('disabled') && nav.set(i));
           el.addEventListener('click', (e) => {
             e.stopPropagation();
-            nav.set(i);
+            if (busy) return;
+            nav.set(i, { silent: true });
             choose();
           });
           els.push(el);
@@ -188,29 +290,39 @@ export function filterPanel({ anchor = null, rows }) {
       if (el.classList.contains('disabled')) return sfx.bump();
       busy = true;
       sfx.select();
-      try {
-        await el._def.run(el, close);
-      } finally {
-        busy = false;
+      const value = el._def.type === 'value';
+      if (value) {
+        // Its choices come in beside the panel; the panel greys out meanwhile.
+        el.classList.add('active');
+        panel.classList.add('open-sub');
+        openingParent = host;
       }
-      if (!ctl.closed) render(nav.index);
+      try {
+        const run = el._def.run(el, close);
+        openingParent = null;
+        await run;
+      } finally {
+        openingParent = null;
+        busy = false;
+        el.classList.remove('active');
+        panel.classList.remove('open-sub');
+      }
+      if (!ctl.closed) {
+        render(nav.index);
+        nav.refocus();
+      }
     }
 
     render();
     root.addEventListener('click', (e) => {
-      if (e.target === root) close();
-    });
-    requestAnimationFrame(() => {
-      const rect = anchor instanceof Element ? anchor.getBoundingClientRect() : anchor;
-      const m = 16;
-      const pw = panel.offsetWidth;
-      const ph = panel.offsetHeight;
-      let x = rect ? rect.right + m * 0.6 : (window.innerWidth - pw) / 2;
-      let y = rect ? rect.top - m * 0.4 : (window.innerHeight - ph) / 2;
-      panel.style.left = `${clamp(x, m, window.innerWidth - pw - m)}px`;
-      panel.style.top = `${clamp(y, m, window.innerHeight - ph - m)}px`;
+      if (e.target === root || e.target === dim) {
+        sfx.back();
+        close();
+      }
     });
 
+    const src = anchor instanceof Element ? anchor : null;
+    if (src) src.classList.add('menu-src');
     const ctl = mountOverlay(
       root,
       (action) => {
@@ -223,11 +335,25 @@ export function filterPanel({ anchor = null, rows }) {
         }
         return true;
       },
-      { dimApp: true }
+      { closeDelay: 110, onClose: () => src && src.classList.remove('menu-src') }
     );
+    // 1rem right of the button, 0.9rem above its top (measured).
+    const u = rem();
+    const m = 3 * u;
+    const rect = anchor instanceof Element ? anchor.getBoundingClientRect() : anchor;
+    const pw = panel.offsetWidth;
+    const ph = panel.offsetHeight;
+    const x = rect ? rect.right + 1 * u : (innerWidth - pw) / 2;
+    const y = rect ? rect.top - 0.9 * u : (innerHeight - ph) / 2;
+    panel.style.left = `${clamp(x, m, innerWidth - pw - m)}px`;
+    panel.style.top = `${clamp(y, m, innerHeight - ph - m)}px`;
+    setTimeout(() => root.classList.add('ready'), 170);
     sfx.open();
 
     function close() {
+      if (host.closed) return;
+      host.closed = true;
+      root.classList.remove('ready');
       ctl.close();
       resolve();
     }
@@ -235,20 +361,24 @@ export function filterPanel({ anchor = null, rows }) {
 }
 
 /**
- * Tick boxes beside the filter panel (Video Clips, Screenshots). Confirm ticks
- * or unticks; onChange(items) runs after each change; Back closes.
+ * Tick boxes beside the filter panel (Video Clips, Screenshots), level with
+ * the row they're for. Confirm ticks or unticks; onChange(items) runs after
+ * each change; Back closes.
  */
 export function checkMenu({ items, anchor = null, onChange }) {
+  const parent = openingParent && !openingParent.closed ? openingParent : null;
+  openingParent = null;
+  if (parent) parent.child = { back: false };
   return new Promise((resolve) => {
     const els = items.map((it, i) =>
       h(
         'button',
         {
-          class: `cm-item fx${it.checked ? ' on' : ''}`,
+          class: `cm-item fx fx-in${it.checked ? ' on' : ''}`,
           onmouseenter: () => mouseActive() && nav.set(i),
           onclick: (e) => {
             e.stopPropagation();
-            nav.set(i);
+            nav.set(i, { silent: true });
             toggle();
           },
         },
@@ -256,21 +386,16 @@ export function checkMenu({ items, anchor = null, onChange }) {
         h('span', { class: 'cm-label', text: t(it.label) })
       )
     );
-    const panel = h('div', { class: 'cm-panel' }, ...els);
-    const root = h('div', { class: 'overlay menu-overlay cm-overlay' }, panel);
+    const list = h('div', { class: 'pom-list' }, ...els);
+    const panel = h('div', { class: 'pom-box pom-sub cm-panel' }, h('div', { class: 'pom-panel' }, list));
+    const dim = parent ? null : h('div', { class: 'psel-dim' });
+    const root = h('div', { class: `overlay psel-overlay pom-overlay${parent ? ' pom-child' : ''}` }, dim, panel);
     const nav = new FocusList(els);
     root.addEventListener('click', (e) => {
-      if (e.target === root) close();
-    });
-    requestAnimationFrame(() => {
-      const rect = anchor instanceof Element ? anchor.getBoundingClientRect() : anchor;
-      const m = 16;
-      const pw = panel.offsetWidth;
-      const ph = panel.offsetHeight;
-      const x = rect ? rect.right + m * 0.6 : (window.innerWidth - pw) / 2;
-      const y = rect ? rect.top - m * 0.4 : (window.innerHeight - ph) / 2;
-      panel.style.left = `${clamp(x, m, window.innerWidth - pw - m)}px`;
-      panel.style.top = `${clamp(y, m, window.innerHeight - ph - m)}px`;
+      if (e.target === root || e.target === dim) {
+        sfx.back();
+        close();
+      }
     });
     function toggle() {
       const it = items[nav.index];
@@ -279,17 +404,42 @@ export function checkMenu({ items, anchor = null, onChange }) {
       sfx.toggle(it.checked);
       onChange && onChange(items);
     }
-    const ctl = mountOverlay(root, (action) => {
-      if (action === 'up' || action === 'down') nav.move(action === 'up' ? -1 : 1) ? sfx.move() : sfx.bump();
-      else if (action === 'confirm') toggle();
-      else if (action === 'back' || action === 'left' || action === 'options') {
-        sfx.back();
-        close();
-      }
-      return true;
-    });
+    const ctl = mountOverlay(
+      root,
+      (action) => {
+        if (action === 'up' || action === 'down') nav.move(action === 'up' ? -1 : 1) ? sfx.move() : sfx.bump();
+        else if (action === 'confirm') toggle();
+        else if (action === 'back' || action === 'left' || action === 'options') {
+          sfx.back();
+          close();
+        }
+        return true;
+      },
+      { closeDelay: 110 }
+    );
+    const u = rem();
+    const m = 3 * u;
+    const pw = panel.offsetWidth;
+    const ph = panel.offsetHeight;
+    let x;
+    let y;
+    if (parent) {
+      const pr = parent.panel.getBoundingClientRect();
+      const row = parent.panel.querySelector('.active') || parent.panel;
+      const rr = row.getBoundingClientRect();
+      x = pr.right + 1 * u;
+      y = rr.top + rr.height / 2 - (nav.current ? nav.current.offsetTop + nav.current.offsetHeight / 2 : rr.height / 2);
+    } else {
+      const rect = anchor instanceof Element ? anchor.getBoundingClientRect() : anchor;
+      x = rect ? rect.right + 1 * u : (innerWidth - pw) / 2;
+      y = rect ? rect.top : (innerHeight - ph) / 2;
+    }
+    panel.style.left = `${clamp(x, m, innerWidth - pw - m)}px`;
+    panel.style.top = `${clamp(y, m, innerHeight - ph - m)}px`;
+    setTimeout(() => root.classList.add('ready'), 120);
     sfx.open();
     function close() {
+      if (parent) parent.child.back = true;
       ctl.close();
       resolve(items);
     }

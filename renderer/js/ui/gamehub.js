@@ -259,44 +259,10 @@ export class HubPanel {
     });
   }
 
+  /** The Game Library tile: nothing here; Home shows the library's covers instead (PS5). */
   buildLibrary() {
-    const games = gamesIn('game');
-    const media = gamesIn('media');
-    this.main.append(
-      h('div', { class: 'hub-logo-wrap' }, h('div', { class: 'hub-title big', text: t('Game Library') })),
-      h('div', { class: 'hub-desc', text: t(games.length === 1 ? '1 game' : '{n} games', { n: games.length }) + (media.length ? ` · ${t(media.length === 1 ? '1 media app' : '{n} media apps', { n: media.length })}` : '') + ` ${t('in your collection')}` })
-    );
-    this.actionDefs = [
-      { label: 'Open Library', icon: 'library', primary: true, run: () => this.host.openView('library', { tab: 'game' }) },
-      { label: 'Add Games', icon: 'plus', run: (el) => addGamesMenu(el) },
-    ];
-    const recent = sortGames(games, 'added').slice(0, 4);
+    this.actionDefs = [];
     this.cardDefs = [];
-    if (recent.length) {
-      this.cardDefs.push({
-        cls: 'card-recent',
-        build: () => {
-          const wrap = h('div', {}, h('div', { class: 'card-head', html: `${icon('sparkle')}<span>${t('Recently Added')}</span>` }));
-          const row = h('div', { class: 'mini-tiles' });
-          for (const g of recent) row.append(h('div', { class: 'mini-tile' }, tileArt(g)));
-          wrap.append(row);
-          return wrap;
-        },
-        run: () => this.host.openView('library', { tab: 'game', sort: 'added' }),
-      });
-    }
-    this.cardDefs.push(
-      {
-        cls: 'card-action',
-        html: `<div class="card-head">${icon('folderPlus')}<span>${t('Add a Game Folder')}</span></div><div class="about-text">${t('Pick a folder with game shortcuts (.lnk, .url, .exe). Artwork is fetched from Steam automatically.')}</div>`,
-        run: () => addGameFolder(),
-      },
-      {
-        cls: 'card-action',
-        html: `<div class="card-head">${icon('refresh')}<span>${t('Scan for Games')}</span></div><div class="about-text">${t('Look for new games in Steam, Epic Games and your folders.')}</div>`,
-        run: () => api.scan(),
-      }
-    );
   }
 
   /** Explore: no buttons or cards, its widgets instead (ui/explore.js). */

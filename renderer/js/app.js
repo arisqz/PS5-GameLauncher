@@ -80,8 +80,10 @@ function transition(from, to, params, dir) {
     from.hide();
     const el = from.el;
     el.classList.remove('active', 'anim-in', 'anim-back-in');
-    el.classList.add(dir === 'back' ? 'anim-back-out' : 'anim-out');
-    setTimeout(() => el.classList.remove('anim-out', 'anim-back-out'), 320);
+    // morph: the next screen takes over in place (Home's Game Library tile into the library).
+    const out = params.morph ? 'anim-morph-out' : dir === 'back' ? 'anim-back-out' : 'anim-out';
+    el.classList.add(out);
+    setTimeout(() => el.classList.remove('anim-out', 'anim-back-out', 'anim-morph-out'), 320);
   }
   if (!to) return;
   to.el.classList.remove('anim-out', 'anim-back-out', 'anim-in', 'anim-back-in');

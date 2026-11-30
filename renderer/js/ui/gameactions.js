@@ -229,16 +229,14 @@ async function gameOptionsMenu(game, anchor, { extra = [] } = {}) {
   const running = state.running.has(id);
   const dl = downloadFor(game);
   if (!isInstalled(game)) return notInstalledOptions(game, anchor, dl);
+  // As the PS5's: Close Game first while it runs; no Play (the tile's own button).
   const items = [
     ...extra,
+    running ? { label: 'Close Game', icon: 'close', danger: true, run: () => closeRunningGame(findGame(id) || game) } : null,
     // A Steam update waiting (or one that stopped): start it from here too.
     dl && (dl.status === 'available' || dl.status === 'error' || dl.status === 'paused')
       ? { label: dl.status === 'paused' ? 'Resume Update' : 'Update', icon: 'download', run: () => startUpdate(findGame(id) || game) }
       : null,
-    running
-      ? { label: 'Continue', icon: 'play', run: () => continueGame(findGame(id) || game) }
-      : { label: 'Play', icon: 'play', run: () => launchGame(findGame(id) || game, { from: anchor }) },
-    running ? { label: 'Close Game', icon: 'close', danger: true, run: () => closeRunningGame(findGame(id) || game) } : null,
     {
       label: game.favorite ? 'Remove from Favorites' : 'Add to Favorites',
       icon: game.favorite ? 'starFill' : 'star',
@@ -273,17 +271,7 @@ async function gameOptionsMenu(game, anchor, { extra = [] } = {}) {
   // can have its own kind of controller (an Xbox one for a game that only
   // knows Xbox buttons, say).
   if (state.settings.controllerPassthrough) {
-    items.push(
-      { label: 'Controller', icon: 'gamepad', hint: controllerModeLabel(game), submenu: true, run: () => pickControllerMode(game, anchor) },
-      {
-        label: 'Emulated Controller',
-        icon: 'gamepad',
-        hint: game.controllerMode === 'real' ? 'Not used with the real controller' : padEmulationLabel(game),
-        disabled: game.controllerMode === 'real',
-        submenu: true,
-        run: () => pickPadEmulation(game, anchor),
-      }
-    );
+    items.push({ label: 'Controller', icon: 'gamepad', submenu: true, run: () => pickControllerMode(game, anchor) });
   }
   // Store games can start through their store (kept hidden) or straight from
   // their own executable, without the store client.
@@ -327,12 +315,12 @@ async function gameOptionsMenu(game, anchor, { extra = [] } = {}) {
     });
   }
   items.push(
-    { label: 'Open File Location', icon: 'folder', run: () => showGameLocation(findGame(id) || game) },
-    // Name, where it shows, its start arguments and removing it, in one place
-    // at the bottom (keeps this menu short).
-    { label: 'Manage…', icon: 'sliders', submenu: true, run: () => manageGame(game, anchor) }
+    // Its files, name, where it shows, its start arguments and removing it, in
+    // a block of its own at the bottom (where the PS5 has Eject Disc).
+    { section: true },
+    { label: 'Manage', icon: 'sliders', submenu: true, run: () => manageGame(game, anchor) }
   );
-  return optionsMenu({ title: game.name, anchor, items: items.filter(Boolean) });
+  return optionsMenu({ title: game.name, anchor, wide: true, items: items.filter(Boolean) });
 }
 
 /** A Steam game that isn't on this PC: download it, or tidy up its library entry. */
@@ -350,12 +338,14 @@ function notInstalledOptions(game, anchor, dl) {
       },
       { label: 'Change Artwork', icon: 'image', submenu: true, run: () => changeArtwork(game, anchor) },
       { label: 'View in Steam Store', icon: 'steam', run: () => api.openExternal(`steam://store/${game.steamAppId}`) },
-      { label: 'Manage…', icon: 'sliders', submenu: true, run: () => manageGame(game, anchor) },
+      { section: true },
+      { label: 'Manage', icon: 'sliders', submenu: true, run: () => manageGame(game, anchor) },
     ].filter(Boolean),
+    wide: true,
   });
 }
 
-/** Options › Manage…: Rename, Move to Media, Hide from Home, Launch Options, Delete, Remove from Library. */
+/** Options › Manage: Open File Location, Rename, Move to Media, Hide from Home, Launch Options, Delete, Remove from Library. */
 async function manageGame(game, anchor) {
   const id = game.id;
   const installed = isInstalled(game);
@@ -365,6 +355,7 @@ async function manageGame(game, anchor) {
     title: 'Manage',
     anchor,
     items: [
+      installed ? { label: 'Open File Location', icon: 'folder', run: () => showGameLocation(findGame(id) || game) } : null,
       {
         label: 'Rename…',
         icon: 'edit',
@@ -450,20 +441,29 @@ export function padEmulationLabel(game) {
   return own ? emulationName(own) : t('Default ({name})', { name: t(emulationName(state.settings.passthroughEmulation)) });
 }
 
+/**
+ * Controller for this game: the real one, or the virtual one, whose kind
+ * (DualSense, DualShock 4, Xbox, or the default) is chosen in a menu beside it.
+ */
 export async function pickControllerMode(game, anchor) {
   const cur = game.controllerMode || 'virtual';
   const choice = await optionsMenu({
     title: 'Controller for This Game',
     anchor,
     index: Math.max(0, CONTROLLER_MODES.findIndex((m) => m.value === cur)),
-    items: CONTROLLER_MODES.map((m) => ({ ...m, checked: m.value === cur })),
+    items: CONTROLLER_MODES.map((m) =>
+      m.value === 'virtual'
+        ? { ...m, checked: cur === 'virtual', submenu: true, run: () => pickPadEmulation(game, anchor, { virtual: true }) }
+        : { ...m, checked: m.value === cur }
+    ),
   });
-  if (!choice || choice.value === cur) return;
-  game.controllerMode = choice.value; // shown right away; the library update follows
-  await api.updateGame(game.id, { controllerMode: choice.value });
+  if (!choice || choice.value !== 'real' || cur === 'real') return;
+  game.controllerMode = 'real'; // shown right away; the library update follows
+  await api.updateGame(game.id, { controllerMode: 'real' });
 }
 
-export async function pickPadEmulation(game, anchor) {
+/** virtual: chosen from Controller › Virtual Controller, so the virtual one is the game's controller now too. */
+export async function pickPadEmulation(game, anchor, { virtual = false } = {}) {
   const cur = game.padEmulation && game.padEmulation !== 'default' ? game.padEmulation : 'default';
   const items = [
     { value: 'default', label: t('Default ({name})', { name: t(emulationName(state.settings.passthroughEmulation)) }), hint: 'Settings › Controllers' },
@@ -475,8 +475,12 @@ export async function pickPadEmulation(game, anchor) {
     index: Math.max(0, items.findIndex((m) => m.value === cur)),
     items: items.map((m) => ({ ...m, checked: m.value === cur })),
   });
-  if (!choice || choice.value === cur) return;
-  game.padEmulation = choice.value;
-  await api.updateGame(game.id, { padEmulation: choice.value });
+  if (!choice) return;
+  const change = {};
+  if (choice.value !== cur) change.padEmulation = choice.value;
+  if (virtual && game.controllerMode === 'real') change.controllerMode = 'virtual';
+  if (!Object.keys(change).length) return;
+  Object.assign(game, change);
+  await api.updateGame(game.id, change);
 }
 

@@ -18,11 +18,14 @@ export function toast({ title, body = '', icon: ic = 'bell', image = null, durat
       <div class="toast-text">
         <div class="toast-title">${escapeHtml(t(title))}</div>
         ${body ? `<div class="toast-body">${escapeHtml(t(body))}</div>` : ''}
-      </div>`,
+      </div>
+      <div class="toast-go">${icon('gamepad')}</div>`,
   });
   box.prepend(el);
   requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('in')));
   if (sound) kind === 'discord' ? sfx.message() : sfx.notify();
+  // The ring round the button mark comes 0.4 s after the card (as on the PS5).
+  setTimeout(() => el.classList.add('ring'), 400);
   const remove = () => {
     el.classList.remove('in');
     el.classList.add('out');

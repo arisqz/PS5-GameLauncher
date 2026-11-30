@@ -17,15 +17,22 @@
   animation: fadeIn 0.5s var(--ease) both;
 }
 
+/* The PS5's: a faint square (measured: 10,12,14 on the page's 5,4,7), its
+   glyph half as wide, light grey. */
 .lib-badge {
   width: 8rem;
   height: 8rem;
   border-radius: 1.4rem;
-  background: rgba(255, 255, 255, 0.07);
+  background: rgba(255, 255, 255, 0.03);
   display: grid;
   place-items: center;
   font-size: 4.4rem;
-  color: #fff;
+  color: #dedddc;
+}
+
+.lib-badge svg {
+  width: 4.4rem;
+  height: 4.4rem;
 }
 
 .lib-title {
@@ -36,26 +43,61 @@
 
 .lib-tabs {
   position: absolute;
-  top: 13.4rem;
+  top: 12.23rem;
   left: 17.4rem;
   display: flex;
   gap: 2.4rem;
   animation: fadeIn 0.5s var(--ease) 0.05s both;
 }
 
+/* The focused tab's ring, measured on a PS5 screenshot: 26.3 x 8.2rem round
+   "Your Collection", square-ish corners (0.4rem), 3rem from the name to its
+   outer edge; the names keep their places. */
 .lib-tab {
   position: relative;
+  display: grid;
+  align-items: center;
+  height: 7.64rem;
   font-size: 3.2rem;
   font-weight: 300;
-  padding: 0.6rem 2rem;
-  margin-left: -2rem;
-  margin-right: 2rem;
-  border-radius: 1rem;
+  padding: 0 2.7rem;
+  margin-left: -2.7rem;
+  margin-right: 1.5rem;
+  border-radius: 0.4rem;
   color: var(--text-4);
   transition: color 0.25s, background 0.25s;
-  --fx-r: 1rem;
-  --fx-gap: 0.2rem;
+  --fx-r: 0.4rem;
+  --fx-gap: 0rem;
   --glint: 0.16;
+}
+
+/* The name, plain and as when selected (thicker), stacked in one cell: the
+   tab keeps its width and the two cross-fade, as Home's Games / Media. */
+.lib-tab-name {
+  grid-area: 1 / 1;
+  transition: opacity 0.15s var(--ease) 0.1s;
+}
+
+.lib-tab-name.sel {
+  font-weight: 500;
+}
+
+html.font-sst .lib-tab-name.sel {
+  font-weight: 600;
+}
+
+.lib-tab-name.sel,
+.lib-tab.active .lib-tab-name:not(.sel) {
+  opacity: 0;
+}
+
+.lib-tab.active .lib-tab-name.sel {
+  opacity: 1;
+}
+
+.lib-tab.active .lib-tab-name.sel,
+.lib-tab:not(.active) .lib-tab-name:not(.sel) {
+  transition-delay: 0s;
 }
 
 .lib-tab.active {
@@ -64,7 +106,6 @@
 
 .lib-tab.focused {
   color: #fff;
-  background: rgba(255, 255, 255, 0.06);
 }
 
 /* Round sort / filter button left of the grid */
@@ -132,12 +173,35 @@
   mask-image: linear-gradient(180deg, transparent 0, #000 2.2rem, #000 100%);
 }
 
+/* As on the PS5 (screenshot): "All: 55" and "Sort by: …" over the covers
+   (centred 29.8rem down), the first row at 33.8rem, 32rem apart. */
 .lib-grid {
   display: grid;
   grid-template-columns: repeat(5, 29.6rem);
   gap: 2.5rem;
-  padding: 2.8rem 17.4rem 14rem;
+  padding: 2.6rem 17.4rem 14rem;
   transition: transform calc(0.5s * var(--spd)) var(--ease-out);
+}
+
+.lib-count {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 3.5rem;
+  font-size: 2.3rem;
+  font-weight: 300;
+  color: rgba(255, 255, 255, 0.78);
+  white-space: nowrap;
+}
+
+html.font-sst .lib-count {
+  font-size: 2.2rem;
+}
+
+/* Opened from Home's Game Library tile: no screen change (library.js playEntry). */
+.view.lib-view.from-home.anim-in {
+  animation: none;
 }
 
 .lib-tile {
@@ -374,7 +438,6 @@
 }
 
 .dl-nav-item.focused {
-  background: rgba(255, 255, 255, 0.07);
   color: #fff;
 }
 
@@ -429,9 +492,7 @@
   --fx-gap: 0.3rem;
 }
 
-.dl-row.focused {
-  background: rgba(255, 255, 255, 0.06);
-}
+/* .dl-row.focused: only the ring, no fill (PS5). */
 
 .dl-cover {
   flex: none;
@@ -1005,9 +1066,7 @@ body.ga-back .settings-view .set-page {
   background: rgba(255, 255, 255, 0.09);
 }
 
-.ga-row.focused {
-  background: rgba(255, 255, 255, 0.07);
-}
+/* .ga-row.focused: only the ring, no fill (PS5). */
 
 .ga-row.focused::after {
   display: none;

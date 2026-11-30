@@ -142,7 +142,7 @@ export function tileArt(game, style = state.settings.tileStyle || 'auto') {
 
 export function specialArt(kind) {
   if (kind === 'library') {
-    return h('div', { class: 'tile-art special library-art', html: icon('library') });
+    return h('div', { class: 'tile-art special library-art', html: icon('psLibrary') });
   }
   if (kind === 'explore') {
     return h('div', { class: 'tile-art special explore-art', html: icon('explore') });

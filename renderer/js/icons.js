@@ -12,6 +12,15 @@ const P = {
   home: '<path d="M3.5 10.2 12 3.5l8.5 6.7V20a1 1 0 0 1-1 1h-5v-6.2h-5V21h-5a1 1 0 0 1-1-1z"/>',
   library:
     '<rect x="3" y="3" width="7.5" height="7.5" rx="1.6"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.6"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.6"/><path d="M15.2 14.6h4.6a1.7 1.7 0 0 1 1.68 1.46l.4 2.9a1.4 1.4 0 0 1-2.43 1.13l-.95-1.04h-3.4l-.95 1.04a1.4 1.4 0 0 1-2.43-1.13l.4-2.9a1.7 1.7 0 0 1 1.68-1.46z"/>',
+  // The PS5's Game Library glyph, traced from a screenshot of its home tile
+  // (pixels there, scaled into the 24 box): six squares, a controller over the
+  // lower right two with a gap of its own round it, all solid.
+  psLibrary:
+    '<mask id="ps-lib"><rect x="60" y="80" width="115" height="110" fill="#fff"/><path d="M105.3 145C106.5 141.5 110 139.5 115.3 139.5S124 141.5 125.6 144.5H140.8C142.5 141.5 146 139.5 151 139.5S159.5 141.5 161 145C163.5 152 166 163 167.3 172 168 177 168 180 166.5 182 164.5 184.5 159 184.5 156.5 182.5L146.4 170.3C145.6 169.2 144.6 168.6 143.2 168.6H123.2C121.8 168.6 120.8 169.2 120 170.3L109.8 182.5C107.3 184.5 101.8 184.5 99.8 182 98.3 180 98.3 177 99 172 100.3 163 102.8 152 105.3 145Z" fill="#000" stroke="#000" stroke-width="16.4"/></mask>' +
+    // (Flat, no nested groups: icon() joins plain top-level paths.)
+    '<g transform="translate(-12.897 -17.048) scale(0.2143)" fill="currentColor" stroke="none" mask="url(#ps-lib)">' +
+    [64.85, 95.95, 127].map((x) => [87.6, 118.6].map((y) => `<rect x="${x}" y="${y}" width="22.5" height="22.8" rx="1.6"/>`).join('')).join('') +
+    '</g><path transform="translate(-12.897 -17.048) scale(0.2143)" fill="currentColor" stroke="none" d="M105.3 145C106.5 141.5 110 139.5 115.3 139.5S124 141.5 125.6 144.5H140.8C142.5 141.5 146 139.5 151 139.5S159.5 141.5 161 145C163.5 152 166 163 167.3 172 168 177 168 180 166.5 182 164.5 184.5 159 184.5 156.5 182.5L146.4 170.3C145.6 169.2 144.6 168.6 143.2 168.6H123.2C121.8 168.6 120.8 169.2 120 170.3L109.8 182.5C107.3 184.5 101.8 184.5 99.8 182 98.3 180 98.3 177 99 172 100.3 163 102.8 152 105.3 145Z"/>',
   grid: '<rect x="3" y="3" width="7" height="7" rx="1.4"/><rect x="14" y="3" width="7" height="7" rx="1.4"/><rect x="3" y="14" width="7" height="7" rx="1.4"/><rect x="14" y="14" width="7" height="7" rx="1.4"/>',
   bell: '<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>',
   music: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',

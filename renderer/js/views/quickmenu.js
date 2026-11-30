@@ -1641,15 +1641,13 @@ export class QuickMenu {
     const game = () => state.games.find((x) => x.id === g.id) || g;
     const pad = state.settings.controllerPassthrough
       ? [
-          { icon: 'gamepad', label: 'Controller', value: () => controllerModeLabel(game()), chevron: true, run: (el) => pickControllerMode(game(), el) },
+          // Real, or the virtual one and its kind (chosen beside it).
           {
             icon: 'gamepad',
-            label: 'Emulated Controller',
-            sub: () => (game().controllerMode === 'real' ? 'Not used with the real controller' : ''),
-            value: () => (game().controllerMode === 'real' ? '' : padEmulationLabel(game())),
-            disabled: () => game().controllerMode === 'real',
+            label: 'Controller',
+            value: () => (game().controllerMode === 'real' ? controllerModeLabel(game()) : padEmulationLabel(game())),
             chevron: true,
-            run: (el) => pickPadEmulation(game(), el),
+            run: (el) => pickControllerMode(game(), el),
           },
         ]
       : [];

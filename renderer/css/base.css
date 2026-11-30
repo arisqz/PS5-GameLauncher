@@ -196,6 +196,14 @@ svg.ic {
     viewShrink calc(0.22s * var(--spd)) var(--zoom-out-ease) both;
 }
 
+/* The next screen takes over in place (Home's Game Library tile into the
+   library): this one just goes, under it. */
+.view.anim-morph-out {
+  display: block;
+  pointer-events: none;
+  animation: viewFadeOut 0.12s linear both;
+}
+
 @keyframes viewFadeIn {
   from { opacity: 0; }
   to { opacity: 1; }

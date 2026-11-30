@@ -66,12 +66,13 @@ export class LibraryView {
     this.tabEls = TABS.map((tab, i) =>
       h('button', {
         class: 'lib-tab fx',
-        text: t(tab.label),
+        'aria-label': t(tab.label),
+        html: `<span class="lib-tab-name">${escapeHtml(t(tab.label))}</span><span class="lib-tab-name sel" aria-hidden="true">${escapeHtml(t(tab.label))}</span>`,
         onclick: () => {
-          this.setZone('tabs', i, true);
+          this.setZone('tabs', i, true, 'mouse');
           this.setTab(TABS[i].key);
         },
-        onmouseenter: () => mouseActive() && this.setZone('tabs', i, true),
+        onmouseenter: () => mouseActive() && this.setZone('tabs', i, true, 'mouse'),
       })
     );
     this.tabNav = new FocusList(this.tabEls);
@@ -88,6 +89,10 @@ export class LibraryView {
     });
 
     this.grid = h('div', { class: 'lib-grid' });
+    // Over the covers, as on the PS5: how many, and the order.
+    this.countAll = h('span', { class: 'lc-all' });
+    this.countSort = h('span', { class: 'lc-sort' });
+    this.countEl = h('div', { class: 'lib-count' }, this.countAll, this.countSort);
     this.gridWrap = h('div', { class: 'lib-grid-wrap' }, this.grid);
     this.empty = h('div', { class: 'lib-empty' });
     this.gridWrap.addEventListener(
@@ -108,7 +113,7 @@ export class LibraryView {
       h(
         'header',
         { class: 'lib-header' },
-        h('div', { class: 'lib-badge', html: icon('fLibrary') }),
+        h('div', { class: 'lib-badge', html: icon('psLibrary') }),
         h('div', { class: 'lib-title', text: t('Game Library') })
       ),
       h('nav', { class: 'lib-tabs' }, ...this.tabEls),
@@ -120,11 +125,12 @@ export class LibraryView {
 
   /* ---------------------------------------------------------------- */
 
-  list() {
+  /** The covers a tab shows (with the filters that are set), in order. */
+  list(tab = this.tab) {
     let list;
-    if (this.tab === 'favorites') list = state.games.filter((g) => g.favorite);
-    else if (this.tab === 'hidden') list = state.games.filter((g) => g.hidden);
-    else list = gamesIn(this.tab);
+    if (tab === 'favorites') list = state.games.filter((g) => g.favorite);
+    else if (tab === 'hidden') list = state.games.filter((g) => g.hidden);
+    else list = gamesIn(tab);
     if (this.installFilter !== 'all') list = list.filter((g) => isInstalled(g) === (this.installFilter === 'installed'));
     if (this.source !== 'all') {
       list = list.filter((g) => {
@@ -191,7 +197,10 @@ export class LibraryView {
         )
       )
     );
-    this.grid.replaceChildren(...this.tileEls);
+    this.countAll.textContent = t('All: {n}', { n: this.games.length });
+    this.countSort.textContent = t('Sort by: {sort}', { sort: t(this.sortLabel()) });
+    this.countEl.style.display = this.games.length ? '' : 'none';
+    this.grid.replaceChildren(this.countEl, ...this.tileEls);
     if (!keep) {
       this.grid.classList.remove('stagger');
       void this.grid.offsetWidth;
@@ -202,7 +211,13 @@ export class LibraryView {
     let idx = prevId ? this.games.findIndex((g) => g.id === prevId) : 0;
     if (idx < 0) idx = clamp(this.gridIndex || 0, 0, Math.max(0, n - 1));
     this.gridNav = new FocusList(this.tileEls, { index: idx, onChange: () => this.scrollToFocus() });
-    if (!n && this.zone === 'grid') this.zone = 'tabs';
+    if (!n && this.zone === 'grid') {
+      // Nothing to focus in it: the tab row has the focus, but quietly (no ring,
+      // L1 / R1 still switch), as after switching with them.
+      this.zone = 'tabs';
+      this.tabsRing = false;
+      this.tabsByPad = false;
+    }
 
     this.empty.style.display = n ? 'none' : '';
     this.empty.innerHTML = n
@@ -232,10 +247,11 @@ export class LibraryView {
       this.grid.style.transform = '';
       return;
     }
-    // Keep the focused row as the second visible row once we scroll past the first.
+    // Keep the focused row as the second visible row once we scroll past the
+    // first (the count over the covers goes first).
     const row = Math.floor(this.gridNav.index / COLS);
     const rowH = el.offsetHeight + parseFloat(getComputedStyle(this.grid).rowGap || 0);
-    const offset = Math.max(0, row - 1) * rowH;
+    const offset = row > 0 ? this.tileEls[(row - 1) * COLS].offsetTop - this.countEl.offsetTop : 0;
     // Avoid eagerly starting downloads for every row passed during rapid input.
     clearTimeout(this.artworkTimer);
     if (instant) this.loadArtworkNearRow(row, rowH);
@@ -267,15 +283,22 @@ export class LibraryView {
     }
   }
 
-  setTab(key) {
+  /** sound: 'tab' (L1 / R1, a click, as Home's Games / Media), or null when the caller already played one. */
+  setTab(key, sound = 'tab') {
     if (key === this.tab) return;
     this.tab = key;
-    sfx.select();
+    if (sound) sfx[sound]();
     this.gridNav = null;
     this.render();
   }
 
-  setZone(zone, index = null, silent = false) {
+  /**
+   * how: 'pad' (moved there with the controller or keys: the ring, and L1 / R1
+   * leave the tab row alone), 'mouse' (pointed at: the ring only) or 'auto'.
+   */
+  setZone(zone, index = null, silent = false, how = 'pad') {
+    this.tabsRing = zone === 'tabs' && how !== 'auto';
+    this.tabsByPad = zone === 'tabs' && how === 'pad';
     if (zone === 'grid' && !this.games.length) return;
     const changed = zone !== this.zone;
     this.zone = zone;
@@ -288,7 +311,7 @@ export class LibraryView {
     this.tabNav.blur();
     this.filterBtn.classList.remove('focused');
     this.gridNav && this.gridNav.blur();
-    if (this.zone === 'tabs') this.tabNav.refocus();
+    if (this.zone === 'tabs') this.tabsRing && this.tabNav.refocus();
     else if (this.zone === 'filter') this.filterBtn.classList.add('focused');
     else if (this.gridNav) this.gridNav.refocus();
   }
@@ -402,21 +425,30 @@ export class LibraryView {
   }
 
   handle(action) {
+    // L1 / R1 switch tabs from the content, not while the tab row itself has the focus (PS5).
+    if ((action === 'l1' || action === 'r1') && this.zone === 'tabs' && this.tabsByPad) return true;
     if (action === 'l1' || action === 'r1') {
       const ni = this.visibleTabIndex(action === 'l1' ? -1 : 1);
       if (ni >= 0 && ni < this.tabEls.length) {
         this.tabNav.set(ni, { silent: true });
         this.setTab(TABS[ni].key);
+        // Left quietly on the tab row by an empty tab: back to the covers once there are some.
+        if (this.zone === 'tabs' && !this.tabsRing && this.games.length) this.setZone('grid', null, true, 'auto');
       } else sfx.bump();
       return true;
     }
     if (this.zone === 'tabs') {
+      // On the tab row without its ring (after L1 / R1 to an empty tab): moving along it shows it.
+      if ((action === 'left' || action === 'right') && !this.tabsRing) {
+        this.tabsRing = this.tabsByPad = true;
+        this.tabNav.refocus();
+      }
       if (action === 'left' || action === 'right') {
         const ni = this.visibleTabIndex(action === 'left' ? -1 : 1);
         if (ni >= 0 && ni < this.tabEls.length) {
           this.tabNav.set(ni);
           sfx.move();
-          this.setTab(TABS[ni].key);
+          this.setTab(TABS[ni].key, null);
         } else sfx.bump();
       } else if (action === 'confirm') this.setTab(TABS[this.tabNav.index].key);
       else if (action === 'down') {
@@ -473,7 +505,48 @@ export class LibraryView {
     return false;
   }
 
+  sortLabel() {
+    return (SORTS.find((s) => s.value === this.sort) || SORTS[0]).label;
+  }
+
+  /** What Home shows under its Game Library tile: this view's first covers, as it will open. */
+  preview(n = 10) {
+    return { games: this.list('game').slice(0, n), total: this.list('game').length, sort: this.sortLabel() };
+  }
+
+  /**
+   * Coming from Home's Game Library tile (PS5, measured from a video): no
+   * screen change; the covers under the tile slide up into place (0.22 s),
+   * the tile's mark shrinks into the corner badge and its name follows, the
+   * sort button comes in, and the tabs last (0.38 s on).
+   */
+  playEntry(from) {
+    const el = this.el;
+    const ease = 'cubic-bezier(0.25, 0.7, 0.3, 1)';
+    this.grid.classList.remove('stagger');
+    const fly = (node, rect, { scale = true } = {}) => {
+      if (!node || !rect || !rect.width) return;
+      const r = node.getBoundingClientRect();
+      if (!r.width) return;
+      const s = scale ? rect.width / r.width : 1;
+      const dx = rect.left + rect.width / 2 - (r.left + r.width / 2);
+      const dy = rect.top + rect.height / 2 - (r.top + r.height / 2);
+      node.animate([{ transform: `translate(${dx}px, ${dy}px) scale(${s})` }, { transform: 'none' }], { duration: 220, easing: ease });
+    };
+    fly(el.querySelector('.lib-badge'), from.tile);
+    fly(el.querySelector('.lib-title'), from.title, { scale: false });
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 10;
+    this.gridWrap.animate([{ transform: `translateY(${11.2 * rem}px)` }, { transform: 'none' }], { duration: 220, easing: ease });
+    this.filterBtn.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 150, delay: 60, easing: 'linear', fill: 'backwards' });
+    el.querySelector('.lib-tabs').animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, delay: 380, easing: 'linear', fill: 'backwards' });
+    clearTimeout(this.entryTimer);
+    // (With it the usual screen change goes too: it would start over now.)
+    this.entryTimer = setTimeout(() => el.classList.remove('from-home', 'anim-in'), 650);
+  }
+
   show(params = {}, dir) {
+    // From Home's tile: no screen change (see playEntry); set before anything measures.
+    if (params.fromHome) this.el.classList.add('from-home');
     this.active = true;
     const keep = dir === 'back' || !!params.keep;
     if (params.tab && params.tab !== this.tab) this.tab = params.tab;
@@ -486,6 +559,7 @@ export class LibraryView {
       this.gridNav = null;
     }
     this.render(keep);
+    if (params.fromHome) this.playEntry(params.fromHome);
   }
 
   hide() {

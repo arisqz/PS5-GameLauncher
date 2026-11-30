@@ -794,6 +794,23 @@
   box-shadow: none;
 }
 
+/* The PS5's ring (and its light) reaches nearly to the panel's sides, 0.25rem
+   in, with square-ish corners (measured on a screenshot of the Sound panel).
+   Drawn wider than the row, into the panel's padding, so nothing moves. */
+.qm-panel:not(.gamebase) .qp-row {
+  --fx-r: 0.4rem;
+  --qp-reach: 1.75rem;
+}
+
+.qm-panel:not(.gamebase) .qp-row.fx-in::before,
+.qm-panel:not(.gamebase) .qp-row > .fx-wave {
+  inset: 0 calc(-1 * var(--qp-reach));
+}
+
+.qm-panel:not(.gamebase) .qp-row.fx-in::after {
+  inset: calc(var(--fx-w) + 0.15rem) calc(var(--fx-w) + 0.15rem - var(--qp-reach));
+}
+
 /* Button rows use their individual controls for feedback, not a row-wide sweep. */
 .qp-row.t-buttons::before,
 .qp-row.t-buttons::after,
