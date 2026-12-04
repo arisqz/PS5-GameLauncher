@@ -61,9 +61,9 @@ export class HomeView {
     const tab = (id, name) =>
       h('button', { class: 'tb-tab fx', dataset: { tab: id }, 'aria-label': name }, h('span', { class: 'tb-tab-name', text: name }), h('span', { class: 'tb-tab-name sel', text: name, 'aria-hidden': 'true' }));
     this.tabs = [tab('game', t('Games')), tab('media', t('Media'))];
-    this.searchBtn = h('button', { class: 'tb-icon fx', html: icon('tbSearch'), title: 'Search' });
-    this.settingsBtn = h('button', { class: 'tb-icon fx', html: icon('tbSettings'), title: 'Settings' });
-    this.profileBtn = h('button', { class: 'tb-icon tb-profile fx', title: 'Profile' });
+    this.searchBtn = h('button', { class: 'tb-icon fx', html: icon('tbSearch'), title: t('Search') });
+    this.settingsBtn = h('button', { class: 'tb-icon fx', html: icon('tbSettings'), title: t('Settings') });
+    this.profileBtn = h('button', { class: 'tb-icon tb-profile fx', title: t('Profile') });
     this.clockEl = h('div', { class: 'tb-clock', dataset: { clock: '' } });
     this.topItems = [...this.tabs, this.searchBtn, this.settingsBtn, this.profileBtn];
     this.topNav = new FocusList(this.topItems);
