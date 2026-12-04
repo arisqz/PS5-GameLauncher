@@ -165,6 +165,16 @@ impl From<String> for ApiError {
     }
 }
 
+/// The Web API key, for achievements.rs.
+pub(crate) fn api_key(app: &AppHandle) -> Option<String> {
+    key(app)
+}
+
+/// The signed-in Steam account as a SteamID64, for achievements.rs.
+pub(crate) async fn my_steam_id() -> Result<String, String> {
+    steam_id().await.map(|(id, _)| id).map_err(|e| e.msg)
+}
+
 /// The signed-in Steam account as a SteamID64.
 async fn steam_id() -> Result<(String, String), ApiError> {
     let sp = scanner::find_steam_path_cached().await.ok_or_else(|| "Steam was not found on this PC.".to_string())?;

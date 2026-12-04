@@ -320,6 +320,17 @@ html[data-appearance="ps2"] .qm.has-art .qm-hints {
   opacity: 1;
 }
 
+/* Prompts too long for the room right of the bar go up above it; the Music
+   card's (□ Pause, Options) sit under the card, at its right edge, as on the
+   PS5 (quickmenu.js updateHints sets top and right). */
+.qm-hints.raised {
+  bottom: 11.6rem;
+}
+
+.qm-hints.under-card {
+  bottom: auto;
+}
+
 /* Panels ---------------------------------------------------------------- */
 .qm-panel-host {
   position: absolute;
@@ -624,23 +635,161 @@ html[data-appearance="ps2"] .qm.has-art .qm-hints {
   color: var(--text-3);
 }
 
-.mp-time {
-  display: grid;
-  grid-template-columns: auto 1fr auto;
-  align-items: center;
-  gap: 1.4rem;
-  margin-top: 1.6rem;
-  font-size: 1.7rem;
-  color: var(--text-3);
-  font-variant-numeric: tabular-nums;
+/* The Music card's track position (the PS5's player, NPXS40003): a 4 px bar,
+   15% white with the played part white, the times under it at either end.
+   Focused (when the app can seek), a knob shows at the playing point and
+   ← → move it (quickmenu.js). Closer together than on the PS5's big card. */
+.qm-panel:not(.gamebase) .qp-row.t-seek {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  min-height: 0;
+  padding: 0.4rem 1.4rem 0;
+  cursor: pointer;
 }
 
-.mp.idle .mp-time {
-  visibility: hidden;
+.qp-row.t-seek.focused {
+  background: none;
+  box-shadow: none;
+}
+
+.qp-row.t-seek::before,
+.qp-row.t-seek::after,
+.qp-row.t-seek > .fx-wave {
+  display: none;
+}
+
+/* (Greyed only in its knob: a track the app won't seek is still shown as it is.) */
+.qp-row.t-seek.disabled {
+  cursor: default;
+}
+
+.qp-row.t-seek.disabled > * {
+  opacity: 1;
 }
 
 .mp-progress .ps-slider {
-  cursor: pointer;
+  height: 1.6rem;
+  min-width: 0;
+}
+
+.mp-progress .pss-track {
+  height: 0.4rem;
+  border-radius: 0.2rem;
+  background: rgba(255, 255, 255, 0.15);
+}
+
+.mp-progress .pss-track i {
+  width: calc(100% * var(--p));
+  background: #fff;
+}
+
+.mp-progress .pss-knob {
+  left: calc(100% * var(--p) - 1.1rem);
+  scale: 0.55;
+  background: rgb(204, 208, 209);
+}
+
+.qp-row.t-seek.focused:not(.disabled) .pss-knob {
+  scale: 0.75;
+  background: #fff;
+}
+
+.mp-times {
+  display: flex;
+  justify-content: space-between;
+  font-size: 1.7rem;
+  color: rgba(255, 255, 255, 0.85);
+  font-variant-numeric: tabular-nums;
+}
+
+.qp-row.t-seek.idle .mp-times {
+  visibility: hidden;
+}
+
+.qm-panel:not(.gamebase) .qp-row.t-seek:not(.t-section) + .qp-row:not(.t-section) {
+  background-size: 0 0;
+}
+
+/* Its buttons: volume, previous, play / pause, next and more, 72 px, the
+   circle only on the focused one (the PS5's visibleOnFocus), the rest at 40%
+   when they can't be used. The controller button that does it from anywhere
+   on the card sits at the corner (L1, □, R1). */
+.qm-panel .qp-row.t-buttons:has(> .qp-btns.plain, > .qp-vol) {
+  min-height: 0;
+  padding: 1.6rem 0 1.4rem;
+}
+
+.qp-btns.plain {
+  gap: 5.1rem;
+}
+
+.qp-btns.plain .qp-btn {
+  width: 7.2rem;
+  height: 7.2rem;
+  font-size: 4.6rem;
+  background: transparent;
+}
+
+.qp-btns.plain .qp-btn.sel {
+  background: rgb(var(--fill));
+}
+
+.qp-btns.plain .qp-btn.disabled {
+  opacity: 0.4;
+}
+
+/* (As in a PS5 screenshot of the card: the badge centred 2.1rem right of
+   the button's centre and 2.5rem above it, about 2.4rem across: on the
+   focused circle's top-right edge.) */
+.qp-key {
+  position: absolute;
+  left: calc(50% + 2.1rem);
+  top: calc(50% - 2.5rem);
+  translate: -50% -50%;
+  display: flex;
+  pointer-events: none;
+}
+
+.qp-key .glyph {
+  min-width: 2.2rem;
+  height: 2.2rem;
+  padding: 0 0.4rem;
+  border-radius: 0.5rem;
+  font-size: 1.1rem;
+}
+
+.qp-key .glyph.round {
+  width: 2.2rem;
+  padding: 0;
+  border-radius: 50%;
+}
+
+.qp-key .glyph svg {
+  width: 1.4rem;
+  height: 1.4rem;
+}
+
+.qp-key .glyph.p5,
+.qp-key .glyph.p5 svg {
+  width: auto;
+  height: 2.5rem;
+  min-width: 0;
+  padding: 0;
+}
+
+/* Its volume button turns the row into the volume slider while it's moved. */
+.qp-vol {
+  display: flex;
+  align-items: center;
+  gap: 1.8rem;
+  width: 100%;
+  padding: 0 1.8rem;
+  min-height: 7.2rem;
+}
+
+.qp-vol .ps-slider {
+  flex: 1;
 }
 
 /* Now-playing card */
@@ -884,7 +1033,13 @@ html[data-appearance="ps2"] .qm.has-art .qm-hints {
   gap: 1.4rem;
   font-size: 2.9rem;
   font-weight: 300;
-  color: rgba(255, 255, 255, 0.72);
+  color: rgba(255, 255, 255, 0.7); /* the panel title: Small at 70% (the PS5's code) */
+}
+
+/* With SST, 65%: the PS5's title measured at 66% of white and ours at 71%
+   (Windows draws SST heavier; see --text-2 in base.css). */
+html.font-sst .qm-panel:not(.gamebase) .qp-head {
+  color: rgba(255, 255, 255, 0.65);
 }
 
 .qm-panel:not(.gamebase) .qp-rows {
@@ -1050,7 +1205,7 @@ html[data-appearance="ps2"] .qm.has-art .qm-hints {
 .qm-panel:not(.gamebase) .qp-val {
   font-size: 2.6rem;
   font-weight: 300;
-  color: rgba(255, 255, 255, 0.75);
+  color: var(--text-2); /* the PS5's secondary text: white at 72% */
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1069,7 +1224,7 @@ html[data-appearance="ps2"] .qm.has-art .qm-hints {
 .qm-panel:not(.gamebase) .qp-section {
   font-size: 2.6rem;
   font-weight: 300;
-  color: rgba(255, 255, 255, 0.72);
+  color: var(--text-2);
 }
 
 html.font-sst .qm-panel:not(.gamebase) .qp-head {
@@ -2164,6 +2319,15 @@ html.font-sst .qm-panel:not(.gamebase) .qp-section {
 .qp-btn::before,
 .qm-btn::before {
   transform: none;
+}
+
+/* And they stay on a layer of their own: growing and shrinking puts them on
+   one, and when the shrink ended Chromium drew them back in the page, their
+   icons landing a pixel lower than during it (a visible hop down and right,
+   0.25 s after the focus moved on). */
+.qp-btn,
+.qm-btn {
+  will-change: transform;
 }
 
 

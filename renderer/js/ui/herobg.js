@@ -2,6 +2,7 @@
 
 import { background } from '../background.js';
 import { preparePicture } from './pictures.js';
+import { Ps5Particles } from './ps5particles.js';
 
 const root = document.getElementById('hero-bg');
 const layers = [...root.querySelectorAll('.hero-layer')];
@@ -80,13 +81,127 @@ async function heroCanvas(img) {
   }
 }
 
-/** Cross-fade to the finished picture (or video). */
-function show(pic, url, my, { blur, still }) {
+/*
+ * Home's swap from one picture to the next when the focus moves sideways,
+ * as the PS5 does it (ShellUI eboot NPXS40087, BGLayer; docs/ps5-parity.md):
+ * - NPXS40002's findHubTransition asks for CustomImageSlideInLeft (7) when
+ *   the focus moves right and SlideInRight (8) when it moves left, and Home
+ *   sets the degree to 'Normal' (2).
+ * - The native side (0xf8270, case 4) fills slide_in_p's TransSlideInCb from
+ *   the table at 0x12a13f0 for that degree: progress p = 1 - (1 - t)^2 over
+ *   300 + 2 x 166.67 = 633 ms, edge width 4 (screen widths), slide 0.0026,
+ *   and direction +1 for type 7 or -1 for type 8.
+ * - slide_in_p shows the new picture by m = 1 - smoothstep(u), with
+ *   u = clamp((0.5 dir + 0.5 - dir x - p (1 + w)) / w + 1): the side the
+ *   focus moved toward turns first, behind a very soft edge. The old picture
+ *   is read 0.26 % x m further along and the new one 0.26 % x (1 - m) back,
+ *   a small slide.
+ * A free fit to the PS5 video gives 620 ms and width 4.
+ * Not copied: the shader also nudges the red-bright parts of both pictures
+ * sideways by up to 0.5 % of the width.
+ * A new picture during a wipe runs the wipe at twice the speed (the eboot's
+ * cancel flag at +0xc0 doubles its clock) and then wipes in.
+ */
+const WIPE_MS = 300 + 2 * (500 / 3);
+const WIPE_EDGE = 4;
+const WIPE_SLIDE = 0.0026;
+let wipeRun = null;
+let wipeQueued = null;
+
+function wipeFrame(run) {
+  const { next, prev, dir, width, left, box } = run;
+  const p = 1 - (1 - run.c) ** 2;
+  const stops = [];
+  let sum = 0;
+  for (let i = 0; i <= 10; i++) {
+    const x = i / 10;
+    const u = Math.min(1, Math.max(0, (0.5 * dir + 0.5 - dir * x - p * (1 + WIPE_EDGE)) / WIPE_EDGE + 1));
+    const m = p > 0 ? 1 - u * u * (3 - 2 * u) : 0;
+    sum += i === 0 || i === 10 ? m / 2 : m;
+    // The layers overhang the screen (inset -1 %, -12 % blurred): screen x in the layer's box.
+    stops.push(`rgba(0, 0, 0, ${m.toFixed(4)}) ${(((x * width - left) / box) * 100).toFixed(2)}%`);
+  }
+  const mask = `linear-gradient(90deg, ${stops.join(', ')})`;
+  next.style.webkitMaskImage = mask;
+  next.style.maskImage = mask;
+  // The slide as a whole: by the picture's mean share on screen.
+  const mean = sum / 10;
+  next.style.translate = `${(dir * WIPE_SLIDE * (1 - mean) * width).toFixed(2)}px 0`;
+  prev.style.translate = `${(-dir * WIPE_SLIDE * mean * width).toFixed(2)}px 0`;
+}
+
+function startWipe(next, prev, dir) {
+  const spd = parseFloat(getComputedStyle(document.body).getPropertyValue('--spd'));
+  const ms = WIPE_MS * (spd > 0 ? spd : 1);
+  const run = {
+    next,
+    prev,
+    dir,
+    c: 0,
+    rate: 1,
+    last: performance.now(),
+    width: root.clientWidth || window.innerWidth,
+    left: next.offsetLeft,
+    box: next.offsetWidth || 1,
+    raf: 0,
+  };
+  wipeRun = run;
+  next.classList.add('wiping');
+  wipeFrame(run);
+  const tick = (now) => {
+    if (wipeRun !== run) return;
+    run.c = Math.min(1, run.c + (Math.max(0, now - run.last) / ms) * run.rate);
+    run.last = Math.max(run.last, now);
+    wipeFrame(run);
+    if (run.c < 1) run.raf = requestAnimationFrame(tick);
+    else endWipe();
+  };
+  run.raf = requestAnimationFrame(tick);
+}
+
+/** Ends the wipe (at once if it's still running), then shows the picture waiting for it. */
+function endWipe() {
+  const run = wipeRun;
+  if (!run) return;
+  wipeRun = null;
+  cancelAnimationFrame(run.raf);
+  const { next, prev } = run;
+  next.style.webkitMaskImage = '';
+  next.style.maskImage = '';
+  next.style.translate = '';
+  prev.style.translate = '';
+  // Covered by now: gone at once (the later layer in the page would fade out on top).
+  prev.style.transition = 'none';
+  prev.classList.remove('show');
+  void prev.offsetWidth;
+  prev.style.transition = '';
+  next.classList.remove('wiping');
+  const queued = wipeQueued;
+  wipeQueued = null;
+  if (queued) queued.go();
+}
+
+/** The picture is going away (none, the stage, a failed load): no wipe left running or waiting. */
+function cancelWipe() {
+  if (wipeQueued && wipeQueued.pic instanceof HTMLVideoElement) stopVideo(wipeQueued.pic);
+  wipeQueued = null;
+  endWipe();
+}
+
+/** Cross-fade to the finished picture (or video). dir: Home's move (+1 right, -1 left) wipes it in. */
+function show(pic, url, my, { blur, still, dir = 0 }) {
+  if (wipeRun) {
+    wipeRun.rate = 2;
+    if (wipeQueued && wipeQueued.pic !== pic && wipeQueued.pic instanceof HTMLVideoElement) stopVideo(wipeQueued.pic);
+    wipeQueued = { pic, go: () => my === token && show(pic, url, my, { blur, still, dir }) };
+    return;
+  }
   const tint = tintCache.get(url);
   if (tint) appEl.style.setProperty('--tint', tint);
 
   const next = layers[active ^ 1];
   const prev = layers[active];
+  const wipe = !!dir && prev.classList.contains('show') && root.classList.contains('has-image') && !document.body.classList.contains('reduce-motion');
   next.querySelectorAll('video').forEach(stopVideo);
   next.replaceChildren(pic);
   // Keep each image's treatment through its entire fade, including hide().
@@ -95,10 +210,12 @@ function show(pic, url, my, { blur, still }) {
   // while opacity fades, so it never snaps back to its unscaled artwork.
   next.classList.remove('show', 'drifting');
   void next.offsetWidth;
+  // Wiped in: on top, fully opaque at once, shown through its mask.
+  if (wipe) startWipe(next, prev, dir > 0 ? 1 : -1);
   next.classList.add('show');
   next.classList.toggle('still', !!still);
   if (!still) next.classList.add('drifting');
-  prev.classList.remove('show');
+  if (!wipe) prev.classList.remove('show');
   active ^= 1;
   root.classList.add('has-image');
   // The canvas is fully covered once the fade finishes (and a video left behind stops).
@@ -142,22 +259,73 @@ function pauseHidden() {
   layers.forEach((l, i) => l.querySelectorAll('video').forEach((v) => (i === active && l.classList.contains('show') ? v.play().catch(() => {}) : v.pause())));
 }
 
+/*
+ * The welcome screen's stage behind Home's Explore when no PS5 Explore
+ * background is chosen: the PS5's background light with its particles
+ * (ui/ps5particles.js, the login preset), in place of the theme's waves.
+ * Made the first time, then only paused while hidden (its intro plays once).
+ */
+let stage = null;
+let stageOn = false;
+let stageTimer = 0;
+function showStage(on) {
+  if (on === stageOn) return;
+  if (on && !stage) {
+    const canvas = document.createElement('canvas');
+    canvas.className = 'hero-stage-canvas';
+    const el = document.createElement('div');
+    el.className = 'hero-stage';
+    el.append(canvas);
+    root.insertBefore(el, root.querySelector('.hero-scrim'));
+    const particles = new Ps5Particles(canvas, 'bottom', { light: true });
+    // Without WebGL2's light there's nothing to show: the theme stays.
+    if (!particles.ok || !particles.light) {
+      particles.destroy();
+      el.remove();
+      stage = false;
+    } else stage = { el, particles };
+  }
+  if (!stage) return;
+  stageOn = on;
+  clearTimeout(stageTimer);
+  if (on) {
+    stage.particles.start();
+    requestAnimationFrame(() => stageOn && stage.el.classList.add('show'));
+    // Once it covers the screen the theme's canvas can rest.
+    stageTimer = setTimeout(() => stageOn && background.setVisible(false), 900);
+  } else {
+    stage.el.classList.remove('show');
+    if (!current) background.setVisible(true);
+    stageTimer = setTimeout(() => !stageOn && stage.particles.stop(), 900);
+  }
+}
+
 export const heroBg = {
+  /** Home's Explore without a PS5 background: the welcome screen's stage (see showStage). */
+  stage(on) {
+    if (!on) return showStage(false);
+    showStage(true);
+    this.set(null, { keepStage: true });
+  },
+
   /**
    * video: url is a looping silent video (the PS5's animated Explore
    * backgrounds), poster its first frame. still: no slow zoom (the PS5's own
-   * backgrounds stand still).
+   * backgrounds stand still). dir: Home's sideways move, wiped in as the PS5
+   * does (see startWipe).
    */
-  async set(url, { blur = false, video = false, poster = null, still = false } = {}) {
+  async set(url, { blur = false, video = false, poster = null, still = false, keepStage = false, dir = 0 } = {}) {
     blur = !!blur;
+    if (!keepStage) showStage(false);
     if (url === current && blur === currentBlur) return;
     current = url;
     currentBlur = blur;
     const my = ++token;
     if (!url) {
+      cancelWipe();
       layers.forEach((l) => l.classList.remove('show'));
       root.classList.remove('has-image');
-      background.setVisible(true);
+      if (!stageOn) background.setVisible(true);
       setTimeout(() => my === token && pauseHidden(), 900);
       return;
     }
@@ -172,7 +340,7 @@ export const heroBg = {
         }
         if (my !== token) return stopVideo(v);
       }
-      show(v, url, my, { blur, still });
+      show(v, url, my, { blur, still, dir });
       return;
     }
     // On screen as a canvas, decoded and scaled to the screen beforehand. An
@@ -200,6 +368,7 @@ export const heroBg = {
       const img = await load(url);
       if (my !== token) return;
       if (!img) {
+        cancelWipe();
         layers.forEach((l) => l.classList.remove('show'));
         root.classList.remove('has-image');
         background.setVisible(true);
@@ -210,12 +379,13 @@ export const heroBg = {
       pic = await heroCanvas(img);
       if (my !== token) return;
     }
-    show(pic, url, my, { blur, still });
+    show(pic, url, my, { blur, still, dir });
   },
   deep(on) {
     root.classList.toggle('deep', !!on);
   },
   hide() {
+    showStage(false);
     this.set(null);
     this.deep(false);
   },

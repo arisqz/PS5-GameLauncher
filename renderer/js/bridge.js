@@ -142,6 +142,7 @@
     steamFriendsSetKey: 'steamfriends:setKey',
     steamFriendsForget: 'steamfriends:forget',
     steamFriendsOpen: 'steamfriends:open',
+    achievements: 'achievements:get',
     discordState: 'discord:state',
     discordSetup: 'discord:setup',
     discordConnect: 'discord:connect',
@@ -164,6 +165,8 @@
     setMute: 'sys:setMute',
     audioOutputs: 'sys:audioOutputs',
     setAudioOutput: 'sys:setAudioOutput',
+    audioInputs: 'sys:audioInputs',
+    setAudioInput: 'sys:setAudioInput',
     getBrightness: 'sys:brightness',
     setBrightness: 'sys:setBrightness',
     getNightLight: 'sys:nightLight',
@@ -202,7 +205,7 @@
     debugOpenFolder: 'debug:openFolder',
   };
 
-  const EVENTS = ['library:changed', 'scan:progress', 'notify', 'game:exited', 'game:running', 'window:state', 'settings:changed', 'discord:state', 'steamfriends:state', 'update:state', 'ytdlp:state', 'theme:fetch', 'navigate', 'pad:action', 'pad:stick', 'overlay:open', 'overlay:close', 'overlay:hidden', 'overlay:toast', 'game:started', 'discord:message', 'discord:chat', 'passthrough:state', 'dualsense:state', 'storage:changed', 'capture:state', 'capture:saved', 'app:sleep', 'downloads:state', 'debug:sample'];
+  const EVENTS = ['library:changed', 'scan:progress', 'notify', 'game:exited', 'game:running', 'window:state', 'settings:changed', 'discord:state', 'steamfriends:state', 'achievements:changed', 'update:state', 'ytdlp:state', 'theme:fetch', 'navigate', 'pad:action', 'pad:stick', 'overlay:open', 'overlay:close', 'overlay:hidden', 'overlay:toast', 'game:started', 'discord:message', 'discord:chat', 'passthrough:state', 'dualsense:state', 'storage:changed', 'capture:state', 'capture:saved', 'app:sleep', 'downloads:state', 'debug:sample'];
 
   // Answers that are raw bytes (theme music audio): an ArrayBuffer, or null.
   const BINARY = new Set(['theme:audio', 'theme:trackAudio']);

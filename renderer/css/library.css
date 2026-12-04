@@ -1253,3 +1253,272 @@ body.ga-back .settings-view .set-page {
   font-size: 2.5rem;
   color: var(--text-2);
 }
+
+/* A game's achievements (ui/achievements.js): the game and how far along on
+   the left, the list on the right, laid out as Games and Apps above. It is on
+   Settings' background (the PS5's light, its canvas put in by ps5light.js
+   overlayLight) and comes in as Settings does (base.css .view.anim-in): the
+   screen behind fades (0.2 s) and shrinks to 0.97 (0.22 s); 0.11 s in, this
+   one fades in (0.23 s) and grows from 0.97 (0.32 s). Going back is the same
+   the other way round. */
+.sel-overlay.ach-overlay {
+  background: #121219;
+  opacity: 0;
+  scale: 0.97;
+  transition: opacity calc(0.2s * var(--spd)) var(--zoom-out-ease), scale calc(0.22s * var(--spd)) var(--zoom-out-ease);
+}
+
+.sel-overlay.ach-overlay.open {
+  opacity: 1;
+  scale: 1;
+  transition: opacity calc(0.23s * var(--spd)) var(--zoom-fade-ease) calc(0.11s * var(--spd)), scale calc(0.32s * var(--spd)) var(--zoom-in-ease) calc(0.11s * var(--spd));
+}
+
+body.ach-open #views {
+  opacity: 0;
+  scale: 0.97;
+  transition: opacity calc(0.2s * var(--spd)) var(--zoom-out-ease), scale calc(0.22s * var(--spd)) var(--zoom-out-ease);
+}
+
+body.ach-back #views {
+  transition: opacity calc(0.23s * var(--spd)) var(--zoom-fade-ease) calc(0.11s * var(--spd)), scale calc(0.32s * var(--spd)) var(--zoom-in-ease) calc(0.11s * var(--spd));
+}
+
+.ach-title {
+  left: 16.8rem;
+}
+
+.ach-side {
+  position: absolute;
+  top: 18rem;
+  left: 16.8rem;
+  width: 40rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.6rem;
+}
+
+.ach-art {
+  width: 40rem;
+  aspect-ratio: 460 / 215;
+  border-radius: 1rem;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-3);
+  margin-bottom: 1.4rem;
+}
+
+.ach-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.ach-art svg {
+  width: 8rem;
+  height: 8rem;
+}
+
+.ach-kind {
+  display: flex;
+  align-items: center;
+  gap: 1.2rem;
+  font-size: 2.5rem;
+  color: var(--text-2);
+}
+
+.ach-kind svg {
+  width: 3rem;
+  height: 3rem;
+}
+
+.ach-pct {
+  font-size: 8rem;
+  font-weight: 300;
+  line-height: 1;
+}
+
+.ach-bar {
+  height: 0.6rem;
+  border-radius: 0.3rem;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.ach-bar i {
+  display: block;
+  height: 100%;
+  background: rgba(255, 255, 255, 0.85);
+  transition: width 0.4s var(--ease-out);
+}
+
+.ach-count {
+  font-size: 2.5rem;
+}
+
+.ach-note {
+  margin-top: 1.2rem;
+  font-size: 2rem;
+  line-height: 1.45;
+  color: var(--text-3);
+  white-space: pre-line;
+}
+
+.ach-sort {
+  position: absolute;
+  top: 7.6rem;
+  right: 9.6rem;
+  height: 6.4rem;
+  padding: 0 2.2rem;
+  display: flex;
+  align-items: center;
+  gap: 1.4rem;
+  font-size: 2.5rem;
+  font-weight: 300;
+  color: var(--text-2);
+  border-radius: 3.2rem;
+  background: rgba(255, 255, 255, 0.08);
+  --fx-r: 3.2rem;
+}
+
+.ach-sort svg {
+  width: 2.6rem;
+  height: 2.6rem;
+}
+
+.ach-sort:hover {
+  color: #fff;
+}
+
+.ach-list-wrap {
+  position: absolute;
+  top: 16.8rem;
+  left: 66rem;
+  right: 9.6rem;
+  bottom: 0;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 1.6rem, #000 85%, transparent 100%);
+  mask-image: linear-gradient(180deg, transparent 0, #000 1.6rem, #000 85%, transparent 100%);
+}
+
+.ach-list {
+  padding: 1.2rem 1.2rem 16rem;
+  transition: transform calc(0.35s * var(--spd)) var(--ease-out);
+}
+
+.ach-row {
+  position: relative;
+  width: 100%;
+  height: 12rem;
+  padding: 0 2.6rem 0 2rem;
+  display: flex;
+  align-items: center;
+  gap: 2.4rem;
+  border-radius: 1rem;
+  /* The ring on the row's edge, 1rem round, as on Settings' rows. */
+  --fx-r: 1rem;
+}
+
+.ach-row::after {
+  content: '';
+  position: absolute;
+  left: 12.4rem;
+  right: 2.6rem;
+  bottom: 0;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.ach-row.focused::after {
+  display: none;
+}
+
+.ach-icon {
+  flex: none;
+  width: 8rem;
+  height: 8rem;
+  border-radius: 0.6rem;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-3);
+}
+
+.ach-icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.ach-icon svg {
+  width: 4rem;
+  height: 4rem;
+}
+
+.ach-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.ach-name {
+  font-size: 2.8rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ach-desc {
+  font-size: 2.1rem;
+  line-height: 1.35;
+  color: var(--text-3);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.ach-meta {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.8rem;
+  font-size: 2.2rem;
+  color: var(--text-2);
+}
+
+.ach-rare {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  color: var(--text-3);
+}
+
+.ach-rare svg {
+  width: 2.2rem;
+  height: 2.2rem;
+}
+
+.ach-row.locked .ach-icon,
+.ach-row.locked .ach-name {
+  opacity: 0.6;
+}
+
+.ach-row.locked .ach-when {
+  color: var(--text-4);
+}
+
+.ach-empty {
+  position: absolute;
+  top: 24rem;
+  left: 70rem;
+  right: 12rem;
+  font-size: 2.8rem;
+  color: var(--text-3);
+}

@@ -182,6 +182,8 @@ const PACK_SOUNDS = {
   partyLeave: ['leave_party.wav'],
   toastAction: ['interactive_toasts_something_to_do.wav'],
   toastError: ['error_toasts_something_is_broken.wav'],
+  trophy: ['trophy_toast.wav'],
+  platinum: ['platinum_trophy_toast.wav', 'trophy_toast.wav'],
   neutral: ['neutral_in_dialog.wav'],
   kbError: ['error_in_text_box.wav'],
   home: ['open_home.wav'],
@@ -380,6 +382,12 @@ export const sfx = {
   toastAction() {
     if (!enabled || packSound('toastAction')) return;
     this.message();
+  },
+  // A trophy's pop-up (a Steam achievement unlocked): the platinum's for the
+  // one that completes the game.
+  trophy(complete = false) {
+    if (!enabled || packSound(complete ? 'platinum' : 'trophy')) return;
+    this.notify();
   },
   toastError() {
     // (The error tone that just played for the same failure is enough.)

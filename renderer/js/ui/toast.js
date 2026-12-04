@@ -106,6 +106,7 @@ export function toast({
   preview = true,
   kind = 'system',
   error = false,
+  complete = false,
   duringSetup = false,
 }) {
   if (!preview) body = '';
@@ -152,8 +153,10 @@ export function toast({
     else if (lines <= 1) card.classList.add('one');
   }
   // Its sound, by the PS5's rule (NPXS40011): an error's, else one for a
-  // pop-up that can be opened, else the one for something to read.
-  if (sound) error ? sfx.toastError() : ps ? sfx.toastAction() : sfx.notify();
+  // pop-up that can be opened, else the one for something to read. A
+  // trophy (a Steam achievement) has its own, the platinum's for the one
+  // that completes the game.
+  if (sound) error ? sfx.toastError() : kind === 'trophy' ? sfx.trophy(complete) : ps ? sfx.toastAction() : sfx.notify();
   // The glow round the PS button mark comes 0.3 s in (as on the PS5).
   if (ps) setTimeout(() => card.classList.add('ring'), 300);
   setTimeout(() => unmount(slot), duration);
@@ -258,6 +261,7 @@ on('toast', (n) => {
         template: p.template || null,
         interactive: p.interactive ?? null,
         error: !!p.error,
+        complete: !!p.complete,
         duration: p.duration,
         kind: p.kind,
       })

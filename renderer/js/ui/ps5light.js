@@ -65,6 +65,11 @@ export function setLightTheme(theme) {
   for (const p of passes) p.setEntry(lightEntry(theme, p.mode));
 }
 
+/** The theme the lights follow now (0 the PS5's, 1-4 the PS1-PS4 designs). */
+export function currentLightTheme() {
+  return lightTheme;
+}
+
 const VS = `#version 300 es
 uniform float uAspect;  // (width / height) / (16 / 9)
 out vec2 vUV;   // the PS5's coordinates: 0..1 across a 16:9 screen, (0, 0) top left
@@ -374,6 +379,26 @@ export class Ps5LightPass {
 export function settingsLight() {
   return ps5LightBackground() || lightBackground();
 }
+
+/**
+ * The same light for screens that open over others (a game's achievements,
+ * the file browser): one canvas, made the first time and kept (a WebGL
+ * context each time would run out), moved into whichever is open.
+ * use(parent) puts it there and starts it; release(parent) stops it if it is
+ * still there.
+ */
+let shared = null;
+export const overlayLight = {
+  use(parent) {
+    if (!shared) shared = settingsLight();
+    parent.prepend(shared.el);
+    shared.start();
+    return shared.el;
+  },
+  release(parent) {
+    if (shared && shared.el.parentElement === parent) shared.stop();
+  },
+};
 
 /** In idle moments after start-up: fetch the textures (or, without WebGL2, work out the CPU light). */
 export function prepareBackgroundLight() {

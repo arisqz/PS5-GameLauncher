@@ -10,7 +10,7 @@ import { guideCategory } from './guide.js';
 import { openSoundStore } from './soundstore.js';
 import { withBuiltinPacks } from '../sound.js';
 import { exploreBackgroundList } from '../ps5media.js';
-import { APPEARANCES } from '../appearance.js';
+import { APPEARANCES, appearance, designBannerOn } from '../appearance.js';
 import { openGallery } from './gallery.js';
 import { emit, on } from '../state.js';
 import { LANGUAGES } from '../i18n.js';
@@ -43,6 +43,9 @@ import {
   outputLabel,
   outputIcon,
   setOutput,
+  loadInputs,
+  inputIcon,
+  setInput,
 } from '../system.js';
 import { party, loadDiscord, discordSetup, discordConnect, discordDisconnect, discordForget, statusText } from '../discord.js';
 import { steam, loadFriends, setFriendsKey, forgetFriendsKey } from '../steamfriends.js';
@@ -375,6 +378,32 @@ function outputItems() {
   ];
 }
 
+// The PS5's Sound › Microphone: its Input Device.
+function inputItems() {
+  const list = sys.inputs;
+  if (list === null) return [{ type: 'header', label: 'Looking for microphones', busy: true }];
+  if (!list.length) return [{ type: 'info', label: 'Microphones', value: 'None found' }];
+  return [
+    { type: 'header', label: 'Input Device' },
+    ...list.map((d) => ({
+      type: 'action',
+      icon: inputIcon(d),
+      label: outputLabel(d).name,
+      value: d.default ? 'In Use' : outputLabel(d).sub,
+      valueClass: d.default ? 'ok' : '',
+      run: async () => {
+        if (d.default) return;
+        try {
+          await setInput(d.id);
+        } catch (err) {
+          pushNotification({ error: true, title: "Can't switch the input device", body: String(err.message || err), icon: 'info', template: 'A' });
+        }
+      },
+    })),
+    { type: 'note', label: 'This is the Windows default recording device. Voice chat in games and apps that follow the default device switches with it.' },
+  ];
+}
+
 /* DualSense info ---------------------------------------------------- */
 // The same details DualSense Client shows on its device page.
 function dualsenseItems() {
@@ -640,6 +669,7 @@ const NOTIFY_KINDS = [
   { id: 'party', label: 'Party and Voice Chat', icon: 'mic' },
   { id: 'controller', label: 'Controllers', icon: 'gamepad' },
   { id: 'game', label: 'Game Sessions', icon: 'play' },
+  { id: 'trophy', label: 'Achievements', icon: 'trophy' },
   { id: 'capture', label: 'Captures', icon: 'fCaptures' },
   { id: 'downloads', label: 'Downloads', icon: 'download' },
   { id: 'library', label: 'Library and Artwork', icon: 'library' },
@@ -997,7 +1027,7 @@ export function buildSchema(router) {
       id: 'sound',
       label: 'Sound',
       icon: 'fSound',
-      desc: 'Volume, output device and interface sounds',
+      desc: 'Volume, microphone, output device and interface sounds',
       sections: [
         {
           label: 'Volume',
@@ -1010,7 +1040,8 @@ export function buildSchema(router) {
                   { type: 'toggle', label: 'Mute', desc: 'Mute all sound on this PC.', get: () => sys.muted, set: (v) => setMute(v) },
                 ],
         },
-        // The PS5's tab and switch names: Audio Output, Sound Effects, Home Screen Music.
+        // The PS5's tab and switch names: Microphone, Audio Output, Sound Effects, Home Screen Music.
+        { label: 'Microphone', items: inputItems, onEnter: () => loadInputs() },
         { label: 'Audio Output', items: outputItems, onEnter: () => loadOutputs() },
         { label: 'Sound Effects', items: () => packChoiceItems('ui'), onEnter: () => loadPacks() },
         { label: 'Home Screen Music', items: () => packChoiceItems('music'), onEnter: () => loadPacks() },
@@ -1102,7 +1133,7 @@ export function buildSchema(router) {
         },
         {
           label: 'Motion',
-          items: () => [onOff('reduceMotion', 'Reduce Motion', 'Reduce motion effects and screen movement.')],
+          items: () => [onOff('reduceMotion', 'Reduce Motion')],
         },
       ],
     },
@@ -1207,6 +1238,13 @@ export function buildSchema(router) {
               options: APPEARANCES.map((a) => ({ value: a.value, label: a.label })),
               desc: 'Pick a design from your favourite generation of PlayStation, as in the PS5’s 30th Anniversary update. It changes the background light and the colours, and the art on Home and the quick menu. Sound effects stay as set in Sound › Sound Effects.',
             },
+            // With a design picked: what else it may change.
+            ...(appearance() === 'ps5'
+              ? []
+              : [
+                  onOff('designFocus', 'Design Colours on Focus and Menus', 'Also colour the focus, its glint, and menus such as a game’s Options in the design’s colours. The PS5 keeps these as in its own design.'),
+                  { ...onOff('designBanner', 'Design Art on Home', 'Show the design’s band across the top of Home, behind the tiles and the game’s art.'), get: designBannerOn, set: (v) => setSetting('designBanner', v) },
+                ]),
           ],
         },
         {
@@ -1304,6 +1342,17 @@ export function buildSchema(router) {
         },
         { label: 'Discord', items: discordItems, onEnter: () => loadDiscord() },
         { label: 'Steam Friends', items: steamFriendsItems, onEnter: () => loadFriends() },
+        {
+          label: 'Achievements',
+          items: () => [
+            onOff('steamAchievements', 'Show Steam Achievements', 'Your progress in Steam games on Home and in the game’s hub, and a pop-up for each one you unlock while you play.'),
+            {
+              type: 'note',
+              label:
+                'Read from Steam on this PC (the account signed in to Steam). With a Steam Web API key (Steam Friends) they also come from your Steam profile, for games not played on this PC. Choose when the pop-ups show in Notifications.',
+            },
+          ],
+        },
         {
           label: 'Linked Platforms',
           items: () => [

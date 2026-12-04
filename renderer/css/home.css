@@ -245,10 +245,12 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   pointer-events: none;
 }
 
+/* Corners as the PS5's game row (NPXS40002): 16 px on a 106 px tile, so
+   25.4 px on the focused one (the tiles are 168 px here, scaled down). */
 .tile-inner {
   position: absolute;
   inset: 0;
-  border-radius: 1.5rem;
+  border-radius: 2.536rem;
   overflow: hidden;
   background: rgba(30, 33, 42, 0.8);
   box-shadow: 0 0.8rem 2.4rem rgba(0, 0, 0, 0.35);
@@ -933,7 +935,7 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
 }
 
 .tile {
-  --fx-r: 1.5rem;
+  --fx-r: 2.536rem;
   --fx-gap: 0.5rem;
 }
 
@@ -1015,13 +1017,13 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   transition: opacity 0.45s var(--ease), transform 0.55s var(--ease-out);
 }
 
-.home-view .hub-main.enter .hub-logo-wrap {
-  animation: hubRise calc(0.6s * var(--spd)) var(--ease-out) 0.18s both;
-}
-
+/* Logo and Play come in together, as in the PS5 video (2026-12-04, no value
+   for it in the dump): 0.395 s after the move, rising 2.8 rem over 0.32 s with
+   a quadratic ease-out (the best fit; the old ones vanish at once). */
+.home-view .hub-main.enter .hub-logo-wrap,
 .home-view .hub-main.enter .hub-actions,
 .home-view .hub-main.enter .np-progress {
-  animation: hubRise calc(0.6s * var(--spd)) var(--ease-out) 0.24s both;
+  animation: hubRise calc(0.32s * var(--spd)) cubic-bezier(0.3333, 0.6667, 0.6667, 1) calc(0.395s * var(--spd)) both;
 }
 
 .home-view .hub-main.enter .hub-stats {
@@ -1029,7 +1031,7 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
 }
 
 @keyframes hubRise {
-  from { opacity: 0; transform: translateY(5rem); }
+  from { opacity: 0; transform: translateY(2.8rem); }
   to { opacity: 1; transform: none; }
 }
 
@@ -1224,22 +1226,25 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
 .explore.enter .ex-w:nth-child(7),
 .explore.enter .ex-w:nth-child(8) { animation-delay: 0.12s; }
 
+/* The widgets as the PS5's Welcome Hub draws them (NPXS40063): 504 px wide,
+   152 / 328 / 504 px tall, 24 px apart (the grid above), padding 16, corners
+   16; filled #17191E (each 30th Anniversary design its own, --widget in
+   base.css), and lit by the light mat when focused (its lightMat "auto", as
+   the profile menu's frame). */
 .ex-w {
   position: relative;
   display: flex;
   min-width: 0;
-  padding: 2rem 2.4rem;
-  border-radius: 1.2rem;
-  background: rgba(30, 33, 43, 0.8);
-  backdrop-filter: blur(1.6rem);
+  padding: 1.6rem;
+  border-radius: 1.6rem;
+  background: var(--widget);
   color: #fff;
   text-align: left;
-  --fx-r: 1.2rem;
-  transition: background 0.2s var(--ease);
+  --fx-r: 1.6rem;
 }
 
 .ex-w.focused {
-  background: rgba(40, 44, 57, 0.86);
+  background: var(--light-mat);
 }
 
 .ex-w svg.ic {
@@ -2041,4 +2046,141 @@ html.font-sst .hub-title {
 html.font-sst .hub-title.big {
   font-size: var(--ps-3xl);
   line-height: 10rem;
+}
+
+/* Steam achievements, the PS5's trophy box (a PS5 video of Home, 2026-12-04,
+   measured at 1080p): a dark box 10.1 rem high, at least 36.9 rem wide,
+   0.4 rem round, its right edge 17.2 rem from the screen's (as far as its
+   bottom is from the screen's bottom: level with the Play button's). The
+   trophy glyph 4.3 rem, 2.25 rem in; the labels start 8.8 rem in, 2.1 rem
+   grey (as wide as the PS5's words) over values 3.1 rem light; "Earned" right-aligned 2.5 rem from the
+   right. The pills (source, play time) stay level with the buttons, left
+   of it. */
+.hub-stats:has(> .hub-trophy:not(.none)) {
+  top: auto;
+  bottom: 1.8rem;
+  right: 7.2rem;
+  align-items: flex-end;
+}
+
+.hub-stats:has(> .hub-trophy:not(.none)) .pill {
+  margin-bottom: 1rem;
+}
+
+.hub-trophy {
+  flex: none;
+  display: flex;
+  align-items: center;
+  min-width: 36.9rem;
+  height: 10.1rem;
+  padding: 0 2.5rem 0 2.25rem;
+  border-radius: 0.4rem;
+  background: rgba(0, 0, 0, 0.5);
+  text-align: left;
+  white-space: nowrap;
+  transition: background 0.2s;
+  animation: fadeIn calc(0.3s * var(--spd)) var(--ease) both;
+}
+
+.hub-trophy.none {
+  display: none;
+}
+
+.hub-trophy:hover {
+  background: rgba(0, 0, 0, 0.62);
+}
+
+.ht-icon {
+  flex: none;
+  width: 4.3rem;
+  height: 4.3rem;
+  margin-right: 2.25rem;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.ht-icon svg {
+  width: 100%;
+  height: 100%;
+}
+
+.ht-col {
+  display: flex;
+  flex-direction: column;
+}
+
+.ht-col small {
+  font-size: 2.1rem;
+  line-height: 3rem;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.ht-col b {
+  font-size: 3.1rem;
+  line-height: 3.9rem;
+  font-weight: 300;
+}
+
+.ht-end {
+  margin-left: auto;
+  padding-left: 4rem;
+  align-items: flex-end;
+}
+
+/* The hub's Achievements card */
+.tc-progress {
+  display: flex;
+  align-items: center;
+  gap: 2rem;
+  margin-top: 0.4rem;
+}
+
+.tc-progress b {
+  font-size: 4rem;
+  font-weight: 300;
+  min-width: 9rem;
+}
+
+.tc-bar {
+  flex: 1;
+  height: 0.6rem;
+  border-radius: 0.3rem;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.tc-bar i {
+  display: block;
+  height: 100%;
+  background: rgba(255, 255, 255, 0.85);
+}
+
+.tc-icons {
+  display: flex;
+  gap: 1.2rem;
+}
+
+.tc-icon {
+  width: 7rem;
+  height: 7rem;
+  border-radius: 0.6rem;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-3);
+}
+
+.tc-icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.tc-icon svg {
+  width: 3.6rem;
+  height: 3.6rem;
+}
+
+.tc-icon.locked {
+  opacity: 0.55;
 }

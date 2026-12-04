@@ -2,10 +2,15 @@
 // Anniversary update brought after the earlier PlayStations (PS1-PS4). As on
 // the PS5, a design changes
 //   - the background light's colours (ui/ps5light.js has the PS5's table),
-//   - the colours of menus, dialogs, switches, sliders and progress bars (the
-//     PS5's design tokens: html[data-appearance] in css/base.css),
+//   - the colours of switches, sliders and progress bars (the PS5's design
+//     tokens: html[data-appearance] in css/base.css),
+//   - the login screen's particles: the PlayStation symbols' colours
+//     (ui/ps5particles.js),
 //   - and, where scripts/ps5-themes.js has made it from a firmware dump, its
-//     art: a band across the top of Home and the quick menu's two pieces.
+//     art: a band across the top of Home (designBanner can hide it) and the
+//     quick menu's two pieces.
+// The focus (ring and glint) and the menus stay as in the PS5's design, as on
+// the PS5; designFocus colours those too.
 // Interface sounds stay as chosen in Sound › Sound Effects.
 
 import { state, emit } from './state.js';
@@ -36,6 +41,11 @@ fetch('media/ps5theme/manifest.json')
   })
   .catch(() => {});
 
+/** Whether the design's band across the top of Home is shown (System › Appearance). */
+export function designBannerOn() {
+  return !state.settings || state.settings.designBanner !== false;
+}
+
 /**
  * A part of a design's art ('header', 'top' or 'bottom') as { url, w, h }, its
  * size in rem on the PS5's 1080p layout; null when there is none.
@@ -51,5 +61,8 @@ export function applyAppearance() {
   const root = document.documentElement;
   if (id === 'ps5') delete root.dataset.appearance;
   else root.dataset.appearance = id;
+  // The PS5 leaves the focus and the menus alone; this colours them too.
+  if (state.settings && state.settings.designFocus) root.dataset.designUi = '';
+  else delete root.dataset.designUi;
   setLightTheme(APPEARANCES.find((a) => a.value === id).light);
 }

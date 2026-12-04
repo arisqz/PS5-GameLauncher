@@ -650,6 +650,8 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
         "sys:setMute" => l.system.request("setMute", json!({ "value": truthy(&arg(&args, 0)) }), 8000).await,
         "sys:audioOutputs" => l.system.request("audioOutputs", json!({}), 8000).await,
         "sys:setAudioOutput" => l.system.request("setAudioOutput", json!({ "device": s_or_empty(&arg(&args, 0)) }), 8000).await,
+        "sys:audioInputs" => l.system.request("audioInputs", json!({}), 8000).await,
+        "sys:setAudioInput" => l.system.request("setAudioInput", json!({ "device": s_or_empty(&arg(&args, 0)) }), 8000).await,
         "sys:brightness" => l.system.request("brightness", json!({}), 15000).await,
         "sys:setBrightness" => {
             let index = match arg(&args, 1) {
@@ -694,6 +696,7 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
         "steamfriends:setKey" => steamfriends::set_key(&app, &arg(&args, 0)).await,
         "steamfriends:forget" => Ok(steamfriends::forget(&app)),
         "steamfriends:open" => steamfriends::open(&app, &arg_str(&args, 0), &arg(&args, 1)).await,
+        "achievements:get" => crate::achievements::get(&app, &arg_str(&args, 0), &arg(&args, 1)).await,
         "discord:state" => Ok(l.discord.public_state()),
         "discord:setup" => discord::setup(&app, &arg(&args, 0)),
         "discord:connect" => Ok(discord::connect(&app, true).await),

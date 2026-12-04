@@ -14,6 +14,7 @@ const { YtDlp } = require('./ytdlp');
 const { SystemBridge } = require('./system');
 const { DiscordBridge } = require('./discord');
 const { SteamFriends } = require('./steamfriends');
+const { SteamAchievements } = require('./achievements');
 const { Updater } = require('./updater');
 const { OverlayManager } = require('./overlay');
 const { GameMonitor } = require('./gamemonitor');
@@ -70,6 +71,7 @@ const DEFAULT_SETTINGS = {
   vibration: true,
   // System
   autoUpdateCheck: true,
+  steamAchievements: true, // Steam achievements on Home, in the hub, and their pop-ups
   launchAtStartup: false,
   onLaunch: 'minimize',
   overlay: true,
@@ -93,6 +95,10 @@ const DEFAULT_SETTINGS = {
   // System › Appearance: ps5, or a PS5 30th Anniversary design: ps1 | ps2 | ps3 | ps4
   // (the background light, the colours, and the art made by scripts/ps5-themes.js)
   appearance: 'ps5',
+  // With a design: also colour the focus ring, its glint and the menus (the
+  // PS5 keeps those as in its own design), and show its band across Home.
+  designFocus: false,
+  designBanner: true,
   // Sound themes (deckthemes.com audio packs): installed pack ids, or null for the built-in sounds
   soundPack: null,
   musicPack: null,
@@ -104,6 +110,7 @@ const DEFAULT_SETTINGS = {
   notif_party: 'always',
   notif_controller: 'always',
   notif_game: 'always',
+  notif_trophy: 'always',
   notif_library: 'notInGame',
   notif_system: 'always',
   notif_capture: 'always',
@@ -319,6 +326,7 @@ function start() {
   const system = new SystemBridge();
   const discord = new DiscordBridge({ file: path.join(dataDir, 'discord.json'), send });
   const steamFriends = new SteamFriends({ file: path.join(dataDir, 'steamfriends.json'), send, system });
+  const achievements = new SteamAchievements({ send, friends: steamFriends, library, enabled: () => settings.data.steamAchievements !== false });
   const updater = new Updater({ send, settings });
   const ytdlp = new YtDlp({ dataDir, settings, send });
   const themeMusic = new ThemeMusic({ dataDir, ytdlp, send });
@@ -454,6 +462,8 @@ function start() {
       if (settings.data.controllerPassthrough) applyPassthrough(false);
       // Recording follows the game: OBS's replay buffer runs while one is open.
       obs.onRunning(list, (id) => library.find(id)).catch(() => {});
+      // A Steam game's achievements are watched while it runs (their pop-ups).
+      achievements.onRunning(list);
     },
     onEnded: (id, minutes) => {
       // It quit while still starting: stop keeping the launcher on top for it. The
@@ -879,6 +889,7 @@ function start() {
     system.stop();
     discord.close();
     steamFriends.stop();
+    achievements.stop();
     updater.stop();
     settings.saveNow();
     libStore.saveNow();
@@ -1465,6 +1476,8 @@ function start() {
   ipcMain.handle('sys:setMute', (_e, m) => system.setMute(m));
   ipcMain.handle('sys:audioOutputs', () => system.audioOutputs());
   ipcMain.handle('sys:setAudioOutput', (_e, id) => system.setAudioOutput(id));
+  ipcMain.handle('sys:audioInputs', () => system.audioInputs());
+  ipcMain.handle('sys:setAudioInput', (_e, id) => system.setAudioInput(id));
   ipcMain.handle('sys:brightness', () => system.brightness());
   ipcMain.handle('sys:setBrightness', (_e, v, index) => system.setBrightness(v, index));
   ipcMain.handle('sys:nightLight', () => system.nightLight());
@@ -1487,6 +1500,7 @@ function start() {
   ipcMain.handle('steamfriends:setKey', (_e, data) => steamFriends.setKey(data || {}));
   ipcMain.handle('steamfriends:forget', () => steamFriends.forget());
   ipcMain.handle('steamfriends:open', (_e, kind, id) => steamFriends.open(kind, id));
+  ipcMain.handle('achievements:get', (_e, appId, opts) => achievements.get(appId, opts || {}));
   ipcMain.handle('discord:state', () => discord.publicState());
   ipcMain.handle('discord:setup', (_e, data) => discord.setup(data || {}));
   ipcMain.handle('discord:connect', () => discord.connect({ interactive: true }));

@@ -162,6 +162,8 @@ namespace PS5GameLauncher
                 case "setMute": Audio.SetMute(Bool(req, "value")); return true;
                 case "audioOutputs": return Audio.Outputs();
                 case "setAudioOutput": return Audio.SetOutput(Str(req, "device"));
+                case "audioInputs": return Audio.Outputs(1);
+                case "setAudioInput": return Audio.SetOutput(Str(req, "device"));
                 case "brightness": return Monitors.Get();
                 case "setBrightness": return Monitors.Set(Int(req, "value", 50), Int(req, "index", -1));
                 case "nightLight": return NightLight.Get();
@@ -331,6 +333,11 @@ namespace PS5GameLauncher
             d["canNext"] = pb.Controls.IsNextEnabled;
             d["canToggle"] = pb.Controls.IsPlayPauseToggleEnabled;
             d["canSeek"] = pb.Controls.IsPlaybackPositionEnabled;
+            // Shuffle and repeat, where the app reports them (the PS5 music card's options).
+            d["canShuffle"] = pb.Controls.IsShuffleEnabled;
+            d["canRepeat"] = pb.Controls.IsRepeatEnabled;
+            if (pb.IsShuffleActive.HasValue) d["shuffle"] = pb.IsShuffleActive.Value;
+            if (pb.AutoRepeatMode.HasValue) d["repeat"] = pb.AutoRepeatMode.Value.ToString();
             d["position"] = tl.Position.TotalSeconds;
             d["duration"] = (tl.EndTime - tl.StartTime).TotalSeconds;
             d["updated"] = tl.LastUpdatedTime.ToUnixTimeMilliseconds();
@@ -367,6 +374,8 @@ namespace PS5GameLauncher
                 case "next": return Await(s.TrySkipNextAsync());
                 case "prev": return Await(s.TrySkipPreviousAsync());
                 case "seek": return Await(s.TryChangePlaybackPositionAsync((long)value * 10000000L));
+                case "shuffle": return Await(s.TryChangeShuffleActiveAsync(value != 0));
+                case "repeat": return Await(s.TryChangeAutoRepeatModeAsync(value == 2 ? Windows.Media.MediaPlaybackAutoRepeatMode.List : value == 1 ? Windows.Media.MediaPlaybackAutoRepeatMode.Track : Windows.Media.MediaPlaybackAutoRepeatMode.None));
             }
             return false;
         }
@@ -566,16 +575,16 @@ namespace PS5GameLauncher
             }
         }
 
-        /// <summary>Active playback devices, e.g. "Speakers (Realtek(R) Audio)".</summary>
-        public static List<Dictionary<string, object>> Outputs()
+        /// <summary>Active playback devices, e.g. "Speakers (Realtek(R) Audio)"; with flow 1 the recording ones (microphones).</summary>
+        public static List<Dictionary<string, object>> Outputs(int flow = 0)
         {
             var list = new List<Dictionary<string, object>>();
             var en = (IMMDeviceEnumerator)new MMDeviceEnumerator();
             string def = null;
             IMMDevice d;
-            if (en.GetDefaultAudioEndpoint(0, 1, out d) == 0) d.GetId(out def);
+            if (en.GetDefaultAudioEndpoint(flow, 1, out d) == 0) d.GetId(out def);
             IMMDeviceCollection col;
-            Marshal.ThrowExceptionForHR(en.EnumAudioEndpoints(0 /* render */, 1 /* active */, out col));
+            Marshal.ThrowExceptionForHR(en.EnumAudioEndpoints(flow /* 0 render, 1 capture */, 1 /* active */, out col));
             uint count;
             col.GetCount(out count);
             for (uint i = 0; i < count; i++)
@@ -616,7 +625,7 @@ namespace PS5GameLauncher
             return list;
         }
 
-        /// <summary>Make a device the default for every role (console, multimedia, communications).</summary>
+        /// <summary>Make a device the default for every role (console, multimedia, communications); a playback or a recording one.</summary>
         public static bool SetOutput(string id)
         {
             if (string.IsNullOrEmpty(id)) throw new ArgumentException("id required");

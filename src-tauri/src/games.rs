@@ -467,6 +467,8 @@ pub fn on_change(app: &AppHandle, list: Value) {
             controller::apply_passthrough(&app, false).await;
         });
     }
+    // A Steam game's achievements are watched while it runs (their pop-ups).
+    crate::achievements::on_running(app, &list);
     // Recording follows the game: OBS's replay buffer runs while one is open.
     let app = app.clone();
     tauri::async_runtime::spawn(async move { crate::obs::on_running(&app, list).await });

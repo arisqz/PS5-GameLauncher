@@ -15,6 +15,7 @@ import { sys, mediaCommand, mediaPosition, seekLocal, selectSession, appName, fm
 import { t, language } from '../i18n.js';
 import { ACTIVE, statusText, progressOf, fmtLeft, fmtSpeed, startUpdate, startInstall, pulsing } from './downloads.js';
 import { ExploreHub } from './explore.js';
+import { hasAchievements, cachedAchievements, achievementsFor, trophyBoxHtml, trophyCardHtml, openAchievements } from './achievements.js';
 
 /*
  * Game logos are decoded before they go on screen. A picture the page shows
@@ -108,6 +109,11 @@ export class HubPanel {
     this.cardDefs = [];
     // A Steam update starting, moving on or finishing for the game shown.
     on('downloads', () => this.onDownloads());
+    // Achievements unlocked while the game ran: shown again.
+    on('achievements', (e) => {
+      const g = this.item && this.item.type === 'game' ? this.item.game : null;
+      if (g && String(g.steamAppId) === String(e.appId)) this.loadTrophies(g);
+    });
   }
 
   onDownloads() {
@@ -191,6 +197,12 @@ export class HubPanel {
         pt ? h('div', { class: 'pill', html: `${icon('clock')}<span>${fmtPlaytime(pt)}</span>` }) : null
       )
     );
+    // Its Steam achievements: the PS5's trophy box beside the buttons.
+    const trophies = hasAchievements(g) ? cachedAchievements(g) : null;
+    const box = h('button', { class: 'hub-trophy', tabindex: -1, onclick: () => openAchievements(findGame(g.id) || g) });
+    if (trophies && trophies.total) box.innerHTML = trophyBoxHtml(trophies);
+    else box.classList.add('none');
+    if (hasAchievements(g)) this.main.querySelector('.hub-stats').append(box);
     // A Steam update waiting: "Update" instead of "Play" (like the PS5).
     // While it downloads, the button opens Downloads and the strip below shows how far it is.
     const dl = downloadFor(g);
@@ -213,7 +225,7 @@ export class HubPanel {
       {
         cls: 'card-progress',
         html: `
-          <div class="card-head">${icon('trophy')}<span>${t('Your Activity')}</span></div>
+          <div class="card-head">${icon('clock')}<span>${t('Your Activity')}</span></div>
           <div class="stats3">
             <div><b>${pt ? fmtPlaytime(pt) : '—'}</b><span>${t('Play time')}</span></div>
             <div><b>${lastActive(g) ? escapeHtml(shortAgo(lastActive(g))) : '—'}</b><span>${t('Last played')}</span></div>
@@ -222,6 +234,7 @@ export class HubPanel {
           <div class="card-foot">${escapeHtml(t('Added {date}', { date: fmtDate(g.addedAt) }))}</div>`,
         run: (el) => launchGame(findGame(g.id) || g, { from: el }),
       },
+      trophies && trophies.total ? this.trophyCard(g, trophies) : null,
       {
         cls: 'card-about',
         html: `
@@ -230,7 +243,8 @@ export class HubPanel {
           <div class="card-foot">${escapeHtml([m.developer, m.released ? new Date(m.released).getFullYear() : ''].filter(Boolean).join(' · '))}</div>`,
         run: () => this.showDetails(g),
       },
-    ];
+    ].filter(Boolean);
+    if (hasAchievements(g)) this.loadTrophies(g);
     if (shots.length) {
       this.cardDefs.push({
         cls: 'card-media',
@@ -256,6 +270,44 @@ export class HubPanel {
         </dl>
         ${isInstalled(g) ? `<div class="card-foot">${icon('external')} ${t('Open file location')}</div>` : ''}`,
       run: () => (isInstalled(g) ? showGameLocation(g) : this.showDetails(g)),
+    });
+  }
+
+  trophyCard(g, d) {
+    return { cls: 'card-trophies', html: trophyCardHtml(d), run: () => openAchievements(findGame(g.id) || g) };
+  }
+
+  /**
+   * Steam's answer for the game shown (quick: read from Steam on this PC):
+   * the box and the card filled in, the card added or taken away when that
+   * changed (focus stays on the same card).
+   */
+  loadTrophies(g) {
+    achievementsFor(g).then((d) => {
+      const cur = this.item && this.item.type === 'game' ? this.item.game : null;
+      if (!cur || cur.id !== g.id) return;
+      const has = !!(d && d.total);
+      const box = this.main.querySelector('.hub-trophy');
+      if (box) {
+        if (has) box.innerHTML = trophyBoxHtml(d);
+        box.classList.toggle('none', !has);
+      }
+      const at = this.cardDefs.findIndex((c) => c.cls === 'card-trophies');
+      if (has && at >= 0) {
+        this.cardDefs[at] = this.trophyCard(g, d);
+        const el = this.cardsTrack.querySelector('.card-trophies');
+        if (el) el.innerHTML = this.cardDefs[at].html;
+        return;
+      }
+      if (has === at >= 0) return;
+      const focused = !!(this.cardNav.current && this.cardNav.current.classList.contains('focused'));
+      const idx = this.cardNav.index;
+      if (has) this.cardDefs.splice(1, 0, this.trophyCard(g, d));
+      else this.cardDefs.splice(at, 1);
+      this.cardsTrack.innerHTML = '';
+      this.renderCards(true);
+      const next = Math.max(0, Math.min(this.cardDefs.length - 1, has ? (idx >= 1 ? idx + 1 : idx) : idx > at ? idx - 1 : idx));
+      if (focused) this.cardNav.set(next, { silent: true });
     });
   }
 

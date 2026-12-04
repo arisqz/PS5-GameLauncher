@@ -1,24 +1,24 @@
 @font-face {
   font-family: "SST";
-  src: url("../fonts/sst/SSTLight.TTF") format("truetype");
+  src: url("../fonts/sst/SST-Light.otf") format("opentype"), url("../fonts/sst/SSTLight.TTF") format("truetype");
   font-weight: 300;
   font-display: swap;
 }
 @font-face {
   font-family: "SST";
-  src: url("../fonts/sst/SSTRg.TTF") format("truetype");
+  src: url("../fonts/sst/SST-Roman.otf") format("opentype"), url("../fonts/sst/SSTRg.TTF") format("truetype");
   font-weight: 400;
   font-display: swap;
 }
 @font-face {
   font-family: "SST";
-  src: url("../fonts/sst/SSTMedium.TTF") format("truetype");
+  src: url("../fonts/sst/SST-Medium.otf") format("opentype"), url("../fonts/sst/SSTMedium.TTF") format("truetype");
   font-weight: 500;
   font-display: swap;
 }
 @font-face {
   font-family: "SST";
-  src: url("../fonts/sst/SSTBold.TTF") format("truetype");
+  src: url("../fonts/sst/SST-Bold.otf") format("opentype"), url("../fonts/sst/SSTBold.TTF") format("truetype");
   font-weight: 700;
   font-display: swap;
 }
@@ -137,51 +137,72 @@
   --menu-b: #17191d;
   --menu-c: #101215;
   --mat: 2 4 8;
+  /* Home's Explore widgets (the Welcome Hub's widget fill, NPXS40063). */
+  --widget: #17191e;
 }
 
 /* The 30th Anniversary designs. The PS1 one's accent (#333333) only tints:
-   as a fill it would vanish on the dark screens, so its fills stay white. */
+   as a fill it would vanish on the dark screens, so its fills stay white.
+   As on the PS5, a design leaves the focus (ring and glint) and the menus as
+   they are; System › Appearance can have it colour those too
+   (data-design-ui, js/appearance.js). */
 html[data-appearance="ps1"] {
   --accent: 51 51 51;
+  --mat: 12 18 31;
+  --widget: #2d2f3a;
+}
+
+html[data-appearance="ps1"][data-design-ui] {
   --focus-theme: 255, 255, 255;
   --menu: #101829;
   --menu-a: #212838;
   --menu-b: #161d2c;
   --menu-c: #0f1624;
-  --mat: 12 18 31;
 }
 
 html[data-appearance="ps2"] {
   --accent: 54 126 214;
-  --focus-theme: 54, 126, 214;
   --fill: 54 126 214;
+  --mat: 14 9 31;
+  --widget: #232351;
+}
+
+html[data-appearance="ps2"][data-design-ui] {
+  --focus-theme: 54, 126, 214;
   --menu: #172252;
   --menu-a: #283261;
   --menu-b: #1d2755;
   --menu-c: #16204d;
-  --mat: 14 9 31;
 }
 
 html[data-appearance="ps3"] {
   --accent: 141 102 255;
-  --focus-theme: 141, 102, 255;
   --fill: 141 102 255;
+  --mat: 14 9 31;
+  --widget: #000;
+}
+
+html[data-appearance="ps3"][data-design-ui] {
+  --focus-theme: 141, 102, 255;
   --menu: #251752;
   --menu-a: #362761;
   --menu-b: #2b1c55;
   --menu-c: #24154d;
-  --mat: 14 9 31;
 }
 
 html[data-appearance="ps4"] {
   --accent: 85 188 245;
-  --focus-theme: 85, 188, 245;
   --fill: 85 188 245;
+  --mat: 14 31 41;
+  --widget: #00298f;
+}
+
+html[data-appearance="ps4"][data-design-ui] {
+  --focus-theme: 85, 188, 245;
   --menu: #234e66;
   --menu-a: #345e75;
   --menu-b: #295369;
   --menu-c: #224c61;
-  --mat: 14 31 41;
 }
 
 html {
@@ -239,6 +260,12 @@ svg.ic {
   height: 1em;
   flex: none;
   display: block;
+}
+
+/* The PS5's icons share one box (scripts/ps5-icons.js), and a few wide ones
+   draw a little past it (Sound › Output Device's arc): show all of them. */
+svg.ic.ps5 {
+  overflow: visible;
 }
 
 ::-webkit-scrollbar {
@@ -386,6 +413,8 @@ html.windowed .boot {
   position: absolute;
   inset: 0;
   pointer-events: none;
+  /* Keeps the z-index below (the wipe's layer on top, the scrim above it) inside. */
+  isolation: isolate;
 }
 
 .hero-layer {
@@ -400,6 +429,19 @@ html.windowed .boot {
 
 .hero-layer.show {
   opacity: 1;
+}
+
+/* Home's sideways swap (ui/herobg.js startWipe): the new picture on top of
+   the old, fully opaque, revealed by a mask set each frame. */
+.hero-layer.wiping {
+  z-index: 1;
+  transition: none;
+}
+
+.hero-scrim,
+.hero-stage,
+#hero-bg::after {
+  z-index: 1;
 }
 
 .hero-img {
@@ -436,6 +478,25 @@ html.windowed .boot {
 
 #hero-bg.has-image .hero-scrim {
   opacity: 1;
+}
+
+/* Home's Explore without a PS5 background: the welcome screen's light and
+   particles (ui/herobg.js showStage), faded like a picture. */
+.hero-stage {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity calc(0.75s * var(--spd)) var(--ease);
+}
+
+.hero-stage.show {
+  opacity: 1;
+}
+
+.hero-stage-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 #hero-bg .hero-layer.blur-art {
@@ -956,32 +1017,40 @@ html.windowed .boot {
 }
 
 /* Settings › System › Language and Font: the PlayStation (SST) typeface,
-   as the PS5 sets it. Its UI framework has only three weights (UIFontWeight:
+   as the PS5 sets it. The PS5's own files first (OpenType, scripts/ps5-fonts.js
+   copies them from a dump): the same letters and metrics as the TrueType SST,
+   but Windows draws them lighter, as the PS5's text looks; then the TrueType. Its UI framework has only three weights (UIFontWeight:
    Light, Medium, Bold), and measured from PS5 screenshots nearly everything
    is Light: titles, settings rows and sections, tile names, captions, body
    text. So normal text (up to 449) is Light, emphasis (450-649: the selected
    tab at the top, text buttons, bold words) Medium, and 650 up Bold. */
 @font-face {
   font-family: "SST UI";
-  src: url("../fonts/sst/SSTLight.TTF") format("truetype");
+  src: url("../fonts/sst/SST-Light.otf") format("opentype"), url("../fonts/sst/SSTLight.TTF") format("truetype");
   font-weight: 100 449;
   font-display: swap;
 }
 @font-face {
   font-family: "SST UI";
-  src: url("../fonts/sst/SSTMedium.TTF") format("truetype");
+  src: url("../fonts/sst/SST-Medium.otf") format("opentype"), url("../fonts/sst/SSTMedium.TTF") format("truetype");
   font-weight: 450 649;
   font-display: swap;
 }
 @font-face {
   font-family: "SST UI";
-  src: url("../fonts/sst/SSTBold.TTF") format("truetype");
+  src: url("../fonts/sst/SST-Bold.otf") format("opentype"), url("../fonts/sst/SSTBold.TTF") format("truetype");
   font-weight: 650 900;
   font-display: swap;
 }
 
 html.font-sst {
   --font: "SST UI", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  /* Secondary text. The PS5's code says white at 72%, but Windows draws SST
+     about a fifth heavier than the PS5 does (stroke 3.2 px against 2.7 px on
+     the same letters, measured on the user's two Sound screenshots), and at
+     72% our grey reads brighter. Their grey measured at 61-66% of white:
+     63% here makes ours look the same. */
+  --text-2: rgba(255, 255, 255, 0.63);
 }
 
 /* The PS5's emphasis: the selected Games / Media tab and the hub's buttons are

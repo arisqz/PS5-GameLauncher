@@ -13,6 +13,7 @@ export const sys = {
   volume: null,
   muted: false,
   outputs: null, // playback devices [{ id, name, desc, adapter, default }]
+  inputs: null, // recording devices (microphones), the same shape
   displays: null, // [{ name, percent, method }]
   nightLight: null, // true / false, null = unknown or unsupported
   hdr: null, // [{ name, supported, on }] per display, null = not read yet
@@ -297,6 +298,43 @@ export async function setOutput(id) {
   }
   // Volume and mute belong to the device, so read them again.
   loadVolume();
+}
+
+/* ------------------------------------------------------------------ */
+/* Recording device (microphone)                                       */
+/* ------------------------------------------------------------------ */
+
+export async function loadInputs() {
+  try {
+    sys.inputs = await api.audioInputs();
+  } catch {
+    sys.inputs = [];
+  }
+  emit('inputs');
+  return sys.inputs;
+}
+
+export function currentInput() {
+  return (sys.inputs || []).find((d) => d.default) || null;
+}
+
+export function inputIcon(d) {
+  const t = `${d.desc} ${d.name} ${d.adapter}`.toLowerCase();
+  if (/head(phone|set)|earphone|airpods|buds|hands-free/.test(t)) return 'headset';
+  return 'mic';
+}
+
+export async function setInput(id) {
+  const prev = sys.inputs;
+  if (prev) sys.inputs = prev.map((d) => ({ ...d, default: d.id === id }));
+  emit('inputs');
+  try {
+    await api.setAudioInput(id);
+  } catch (err) {
+    sys.inputs = prev;
+    emit('inputs');
+    throw err;
+  }
 }
 
 /* ------------------------------------------------------------------ */

@@ -1925,29 +1925,52 @@ html.font-sst .cm-item {
   opacity: 0.4;
 }
 
-/* File browser (ui/filebrowser.js): the launcher's own, instead of Explorer -- */
-/* Hide page controls while preserving the current background artwork. */
-body.fb-open #views {
+/* File browser (ui/filebrowser.js): the launcher's own, instead of Explorer.
+   A window over the screen, 65% of it each way, on Settings' background (the
+   PS5's light, put in by ps5light.js overlayLight); the screen stays in sight
+   behind, dimmed. It comes and goes as the PS5's pop-ups (PUI
+   PushPopupShowing / PopPopupHiding): fading in and growing from 0.97 over
+   0.5 s after 0.1 s, and out to 0.97 in 0.2 s after 0.1 s (Smooth Breeze). */
+.fb-dim {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.6);
   opacity: 0;
-  transition: opacity 0.25s var(--ease);
+  transition: opacity var(--popup-out);
 }
 
-.fb-overlay {
-  background: linear-gradient(180deg, rgba(4, 6, 18, 0.55), rgba(2, 3, 10, 0.72));
-  opacity: 0;
-  transition: opacity 0.25s var(--ease);
-}
-
-.fb-overlay.open {
+.fb-overlay.open .fb-dim {
   opacity: 1;
+  transition: opacity var(--popup-in);
+}
+
+.fb-win {
+  position: absolute;
+  left: 17.5%;
+  top: 17.5%;
+  width: 65%;
+  height: 65%;
+  border-radius: 1.6rem;
+  overflow: hidden;
+  background: #121219;
+  box-shadow: 0 2.4rem 8rem rgba(0, 0, 0, 0.6);
+  opacity: 0;
+  scale: 0.97;
+  transition: opacity var(--popup-out), scale var(--popup-out);
+}
+
+.fb-overlay.open .fb-win {
+  opacity: 1;
+  scale: 1;
+  transition: opacity var(--popup-in), scale var(--popup-in);
 }
 
 .fb-title {
   position: absolute;
-  top: 6.4rem;
-  left: 9.6rem;
-  max-width: 120rem;
-  font-size: 4.4rem;
+  top: 3.6rem;
+  left: 4.8rem;
+  max-width: 78rem;
+  font-size: 3.6rem;
   font-weight: 300;
   white-space: nowrap;
   overflow: hidden;
@@ -1956,21 +1979,21 @@ body.fb-open #views {
 
 .fb-filter {
   position: absolute;
-  top: 8.4rem;
-  right: 9.6rem;
-  font-size: 2.1rem;
+  top: 4.9rem;
+  right: 4.8rem;
+  font-size: 2rem;
   color: var(--text-3);
 }
 
 .fb-crumbs {
   position: absolute;
-  top: 13.6rem;
-  left: 8.6rem;
-  right: 9.6rem;
+  top: 9.4rem;
+  left: 3.8rem;
+  right: 4.8rem;
   display: flex;
   align-items: center;
   gap: 0.4rem;
-  font-size: 2.4rem;
+  font-size: 2.2rem;
   color: var(--text-3);
   white-space: nowrap;
   overflow: hidden;
@@ -2003,10 +2026,11 @@ body[data-input="mouse"] .fb-crumb:hover {
 
 .fb-places {
   position: absolute;
-  top: 20.6rem;
-  left: 7.6rem;
-  width: 40rem;
-  bottom: 13rem;
+  top: 15rem;
+  left: 2.8rem;
+  width: 32rem;
+  bottom: 11.4rem;
+  padding: 0.4rem 0.6rem;
   display: flex;
   flex-direction: column;
   gap: 0.4rem;
@@ -2021,13 +2045,13 @@ body[data-input="mouse"] .fb-crumb:hover {
 
 .fb-place {
   flex: none;
-  height: 5.8rem;
+  height: 5.4rem;
   padding: 0 2rem;
   display: flex;
   align-items: center;
   gap: 1.8rem;
   border-radius: 1rem;
-  font-size: 2.5rem;
+  font-size: 2.4rem;
   text-align: left;
   color: var(--text-2);
   --fx-r: 1rem;
@@ -2064,11 +2088,43 @@ body[data-input="mouse"] .fb-crumb:hover {
 
 .fb-list-wrap {
   position: absolute;
-  top: 19.6rem;
-  left: 51.6rem;
-  right: 9.6rem;
-  bottom: 13rem;
+  top: 14rem;
+  left: 36.4rem;
+  right: 2.8rem;
+  bottom: 11.4rem;
+  padding: 0 0.6rem;
   overflow: hidden;
+}
+
+/* Into a folder and back, as Settings' pages change (css/settings.css): the
+   folder left fades (0.2 s) and shrinks to 0.97 (0.22 s); 0.11 s in, the
+   other fades in (0.23 s) and grows from 0.97 (0.32 s), both about the row
+   chosen. (scale, not transform: the list scrolls with its transform.) */
+.fb-ghost {
+  position: absolute;
+  top: 0;
+  left: 0.6rem;
+  right: 0.6rem;
+  pointer-events: none;
+  animation:
+    viewFadeOut calc(0.2s * var(--spd)) var(--zoom-out-ease) both,
+    fbShrink calc(0.22s * var(--spd)) var(--zoom-out-ease) both;
+}
+
+.fb-list.fb-enter {
+  animation:
+    viewFadeIn calc(0.23s * var(--spd)) var(--zoom-fade-ease) calc(0.11s * var(--spd)) both,
+    fbGrow calc(0.32s * var(--spd)) var(--zoom-in-ease) calc(0.11s * var(--spd)) both;
+}
+
+@keyframes fbShrink {
+  from { scale: 1; }
+  to { scale: 0.97; }
+}
+
+@keyframes fbGrow {
+  from { scale: 0.97; }
+  to { scale: 1; }
 }
 
 .fb-list-wrap.fade-top {
@@ -2083,7 +2139,7 @@ body[data-input="mouse"] .fb-crumb:hover {
 
 .fb-row {
   width: 100%;
-  height: 8.2rem;
+  height: 7.4rem;
   padding: 0 2.4rem 0 2rem;
   display: flex;
   align-items: center;
@@ -2146,7 +2202,7 @@ body[data-input="mouse"] .fb-crumb:hover {
 .fb-name {
   flex: 1;
   min-width: 0;
-  font-size: 2.7rem;
+  font-size: 2.6rem;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2168,17 +2224,17 @@ body[data-input="mouse"] .fb-crumb:hover {
 
 .fb-empty {
   position: absolute;
-  top: 24rem;
-  left: 54rem;
+  top: 16rem;
+  left: 39rem;
   font-size: 2.6rem;
   color: var(--text-3);
 }
 
 .fb-foot {
   position: absolute;
-  left: 9.6rem;
-  right: 9.6rem;
-  bottom: 4.2rem;
+  left: 4.8rem;
+  right: 4.8rem;
+  bottom: 3rem;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2191,8 +2247,8 @@ body[data-input="mouse"] .fb-crumb:hover {
 }
 
 .fb-btn {
-  min-width: 24rem;
-  height: 6.4rem;
+  min-width: 22rem;
+  height: 6rem;
   padding: 0 3.2rem;
   border-radius: 3.2rem;
   font-size: 2.5rem;
@@ -2557,16 +2613,21 @@ html.font-sst .psel-item {
    (not round the focused one). Opening, the frame fades in over 0.25 s (Blast)
    after 0.05 s and its contents over 0.15 s (linear); closing, the contents go
    in 0.1 s and the frame in 0.3 s (linear). A wave crosses the first row once
-   it is in and its ring comes 0.17 s in (video). */
+   it is in and its ring comes 0.17 s in (video). The frame also grows from
+   0.97 as it comes in and shrinks back to 0.97 as it goes, about the avatar
+   that opened it: it is a PUI modal scene, whose popup transitions
+   (PushPopupShowing / PopPopupHiding) scale from and to 0.97 about the pressed
+   widget (dialogs.js sets the origin). */
 .pom-box.pom-profile {
   width: 65.2rem;
   min-width: 0;
-  transform: none;
-  transition: opacity 0.3s linear;
+  transform: scale(0.97);
+  transition: opacity 0.3s linear, transform 0.3s linear;
 }
 
 .pom-overlay.open .pom-box.pom-profile {
-  transition: opacity 0.25s var(--ease-out) 0.05s;
+  transform: none;
+  transition: opacity 0.25s var(--ease-out) 0.05s, transform 0.25s var(--ease-out) 0.05s;
 }
 
 .pom-overlay.closing .pom-box.pom-profile {
@@ -2586,7 +2647,21 @@ html.font-sst .psel-item {
 
 .pom-overlay.open .pom-profile .pom-panel > * {
   opacity: 1;
-  transition: opacity 0.15s linear;
+  transition: opacity 0.15s linear 0.05s;
+}
+
+/* Its dim, from the PS5's video (2026-12-04, 1440p): the modal darkens the
+   screen to 68% (black at 32%) on Blast over 0.25 s from the press, and the
+   frame with its contents follows 0.05 s later (the contents start with the
+   frame, so they never show before it). Closing, the dim goes with the frame
+   (0.3 s, linear). */
+.pom-overlay:has(> .pom-profile) .psel-dim {
+  background: rgba(0, 0, 0, 0.32);
+  transition: opacity 0.25s var(--ps5-blast);
+}
+
+.pom-overlay.closing:has(> .pom-profile) .psel-dim {
+  transition: opacity 0.3s linear;
 }
 
 .pom-head {

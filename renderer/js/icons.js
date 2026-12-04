@@ -44,6 +44,9 @@ const P = {
     '<path d="M17.6 6.6a8 8 0 1 1-11.2 0M12 2.8v8.6" stroke-width="2.2"/>',
   qmMic:
     '<path fill="currentColor" stroke="none" fill-rule="evenodd" d="M12 2.6a3.2 3.2 0 0 1 3.2 3.2v5.8a3.2 3.2 0 0 1-6.4 0V5.8A3.2 3.2 0 0 1 12 2.6z"/><path d="M18.3 11.3a6.3 6.3 0 0 1-12.6 0M12 17.6v3.4M8.8 21h6.4" stroke-width="2"/>',
+  // A microphone with an arrow into it (the PS5's sound_input), and its output's arrow out.
+  qmInput:
+    '<path fill="currentColor" stroke="none" fill-rule="evenodd" d="M15.5 3.2a2.9 2.9 0 0 1 2.9 2.9v5.2a2.9 2.9 0 0 1-5.8 0V6.1a2.9 2.9 0 0 1 2.9-2.9z"/><path d="M21 11.3a5.5 5.5 0 0 1-11 0M15.5 16.8v3.6M2.5 9.5h6.3M6.2 6.6l2.9 2.9-2.9 2.9" stroke-width="2"/>',
   qmOutput:
     '<path d="M14.5 5.2A7.4 7.4 0 1 0 14.5 18.8M9.5 12h11.6M17.3 8.2 21.1 12l-3.8 3.8" stroke-width="2.1"/>',
   qmUser:
@@ -237,6 +240,9 @@ P.rest = P.moon;
 P.powerOff = P.power;
 // The quick menu's panels (their PS5 icons in scripts/ps5-icons.js).
 P.soundSpeaking = P.volume;
+P.shuffle = '<path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/>';
+P.repeat = '<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>';
+P.repeatOne = P.repeat + '<path d="M11 10h1v4"/>';
 P.controller = P.gamepad;
 P.controllerUsb = P.gamepad;
 P.psUser = P.user;

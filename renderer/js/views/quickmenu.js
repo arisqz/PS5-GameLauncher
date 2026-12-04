@@ -14,7 +14,7 @@ import { launchGame, PAD_EMULATION as EMULATION, emulationName, controllerModeLa
 import { tileArt } from '../ui/tiles.js';
 import { designArt } from '../appearance.js';
 import { powerOptions } from '../power.js';
-import { renderHints } from '../ui/glyphs.js';
+import { renderHints, glyph } from '../ui/glyphs.js';
 import { sliderHtml, setSlider, dragSlider } from '../ui/slider.js';
 import { t } from '../i18n.js';
 import { mainBattery, modelName, powerLabel, batteryIcon } from '../dualsense.js';
@@ -37,6 +37,10 @@ import {
   outputLabel,
   outputIcon,
   setOutput,
+  loadInputs,
+  currentInput,
+  inputIcon,
+  setInput,
   loadBrightness,
   setBrightness,
   loadNightLight,
@@ -67,6 +71,28 @@ export async function pickOutputDevice(anchor) {
   if (choice && !list.find((d) => d.id === choice.id)?.default) {
     try {
       await setOutput(choice.id);
+    } catch {
+      sfx.error();
+    }
+  }
+}
+
+/** Choose the Windows recording device, the microphone (shared with Settings › Sound). */
+export async function pickInputDevice(anchor) {
+  const list = sys.inputs && sys.inputs.length ? sys.inputs : await loadInputs();
+  if (!list.length) {
+    sfx.error();
+    return;
+  }
+  const choice = await optionsMenu({
+    title: 'Input Device',
+    anchor,
+    index: Math.max(0, list.findIndex((d) => d.default)),
+    items: list.map((d) => ({ label: outputLabel(d).name, hint: outputLabel(d).sub, icon: inputIcon(d), checked: d.default, id: d.id })),
+  });
+  if (choice && !list.find((d) => d.id === choice.id)?.default) {
+    try {
+      await setInput(choice.id);
     } catch {
       sfx.error();
     }
@@ -174,8 +200,13 @@ export class QuickMenu {
     on('downloads', () => this.ctl && this.onDownloads());
     on('capture-saved', () => this.ctl && !this.panel && this.cardSignature() !== this.cardSig && this.renderCards(false));
     on('media', () => this.ctl && this.onMedia());
-    on('volume', () => this.ctl && this.refreshRows('sound'));
+    on('volume', () => {
+      if (!this.ctl) return;
+      this.refreshRows('sound');
+      this.refreshRows('music');
+    });
     on('outputs', () => this.ctl && this.refreshRows('sound'));
+    on('inputs', () => this.ctl && this.refreshRows('sound'));
     on('brightness', () => {
       if (!this.ctl || !this.panelIs('display')) return;
       // A slider moved: its rows only (one being moved keeps its state). Displays found or lost: build it again.
@@ -322,7 +353,7 @@ export class QuickMenu {
     this.zone = 'bar';
     this.el.classList.add('customizing');
     // As on the PS5: no button prompts while customizing.
-    renderHints(this.hints, []);
+    this.updateHints();
     this.renderBar(id);
   }
 
@@ -363,7 +394,7 @@ export class QuickMenu {
     this.items = this.barItems(hidden);
     setSetting('qmHidden', hidden);
     this.el.classList.remove('customizing');
-    renderHints(this.hints, [['options', 'Customize']]);
+    this.updateHints();
     this.renderBar(id);
   }
 
@@ -622,6 +653,7 @@ export class QuickMenu {
     this.unwatch = watchMedia();
     loadVolume();
     loadOutputs();
+    loadInputs();
     // Warm up the slower panels so they usually open fully populated.
     loadBluetooth();
     loadNightLight();
@@ -639,7 +671,8 @@ export class QuickMenu {
     this.renderBar('home');
     this.panelHost = h('div', { class: 'qm-panel-host' });
     this.hints = h('div', { class: 'qm-hints' });
-    renderHints(this.hints, [['options', 'Customize']]);
+    this.hintSig = null;
+    this.updateHints();
     // A 30th Anniversary design's art (System › Appearance), as the PS5's
     // control center has it: a corner behind the clock, top right, at its own
     // size, and a band across the bottom behind the cards and the bar.
@@ -721,6 +754,54 @@ export class QuickMenu {
     if (this.cardSignature() !== this.cardSig && !this.panel) this.renderCards(false);
     if (this.panel && this.panel.player) this.updatePlayer();
     this.tickProgress();
+    this.updateHints();
+  }
+
+  /**
+   * The button prompts at the bottom: Options customizes the control center;
+   * on the Music card (PS5) □ plays or pauses and Options opens its menu.
+   */
+  updateHints() {
+    if (!this.hints) return;
+    let list = [['options', 'Customize']];
+    if (this.customizing) list = [];
+    else if (this.panel && this.panel.player) {
+      const m = sys.media;
+      list = m && m.active ? [['x', m.status === 'Playing' ? 'Pause' : 'Play'], ['options', 'Options']] : [['options', 'Options']];
+    }
+    const sig = JSON.stringify(list);
+    if (sig === this.hintSig) return;
+    this.hintSig = sig;
+    renderHints(this.hints, list);
+    this.hints.classList.remove('raised', 'under-card');
+    this.hints.style.right = '';
+    this.hints.style.top = '';
+    const card = this.panel && this.panel.player ? this.panel.el : null;
+    if (card) {
+      // As in the PS5's screenshot: the prompts' glyphs 2.6rem under the
+      // card, their end 1.3rem in from its right edge. (Its laid-out place:
+      // the card may still be sliding in.)
+      this.hints.classList.add('under-card');
+      const u = parseFloat(getComputedStyle(document.documentElement).fontSize) || 10;
+      let x = 0;
+      let y = 0;
+      let e = card;
+      while (e && e !== this.el) {
+        x += e.offsetLeft;
+        y += e.offsetTop;
+        e = e.offsetParent;
+      }
+      if (e !== this.el) ({ offsetLeft: x, offsetTop: y } = card);
+      this.hints.style.right = `${Math.max(0, this.el.clientWidth - (x + card.offsetWidth) + 1.3 * u)}px`;
+      this.hints.style.top = `${y + card.offsetHeight + 2.4 * u}px`;
+      return;
+    }
+    requestAnimationFrame(() => {
+      const last = this.barNav && this.barNav.els[this.barNav.els.length - 1];
+      if (!last || !this.hints.isConnected) return;
+      const u = parseFloat(getComputedStyle(document.documentElement).fontSize) || 10;
+      this.hints.classList.toggle('raised', this.hints.getBoundingClientRect().left < last.getBoundingClientRect().right + 2 * u);
+    });
   }
 
   tickProgress() {
@@ -728,11 +809,11 @@ export class QuickMenu {
     if (!m || !m.active || !this.el) return;
     const p = m.duration > 0 ? (mediaPosition() / m.duration) * 100 : 0;
     this.el.querySelectorAll('.qcm-bar').forEach((b) => setSlider(b, p));
-    if (this.panel && this.panel.player) {
-      const pl = this.panel.player;
-      setSlider(pl.querySelector('.mp-progress'), p);
-      pl.querySelector('.mp-t0').textContent = fmtTime(mediaPosition());
-      pl.querySelector('.mp-t1').textContent = m.duration > 0 ? fmtTime(m.duration) : '';
+    const seek = this.panel && this.panel.player && this.panel.el.querySelector('.qp-row.t-seek');
+    if (seek) {
+      setSlider(seek.querySelector('.mp-progress'), p);
+      seek.querySelector('.mp-t0').textContent = fmtTime(mediaPosition());
+      seek.querySelector('.mp-t1').textContent = m.duration > 0 ? fmtTime(m.duration) : '';
     }
   }
 
@@ -832,7 +913,7 @@ export class QuickMenu {
       const el = h('button', {
         class: `qp-row fx fx-in t-${r.type || 'action'}${r.danger ? ' danger' : ''}${r.desc ? ' has-desc' : ''}${r.cls ? ` ${r.cls}` : ''}`,
         onmouseenter: () => {
-          if (mouseActive() && this.panel && r.type !== 'section') {
+          if (mouseActive() && this.panel && r.type !== 'section' && !el.classList.contains('disabled')) {
             this.zone = 'panel';
             this.panel.nav.set(ri);
             this.applyFocus();
@@ -850,6 +931,18 @@ export class QuickMenu {
       el._row = r;
       if (r.bi === undefined) r.bi = r.defaultButton || 0;
       this.renderRow(el);
+      // The Music card's track position, dragged; its volume, once its button made it a slider.
+      if (r.type === 'seek') dragSlider(el, (p) => this.seekTo(p));
+      if (r.volume) {
+        dragSlider(el, (p) => {
+          if (this.adjusting !== el) return;
+          const v = Math.round(p / 4) * 4;
+          if (v !== sys.volume) {
+            setVolume(v);
+            this.renderRow(el);
+          }
+        });
+      }
       if (r.type === 'range') {
         dragSlider(el, (p) => {
           const step = r.step || 5;
@@ -888,19 +981,6 @@ export class QuickMenu {
       );
       content = [h('div', { class: 'gb-rail' }, ...rail), h('div', { class: 'gb-main' }, ...content)];
     }
-    if (player) {
-      dragSlider(player.querySelector('.mp-progress'), (p) => {
-        const m = sys.media;
-        if (m && m.active && m.canSeek && m.duration > 0) {
-          const sec = (p / 100) * m.duration;
-          seekLocal(sec);
-          clearTimeout(this.seekTimer);
-          this.seekTimer = setTimeout(() => mediaCommand('seek', Math.round(sec)), 120);
-          this.tickProgress();
-        }
-      });
-    }
-
     let panelEl;
     if (rebuild) {
       // Swap the content of the panel that is already on screen, so its
@@ -933,7 +1013,7 @@ export class QuickMenu {
       const pw = panelEl.offsetWidth;
       panelEl.style.left = `${clamp(r.left + r.width / 2 - pw / 2, 24, window.innerWidth - pw - 24)}px`;
     }
-    const first = Math.max(0, def.rows.findIndex((r) => r.type !== 'section'));
+    const first = def.initial ?? Math.max(0, def.rows.findIndex((r) => r.type !== 'section'));
     const nav = new FocusList(rows, { index: rebuild ? Math.max(first, Math.min(keepIndex, rows.length - 1)) : first });
     const tabs = def.tabs || null;
     this.panel = { index: i, el: panelEl, nav, rows: def.rows, player, dlIds: def.dlIds, rail, tabs, railIndex: tabs ? tabs.findIndex((x) => x.id === def.tab) : -1, sig: def.sig };
@@ -950,6 +1030,7 @@ export class QuickMenu {
     if (player) this.updatePlayer();
     this.applyFocus();
     this.tickProgress();
+    this.updateHints();
   }
 
   /** Re-render the open panel in place (e.g. after async data arrived). */
@@ -971,6 +1052,7 @@ export class QuickMenu {
 
   /** The cards row hides while a panel is open; bring it back only after the panel has left. */
   setPanelOpen(open) {
+    this.updateHints();
     clearTimeout(this.panelOpenTimer);
     if (open) {
       this.el.classList.add('panel-open');
@@ -1065,11 +1147,26 @@ export class QuickMenu {
       );
       return;
     }
+    if (r.type === 'seek') {
+      // The Music card's track position (PS5): a thin bar, the times under it at
+      // either end; focused (when the app lets it seek), ← → move it 10 s.
+      const m = sys.media;
+      el.classList.toggle('disabled', !(m && m.active && m.canSeek && m.duration > 0));
+      el.classList.toggle('idle', !(m && m.active));
+      put(`<span class="mp-progress">${sliderHtml(0, 'thin')}</span><span class="mp-times"><span class="mp-t0"></span><span class="mp-t1"></span></span>`);
+      return;
+    }
+    if (r.type === 'buttons' && r.volume && this.adjusting === el) {
+      // Its volume button made the row a slider (the PS5's volume slider there, 25 steps).
+      put(`<span class="qp-vol"><span class="qp-ic">${icon(solid(sys.muted || !sys.volume ? 'mute' : 'volume'))}</span>${sliderHtml(sys.volume ?? 0)}</span>`);
+      return;
+    }
     if (r.type === 'buttons') {
-      put(`<span class="qp-btns${r.labels ? ' labelled' : ''}">${r
+      put(`<span class="qp-btns${r.labels ? ' labelled' : ''}${r.plain ? ' plain' : ''}">${r
         .buttons()
         .map((b, bi) => {
-          const btn = `<span class="qp-btn fx${b.big ? ' big' : ''}${b.on ? ' on' : ''}${b.danger ? ' danger' : ''}${focused && bi === r.bi ? ' sel' : ''}${b.disabled ? ' disabled' : ''}"${r.labels ? '' : ` data-bi="${bi}"`} title="${escapeHtml(t(b.label))}">${icon(b.icon)}</span>`;
+          const key = b.key ? `<span class="qp-key">${glyph(b.key)}</span>` : '';
+          const btn = `<span class="qp-btn fx${b.big ? ' big' : ''}${b.on ? ' on' : ''}${b.danger ? ' danger' : ''}${focused && bi === r.bi ? ' sel' : ''}${b.disabled ? ' disabled' : ''}"${r.labels ? '' : ` data-bi="${bi}"`} title="${escapeHtml(t(b.label))}">${icon(b.icon)}${key}</span>`;
           return r.labels ? `<span class="qp-btnwrap" data-bi="${bi}">${btn}<span class="qp-btnlbl">${escapeHtml(t(b.label))}</span></span>` : btn;
         })
         .join('')}</span>`);
@@ -1140,6 +1237,11 @@ export class QuickMenu {
     } else if (r.type === 'buttons') {
       const b = r.buttons()[r.bi];
       if (!b || b.disabled) return sfx.bump();
+      if (b.adjust) {
+        this.startAdjust(el);
+        this.renderRow(el);
+        return;
+      }
       sfx.select();
       const hit = el.querySelector(`[data-bi="${r.bi}"]`);
       const btn = hit && (hit.classList.contains('qp-btn') ? hit : hit.querySelector('.qp-btn'));
@@ -1148,8 +1250,8 @@ export class QuickMenu {
         void btn.offsetWidth;
         btn.classList.add('pressed');
       }
-      await b.run();
-      this.renderRow(el);
+      await b.run(el);
+      if (el.isConnected) this.renderRow(el);
     } else if (r.run) {
       sfx.select();
       await r.run(el);
@@ -1179,6 +1281,7 @@ export class QuickMenu {
     if (!el) return false;
     this.adjusting = null;
     el.classList.remove('adjusting');
+    if (el._row && el._row.volume && el.isConnected) this.renderRow(el);
     const panel = el.closest('.qm-panel');
     if (panel) {
       panel.classList.remove('adjust-on');
@@ -1195,6 +1298,25 @@ export class QuickMenu {
     const r = el && el._row;
     if (!r) return false;
     if (r.type === 'range' && this.adjusting !== el) return false;
+    if (r.volume && this.adjusting === el) {
+      const v = clamp(Math.round(((sys.volume ?? 0) + delta * 4) / 4) * 4, 0, 100);
+      if (v === sys.volume) {
+        sfx.bump();
+        return true;
+      }
+      setVolume(v);
+      sfx.slider(delta > 0);
+      this.renderRow(el);
+      return true;
+    }
+    if (r.type === 'seek') {
+      const m = sys.media;
+      if (!(m && m.active && m.canSeek && m.duration > 0)) return false;
+      const sec = clamp(mediaPosition() + delta * 10, 0, m.duration);
+      this.seekTo((sec / m.duration) * 100);
+      sfx.slider(delta > 0);
+      return true;
+    }
     if (r.type === 'buttons') {
       const n = r.buttons().length;
       const next = r.bi + delta;
@@ -1232,8 +1354,7 @@ export class QuickMenu {
         { class: 'mp-meta' },
         h('div', { class: 'mp-app' }),
         h('div', { class: 'mp-title' }),
-        h('div', { class: 'mp-artist' }),
-        h('div', { class: 'mp-time' }, h('span', { class: 'mp-t0' }), h('div', { class: 'mp-progress', html: sliderHtml(0, 'thin') }), h('span', { class: 'mp-t1' }))
+        h('div', { class: 'mp-artist' })
       )
     );
   }
@@ -1256,36 +1377,110 @@ export class QuickMenu {
     this.panel.nav.els.forEach((el) => this.renderRow(el));
   }
 
+  /** Seek the playing track to p (0..100 of it): at once on screen, the app a moment later. */
+  seekTo(p) {
+    const m = sys.media;
+    if (!(m && m.active && m.canSeek && m.duration > 0)) return;
+    const sec = (p / 100) * m.duration;
+    seekLocal(sec);
+    clearTimeout(this.seekTimer);
+    this.seekTimer = setTimeout(() => mediaCommand('seek', Math.round(sec)), 250);
+    this.tickProgress();
+  }
+
+  /**
+   * The Music card as the PS5's (its control center's player): the track's
+   * position, then volume, previous (L1), play / pause (□), next (R1) and
+   * more; the buttons only show their circle when focused. Play / pause is
+   * focused first.
+   */
   musicPanel() {
-    const s = () => state.settings;
     const m = () => sys.media || {};
     const rows = [
+      { type: 'seek' },
       {
         type: 'buttons',
-        defaultButton: 1,
-        buttons: () => [
-          { icon: 'skipPrev', label: 'Previous', disabled: !m().active || m().canPrev === false, run: () => mediaCommand('prev') },
-          { icon: m().status === 'Playing' ? 'pause' : 'play', label: 'Play / Pause', big: true, disabled: !m().active, run: () => mediaCommand('toggle') },
-          { icon: 'skipNext', label: 'Next', disabled: !m().active || m().canNext === false, run: () => mediaCommand('next') },
-        ],
+        plain: true,
+        volume: true,
+        defaultButton: 2,
+        buttons: () => {
+          const on = !!m().active;
+          return [
+            { icon: sys.muted || !sys.volume ? 'mute' : 'soundSpeaking', label: 'Volume', disabled: sys.volume === null, adjust: true },
+            { icon: 'skipPrev', label: 'Previous', key: 'l1', disabled: !on || m().canPrev === false, run: () => mediaCommand('prev') },
+            { icon: m().status === 'Playing' ? 'pause' : 'play', label: m().status === 'Playing' ? 'Pause' : 'Play', key: 'x', disabled: !on, run: () => mediaCommand('toggle') },
+            { icon: 'skipNext', label: 'Next', key: 'r1', disabled: !on || m().canNext === false, run: () => mediaCommand('next') },
+            { icon: 'more', label: 'Options', disabled: !this.musicOptions().length, run: (el) => this.openMusicOptions(el) },
+          ];
+        },
       },
     ];
-    const sessions = (m().sessions || []).filter((x) => x.app);
+    return { title: 'Music', player: true, rows, initial: 1 };
+  }
+
+  /** The Music card's options (its … button and Options): shuffle, repeat and the app it controls. */
+  musicOptions() {
+    const m = sys.media || {};
+    const items = [];
+    if (m.active && (m.canShuffle || m.shuffle !== undefined)) items.push({ id: 'shuffle', icon: 'shuffle', label: m.shuffle ? 'Shuffle: On' : 'Shuffle: Off', disabled: !m.canShuffle });
+    if (m.active && (m.canRepeat || m.repeat !== undefined)) {
+      const label = m.repeat === 'Track' ? 'Repeat: One Song' : m.repeat === 'List' ? 'Repeat: All' : 'Repeat: Off';
+      items.push({ id: 'repeat', icon: m.repeat === 'Track' ? 'repeatOne' : 'repeat', label, disabled: !m.canRepeat });
+    }
+    const sessions = (m.sessions || []).filter((x) => x.app);
     if (sessions.length > 1) {
-      rows.push({
+      // The apps playing, beside it (the PS5's submenu).
+      items.push({
+        id: 'source',
         icon: 'refresh',
         label: 'Switch Source',
-        value: () => appName(m().app),
+        submenu: true,
         run: async () => {
-          const list = (sys.media && sys.media.sessions) || [];
-          const i = list.findIndex((x) => x.app === (sys.media && sys.media.app));
-          const next = list[(i + 1) % list.length];
-          if (next) await selectSession(next.app);
+          const pick = await optionsMenu({
+            items: sessions.map((x) => ({ id: x.app, label: appName(x.app), checked: x.app === m.app })),
+            index: Math.max(0, sessions.findIndex((x) => x.app === m.app)),
+          });
+          if (pick && pick.id !== m.app) await selectSession(pick.id);
         },
       });
     }
-    rows.push({ type: 'toggle', icon: 'sparkle', label: 'Home Screen Music', value: () => s().ambient, toggle: () => setSetting('ambient', !s().ambient) });
-    return { title: 'Music', player: true, rows };
+    return items;
+  }
+
+  async openMusicOptions(anchor) {
+    const items = this.musicOptions();
+    if (!items.length) return sfx.bump();
+    if (!anchor) {
+      sfx.select();
+      anchor = this.panel && this.panel.el.querySelector('.qp-btn:last-child');
+    }
+    const choice = await optionsMenu({ items, anchor, side: 'right' });
+    const m = sys.media;
+    if (!choice || !m || !m.active) return;
+    if (choice.id === 'shuffle') await mediaCommand('shuffle', m.shuffle ? 0 : 1);
+    // (Repeat goes round as on the PS5: off, all, one song.)
+    else if (choice.id === 'repeat') await mediaCommand('repeat', m.repeat === 'List' ? 1 : m.repeat === 'Track' ? 0 : 2);
+  }
+
+  /** L1 / □ / R1 on the Music card: their button, pressed. */
+  mediaKey(action) {
+    const row = this.panel && this.panel.nav.els.find((el) => el._row && el._row.volume);
+    if (!row) return false;
+    const bi = { l1: 1, x: 2, r1: 3 }[action];
+    const b = row._row.buttons()[bi];
+    if (!b || b.disabled) {
+      sfx.bump();
+      return true;
+    }
+    sfx.select();
+    const btn = row.querySelector(`[data-bi="${bi}"]`);
+    if (btn) {
+      btn.classList.remove('pressed');
+      void btn.offsetWidth;
+      btn.classList.add('pressed');
+    }
+    b.run();
+    return true;
   }
 
   soundPanel() {
@@ -1301,6 +1496,15 @@ export class QuickMenu {
             return d ? d.name : sys.outputs === null ? 'Checking…' : 'No playback device';
           },
           run: (el) => pickOutputDevice(el),
+        },
+        {
+          icon: 'qmInput',
+          label: 'Input Device',
+          value: () => {
+            const d = currentInput();
+            return d ? d.name : sys.inputs === null ? 'Checking…' : 'No microphone';
+          },
+          run: (el) => pickInputDevice(el),
         },
         // (The PS5's Sound card: Output Device, then Volume with its speaking icon.)
         {
@@ -1319,7 +1523,14 @@ export class QuickMenu {
       { type: 'toggle', icon: 'music', label: 'Sound Effects', desc: 'Play sounds when you move around and select things.', value: () => s().uiSounds, toggle: () => setSetting('uiSounds', !s().uiSounds) },
       { type: 'range', icon: 'volume', label: 'Interface Volume', value: () => s().uiVolume ?? 60, set: (v) => setSetting('uiVolume', v) }
     );
-    return { title: 'Sound', rows, onOpen: () => loadOutputs() };
+    return {
+      title: 'Sound',
+      rows,
+      onOpen: () => {
+        loadOutputs();
+        loadInputs();
+      },
+    };
   }
 
   /* ------------------------------ Game Base ----------------------------- */
@@ -1906,11 +2117,10 @@ export class QuickMenu {
       { type: 'section', label: 'Launcher' },
       { type: 'toggle', icon: 'maximize', label: 'Full Screen', value: () => state.window.fullscreen, toggle: async () => setSetting('fullscreen', !state.window.fullscreen) },
       // (The PS5's own wording, from Settings › Accessibility › Display and Visual Effects.)
-      { type: 'toggle', icon: 'sparkle', label: 'Reduce Motion', desc: 'Reduce motion effects and screen movement.', value: () => s().reduceMotion, toggle: () => setSetting('reduceMotion', !s().reduceMotion) },
+      { type: 'toggle', icon: 'sparkle', label: 'Reduce Motion', value: () => s().reduceMotion, toggle: () => setSetting('reduceMotion', !s().reduceMotion) },
       {
         icon: 'display',
         label: 'Interface Size',
-        desc: 'Make everything in the launcher bigger or smaller.',
         value: () => `${s().uiScale || 100}%`,
         run: async () => {
           const steps = [80, 90, 100, 110, 125];
@@ -2037,7 +2247,8 @@ export class QuickMenu {
       } else if (action === 'up' || action === 'down' || action === 'options') this.endAdjust(true);
     }
     if (action === 'options') {
-      this.enterCustomize();
+      if (this.panel && this.panel.player && this.zone === 'panel') this.openMusicOptions();
+      else this.enterCustomize();
       return true;
     }
     if (action === 'back') {
@@ -2133,7 +2344,7 @@ export class QuickMenu {
       } else if (action === 'left' || action === 'right') {
         if (!this.adjustRow(action === 'left' ? -1 : 1)) sfx.bump();
       } else if (action === 'confirm') this.activateRow(nav.current._row, nav.current);
-      else if (action === 'x' && this.panel.player) mediaCommand('toggle');
+      else if ((action === 'x' || action === 'l1' || action === 'r1') && this.panel.player) this.mediaKey(action);
       return true;
     }
     return true;

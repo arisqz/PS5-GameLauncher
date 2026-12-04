@@ -33,6 +33,7 @@ export class SettingsView {
     on('gamepad', rerender);
     on('volume', () => this.active && this.cat && this.cat.id === 'sound' && rerender());
     on('outputs', () => this.active && this.cat && this.cat.id === 'sound' && rerender());
+    on('inputs', () => this.active && this.cat && this.cat.id === 'sound' && rerender());
     on('soundpacks', () => this.active && this.cat && this.cat.id === 'sound' && rerender());
     on('passthrough', () => this.active && this.cat && this.cat.id === 'system' && rerender());
     on('capture-state', () => this.active && this.cat && this.cat.id === 'captures' && rerender());

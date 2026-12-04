@@ -87,6 +87,7 @@ contextBridge.exposeInMainWorld('api', {
   steamFriendsSetKey: invoke('steamfriends:setKey'),
   steamFriendsForget: invoke('steamfriends:forget'),
   steamFriendsOpen: invoke('steamfriends:open'),
+  achievements: invoke('achievements:get'),
   discordState: invoke('discord:state'),
   discordSetup: invoke('discord:setup'),
   discordConnect: invoke('discord:connect'),
@@ -109,6 +110,8 @@ contextBridge.exposeInMainWorld('api', {
   setMute: invoke('sys:setMute'),
   audioOutputs: invoke('sys:audioOutputs'),
   setAudioOutput: invoke('sys:setAudioOutput'),
+  audioInputs: invoke('sys:audioInputs'),
+  setAudioInput: invoke('sys:setAudioInput'),
   getBrightness: invoke('sys:brightness'),
   setBrightness: invoke('sys:setBrightness'),
   getNightLight: invoke('sys:nightLight'),
@@ -150,7 +153,7 @@ contextBridge.exposeInMainWorld('api', {
   pathForFile: (file) => webUtils.getPathForFile(file),
 
   on(channel, cb) {
-    const allowed = ['library:changed', 'scan:progress', 'notify', 'game:exited', 'game:running', 'window:state', 'settings:changed', 'discord:state', 'steamfriends:state', 'update:state', 'ytdlp:state', 'theme:fetch', 'navigate', 'pad:action', 'pad:stick', 'overlay:open', 'overlay:close', 'overlay:hidden', 'overlay:toast', 'game:started', 'discord:message', 'discord:chat', 'passthrough:state', 'dualsense:state', 'storage:changed', 'capture:state', 'capture:saved', 'app:sleep', 'downloads:state'];
+    const allowed = ['library:changed', 'scan:progress', 'notify', 'game:exited', 'game:running', 'window:state', 'settings:changed', 'discord:state', 'steamfriends:state', 'achievements:changed', 'update:state', 'ytdlp:state', 'theme:fetch', 'navigate', 'pad:action', 'pad:stick', 'overlay:open', 'overlay:close', 'overlay:hidden', 'overlay:toast', 'game:started', 'discord:message', 'discord:chat', 'passthrough:state', 'dualsense:state', 'storage:changed', 'capture:state', 'capture:saved', 'app:sleep', 'downloads:state'];
     if (!allowed.includes(channel)) return () => {};
     const fn = (_e, payload) => cb(payload);
     ipcRenderer.on(channel, fn);

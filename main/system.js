@@ -190,6 +190,14 @@ class SystemBridge extends EventEmitter {
     return this.request('setAudioOutput', { device: String(id || '') }, 8000);
   }
 
+  audioInputs() {
+    return this.request('audioInputs', {}, 8000);
+  }
+
+  setAudioInput(id) {
+    return this.request('setAudioInput', { device: String(id || '') }, 8000);
+  }
+
   brightness() {
     return this.request('brightness', {}, 15000);
   }

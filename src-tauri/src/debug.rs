@@ -210,7 +210,7 @@ fn info(app: &AppHandle) -> Value {
     // Only what bears on smoothness (no keys or names).
     let mut picked = serde_json::Map::new();
     for k in [
-        "background", "heroMotion", "reduceMotion", "uiScale", "hardwareAcceleration", "fullscreen", "ambient", "themeMusic", "soundPack", "musicPack", "uiSounds", "overlay", "controllerPassthrough", "captureEnabled", "replayBuffer", "tileStyle", "homeCount", "font", "appearance", "showClock", "debugHud", "debugTrace",
+        "background", "heroMotion", "reduceMotion", "uiScale", "hardwareAcceleration", "fullscreen", "ambient", "themeMusic", "soundPack", "musicPack", "uiSounds", "overlay", "controllerPassthrough", "captureEnabled", "replayBuffer", "tileStyle", "homeCount", "font", "appearance", "designFocus", "designBanner", "showClock", "debugHud", "debugTrace",
     ] {
         picked.insert(k.into(), s[k].clone());
     }

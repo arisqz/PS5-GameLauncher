@@ -1,6 +1,7 @@
 // No console window in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod achievements;
 mod controller;
 mod data;
 mod debug;
@@ -60,6 +61,7 @@ pub struct Launcher {
     pub obs: obs::ObsState,
     pub downloads: steamdownloads::Downloads,
     pub friends: steamfriends::SteamFriends,
+    pub achievements: achievements::Achievements,
     pub updater: updater::Updater,
     pub ytdlp: ytdlp::YtDlp,
     pub theme: thememusic::ThemeMusic,
@@ -281,6 +283,7 @@ fn main() {
             obs: obs::ObsState::default(),
             downloads: steamdownloads::Downloads::new(&dirs.data),
             friends: steamfriends::SteamFriends::new(dirs.data.join("steamfriends.json")),
+            achievements: achievements::Achievements::default(),
             updater: updater::Updater::default(),
             theme: thememusic::ThemeMusic::new(&dirs.data),
             storage: storage::Storage::new(&dirs.data),
@@ -361,6 +364,7 @@ fn main() {
                 let l = launcher(app);
                 steamdownloads::stop(app);
                 steamfriends::stop(app);
+                achievements::stop(app);
                 tauri::async_runtime::block_on(discord::close(app));
                 let _ = l.settings.lock().unwrap().save();
                 let _ = l.library.lock().unwrap().save();

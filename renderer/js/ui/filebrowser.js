@@ -2,9 +2,12 @@
 // Explorer (which open on top of the launcher): pick a file or a folder, or
 // look at where something is, all with the controller.
 //
-//   Places on the left (This PC, the user's folders, every drive), the folder's
-//   contents on the right, the path above. Square goes up a level, Options has
-//   Go to a Path…, New Folder, Sort and the way out to File Explorer.
+//   A window over the screen (which stays in sight, dimmed), on Settings'
+//   background: places on the left (This PC, the user's folders, every
+//   drive), the folder's contents on the right, the path above. Square goes
+//   up a level, Options has Go to a Path…, New Folder, Sort and the way out to
+//   File Explorer. Into a folder and back, the contents change as Settings'
+//   pages do (css/overlays.css .fb-ghost).
 
 import { h, escapeHtml, fmtDate } from '../util.js';
 import { icon } from '../icons.js';
@@ -17,6 +20,7 @@ import { optionsMenu, textDialog } from './dialogs.js';
 import { toast } from './toast.js';
 import { fmtSize } from '../views/storage.js';
 import { t } from '../i18n.js';
+import { overlayLight } from './ps5light.js';
 
 const IMAGE = /\.(png|jpe?g|gif|webp|bmp|ico|svg)$/i;
 const VIDEO = /\.(mp4|mkv|webm|avi|mov|wmv)$/i;
@@ -97,7 +101,9 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
     });
     const hints = h('div', { class: 'fb-hints' });
     const foot = h('div', { class: 'fb-foot' }, h('div', { class: 'fb-btns' }, ...btns), hints);
-    const root = h('div', { class: 'overlay fb-overlay' }, titleEl, crumbs, placesEl, listWrap, empty, filter, foot);
+    const win = h('div', { class: 'fb-win' }, titleEl, crumbs, placesEl, listWrap, empty, filter, foot);
+    const root = h('div', { class: 'overlay fb-overlay' }, h('div', { class: 'fb-dim' }), win);
+    overlayLight.use(win);
 
     let rowEls = [];
     let placeEls = [];
@@ -135,13 +141,16 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
       applyZone();
     }
 
-    /** Open a folder (null: This PC). focusName: the entry to point at. */
-    async function open(next, focusName = null) {
+    /**
+     * Open a folder (null: This PC). focusName: the entry to point at. anim:
+     * 'in' into a folder, 'out' back up ('' at once).
+     */
+    async function open(next, focusName = null, anim = '') {
       const token = ++loading;
       if (next == null) {
         dir = null;
         entries = placesList.map((p) => ({ name: p.label, dir: true, place: p }));
-        render(focusName);
+        render(focusName, anim);
         return true;
       }
       let res;
@@ -157,8 +166,16 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
       dir = res.dir;
       entries = res.entries;
       if (res.truncated) toast({ title: t('Only the first {n} items are shown', { n: res.entries.length }), icon: 'info' });
-      render(focusName);
+      render(focusName, anim);
       return true;
+    }
+
+    /** Where a row's middle is, in the list's box (the point a page change zooms about). */
+    function rowPoint(el) {
+      const w = listWrap.getBoundingClientRect();
+      if (!el || !el.isConnected) return `${w.width / 2}px ${w.height / 2}px`;
+      const r = el.getBoundingClientRect();
+      return `${r.left + r.width / 2 - w.left}px ${r.top + r.height / 2 - w.top}px`;
     }
 
     function sorted(list) {
@@ -167,7 +184,22 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
       return [...list].sort((a, b) => (a.dir === b.dir ? by(a, b) : a.dir ? -1 : 1));
     }
 
-    function render(focusName) {
+    function render(focusName, anim = '') {
+      // A folder changing: the one left fades and shrinks (a copy of it), the
+      // new one fades in and grows, both about the row chosen (into a folder)
+      // or the one come back to (up).
+      let ghost = null;
+      let origin = null;
+      if (anim && list.childElementCount && !document.body.classList.contains('reduce-motion')) {
+        ghost = list.cloneNode(true);
+        // (Not the last page's fade-in: it would win over the fade-out.)
+        ghost.classList.remove('fb-enter');
+        ghost.classList.add('fb-ghost');
+        ghost.querySelectorAll('.focused').forEach((el) => el.classList.remove('focused'));
+        if (anim === 'in' && zone === 'list') origin = rowPoint(listNav.current);
+        listWrap.append(ghost);
+        setTimeout(() => ghost.remove(), 400);
+      }
       const shown = sorted(entries);
       rowEls = shown.map((e, i) => {
         const full = e.place ? e.place.path : join(dir, e.name);
@@ -205,6 +237,14 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
       paint();
       scroll(true);
       loadIcons();
+      if (ghost) {
+        if (!origin) origin = rowPoint(anim === 'out' ? listNav.current : null);
+        ghost.style.transformOrigin = origin;
+        list.style.transformOrigin = origin;
+        list.classList.remove('fb-enter');
+        void list.offsetWidth;
+        list.classList.add('fb-enter');
+      }
     }
 
     function renderCrumbs() {
@@ -222,7 +262,7 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
           const el = h('button', { class: `fb-crumb${i === parts.length - 1 ? ' last' : ''}`, text: p.label });
           el.addEventListener('click', () => {
             sfx.select();
-            open(p.path);
+            open(p.path, null, 'out');
           });
           return i ? [h('span', { class: 'fb-crumb-sep', html: icon('chevronRight') }), el] : [el];
         })
@@ -345,7 +385,7 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
 
     function openPlace(p) {
       sfx.select();
-      open(p.path).then((ok) => {
+      open(p.path, null, 'in').then((ok) => {
         if (ok && rowEls.length) {
           zone = 'list';
           applyZone();
@@ -361,7 +401,7 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
       const from = baseName(dir);
       // A drive's root goes up to This PC.
       const target = parent && parent.length >= 2 ? (/^[a-z]:$/i.test(parent) ? `${parent}\\` : parent) : null;
-      await open(target, target == null ? placesList.find((p) => p.path && p.path.toLowerCase() === dir.toLowerCase())?.label : from);
+      await open(target, target == null ? placesList.find((p) => p.path && p.path.toLowerCase() === dir.toLowerCase())?.label : from, 'out');
     }
 
     async function activate() {
@@ -370,7 +410,7 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
       const e = el._entry;
       if (e.dir) {
         sfx.select();
-        await open(el._path);
+        await open(el._path, null, 'in');
         return;
       }
       if (mode === 'file') {
@@ -434,8 +474,8 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
               if (!p || !p.trim()) return;
               const target = p.trim().replace(/^"|"$/g, '');
               const kind = await api.fsKind(target).catch(() => null);
-              if (kind === 'dir') open(target);
-              else if (kind === 'file') open(target.replace(/[\\/][^\\/]+$/, '') || target, baseName(target));
+              if (kind === 'dir') open(target, null, 'in');
+              else if (kind === 'file') open(target.replace(/[\\/][^\\/]+$/, '') || target, baseName(target), 'in');
               else {
                 sfx.error();
                 toast({ template: 'A', title: t('Can’t open {name}', { name: target }), body: t('This folder isn’t there any more.'), icon: 'info' });
@@ -562,12 +602,14 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
         return true;
       },
       {
-        closeDelay: 260,
+        // (The window goes in 0.2 s after 0.1 s, as the PS5's pop-ups.)
+        closeDelay: 320,
         onClose: (value) => {
           // Also clean up when navigation closes the overlay directly.
           done = true;
           clearTimeout(iconTimer);
           document.body.classList.remove('fb-open');
+          setTimeout(() => overlayLight.release(win), 330);
           resolve(value ?? null);
         },
       }

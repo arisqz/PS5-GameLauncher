@@ -20,7 +20,7 @@
 // picture of their own (half floats), which the light's pass (ui/ps5light.js)
 // adds in before its gamma, so the canvas then shows light and particles.
 
-import { Ps5LightPass } from './ps5light.js';
+import { Ps5LightPass, currentLightTheme } from './ps5light.js';
 
 const MAX_ID = 6000;
 const FOV_Y = 1.207107; // 1 / tan(fovY / 2), the PS5's projection (fovY 79.3 deg)
@@ -691,7 +691,9 @@ export class Ps5Particles {
     this.ro = new ResizeObserver(([e]) => (this.box = e.contentRect));
     this.ro.observe(this.canvas);
     this.last = performance.now();
-    this.time = 0;
+    // Started again after stop(): on from where they were (Home's Explore
+    // shows and hides them); the first start begins the intro (camera, ramp).
+    if (this.time === undefined) this.time = 0;
     const loop = (now) => {
       this.raf = requestAnimationFrame(loop);
       const dt = Math.min(0.1, Math.max(0, (now - this.last) / 1000));
@@ -775,7 +777,10 @@ export class Ps5Particles {
     gl.uniform1f(p.u('uMinR'), 2 / H); // one pixel
     gl.uniform3f(p.u('uBlurW'), 0, 0, 1);
     gl.uniform3f(p.u('uDarkW'), 0, 0, 1);
-    gl.uniform1i(p.u('uPattern'), 0);
+    // The shader's colorPatternFlag: the four PlayStation symbol colours
+    // instead of the bronze ones. The PS5 sets it with the 30th Anniversary
+    // designs (its login screen's particles take the symbols' colours).
+    gl.uniform1i(p.u('uPattern'), currentLightTheme() > 0 ? 1 : 0);
     gl.bindVertexArray(this.drawVao);
     DRAW.forEach((d, i) => {
       const count = drawn[i];

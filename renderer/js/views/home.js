@@ -20,11 +20,16 @@ import { t } from '../i18n.js';
 import { addGameFolder } from '../ui/filebrowser.js';
 import { themeFocus } from '../thememusic.js';
 import { exploreBackground } from '../ps5media.js';
-import { designArt } from '../appearance.js';
+import { designArt, designBannerOn } from '../appearance.js';
 
+// The PS5's game row (NPXS40002, its "strand"): tiles 106 px, the focused one
+// scaled 1.585 to 168 px; 8 px between two tiles (itemMargin), and 16.8 px
+// either side of the focused one (its offsets: the neighbours move out by
+// 106 / 1.585 / 2, and after it by 8 * 1.585 more, the focused one by 4 * 1.585).
 const BIG = 16.8;
 const SMALL = 10.6;
-const GAP = 1.25;
+const GAP = 0.8;
+const SEL_GAP = 1.678;
 const ANCHOR = 17.4;
 
 export class HomeView {
@@ -40,6 +45,9 @@ export class HomeView {
     this.tileEls = new Map();
     this.build();
     this.updateHeroSoon = debounce(() => this.updateHero(), 110);
+    // The last sideways move (+1 right, -1 left): the picture wipes in from that side (ui/herobg.js).
+    this.heroDir = 0;
+    this.lastSelAt = 0;
 
     on('games', () => this.refresh());
     on('media', () => {
@@ -55,7 +63,7 @@ export class HomeView {
     on('settings', (k) => {
       if (k === null || ['homeCount', 'homeSort', 'tileStyle', 'profileName', 'avatar'].includes(k)) this.refresh(true);
       else if (k === 'exploreBackground') this.updateHero();
-      if (k === null || k === 'appearance') this.updateBanner();
+      if (k === null || k === 'appearance' || k === 'designBanner') this.updateBanner();
     });
     on('appearance-art', () => this.updateBanner());
     this.updateBanner();
@@ -68,7 +76,7 @@ export class HomeView {
    * the cards or Explore's widgets slides it up and fades it (css/home.css).
    */
   updateBanner() {
-    const a = designArt('header');
+    const a = designBannerOn() ? designArt('header') : null;
     const b = this.banner;
     if (!a) {
       b.classList.remove('on');
@@ -343,8 +351,8 @@ export class HomeView {
       if (i === this.sel) {
         x = ANCHOR;
         s = 1;
-      } else if (i > this.sel) x = ANCHOR + BIG + GAP + (i - this.sel - 1) * (SMALL + GAP);
-      else x = ANCHOR - (this.sel - i) * (SMALL + GAP);
+      } else if (i > this.sel) x = ANCHOR + BIG + SEL_GAP + (i - this.sel - 1) * (SMALL + GAP);
+      else x = ANCHOR - SEL_GAP - SMALL - (this.sel - i - 1) * (SMALL + GAP);
       el.style.transform = `translate3d(${x}rem,0,0) scale(${s})`;
       el.classList.toggle('sel', i === this.sel);
       el.classList.toggle('off', x < -SMALL || x > 260);
@@ -381,19 +389,26 @@ export class HomeView {
   updateHero() {
     if (!this.active) return;
     const it = this.items[this.sel];
+    const dir = this.heroDir;
+    this.heroDir = 0;
     themeFocus(it && it.type === 'game' ? it.game : null);
     if (it && it.type === 'nowplaying') {
-      heroBg.set(sys.art, { blur: true });
+      heroBg.set(sys.art, { blur: true, dir });
       return;
     }
     // Explore: the PS5's Welcome Hub background chosen in Settings (when this copy has them).
     const ex = it && it.type === 'explore' ? exploreBackground(state.settings.exploreBackground) : null;
     if (ex) {
-      heroBg.set(ex.url, { video: ex.video, poster: ex.poster, still: true });
+      heroBg.set(ex.url, { video: ex.video, poster: ex.poster, still: true, dir });
+      return;
+    }
+    // Without one: the welcome screen's light and particles, not the theme's waves.
+    if (it && it.type === 'explore') {
+      heroBg.stage(true);
       return;
     }
     const url = it && it.type === 'game' ? artUrl(it.game, 'hero') : null;
-    heroBg.set(url);
+    heroBg.set(url, { dir });
   }
 
   /* ---------------------------------------------------------------- */
@@ -402,6 +417,7 @@ export class HomeView {
 
   select(i, { sound = true } = {}) {
     if (i < 0 || i >= this.items.length || i === this.sel) return false;
+    this.heroDir = i > this.sel ? 1 : -1;
     this.sel = i;
     this.selByTab[this.tab] = this.items[i].key;
     if (sound) sfx.move();
@@ -412,7 +428,11 @@ export class HomeView {
     this.hubKey = cur.key;
     this.syncLibrary();
     this.restoreFocusVisual();
-    this.updateHeroSoon();
+    // The PS5 starts the swap with the move; quick moves after it wait for a pause.
+    const now = performance.now();
+    if (now - this.lastSelAt > 250) this.updateHero();
+    else this.updateHeroSoon();
+    this.lastSelAt = now;
     return true;
   }
 
