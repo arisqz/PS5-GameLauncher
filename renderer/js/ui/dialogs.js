@@ -6,6 +6,7 @@ import { icon } from '../icons.js';
 import { sfx } from '../sound.js';
 import { api } from '../state.js';
 import { mountOverlay, FocusList, playWave } from './overlay.js';
+import { showRing } from './focusfx.js';
 import { renderHints } from './glyphs.js';
 import { createOSK } from './osk.js';
 import { mouseActive } from '../input.js';
@@ -40,7 +41,7 @@ let openingParent = null; // the menu whose submenu row is being opened (its run
 
 const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 10;
 
-export function optionsMenu({ items: all, anchor = null, index = 0, side = 'right', wide = false }) {
+export function optionsMenu({ items: all, anchor = null, index = 0, side = 'right', wide = false, look = '', title = '', at = null }) {
   const items = all.filter((it) => !it.section);
   // From a settings row: the PS5's drop-down beside it, as every other choice there.
   if (anchor instanceof Element && anchor.classList.contains('set-item') && anchor.isConnected && !items.some((it) => it.submenu)) return selectMenu({ anchor, items, index });
@@ -59,7 +60,7 @@ export function optionsMenu({ items: all, anchor = null, index = 0, side = 'righ
       const i = els.length;
       const el = h('button', {
         class: `pom-item fx fx-in${it.disabled ? ' disabled' : ''}`,
-        html: `${checks ? `<span class="pom-check">${it.checked ? icon('check') : ''}</span>` : ''}<span class="pom-label">${escapeHtml(t(it.label))}</span>${it.submenu ? `<span class="pom-chev">${icon('chevronRight')}</span>` : ''}`,
+        html: `${checks ? `<span class="pom-check">${it.checked ? icon('check') : ''}</span>` : ''}${look === 'profile' ? `<span class="pom-ic">${it.icon ? icon(it.icon) : ''}</span>` : ''}<span class="pom-label">${escapeHtml(t(it.label))}</span>${it.submenu ? `<span class="pom-chev">${icon('chevronRight')}</span>` : ''}`,
         onmouseenter: () => mouseActive() && !it.disabled && !busy && nav.set(i),
         onclick: (e) => {
           e.stopPropagation();
@@ -73,7 +74,9 @@ export function optionsMenu({ items: all, anchor = null, index = 0, side = 'righ
       lists[lists.length - 1].append(el);
     }
     const list = lists[0];
-    const box = h('div', { class: `pom-box${parent ? ' pom-sub' : ''}${checks ? ' has-checks' : ''}${wide ? ' wide' : ''}` }, ...lists.filter((l) => l.childElementCount).map((l) => h('div', { class: 'pom-panel' }, l)));
+    const panels = lists.filter((l) => l.childElementCount).map((l) => h('div', { class: 'pom-panel' }, l));
+    if (look === 'profile' && title && panels[0]) panels[0].prepend(h('div', { class: 'pom-head', text: t(title) }));
+    const box = h('div', { class: `pom-box${parent ? ' pom-sub' : ''}${checks ? ' has-checks' : ''}${wide ? ' wide' : ''}${look ? ` pom-${look}` : ''}` }, ...panels);
     const dim = parent ? null : h('div', { class: 'psel-dim' });
     const root = h('div', { class: `overlay psel-overlay pom-overlay${parent ? ' pom-child' : ''}` }, dim, box);
     const me = { closed: false, closeAll: () => closeAll(), panel: box };
@@ -86,7 +89,7 @@ export function optionsMenu({ items: all, anchor = null, index = 0, side = 'righ
     });
     root.addEventListener('click', (e) => {
       if (e.target !== root && e.target !== dim) return;
-      sfx.back();
+      sfx.optionsClose(!!parent);
       if (parent) close(null);
       else closeAll(null);
     });
@@ -103,12 +106,13 @@ export function optionsMenu({ items: all, anchor = null, index = 0, side = 'righ
           else sfx.bump();
         } else if (action === 'confirm' || (action === 'right' && items[nav.index] && items[nav.index].submenu)) choose(nav.index);
         else if (action === 'back' || action === 'options' || (action === 'left' && parent)) {
-          sfx.back();
+          sfx.optionsClose(!!parent);
           close(null);
         } else if (action === 'left' || action === 'right') sfx.bump();
         return true;
       },
-      { closeDelay: 110, onClose: () => src && src.classList.remove('menu-src') }
+      // (The profile menu's frame takes 0.3 s to fade out, as the PS5's.)
+      { closeDelay: look === 'profile' ? 310 : 110, onClose: () => src && (src.classList.remove('menu-src'), showRing(src)) }
     );
     // Where it goes (it is in the page already, so it can be measured).
     const u = rem();
@@ -119,7 +123,11 @@ export function optionsMenu({ items: all, anchor = null, index = 0, side = 'righ
     if (ph < full && lists.length === 1) list.style.maxHeight = `${ph}px`;
     let x;
     let y;
-    if (parent) {
+    if (at) {
+      // A place of its own (the profile menu: under the avatar, where the PS5 puts it).
+      x = at.right - pw;
+      y = at.top;
+    } else if (parent) {
       // Beside the first panel, the ticked (or first) choice level with the row it came from.
       const pr = parent.panel.getBoundingClientRect();
       const row = parent.panel.querySelector('.active') || parent.panel;
@@ -150,14 +158,16 @@ export function optionsMenu({ items: all, anchor = null, index = 0, side = 'righ
     box.style.left = `${clamp(x, m, innerWidth - pw - m)}px`;
     box.style.top = `${clamp(y, m, innerHeight - ph - m)}px`;
     // Choices beside a row: a wave of light crosses the focused one as they come in.
+    // (The profile menu's first row gets one too, once its content is in.)
     if (parent) requestAnimationFrame(() => !me.closed && nav.current && playWave(nav.current, 0));
+    else if (look === 'profile') setTimeout(() => !me.closed && nav.current && playWave(nav.current, 0), 90);
     // The ring on the focused choice comes on once the panel is in, from a touch larger.
     setTimeout(() => {
       if (me.closed) return;
       root.classList.add('ready', 'ring-in');
-      setTimeout(() => root.classList.remove('ring-in'), 260);
-    }, parent ? 170 : 250);
-    sfx.open();
+      setTimeout(() => root.classList.remove('ring-in'), 320);
+    }, parent || look === 'profile' ? 170 : 250);
+    sfx.optionsOpen(!!parent);
 
     function show(el) {
       const l = el.parentElement;
@@ -205,6 +215,7 @@ export function optionsMenu({ items: all, anchor = null, index = 0, side = 'righ
           openingParent = null;
           busy = false;
           el.classList.remove('active');
+          showRing(el);
           box.classList.remove('open-sub');
         }
         if (!me.closed && me.child && me.child.back) return; // back from its choices: this panel again
@@ -305,6 +316,7 @@ export function filterPanel({ anchor = null, rows }) {
         openingParent = null;
         busy = false;
         el.classList.remove('active');
+        showRing(el);
         panel.classList.remove('open-sub');
       }
       if (!ctl.closed) {
@@ -335,7 +347,7 @@ export function filterPanel({ anchor = null, rows }) {
         }
         return true;
       },
-      { closeDelay: 110, onClose: () => src && src.classList.remove('menu-src') }
+      { closeDelay: 110, onClose: () => src && (src.classList.remove('menu-src'), showRing(src)) }
     );
     // 1rem right of the button, 0.9rem above its top (measured).
     const u = rem();
@@ -401,7 +413,7 @@ export function checkMenu({ items, anchor = null, onChange }) {
       const it = items[nav.index];
       it.checked = !it.checked;
       nav.current.classList.toggle('on', it.checked);
-      sfx.toggle(it.checked);
+      sfx.check(it.checked);
       onChange && onChange(items);
     }
     const ctl = mountOverlay(
@@ -450,7 +462,8 @@ export function checkMenu({ items, anchor = null, onChange }) {
 /* Confirm                                                             */
 /* ------------------------------------------------------------------ */
 
-export function confirmDialog({ title, message = '', confirmLabel = 'OK', cancelLabel = 'Cancel', danger = false }) {
+// quietYes: no sound for the positive button (what it does plays its own, e.g. logging out).
+export function confirmDialog({ title, message = '', confirmLabel = 'OK', cancelLabel = 'Cancel', danger = false, quietYes = false }) {
   return new Promise((resolve) => {
     const btns = [h('button', { class: `dlg-btn fx${danger ? ' danger' : ''}`, text: t(confirmLabel) }), h('button', { class: 'dlg-btn fx', text: t(cancelLabel) })];
     const root = h(
@@ -475,7 +488,7 @@ export function confirmDialog({ title, message = '', confirmLabel = 'OK', cancel
           return true;
         }
         if (action === 'back') {
-          done(false);
+          done(false, true);
           return true;
         }
         return true;
@@ -483,8 +496,11 @@ export function confirmDialog({ title, message = '', confirmLabel = 'OK', cancel
       { dimApp: true }
     );
     sfx.open();
-    function done(v) {
-      v ? sfx.select() : sfx.back();
+    // The PS5's dialog sounds: the positive button, the negative one, or ○ (cancel).
+    function done(v, back = false) {
+      if (back) sfx.back();
+      else if (!v) sfx.no();
+      else if (!quietYes) sfx.yes();
       ctl.close();
       resolve(v);
     }
@@ -576,7 +592,7 @@ export function textDialog({ title, value = '', placeholder = '', secret = false
       { closeDelay: 200 }
     );
     placeKeyboard(win, from);
-    sfx.open();
+    sfx.kbOpen();
     input.focus();
     input.setSelectionRange(input.value.length, input.value.length);
     function cancel() {
@@ -901,7 +917,8 @@ export function infoDialog({ title, html }) {
         if (action === 'up' || action === 'down') {
           body.scrollBy({ top: action === 'up' ? -120 : 120, behavior: 'smooth' });
         } else if (action === 'back' || action === 'confirm') {
-          sfx.back();
+          // ✕ is its OK (the PS5's neutral button); ○ cancels.
+          action === 'confirm' ? sfx.neutral() : sfx.back();
           ctl.close();
           resolve();
         }

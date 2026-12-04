@@ -21,6 +21,33 @@ const P = {
     '<g transform="translate(-12.897 -17.048) scale(0.2143)" fill="currentColor" stroke="none" mask="url(#ps-lib)">' +
     [64.85, 95.95, 127].map((x) => [87.6, 118.6].map((y) => `<rect x="${x}" y="${y}" width="22.5" height="22.8" rx="1.6"/>`).join('')).join('') +
     '</g><path transform="translate(-12.897 -17.048) scale(0.2143)" fill="currentColor" stroke="none" d="M105.3 145C106.5 141.5 110 139.5 115.3 139.5S124 141.5 125.6 144.5H140.8C142.5 141.5 146 139.5 151 139.5S159.5 141.5 161 145C163.5 152 166 163 167.3 172 168 177 168 180 166.5 182 164.5 184.5 159 184.5 156.5 182.5L146.4 170.3C145.6 169.2 144.6 168.6 143.2 168.6H123.2C121.8 168.6 120.8 169.2 120 170.3L109.8 182.5C107.3 184.5 101.8 184.5 99.8 182 98.3 180 98.3 177 99 172 100.3 163 102.8 152 105.3 145Z"/>',
+  // The quick menu's bar and panels: solid, as on the PS5 (traced from screenshots).
+  qmHome:
+    '<path fill="currentColor" stroke="none" fill-rule="evenodd" d="M12.9 3.4a1.4 1.4 0 0 0-1.8 0L3 10.1c-.4.3-.6.8-.6 1.3V20a1 1 0 0 0 1 1h17.2a1 1 0 0 0 1-1v-8.6c0-.5-.2-1-.6-1.3zM9.7 21v-4.1a2.3 2.3 0 0 1 4.6 0V21z"/>',
+  qmBell:
+    '<path fill="currentColor" stroke="none" fill-rule="evenodd" d="M12 2.5c-.8 0-1.4.6-1.4 1.4v.6C7.6 5.2 5.7 7.8 5.7 11v4.1l-1.8 2.4c-.4.6 0 1.4.7 1.4h14.8c.7 0 1.1-.8.7-1.4l-1.8-2.4V11c0-3.2-1.9-5.8-4.9-6.5v-.6c0-.8-.6-1.4-1.4-1.4z"/><path fill="currentColor" stroke="none" fill-rule="evenodd" d="M9.6 20.1h4.8a2.4 2.4 0 0 1-4.8 0z"/>',
+  qmParty:
+    '<g fill="currentColor" stroke="none"><circle cx="15.6" cy="6.1" r="2.3"/><path d="M12.4 13.2c.1-2.3 1.4-4 3.2-4s3.2 1.7 3.4 4v.5h-6.6z"/><circle cx="9.4" cy="7.1" r="2.9"/><path d="M4.7 15.3c.1-3 2-5.1 4.7-5.1s4.6 2.1 4.7 5.1v.7H4.7z"/></g><path d="M4.2 14.4c-1.6.7-2.4 1.6-2.4 2.5 0 2 4.6 3.6 10.2 3.6s10.2-1.6 10.2-3.6c0-.9-.8-1.8-2.4-2.5" stroke-width="1.8"/>',
+  qmMusic:
+    '<path fill="currentColor" stroke="none" fill-rule="evenodd" d="M8.6 5.6 20.4 3.2v12.3a3.1 2.6-15 1 1-1.9-2.4V7.4L10.5 9v8.5a3.1 2.6-15 1 1-1.9-2.4z"/>',
+  qmVolume:
+    '<path fill="currentColor" stroke="none" fill-rule="evenodd" d="M3.4 8.9h3.5l5-4.2c.6-.5 1.4-.1 1.4.7v13.2c0 .8-.8 1.2-1.4.7l-5-4.2H3.4a1 1 0 0 1-1-1V9.9a1 1 0 0 1 1-1z"/><path d="M16.4 8.6a4.8 4.8 0 0 1 0 6.8M19.1 5.9a8.6 8.6 0 0 1 0 12.2" stroke-width="2.1"/>',
+  qmMute:
+    '<path fill="currentColor" stroke="none" fill-rule="evenodd" d="M3.4 8.9h3.5l5-4.2c.6-.5 1.4-.1 1.4.7v13.2c0 .8-.8 1.2-1.4.7l-5-4.2H3.4a1 1 0 0 1-1-1V9.9a1 1 0 0 1 1-1z"/><path d="m16 9.5 5 5m0-5-5 5" stroke-width="2.1"/>',
+  qmPad:
+    '<path fill="currentColor" stroke="none" fill-rule="evenodd" d="M7.1 6.3h3.1l.5.9h2.6l.5-.9h3.1c1.9 0 3.5 1.3 3.9 3.2l1.4 6.7c.4 1.9-1 3.6-2.9 3.6-1 0-1.9-.5-2.4-1.3L15.5 16h-7l-1.4 2.5c-.5.8-1.4 1.3-2.4 1.3-1.9 0-3.3-1.7-2.9-3.6l1.4-6.7c.4-1.9 2-3.2 3.9-3.2z"/>',
+  qmDisplay:
+    '<path fill="currentColor" stroke="none" fill-rule="evenodd" d="M3.6 4.3h16.8c.9 0 1.6.7 1.6 1.6v9.9c0 .9-.7 1.6-1.6 1.6H3.6c-.9 0-1.6-.7-1.6-1.6V5.9c0-.9.7-1.6 1.6-1.6zM10.9 17.4h2.2v2.1h3.2a.8.8 0 0 1 0 1.6H7.7a.8.8 0 0 1 0-1.6h3.2z"/>',
+  qmBluetooth:
+    '<path d="m6.6 7.5 10.4 9.1-5 4.6V2.8l5 4.6-10.4 9.1" stroke-width="2.4"/>',
+  qmPower:
+    '<path d="M17.6 6.6a8 8 0 1 1-11.2 0M12 2.8v8.6" stroke-width="2.2"/>',
+  qmMic:
+    '<path fill="currentColor" stroke="none" fill-rule="evenodd" d="M12 2.6a3.2 3.2 0 0 1 3.2 3.2v5.8a3.2 3.2 0 0 1-6.4 0V5.8A3.2 3.2 0 0 1 12 2.6z"/><path d="M18.3 11.3a6.3 6.3 0 0 1-12.6 0M12 17.6v3.4M8.8 21h6.4" stroke-width="2"/>',
+  qmOutput:
+    '<path d="M14.5 5.2A7.4 7.4 0 1 0 14.5 18.8M9.5 12h11.6M17.3 8.2 21.1 12l-3.8 3.8" stroke-width="2.1"/>',
+  qmUser:
+    '<path fill="currentColor" stroke="none" fill-rule="evenodd" d="M12 3.2a4.2 4.2 0 1 1 0 8.4 4.2 4.2 0 0 1 0-8.4zM4.2 19.6c.4-3.9 3.6-6.3 7.8-6.3s7.4 2.4 7.8 6.3c.1.7-.4 1.2-1 1.2H5.2c-.6 0-1.1-.5-1-1.2z"/>',
   grid: '<rect x="3" y="3" width="7" height="7" rx="1.4"/><rect x="14" y="3" width="7" height="7" rx="1.4"/><rect x="3" y="14" width="7" height="7" rx="1.4"/><rect x="14" y="14" width="7" height="7" rx="1.4"/>',
   bell: '<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>',
   music: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
@@ -204,10 +231,85 @@ function joinStrokes(markup) {
   return parts.map((p) => (typeof p === 'string' ? p : `<path d="${groups.get(p.style).join('')}"${p.style}/>`)).join('');
 }
 
+P.windowed = P.minimize;
+// The power options (power.js): sleep as a moon, turning off as the power sign.
+P.rest = P.moon;
+P.powerOff = P.power;
+// The quick menu's panels (their PS5 icons in scripts/ps5-icons.js).
+P.soundSpeaking = P.volume;
+P.controller = P.gamepad;
+P.controllerUsb = P.gamepad;
+P.psUser = P.user;
+P.logout = P.exit;
+
 const joined = new Map();
 
+// The PS5's own icons, when this copy has them: scripts/ps5-icons.js makes
+// ps5icons.js from a PS5 firmware dump (Sony's artwork, so it stays on the PC
+// it was made on and out of git). Without it the line icons above are used.
+let PS5 = null;
+try {
+  PS5 = (await import('./ps5icons.js')).default;
+} catch {}
+
+/** Whether the PS5's own icons are in. */
+export const hasPs5Icons = !!PS5;
+
+// Drawn in the PS5's manner (solid, in its 64-unit box) for what the PS5 has
+// no icon of; used with its icons only.
+const BOX64 = '7.4 7.4 49.2 49.2';
+const OWN = {
+  // Sleep: a crescent moon.
+  moon: [BOX64, '<path d="M27.91 15.11A19 19 0 1 0 48.89 36.09 15 15 0 0 1 27.91 15.11z"/>'],
+  // Night light: a smaller moon with a sparkle in its hollow.
+  nightLight: [
+    BOX64,
+    '<path d="M25.97 20.13A16 16 0 1 0 43.87 38.03 13 13 0 0 1 25.97 20.13z"/><path d="M45 9.5c.9 4.6 2.9 6.6 7.5 7.5-4.6.9-6.6 2.9-7.5 7.5-.9-4.6-2.9-6.6-7.5-7.5 4.6-.9 6.6-2.9 7.5-7.5z"/>',
+  ],
+  // Minimize: a window (the PS5's screen frame) with a dash low in it.
+  minimize: [
+    BOX64,
+    '<path fill-rule="evenodd" d="M14 14h36a3 3 0 0 1 3 3v30a3 3 0 0 1-3 3H14a3 3 0 0 1-3-3V17a3 3 0 0 1 3-3zm1 4v28h34V18zm7 18h20a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H22a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1z"/>',
+  ],
+  // Show (the PS5's hide icon, spoiler_warning, without its stroke).
+  eye: [
+    BOX64,
+    '<path fill-rule="evenodd" d="M8.5 32C14 23.5 22.5 16 32 16s18 7.5 23.5 16C50 40.5 41.5 48 32 48S14 40.5 8.5 32zm5 0c4.5 5.5 11 12 18.5 12s14-6.5 18.5-12C46 26.5 39.5 20 32 20s-14 6.5-18.5 12zm10 0a8.5 8.5 0 1 0 17 0 8.5 8.5 0 1 0-17 0z"/>',
+  ],
+  // A label (a game's store).
+  tag: [
+    BOX64,
+    '<path fill-rule="evenodd" d="M13 15a2 2 0 0 1 2-2h16.2a2 2 0 0 1 1.4.6l19.8 19.8a2 2 0 0 1 0 2.8L35.2 51.4a2 2 0 0 1-2.8 0L13.6 32.6a2 2 0 0 1-.6-1.4zm9 3.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 1 0 0-7z"/>',
+  ],
+  // Sparkles, as in the PS5's Discover and Codex icons.
+  sparkle: [
+    BOX64,
+    '<path d="M27 20c1.9 9.6 6.4 14.1 16 16-9.6 1.9-14.1 6.4-16 16-1.9-9.6-6.4-14.1-16-16 9.6-1.9 14.1-6.4 16-16zM45.5 11c1 4.9 3.1 7 8 8-4.9 1-7 3.1-8 8-1-4.9-3.1-7-8-8 4.9-1 7-3.1 8-8z"/>',
+  ],
+  // The Options button's three lines.
+  menu: [BOX64, '<path d="M15 17h34a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H15a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1zm0 12.5h34a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H15a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1zM15 42h34a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H15a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1z"/>'],
+  // Steam's logo, solid (Simple Icons, CC0), in the PS5's third-party manner.
+  steam: [
+    BOX64,
+    '<path transform="translate(11 11) scale(1.75)" d="M11.979 0C5.678 0 .511 4.86.022 11.037l6.432 2.658c.545-.371 1.203-.59 1.912-.59.063 0 .125.004.188.006l2.861-4.142V8.91c0-2.495 2.028-4.524 4.524-4.524 2.494 0 4.524 2.031 4.524 4.527s-2.03 4.525-4.524 4.525h-.105l-4.076 2.911c0 .052.004.105.004.159 0 1.875-1.515 3.396-3.39 3.396-1.635 0-3.016-1.173-3.331-2.727L.436 15.27C1.862 20.307 6.486 24 11.979 24c6.627 0 11.999-5.373 11.999-12S18.605 0 11.979 0zM7.54 18.21l-1.473-.61c.262.543.714.999 1.314 1.25 1.297.539 2.793-.076 3.332-1.375.263-.63.264-1.319.005-1.949s-.75-1.121-1.377-1.383c-.624-.26-1.29-.249-1.878-.03l1.523.63c.956.4 1.409 1.5 1.009 2.455-.397.957-1.497 1.41-2.454 1.012H7.54zm11.415-9.303c0-1.662-1.353-3.015-3.015-3.015-1.665 0-3.015 1.353-3.015 3.015 0 1.665 1.35 3.015 3.015 3.015 1.663 0 3.015-1.35 3.015-3.015zm-5.273-.005c0-1.252 1.013-2.266 2.265-2.266 1.249 0 2.266 1.014 2.266 2.266 0 1.251-1.017 2.265-2.266 2.265-1.253 0-2.265-1.014-2.265-2.265z"/>',
+  ],
+};
+
+let uid = 0;
+
+/** The PS5's icon (or ours in its manner) by the launcher's name, as markup; '' when there is none. */
+export function ps5Icon(name, cls = '') {
+  const ps = PS5 && (PS5[name] || OWN[name]);
+  if (!ps) return '';
+  // (Ids made unique per drawing: a mask or gradient in a hidden copy stops drawing in the others.)
+  const body = ps[1].includes('__ID__') ? ps[1].replace(/__ID__/g, `p5i${++uid}-`) : ps[1];
+  return `<svg class="ic ps5 ${cls}" viewBox="${ps[0]}" fill="currentColor" aria-hidden="true">${body}</svg>`;
+}
+
 export function icon(name, cls = '') {
-  if (!P[name]) name = 'info';
+  if (!P[name] && !(PS5 && (PS5[name] || OWN[name]))) name = 'info';
+  const ps = ps5Icon(name, cls);
+  if (ps) return ps;
   if (!joined.has(name)) joined.set(name, joinStrokes(P[name]));
   return `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${joined.get(name)}</svg>`;
 }

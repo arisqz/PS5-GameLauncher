@@ -546,7 +546,7 @@ pub async fn launch(app: &AppHandle, id: &str) -> Result<Value, String> {
             }
         };
         if let Some(note) = note {
-            send(app, "notify", json!({ "title": g["name"], "body": note, "icon": "gamepad", "kind": "game" }));
+            send(app, "notify", json!({ "title": g["name"], "body": note, "icon": "gamepad", "kind": "game", "gameId": g["id"] }));
         }
     }
     {

@@ -387,9 +387,9 @@ async function report(src) {
   try {
     const r = await api.debugReport(dump);
     const name = r && r.file ? String(r.file).split(/[\\/]/).pop() : '';
-    pushNotification({ title: 'Debug report saved', body: name + (r && r.trace ? ' + trace' : ''), icon: 'info', kind: 'system' });
+    pushNotification({ title: 'Debug report saved', body: name + (r && r.trace ? ' + trace' : ''), icon: 'info', kind: 'system', template: 'A' });
   } catch (e) {
-    pushNotification({ title: 'Debug report not saved', body: String((e && e.message) || e), icon: 'info', kind: 'system' });
+    pushNotification({ title: 'Debug report not saved', body: String((e && e.message) || e), icon: 'info', kind: 'system', template: 'A' });
   }
 }
 

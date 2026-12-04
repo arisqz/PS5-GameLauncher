@@ -104,7 +104,7 @@ export function openCaptureBar({ capture, navigate, onClosed }) {
 
   /** Close first, then capture: the bar must not end up in anything. */
   function act(kind) {
-    sfx.select();
+    kind === 'screenshot' ? sfx.screenshot() : sfx.select();
     ctl.close();
     setTimeout(() => api.captureAction(kind).catch(() => sfx.error()), 120);
   }

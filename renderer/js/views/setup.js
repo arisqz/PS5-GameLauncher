@@ -263,7 +263,7 @@ class Setup {
     document.body.classList.add('in-setup');
     if (this.ownStage) {
       // Its own backdrop (on screen first, so the particles know its size).
-      this.stage = new BootStage({ rays: true });
+      this.stage = new BootStage({ rays: true, particles: 'spread' });
       this.stage.mount(this.el);
       this.el.prepend(this.stage.el);
     }

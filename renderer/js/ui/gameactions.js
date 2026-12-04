@@ -20,7 +20,7 @@ export async function continueGame(game) {
   sfx.select();
   try {
     const r = await api.continueGame(game.id);
-    if (!r || !r.continued) pushNotification({ title: game.name, body: "Couldn't switch to the game window.", icon: 'info', kind: 'game' });
+    if (!r || !r.continued) pushNotification({ error: true, title: game.name, body: "Can't switch to the game window.", icon: 'info', kind: 'game', gameId: game.id });
   } catch {}
 }
 
@@ -28,7 +28,7 @@ export async function continueGame(game) {
 export async function closeRunningGame(game, { ask = true } = {}) {
   if (!game) return false;
   if (ask) {
-    const ok = await confirmDialog({ title: t('Close {name}?', { name: game.name }), message: 'Unsaved progress may be lost.', confirmLabel: 'Close Game', danger: true });
+    const ok = await confirmDialog({ title: t('Close {name}?', { name: game.name }), message: 'You’ll lose any unsaved progress.', confirmLabel: 'Close Game', danger: true });
     if (!ok) return false;
   }
   try {
@@ -68,8 +68,9 @@ export async function launchGame(game, { from = null } = {}) {
   if (other) {
     const ok = await confirmDialog({
       title: t('Close {name}?', { name: other.name }),
-      message: `${other.name} is still running. Close it to start ${game.name}.
-Unsaved progress may be lost.`,
+      // (The PS5's words when another streaming game is running.)
+      message: `${t('You’re already playing {name}. Do you want to close it and start {game}?', { name: other.name, game: game.name })}
+${t('You’ll lose any unsaved progress.')}`,
       confirmLabel: 'Close and Start',
       cancelLabel: 'Cancel',
       danger: true,
@@ -77,7 +78,7 @@ Unsaved progress may be lost.`,
     if (!ok) return;
     const closed = await closeRunningGame(other, { ask: false });
     if (!closed) {
-      pushNotification({ title: other.name, body: "The game didn't close, so the new one wasn't started.", icon: 'info', kind: 'game' });
+      pushNotification({ error: true, title: other.name, body: "The game didn't close, so the new one wasn't started.", icon: 'info', kind: 'game', gameId: other.id });
       return;
     }
   }
@@ -126,7 +127,7 @@ Unsaved progress may be lost.`,
     if (how !== 'shown') api.launchCancel().catch(() => {});
   } catch (err) {
     sfx.error();
-    pushNotification({ title: t("Couldn't start {name}", { name: game.name }), body: String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), icon: 'info', kind: 'game' });
+    pushNotification({ error: true, title: t("Can't start {name}", { name: game.name }), body: String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), icon: 'info', kind: 'game', template: 'A', gameId: game.id });
   } finally {
     shown.cancel();
     app.classList.remove('launching');
@@ -141,7 +142,7 @@ async function changeArtwork(game, anchor) {
     const file = await pickImage('Choose an Image', 'art');
     if (!file) return;
     const g = await api.customArt(game.id, kind, file);
-    if (g) pushNotification({ title: 'Artwork updated', body: game.name, icon: 'image', silent: false });
+    if (g) pushNotification({ title: 'Artwork updated', body: game.name, icon: 'image', gameId: game.id, silent: false });
   };
   await optionsMenu({
     title: 'Change Artwork',

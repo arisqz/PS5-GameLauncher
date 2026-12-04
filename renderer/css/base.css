@@ -49,8 +49,45 @@
   --green: #22c55e;
   --red: #ef4444;
   --tint: 20, 30, 60;
-  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
-  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  /* The PS5's own animation curves (its UI framework, PUI: ParametricAnimationCurve,
+     decoded from the firmware's compiled code): f(t) = 1 - (1 - h t)^(9a + 1),
+     h = 0.4 / (0.6a + 0.2), with a = 1 "Blast" or 0.4 "Breeze"; the "Smooth" ones
+     ease in up to 5% first. Its default for UI motion is Blast (0.3 s); screens,
+     pages and fades use SmoothOutBreeze (its RN apps name them easeOutBlastPS
+     etc.). --ease-out and --ease are those two. */
+  --ps5-blast: linear(0 0%, 0.1457 3.13%, 0.272 6.25%, 0.3813 9.38%, 0.4755 12.5%, 0.5567 15.63%, 0.6263 18.75%, 0.686 21.88%, 0.7369 25%, 0.7803 28.13%, 0.8171 31.25%, 0.8483 34.38%, 0.8746 37.5%, 0.8967 40.63%, 0.9153 43.75%, 0.9308 46.88%, 0.9437 50%, 0.9544 53.13%, 0.9632 56.25%, 0.9705 59.38%, 0.9764 62.5%, 0.9813 65.63%, 0.9852 68.75%, 0.9884 71.88%, 0.9909 75%, 0.9929 78.13%, 0.9946 81.25%, 0.9958 84.38%, 0.9968 87.5%, 0.9976 90.63%, 0.9982 93.75%, 0.9987 96.88%, 1 100%);
+  --ps5-breeze: linear(0 0%, 0.1242 3.13%, 0.2359 6.25%, 0.3362 9.38%, 0.4259 12.5%, 0.5058 15.63%, 0.5767 18.75%, 0.6394 21.88%, 0.6946 25%, 0.7429 28.13%, 0.785 31.25%, 0.8216 34.38%, 0.8531 37.5%, 0.88 40.63%, 0.9029 43.75%, 0.9223 46.88%, 0.9385 50%, 0.9519 53.13%, 0.9629 56.25%, 0.9718 59.38%, 0.979 62.5%, 0.9846 65.63%, 0.989 68.75%, 0.9924 71.88%, 0.9948 75%, 0.9966 78.13%, 0.9979 81.25%, 0.9988 84.38%, 0.9993 87.5%, 0.9997 90.63%, 0.9998 93.75%, 0.9999 96.88%, 1 100%);
+  --ps5-smooth-breeze: linear(0 0%, 0.0031 2.5%, 0.05 5%, 0.1501 7.5%, 0.2418 10%, 0.3256 12.5%, 0.4019 15%, 0.4713 17.5%, 0.5342 20%, 0.5911 22.5%, 0.6425 25%, 0.6886 27.5%, 0.7299 30%, 0.7668 32.5%, 0.7997 35%, 0.8288 37.5%, 0.8545 40%, 0.877 42.5%, 0.8968 45%, 0.9139 47.5%, 0.9288 50%, 0.9415 52.5%, 0.9524 55%, 0.9617 57.5%, 0.9695 60%, 0.9759 62.5%, 0.9813 65%, 0.9857 67.5%, 0.9892 70%, 0.992 72.5%, 0.9942 75%, 0.9959 77.5%, 0.9972 80%, 0.9981 82.5%, 0.9988 85%, 0.9993 87.5%, 0.9996 90%, 0.9998 92.5%, 0.9999 95%, 1 97.5%, 1 100%);
+  --ps5-smooth-blast: linear(0 0%, 0.0028 2.5%, 0.05 5%, 0.1679 7.5%, 0.2724 10%, 0.3649 12.5%, 0.4468 15%, 0.519 17.5%, 0.5826 20%, 0.6385 22.5%, 0.6876 25%, 0.7306 27.5%, 0.7682 30%, 0.8011 32.5%, 0.8296 35%, 0.8545 37.5%, 0.876 40%, 0.8946 42.5%, 0.9106 45%, 0.9245 47.5%, 0.9363 50%, 0.9465 52.5%, 0.9552 55%, 0.9626 57.5%, 0.9688 60%, 0.9742 62.5%, 0.9786 65%, 0.9824 67.5%, 0.9856 70%, 0.9882 72.5%, 0.9904 75%, 0.9922 77.5%, 0.9937 80%, 0.995 82.5%, 0.996 85%, 0.9968 87.5%, 0.9975 90%, 0.998 92.5%, 0.9985 95%, 0.9988 97.5%, 1 100%);
+  --ease: var(--ps5-smooth-breeze);
+  --ease-out: var(--ps5-blast);
+  /* The PS5's transition presets (PUI TransitionVariety), each a duration and
+     a delay on Smooth Breeze, for `transition: opacity var(--fade-in)`. Set
+     the "in" one on the shown state and the "out" one on the hidden state.
+     Fade in/out: things appearing (list items, info on a focused tile). Key
+     guides fade in slower. Popups (dialogs) show and hide after the press's
+     0.1 s. (Page changes, PushPageShowing 0.5 s after 0.2 s and Hiding 0.3 s
+     after 0.1 s, stay as measured: see .view.anim-in.) */
+  --fade-in: 0.2s var(--ease) 0.05s;
+  --fade-in-slow: 0.25s var(--ease) 0.05s;
+  --fade-out: 0.1s var(--ease);
+  --popup-in: 0.5s var(--ease) 0.1s;
+  --popup-out: 0.2s var(--ease) 0.1s;
+  /* The PS5's text sizes (its UI framework's UIFont sizes, which its apps use
+     by name as FontSizePS.Size*), in px at 1080p, so rem / 10. Its text is
+     SST in three weights, Light, Medium and Bold (see html.font-sst below):
+     list names Normal, descriptions, values and section names XSmall, panel
+     titles Small at 70%, all Light. */
+  --ps-3xl: 7.2rem;
+  --ps-2xl: 5.4rem;
+  --ps-xl: 4.5rem;
+  --ps-l: 3.6rem;
+  --ps-normal: 3rem;
+  --ps-small: 2.7rem;
+  --ps-xs: 2.4rem;
+  --ps-2xs: 2.1rem;
+  --ps-3xs: 1.8rem;
+  --ps-4xs: 1.5rem;
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
   /* The PS5's screen change (curves fitted to a video of it, frame by frame):
      the screen left fades and shrinks, the new one fades in and grows. */
@@ -59,6 +96,92 @@
   --zoom-in-ease: cubic-bezier(0, 0, 0.2, 1);
   --spd: 1;
   --ring: 0 0 0 0.32rem #fff, 0 0 2.6rem rgba(255, 255, 255, 0.22);
+  /* The PS5's "light mat", the panel its control centre and Home's profile
+     menu sit on (measured from a screenshot of its Sound card): a smooth fade
+     from a light slate grey at the bottom-left corner to rgb(25,26,31) a
+     little past the middle, sized to the panel. */
+  --light-mat: radial-gradient(
+      ellipse farthest-corner at 3.2% 97.5%,
+      rgb(40.5, 43.4, 46.8) 0%,
+      rgb(40.2, 43, 46.2) 6%,
+      rgb(39.9, 42.6, 46) 10%,
+      rgb(39, 41.2, 45) 14%,
+      rgb(38.4, 39.6, 44.2) 18%,
+      rgb(37.5, 38.4, 42.5) 22%,
+      rgb(36.3, 36.9, 41.5) 26%,
+      rgb(34.4, 35.9, 40.4) 30%,
+      rgb(33, 34.1, 39.1) 34%,
+      rgb(31.2, 32.5, 37.4) 38%,
+      rgb(29.2, 31.4, 36.2) 42%,
+      rgb(27.8, 30.3, 35) 46%,
+      rgb(25.9, 28.6, 34) 50%,
+      rgb(24.6, 27.3, 32.3) 54%,
+      rgb(24.3, 26.4, 31.4) 58%,
+      rgb(24.6, 25.8, 30.9) 64%,
+      rgb(24.8, 25.9, 30.9) 100%
+    );
+  /* Colours System › Appearance changes (js/appearance.js), from the PS5's
+     design tokens, which its 30th Anniversary designs swap (PUI color_ps1-4):
+     --accent (r g b) tints tracks and resting fills (switch.track, slider.track,
+     progress track, button.fill); --fill (r g b) is what fills up and what is
+     focused (slider.accent, progress running, button.fill.focused); --menu is
+     dialog.fill and menu.fill (the menus themselves measured a little lighter:
+     --menu-a to --menu-b, --menu-c behind an open submenu); --mat (r g b) the
+     dark mat under tags and key guides (base-mat.overlay); --focus-theme
+     (r, g, b) the focus's one colour in place of its table (the shaders'
+     ThemedFocusColor; ui/focusfx.js reads it). */
+  --accent: 255 255 255;
+  --fill: 255 255 255;
+  --menu: #11141a;
+  --menu-a: #222429;
+  --menu-b: #17191d;
+  --menu-c: #101215;
+  --mat: 2 4 8;
+}
+
+/* The 30th Anniversary designs. The PS1 one's accent (#333333) only tints:
+   as a fill it would vanish on the dark screens, so its fills stay white. */
+html[data-appearance="ps1"] {
+  --accent: 51 51 51;
+  --focus-theme: 255, 255, 255;
+  --menu: #101829;
+  --menu-a: #212838;
+  --menu-b: #161d2c;
+  --menu-c: #0f1624;
+  --mat: 12 18 31;
+}
+
+html[data-appearance="ps2"] {
+  --accent: 54 126 214;
+  --focus-theme: 54, 126, 214;
+  --fill: 54 126 214;
+  --menu: #172252;
+  --menu-a: #283261;
+  --menu-b: #1d2755;
+  --menu-c: #16204d;
+  --mat: 14 9 31;
+}
+
+html[data-appearance="ps3"] {
+  --accent: 141 102 255;
+  --focus-theme: 141, 102, 255;
+  --fill: 141 102 255;
+  --menu: #251752;
+  --menu-a: #362761;
+  --menu-b: #2b1c55;
+  --menu-c: #24154d;
+  --mat: 14 9 31;
+}
+
+html[data-appearance="ps4"] {
+  --accent: 85 188 245;
+  --focus-theme: 85, 188, 245;
+  --fill: 85 188 245;
+  --menu: #234e66;
+  --menu-a: #345e75;
+  --menu-b: #295369;
+  --menu-c: #224c61;
+  --mat: 14 31 41;
 }
 
 html {
@@ -179,7 +302,10 @@ svg.ic {
 /* Changing screens, as the PS5 does it (fitted to a video of its Settings,
    frame by frame): the screen left behind fades (0.2 s) and shrinks to 0.97
    (0.22 s); 0.11 s in, the new one fades in (0.23 s) and grows from 0.97,
-   slowing to a stop (0.32 s). Going back looks the same. */
+   slowing to a stop (0.32 s). Going back looks the same. Checked against the
+   PS5's page presets (Push/PopPageHiding 0.3 s after 0.1 s, Showing 0.5 s
+   after 0.2 s): the new screen starts 0.1 s after the old one there too, but
+   the video's fades finish sooner than a 0.5 s Smooth Breeze, so they stay. */
 .view.anim-in,
 .view.anim-back-in {
   animation:
@@ -284,7 +410,8 @@ html.windowed .boot {
   object-position: center 30%;
 }
 
-#hero-bg .hero-layer.blur-art .hero-img {
+#hero-bg .hero-layer.blur-art .hero-img,
+#hero-bg .hero-layer.still .hero-img {
   object-position: center;
 }
 
@@ -340,29 +467,37 @@ html.windowed .boot {
 }
 
 /* ------------------------------------------------------------------ */
-/* Focus ring + glint (PS5 style)                                      */
+/* Focus (PS5 style)                                                   */
 /* ------------------------------------------------------------------ */
 /*
- * .fx elements get a ring drawn around them while focused, as on the PS5
- * (measured from a video of a focused Settings row, frame by frame):
- *  - The ring is thin and never evenly lit. A light travels around it, so one
- *    stretch is cream and strong while another is lavender and nearly gone,
- *    and that changes over seconds (ui/focusfx.js plays the measured loop).
- *  - Nothing fills the element. Every 5 s a broad, soft band of light crosses
- *    it from the top-left corner to the bottom-right one in 1.58 s.
- * .fx-in puts the ring on the element's edge (list rows) instead of outside.
- * .fx-round (set by ui/focusfx.js on round elements) wraps the same light
- * around a circle.
+ * .fx elements get the PS5's focus while focused, as its firmware draws it
+ * (PUI UI3 FocusRenderWidget and its line and area shaders; ui/focusfx.js has
+ * the details):
+ *  - ::before, the line: 3 px, round the focus rectangle (the element plus
+ *    7.5 px a side), never evenly lit: a slowly drifting noise picks each
+ *    stretch's colour from the PS5's table (cyan, blue, lavender, rose,
+ *    peach) and its opacity, 6.5% to 100%. ui/focusfx.js sets it as one
+ *    conic gradient round the ring (one piece: no seams at the corners).
+ *  - ::after, the area: the same rectangle, lit only by the shimmer (every 5 s
+ *    a pulse across it from the top-left corner to the bottom-right one) and
+ *    by a press (ui/focusfx.js sets its gradient).
+ * .fx-in puts the line on the element's edge (list rows) instead of outside.
+ * The line is 4.5 px out from the element (--fx-gap; some elements keep a
+ * larger gap, the PS5's padding round them). The PS5's curves:
+ * 1 - (1 - t/2)^10 (--ps5-c10). --fx-at: the line's inset.
  */
+:root {
+  --ps5-c10: linear(0 0%, 0.1898 4.17%, 0.3466 8.33%, 0.4755 12.5%, 0.5811 16.67%, 0.6671 20.83%, 0.7369 25%, 0.7933 29.17%, 0.8385 33.33%, 0.8746 37.5%, 0.9033 41.67%, 0.9259 45.83%, 0.9437 50%, 0.9575 54.17%, 0.9682 58.33%, 0.9764 62.5%, 0.9827 66.67%, 0.9874 70.83%, 0.9909 75%, 0.9935 79.17%, 0.9954 83.33%, 0.9968 87.5%, 0.9978 91.67%, 0.9985 95.83%, 1 100%);
+}
+
 .fx {
   position: relative;
   --fx-r: 1.2rem;
-  --fx-gap: 0.5rem;
-  --fx-w: 0.28rem;
-  --glint: 0.3;
-  --glint-rgb: 255, 255, 255;
-  /* Under the travelling light, so a ring around artwork never fades out. */
-  --ring-base: rgba(236, 234, 248, 0.35);
+  --fx-gap: 0.45rem;
+  --fx-w: 0.3rem;
+  --fx-at: calc(-1 * (var(--fx-gap) + var(--fx-w)));
+  --fx-at-y: var(--fx-at);
+  --fx-at-x: var(--fx-at);
 }
 
 .fx::before {
@@ -371,124 +506,56 @@ html.windowed .boot {
   inset: calc(-1 * (var(--fx-gap) + var(--fx-w)));
   border-radius: calc(var(--fx-r) + var(--fx-gap) + var(--fx-w));
   padding: var(--fx-w);
-  /* The ends (with the corners' arcs) top to bottom, then the top and bottom
-     edges between them left to right. */
-  --cap: calc(var(--fx-r) + var(--fx-gap) + var(--fx-w));
-  background:
-    linear-gradient(180deg, var(--r0), var(--r14) 30%, var(--r15) 70%, var(--r8)) no-repeat 0 0 / var(--cap) 100%,
-    linear-gradient(180deg, var(--r5), var(--r6) 30%, var(--r7) 70%, var(--r13)) no-repeat 100% 0 / var(--cap) 100%,
-    linear-gradient(90deg, var(--r0) 8.3%, var(--r1) 25%, var(--r2) 41.7%, var(--r3) 58.3%, var(--r4) 75%, var(--r5) 91.7%) no-repeat var(--cap) 0 / calc(100% - 2 * var(--cap)) 50%,
-    linear-gradient(90deg, var(--r8) 8.3%, var(--r9) 25%, var(--r10) 41.7%, var(--r11) 58.3%, var(--r12) 75%, var(--r13) 91.7%) no-repeat var(--cap) 100% / calc(100% - 2 * var(--cap)) 50%,
-    linear-gradient(var(--ring-base), var(--ring-base));
+  /* At rest (before ui/focusfx.js lights it): the light where the noise is at
+     its mean, 0.495: the table's colour and the tone curve's opacity there. */
+  background: rgba(227, 229, 255, 0.446);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask-composite: exclude;
   opacity: 0;
-  transform: scale(1.05);
-  /* Gone at once when the focus moves on (as on the PS5); see the lit state for coming in. */
-  transition: opacity 0s, transform 0.4s var(--ease-out);
+  /* Gone at once when the focus moves on (as on the PS5); ui/focusfx.js brings it in. */
+  transition: opacity 0s;
   pointer-events: none;
   z-index: 3;
 }
 
-/* A circle: the same 16 colours by angle (top centre is 0deg). */
-.fx.fx-round::before {
-  background:
-    conic-gradient(
-      color-mix(in srgb, var(--r2), var(--r3)) 0deg,
-      var(--r3) 13.5deg,
-      var(--r4) 40.5deg,
-      var(--r5) 67.5deg,
-      var(--r6) 83deg,
-      var(--r7) 97deg,
-      var(--r13) 112.5deg,
-      var(--r12) 139.5deg,
-      var(--r11) 166.5deg,
-      var(--r10) 193.5deg,
-      var(--r9) 220.5deg,
-      var(--r8) 247.5deg,
-      var(--r15) 263deg,
-      var(--r14) 277deg,
-      var(--r0) 292.5deg,
-      var(--r1) 319.5deg,
-      var(--r2) 346.5deg,
-      color-mix(in srgb, var(--r2), var(--r3)) 360deg
-    ),
-    linear-gradient(var(--ring-base), var(--ring-base));
-}
-
+/* The area: the focus rectangle, the line's own box (its gradient set by
+   ui/focusfx.js while it's lit). */
 .fx::after {
   content: "";
   position: absolute;
-  inset: 0;
-  border-radius: var(--fx-r);
-  /* A soft band, its brightest line parallel to the line from the top-right
-     corner to the bottom-left one, crossing from the top-left corner to the
-     bottom-right one (as measured on the PS5: the bottom edge lights up as much
-     later than the top as the right end does than the left). Drawn on the
-     element itself, the band's middle at --gx along its diagonal (0% the
-     top-left corner, 100% the bottom-right), moved by ui/focusfx.js from
-     -87% to 187%: no image edges that could cut through the light. 1.74
-     diagonals wide, with the PS5's profile, measured. */
-  --gx: var(--glint-x, -87%);
-  background: linear-gradient(
-    to bottom right,
-    rgba(var(--glint-rgb), 0) calc(var(--gx) - 87%),
-    rgba(var(--glint-rgb), calc(var(--glint) * 0.12)) calc(var(--gx) - 78.3%),
-    rgba(var(--glint-rgb), calc(var(--glint) * 0.26)) calc(var(--gx) - 69.6%),
-    rgba(var(--glint-rgb), calc(var(--glint) * 0.42)) calc(var(--gx) - 60.9%),
-    rgba(var(--glint-rgb), calc(var(--glint) * 0.56)) calc(var(--gx) - 52.2%),
-    rgba(var(--glint-rgb), calc(var(--glint) * 0.68)) calc(var(--gx) - 43.5%),
-    rgba(var(--glint-rgb), calc(var(--glint) * 0.79)) calc(var(--gx) - 34.8%),
-    rgba(var(--glint-rgb), calc(var(--glint) * 0.88)) calc(var(--gx) - 26.1%),
-    rgba(var(--glint-rgb), calc(var(--glint) * 0.94)) calc(var(--gx) - 17.4%),
-    rgba(var(--glint-rgb), calc(var(--glint) * 0.98)) calc(var(--gx) - 8.7%),
-    rgba(var(--glint-rgb), var(--glint)) var(--gx),
-    rgba(var(--glint-rgb), calc(var(--glint) * 0.98)) calc(var(--gx) + 8.7%),
-    rgba(var(--glint-rgb), calc(var(--glint) * 0.94)) calc(var(--gx) + 17.4%),
-    rgba(var(--glint-rgb), calc(var(--glint) * 0.88)) calc(var(--gx) + 26.1%),
-    rgba(var(--glint-rgb), calc(var(--glint) * 0.79)) calc(var(--gx) + 34.8%),
-    rgba(var(--glint-rgb), calc(var(--glint) * 0.68)) calc(var(--gx) + 43.5%),
-    rgba(var(--glint-rgb), calc(var(--glint) * 0.56)) calc(var(--gx) + 52.2%),
-    rgba(var(--glint-rgb), calc(var(--glint) * 0.42)) calc(var(--gx) + 60.9%),
-    rgba(var(--glint-rgb), calc(var(--glint) * 0.26)) calc(var(--gx) + 69.6%),
-    rgba(var(--glint-rgb), calc(var(--glint) * 0.12)) calc(var(--gx) + 78.3%),
-    rgba(var(--glint-rgb), 0) calc(var(--gx) + 87%)
-  );
-  /* Once, never tiled: the arrival flash (ui/focusfx.js) puts its smaller image here. */
+  inset: calc(-1 * (var(--fx-gap) + var(--fx-w)));
+  border-radius: calc(var(--fx-r) + var(--fx-gap) + var(--fx-w));
   background-repeat: no-repeat;
   opacity: 0;
   pointer-events: none;
   z-index: 2;
 }
 
-/* Lit, the ring and the glint get layers of their own: they change many times a
-   second, and alone they repaint without what's under them (a tile's artwork). */
+/* Lit, the line and the area get layers of their own: they change many times
+   a second, and alone they repaint without what's under them (a tile's
+   artwork). */
 .fx.focused::before,
 .focused > .fx::before,
 .fx.sel:not(.tile)::before {
   opacity: 1;
   transform: none;
   will-change: transform;
-  transition: opacity 0.2s var(--ease), transform 0.4s var(--ease-out);
+  transition: none;
 }
 
-/* The glint, moved by ui/focusfx.js. */
 .fx.focused::after,
 .focused > .fx::after,
 .fx.sel:not(.tile)::after {
-  opacity: var(--glint-o, 0);
   will-change: transform;
 }
 
-/* List rows, exactly as measured: only the travelling light (no base under
-   it), and a faintly blue band that lifts a dark row by about 13%, kept just
-   inside the ring. */
+/* List rows: the line on the row's edge, the area just inside it. */
 .fx-in {
   --fx-gap: 0rem;
-  --glint: 0.13;
-  --glint-rgb: 205, 228, 255;
-  --ring-base: transparent;
+  --fx-at: 0rem;
+  --fx-at-y: 0rem;
+  --fx-at-x: 0rem;
 }
 
 .fx-in::before {
@@ -502,7 +569,22 @@ html.windowed .boot {
   border-radius: calc(var(--fx-r) - var(--fx-w) - 0.15rem);
 }
 
-.reduce-motion .fx::after {
+/* A ring stretching away as ✕ takes the focus from it (ui/focusfx.js moves it:
+   the ring's own light, line and corners, on top of the page it leaves). */
+.fx-ghost {
+  position: fixed;
+  left: 0;
+  top: 0;
+  box-sizing: border-box;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 900;
+}
+
+.reduce-motion .fx::after,
+.reduce-motion .fx-ghost {
   display: none;
 }
 
@@ -581,7 +663,7 @@ html.windowed .boot {
   font-weight: 600;
   line-height: 1;
   background: rgba(255, 255, 255, 0.92);
-  color: #111;
+  color: #141414;
 }
 
 .glyph.round {
@@ -606,7 +688,7 @@ html.windowed .boot {
 .glyph.xa { background: #5fb336; color: #fff; }
 .glyph.xb { background: #e04a3c; color: #fff; }
 .glyph.xx { background: #2d7fdc; color: #fff; }
-.glyph.xy { background: #f1b711; color: #111; }
+.glyph.xy { background: #f1b711; color: #141414; }
 
 .badge {
   display: inline-flex;
@@ -614,8 +696,8 @@ html.windowed .boot {
   height: 2.6rem;
   padding: 0 0.9rem;
   border-radius: 0.5rem;
-  background: #fff;
-  color: #111;
+  background: #f5f5f5;
+  color: #141414;
   font-size: 1.45rem;
   font-weight: 700;
   letter-spacing: 0.08em;
@@ -628,7 +710,7 @@ html.windowed .boot {
   height: 5.2rem;
   padding: 0 2.2rem;
   border-radius: 1.2rem;
-  background: rgba(20, 22, 28, 0.62);
+  background: rgb(var(--mat) / 0.8);
   backdrop-filter: blur(1.2rem);
   font-size: 2rem;
 }
@@ -674,7 +756,7 @@ html.windowed .boot {
   width: 6.34rem;
   height: 3.17rem;
   border-radius: 1.585rem;
-  background: rgba(255, 255, 255, 0.12);
+  background: rgb(var(--accent) / 0.12);
   transition: background 0.2s var(--ease);
 }
 
@@ -690,21 +772,40 @@ html.windowed .boot {
   transition: transform 0.3s var(--ease-out), background 0.2s var(--ease), border-color 0.2s var(--ease);
 }
 
+/* Its colours from the PS5's design tokens (switch.track/thumb/icon). */
 .switch.on {
-  background: rgba(255, 255, 255, 0.22);
+  background: rgb(var(--accent) / 0.24);
 }
 
 .switch.on i {
   transform: translateX(3.17rem);
-  border-color: #fff;
-  background: #fff;
+  border-color: transparent;
+  background: rgba(255, 255, 255, 0.72);
+}
+
+/* On, its check (the PS5's switch_on_label, 14 px) in #292929. */
+.switch i::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 1.4rem;
+  height: 1.4rem;
+  background: #292929;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Cpath d='M4.5 14.6l6 6L23.5 7.6' fill='none' stroke='%23000' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+  opacity: 0;
+  transition: opacity 0.15s var(--ease);
+}
+
+.switch.on i::after {
+  opacity: 1;
 }
 
 /* ------------------------------------------------------------------ */
 /* Slider (PS5 style)                                                  */
 /* ------------------------------------------------------------------ */
 /* Measured from PS5 videos (1440p, in rem): a flat track 0.38 thick, its
-   filled part ~68% white and the rest ~16%; a flat grey knob (#cdcdcd) 1.5
+   filled part 60% white and the rest 16%; a flat grey knob (#cccccc) 1.5
    across. While it's being moved (.adjusting, see ui/psselect.js and the quick
    menu) the knob turns white and grows to 2.2 in 0.13 s with a soft glow; a
    moment later a grey ring, 3.05 across, settles round it. .adjusting can be
@@ -727,7 +828,7 @@ html.windowed .boot {
   height: 0.38rem;
   transform: translateY(-50%);
   border-radius: 0.19rem;
-  background: rgba(255, 255, 255, 0.16);
+  background: rgb(var(--accent) / 0.16);
   overflow: hidden;
 }
 
@@ -738,7 +839,7 @@ html.windowed .boot {
   bottom: 0;
   width: calc(var(--knob) / 2 + (100% - var(--knob)) * var(--p));
   border-radius: inherit;
-  background: rgba(255, 255, 255, 0.66);
+  background: rgb(var(--fill) / 0.6);
   transition: width 0.12s var(--ease);
 }
 
@@ -753,7 +854,7 @@ html.windowed .boot {
   border-radius: 50%;
   translate: 0 -50%;
   scale: var(--ks);
-  background: #cdcdcd;
+  background: #cccccc;
   transition: left 0.12s var(--ease), scale 0.07s var(--ease-out), background 0s;
 }
 
@@ -855,12 +956,11 @@ html.windowed .boot {
 }
 
 /* Settings › System › Language and Font: the PlayStation (SST) typeface,
-   as the PS5 sets it. Measured from PS5 screenshots (stroke width against
-   letter height), nearly everything there is SST Light: titles, settings
-   rows and sections, tile names, captions, body text. So weights map one
-   step lighter than their names: normal text is Light, 500 Regular, 600
-   Medium, 700 Bold. Only emphasis is bold: the selected tab at the top, text
-   buttons. */
+   as the PS5 sets it. Its UI framework has only three weights (UIFontWeight:
+   Light, Medium, Bold), and measured from PS5 screenshots nearly everything
+   is Light: titles, settings rows and sections, tile names, captions, body
+   text. So normal text (up to 449) is Light, emphasis (450-649: the selected
+   tab at the top, text buttons, bold words) Medium, and 650 up Bold. */
 @font-face {
   font-family: "SST UI";
   src: url("../fonts/sst/SSTLight.TTF") format("truetype");
@@ -869,26 +969,14 @@ html.windowed .boot {
 }
 @font-face {
   font-family: "SST UI";
-  src: url("../fonts/sst/SSTRg.TTF") format("truetype");
-  font-weight: 450 549;
-  font-display: swap;
-}
-@font-face {
-  font-family: "SST UI";
   src: url("../fonts/sst/SSTMedium.TTF") format("truetype");
-  font-weight: 550 649;
+  font-weight: 450 649;
   font-display: swap;
 }
 @font-face {
   font-family: "SST UI";
   src: url("../fonts/sst/SSTBold.TTF") format("truetype");
-  font-weight: 650 749;
-  font-display: swap;
-}
-@font-face {
-  font-family: "SST UI";
-  src: url("../fonts/sst/SSTHeavy.TTF") format("truetype");
-  font-weight: 750 900;
+  font-weight: 650 900;
   font-display: swap;
 }
 
@@ -983,4 +1071,50 @@ body.reduce-motion .pulse > i::after {
 .scroll-direction {
   font-size: 2.6rem;
   line-height: 1;
+}
+
+/* The PS5's own button glyphs (with its icons, icons.js): no plate of their
+   own, a little larger than the drawn ones (they carry a margin). */
+.glyph.p5 {
+  min-width: 0;
+  width: auto;
+  height: 3.2rem;
+  padding: 0;
+  gap: 0.1rem;
+  border-radius: 0;
+  background: none;
+}
+
+.glyph.p5 svg {
+  width: 3.2rem;
+  height: 3.2rem;
+}
+
+.scroll-prompt .glyph.p5 svg {
+  width: 4rem;
+  height: 4rem;
+}
+
+/* Pressing ✕ on what's focused (the PS5's press effect; ui/focusfx.js
+   pressRing): its line goes in onto the element's edge in 0.3 s and back out
+   in 0.6 s (the PS5's Pressing, 0 -> 1 -> 0, both on its c10 curve): 0.6rem
+   in, as measured on a settings row in the PS5's video (7.8 px at 1440p),
+   less where the ring sits closer. */
+.fx.fx-press::before {
+  animation: fxPress 0.9s linear;
+}
+
+.fx {
+  --fx-press-in: calc(var(--fx-gap) + var(--fx-w) / 2);
+}
+
+.fx-in {
+  --fx-press-in: calc(0.45rem + var(--fx-w) / 2);
+}
+
+@keyframes fxPress {
+  /* (The curve written out: a keyframe's timing function can't take var().) */
+  0% { inset: var(--fx-at-y) var(--fx-at-x); animation-timing-function: linear(0 0%, 0.1898 4.17%, 0.3466 8.33%, 0.4755 12.5%, 0.5811 16.67%, 0.6671 20.83%, 0.7369 25%, 0.7933 29.17%, 0.8385 33.33%, 0.8746 37.5%, 0.9033 41.67%, 0.9259 45.83%, 0.9437 50%, 0.9575 54.17%, 0.9682 58.33%, 0.9764 62.5%, 0.9827 66.67%, 0.9874 70.83%, 0.9909 75%, 0.9935 79.17%, 0.9954 83.33%, 0.9968 87.5%, 0.9978 91.67%, 0.9985 95.83%, 1 100%); }
+  33.333% { inset: calc(var(--fx-at-y) + var(--fx-press-in)) calc(var(--fx-at-x) + var(--fx-press-in)); animation-timing-function: linear(0 0%, 0.1898 4.17%, 0.3466 8.33%, 0.4755 12.5%, 0.5811 16.67%, 0.6671 20.83%, 0.7369 25%, 0.7933 29.17%, 0.8385 33.33%, 0.8746 37.5%, 0.9033 41.67%, 0.9259 45.83%, 0.9437 50%, 0.9575 54.17%, 0.9682 58.33%, 0.9764 62.5%, 0.9827 66.67%, 0.9874 70.83%, 0.9909 75%, 0.9935 79.17%, 0.9954 83.33%, 0.9968 87.5%, 0.9978 91.67%, 0.9985 95.83%, 1 100%); }
+  100% { inset: var(--fx-at-y) var(--fx-at-x); }
 }

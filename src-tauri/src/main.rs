@@ -131,9 +131,10 @@ pub fn browser_args<'a, R: Runtime, M: Manager<R>>(b: WebviewWindowBuilder<'a, R
         .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
 }
 
-/// A page of the interface, served by the app protocol.
-pub fn ui_url(page: &str) -> WebviewUrl {
-    WebviewUrl::CustomProtocol(format!("{}/ui/{page}", protocol::ORIGIN).parse().unwrap())
+/// What a launcher window is made on: nothing loads until its page is loaded
+/// by protocol::map_folders_and_load (Tauri loads nothing for about:blank).
+pub fn blank_url() -> WebviewUrl {
+    WebviewUrl::External("about:blank".parse().unwrap())
 }
 
 #[tauri::command]
@@ -373,7 +374,7 @@ fn main() {
 fn create_window(app: &tauri::AppHandle) -> tauri::Result<WebviewWindow> {
     let fullscreen = setting(app, "fullscreen");
     let fullscreen = util::truthy(&fullscreen) && !std::env::args().any(|a| a == "--windowed");
-    let builder = WebviewWindowBuilder::new(app, "main", ui_url("index.html"))
+    let builder = WebviewWindowBuilder::new(app, "main", blank_url())
         .title("PS5 Game Launcher")
         .inner_size(1600.0, 900.0)
         .min_inner_size(960.0, 540.0)
@@ -394,7 +395,7 @@ fn create_window(app: &tauri::AppHandle) -> tauri::Result<WebviewWindow> {
         });
     let win = browser_args(builder).build()?;
     webview2::tune(&win, true);
-    protocol::map_folders(app, &win);
+    protocol::map_folders_and_load(app, &win, "index.html");
     winapi::keep_size_when_minimized(games::hwnd_of(&win));
     games::watch_main_window(app, &win);
     Ok(win)

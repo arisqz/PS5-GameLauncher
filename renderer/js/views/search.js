@@ -30,7 +30,7 @@ let open = false;
 export function openSearch(router) {
   if (open) return;
   open = true;
-  sfx.open();
+  sfx.kbOpen();
   let zone = 'osk';
   let results = [];
 

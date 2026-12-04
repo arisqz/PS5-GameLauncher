@@ -1,14 +1,15 @@
 import { $, h } from './util.js';
 import { state, on, emit, loadState, api, pushNotification } from './state.js';
 import { setHandler, externalAction, externalStick, setGamepadPolling, setGamepadProbe, useGamepadApi } from './input.js';
-import { sfx, configureSound, setAmbient, unlockAudio, resetAudio, setSoundPacks } from './sound.js';
+import { sfx, configureSound, setAmbient, unlockAudio, resetAudio, setSoundPacks, withBuiltinPacks } from './sound.js';
 import { themeActive, setThemeConditions } from './thememusic.js';
 import { background } from './background.js';
 import { heroBg } from './ui/herobg.js';
-import { prepareLightBackground } from './ui/lightbg.js';
+import { prepareBackgroundLight } from './ui/ps5light.js';
+import { applyAppearance } from './appearance.js';
 import { topOverlay, initFocusWave } from './ui/overlay.js';
-import { initToasts } from './ui/toast.js';
-import { watchFocusRings } from './ui/focusfx.js';
+import { initToasts, padStatus } from './ui/toast.js';
+import { watchFocusRings, pressRing } from './ui/focusfx.js';
 import { HomeView } from './views/home.js';
 import { LibraryView } from './views/library.js';
 import { SettingsView } from './views/settings.js';
@@ -18,6 +19,7 @@ import { QuickMenu } from './views/quickmenu.js';
 import { openSearch } from './views/search.js';
 import { GalleryView } from './views/gallery.js';
 import { runBoot } from './views/boot.js';
+import { watchWake } from './power.js';
 import { runSetup, setupResume } from './views/setup.js';
 import { startHitchLog } from './perflog.js';
 import { startDebug } from './debug.js';
@@ -54,11 +56,11 @@ export const router = {
     else this.stack.push(name);
     transition(prev, this.current, params, idx >= 0 ? 'back' : 'forward');
   },
-  back() {
+  back(params = {}) {
     if (this.stack.length <= 1) return false;
     const prev = this.current;
     this.stack.pop();
-    transition(prev, this.current, {}, 'back');
+    transition(prev, this.current, params, 'back');
     return true;
   },
   home(params = {}) {
@@ -142,7 +144,7 @@ async function applySoundPacks(force = false) {
   if (!force && key === packsKey) return;
   packsKey = key;
   try {
-    await setSoundPacks(await api.soundPacks(), s.soundPack, s.musicPack);
+    await setSoundPacks(await withBuiltinPacks(await api.soundPacks()), s.soundPack, s.musicPack);
   } catch {}
   // The menu music switches to the newly loaded track by itself.
   updateAmbient();
@@ -165,6 +167,7 @@ function applySettings() {
   document.documentElement.style.setProperty('--ui-scale', String((s.uiScale || 100) / 100));
   document.body.classList.toggle('reduce-motion', !!s.reduceMotion);
   document.documentElement.classList.toggle('font-sst', s.font === 'sst');
+  applyAppearance();
   configureSound(s);
   applySoundPacks();
   updateAmbient();
@@ -271,6 +274,8 @@ async function main() {
       return;
     }
     unlockAudio();
+    // ✕ on what's focused: its ring answers the press, as on the PS5.
+    if (action === 'confirm' && !(meta && meta.repeat)) pressRing();
     if (action === 'guide') {
       quick.toggle();
       return;
@@ -363,7 +368,7 @@ async function main() {
   on('game-exited', (e) => {
     const g = state.games.find((x) => x.id === e.id);
     if (!g || e.shortLived) return;
-    pushNotification({ title: g.name, body: e.minutes ? t(e.minutes === 1 ? 'You played for 1 minute.' : 'You played for {n} minutes.', { n: e.minutes }) : 'Session ended.', icon: 'gamepad', kind: 'game' });
+    pushNotification({ title: g.name, body: e.minutes ? t(e.minutes === 1 ? 'You played for 1 minute.' : 'You played for {n} minutes.', { n: e.minutes }) : 'Session ended.', icon: 'gamepad', kind: 'game', gameId: g.id });
   });
   on('gamepad', (e) => controllerNotice(e));
 
@@ -395,14 +400,49 @@ async function main() {
     setHandler: (fn) => {
       bootHandler = fn;
     },
-    intro: (stage) => home.playBootIntro(stage),
+    intro: (stage) => home.playBootIntro(stage, { quiet: !!reopen }),
   });
   booting = false;
+  // Back from the PC's sleep: the PS5's sound for waking from rest mode.
+  watchWake(() => !booting && sfx.warmBoot());
   bootHandler = null;
-  // Settings' background, worked out in idle moments (its first frame was a hitch).
-  setTimeout(prepareLightBackground, 3000);
+  // Home is up: the controller's battery pops up under the clock (PS5).
+  if (!needSetup && !reopen) setTimeout(padStatus, 400);
+  // Settings' background light: its textures (or the CPU light, worked out in idle moments).
+  setTimeout(prepareBackgroundLight, 3000);
   ambientReady = true;
   updateAmbient();
+
+  // Switch User (the player menu): back to the welcome screen to pick a
+  // user, then the home screen builds in again, as on the PS5. The home
+  // screen stays drawn behind the stage (it's already painted).
+  on('switch-user', async () => {
+    if (booting) return;
+    let o = topOverlay();
+    for (let n = 0; o && n < 8; n++, o = topOverlay()) o.close();
+    router.home();
+    booting = true;
+    ambientReady = false;
+    updateAmbient();
+    document.body.classList.add('booting', 'views-ready');
+    try {
+      await runBoot({
+        welcome: true,
+        quiet: true,
+        setHandler: (fn) => {
+          bootHandler = fn;
+        },
+        intro: (stage) => home.playBootIntro(stage),
+      });
+    } finally {
+      document.body.classList.remove('booting');
+      booting = false;
+      bootHandler = null;
+      ambientReady = true;
+      updateAmbient();
+    }
+    setTimeout(padStatus, 400);
+  });
   if (reopen && reopen.category) router.open('settings', reopen);
 }
 
@@ -466,7 +506,7 @@ function setupDragDrop() {
     if (paths.length) {
       sfx.select();
       const n = await api.importPaths(paths);
-      if (!n) pushNotification({ title: 'Nothing new to add', body: 'Those items are already in your library.', icon: 'info' });
+      if (!n) pushNotification({ title: 'Nothing new to add', body: 'Those items are already in your library.', icon: 'info', template: 'A' });
     }
   });
 }

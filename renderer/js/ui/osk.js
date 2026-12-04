@@ -1,9 +1,12 @@
-// The on-screen keyboard, as the PS5's (measured from a video of it, frame by
-// frame): a dark panel with an empty suggestions bar, four rows of eleven keys
-// and two rows of function keys, each labelled with its controller shortcut.
-// Keys are focused like list rows (.fx-in): the arrival flash runs across the
-// key in the direction of the move and its ring comes in after it; the focused
-// character turns bold. A press shrinks the key a little and lights it.
+// The on-screen keyboard, as the PS5's (its sizes and timings from its own
+// code, Sce.Vsh.ShellUI.Ime; osk.css): a dark panel with an empty suggestions
+// bar, four rows of eleven keys and two rows of function keys, each labelled
+// with its controller shortcut. The focus is the PS5's everywhere (the IME
+// uses the same focus renderer, ui/focusfx.js); the focused character turns
+// bold. Shift: once for one letter, twice within 0.6 s for caps lock
+// (FunctionKeyAreaModel.ShiftKeyDoubleClickedWaitTime). Pages change with a
+// 0.1 s fade out and in. What can't be done (deleting with nothing there,
+// the caret at the end) gets the PS5 keyboard's error sound.
 //
 // It types straight into the <input> it is given (so the caret, selection and
 // a physical keyboard all keep working) and says when the text changed.
@@ -13,6 +16,7 @@ import { sfx } from '../sound.js';
 import { state, on } from '../state.js';
 import { getPromptStyle, mouseActive, repeatWhile } from '../input.js';
 import { t } from '../i18n.js';
+import { ps5Icon } from '../icons.js';
 
 /* Layouts: eleven keys a row. Shift gives the capitals (and, on the letters
    page, the PS5's alternates for its punctuation). */
@@ -37,9 +41,12 @@ const PAGES = {
   ],
 };
 const SHIFTED = { "'": '"', ',': '-', '.': '_' };
+const SHIFT_TWICE = 600; // ms
 const TABS = ['abc', 'sym', 'acc'];
 
 const svg = (vb, body) => `<svg class="osk-ic" viewBox="${vb}" aria-hidden="true">${body}</svg>`;
+// The PS5 keyboard's own keys, when its icons are in (icons.js).
+const ps5Key = (name) => ps5Icon(name, 'osk-ic');
 const ICONS = {
   shift: svg('0 0 24 24', '<path d="M12 3.6 3.8 12.1h4.6v7.6h7.2v-7.6h4.6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>'),
   shiftOn: svg('0 0 24 24', '<path d="M12 3.6 3.8 12.1h4.6v7.6h7.2v-7.6h4.6z" fill="currentColor" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>'),
@@ -54,6 +61,9 @@ const ICONS = {
     '<circle cx="10" cy="10" r="5.2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="10" cy="10" r="1.6" fill="currentColor"/><path d="M10 1.5v3.3M10 15.2v3.3M1.5 10h3.3M15.2 10h3.3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M15.4 19.6c.9-2.1 2.7-3 5-3h5.4c2.3 0 4.1.9 5 3l1.6 5.5c.5 1.8-1.3 3.1-2.8 2l-3.3-2.6h-6.4l-3.3 2.6c-1.5 1.1-3.3-.2-2.8-2z" fill="currentColor"/>'
   ),
 };
+for (const [key, name] of Object.entries({ shift: 'shift', shiftOn: 'shiftOn', shiftLock: 'shiftLock', space: 'space', back: 'backspace', left: 'keyLeft', right: 'keyRight', more: 'more' })) {
+  ICONS[key] = ps5Key(name) || ICONS[key];
+}
 
 /* The controller shortcut printed in each function key's corner. */
 const SHAPE = {
@@ -83,6 +93,7 @@ on('device', () => document.querySelectorAll('.osk [data-btn]').forEach((el) => 
 export function createOSK({ input, onChange = () => {}, onDone, doneLabel = 'Done', capitalize = false }) {
   let page = 'abc';
   let shift = 'off'; // off | once | lock
+  let shiftAt = 0;
   const rows = []; // focusable elements, by row: four of keys, then the two function rows
   let row = 2;
   let col = 4; // G, where the PS5 starts
@@ -92,7 +103,7 @@ export function createOSK({ input, onChange = () => {}, onDone, doneLabel = 'Don
   const keyRows = PAGES.abc.map((chars, ri) => {
     rows[ri] = chars.map((_, ci) =>
       h('button', {
-        class: 'osk-key fx fx-in',
+        class: 'osk-key fx',
         tabindex: '-1',
         onmousedown: keep,
         onmouseenter: () => mouseActive() && setFocus(ri, ci),
@@ -102,13 +113,14 @@ export function createOSK({ input, onChange = () => {}, onDone, doneLabel = 'Don
     return h('div', { class: 'osk-row' }, rows[ri]);
   });
 
-  const cell = (id, html, { btn = null, cls = '', grow = 1 } = {}) =>
+  // w: the key's width (rem), FunctionAreaPanel's areas split as the PS5 does.
+  const cell = (id, html, { btn = null, cls = '', w = 11.4 } = {}) =>
     h(
       'button',
       {
         class: `osk-cell fx fx-in k-${id}${cls ? ` ${cls}` : ''}`,
         tabindex: '-1',
-        style: { flexGrow: grow },
+        style: { width: `${w}rem` },
         dataset: { k: id },
         onmousedown: keep,
         onclick: (e) => {
@@ -125,27 +137,28 @@ export function createOSK({ input, onChange = () => {}, onDone, doneLabel = 'Don
       btn ? h('span', { class: 'osk-btn', dataset: { btn }, html: btnLabel(btn) }) : null
     );
 
-  const shiftEl = cell('shift', ICONS.shift, { btn: 'l2', grow: 230 });
+  const shiftEl = cell('shift', ICONS.shift, { btn: 'l2', w: 23 });
   const tabEls = [cell('abc', 'ABC', { cls: 'tab' }), cell('sym', '@#:', { cls: 'tab' }), cell('acc', 'à', { cls: 'tab', btn: 'r3' })];
-  const spaceEl = cell('space', ICONS.space, { btn: 'y', grow: 143 });
-  const backEl = cell('back', ICONS.back, { btn: 'x', grow: 143 });
-  const leftEl = cell('left', ICONS.left, { btn: 'l1', grow: 114 });
-  const rightEl = cell('right', ICONS.right, { btn: 'r1', grow: 114 });
-  const moreEl = cell('more', ICONS.more, { grow: 172 });
-  const pointerEl = cell('pointer', ICONS.pointer, { btn: 'pointer', grow: 172 });
-  const doneEl = cell('done', t(doneLabel), { btn: 'r2', grow: 289 });
+  const spaceEl = cell('space', ICONS.space, { btn: 'y', w: 14.3 });
+  const backEl = cell('back', ICONS.back, { btn: 'x', w: 14.3 });
+  const leftEl = cell('left', ICONS.left, { btn: 'l1' });
+  const rightEl = cell('right', ICONS.right, { btn: 'r1' });
+  const moreEl = cell('more', ICONS.more, { w: 17.2 });
+  const pointerEl = cell('pointer', ICONS.pointer, { btn: 'pointer', w: 17.2 });
+  const doneEl = cell('done', t(doneLabel), { btn: 'r2', w: 28.8 });
   rows[4] = [shiftEl, ...tabEls, spaceEl, backEl];
   rows[5] = [leftEl, rightEl, moreEl, pointerEl, doneEl];
 
+  const keysEl = h('div', { class: 'osk-keys' }, keyRows);
   const el = h(
     'div',
     { class: 'osk' },
     h('div', { class: 'osk-bar' }),
-    h('div', { class: 'osk-keys' }, keyRows),
+    keysEl,
     h(
       'div',
       { class: 'osk-fn' },
-      h('div', { class: 'osk-fn-row' }, shiftEl, h('div', { class: 'osk-tabs', style: { flexGrow: 347 } }, tabEls), spaceEl, backEl),
+      h('div', { class: 'osk-fn-row' }, shiftEl, h('div', { class: 'osk-tabs' }, tabEls), spaceEl, backEl),
       h('div', { class: 'osk-fn-row' }, rows[5])
     )
   );
@@ -158,8 +171,11 @@ export function createOSK({ input, onChange = () => {}, onDone, doneLabel = 'Don
     const up = c.toLocaleUpperCase();
     return up.length === 1 ? up : c;
   };
-  function paint() {
+  function paintKeys() {
     for (let ri = 0; ri < 4; ri++) rows[ri].forEach((k, ci) => (k.textContent = charAt(ri, ci)));
+  }
+  function paint() {
+    if (!keysEl.classList.contains('swap')) paintKeys();
     shiftEl.querySelector('.osk-lbl').innerHTML = shift === 'lock' ? ICONS.shiftLock : shift === 'once' ? ICONS.shiftOn : ICONS.shift;
     shiftEl.classList.toggle('on', shift !== 'off');
     tabEls.forEach((e) => e.classList.toggle('active', e.dataset.k === page));
@@ -232,7 +248,7 @@ export function createOSK({ input, onChange = () => {}, onDone, doneLabel = 'Don
       text = await (window.api && window.api.clipboardText ? window.api.clipboardText() : navigator.clipboard.readText());
     } catch {}
     text = String(text || '').replace(/[\r\n]+/g, ' ');
-    if (!text) return sfx.bump();
+    if (!text) return sfx.kbError();
     insert(text);
     sfx.select();
   }
@@ -240,8 +256,16 @@ export function createOSK({ input, onChange = () => {}, onDone, doneLabel = 'Don
     shift = next;
     paint();
   }
+  // The keys' labels fade out in 0.1 s, change, and fade in in 0.1 s.
+  let swapTimer = 0;
   function setPage(p) {
     page = p;
+    keysEl.classList.add('swap');
+    clearTimeout(swapTimer);
+    swapTimer = setTimeout(() => {
+      keysEl.classList.remove('swap');
+      paintKeys();
+    }, 100);
     paint();
   }
 
@@ -264,29 +288,32 @@ export function createOSK({ input, onChange = () => {}, onDone, doneLabel = 'Don
   function run(k, target) {
     pressFx(target);
     switch (k) {
-      case 'shift':
-        // once → for one letter; again → caps lock; again → off
-        setShift(shift === 'off' ? 'once' : shift === 'once' ? 'lock' : 'off');
+      case 'shift': {
+        // Once: for one letter; again within 0.6 s: caps lock; otherwise off.
+        const now = performance.now();
+        setShift(shift === 'off' ? 'once' : shift === 'once' && now - shiftAt < SHIFT_TWICE ? 'lock' : 'off');
+        shiftAt = now;
         sfx.toggle(shift !== 'off');
         break;
+      }
       case 'abc':
       case 'sym':
       case 'acc':
         if (page !== k) setPage(k);
-        sfx.tab();
+        sfx.kbPanel();
         break;
       case 'space':
         insert(' ');
         sfx.type();
         break;
       case 'back':
-        if (backspace()) sfx.type();
-        else sfx.bump();
+        if (backspace()) sfx.kbBack();
+        else sfx.kbError();
         break;
       case 'left':
       case 'right':
         if (caret(k === 'left' ? -1 : 1)) sfx.move();
-        else sfx.bump();
+        else sfx.kbError();
         break;
       case 'more':
         sfx.select();
@@ -372,13 +399,13 @@ export function createOSK({ input, onChange = () => {}, onDone, doneLabel = 'Don
           const n = rows[row].length;
           const c = (col + (action === 'left' ? -1 : 1) + n) % n;
           setFocus(row, c);
-          sfx.move();
+          sfx.kbMove();
           return true;
         }
         case 'up':
         case 'down':
           if (!moveVert(action === 'up' ? -1 : 1)) return false;
-          sfx.move();
+          sfx.kbMove();
           return true;
         case 'confirm':
           activate(row, col);

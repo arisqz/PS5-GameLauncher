@@ -46,7 +46,7 @@ export class ExploreHub {
       { id: 'captures', col: 1, row: 0, cs: 1, rs: 3, build: () => this.buildCaptures(), run: () => host.openView('gallery') },
       { id: 'friends', col: 2, row: 0, cs: 1, rs: 2, build: () => this.buildFriends(), run: () => this.openFriends() },
       { id: 'recent', col: 2, row: 2, cs: 1, rs: 1, build: () => this.buildRecent(), run: () => this.recentGame && host.focusGame(this.recentGame.id) },
-      { id: 'news', col: 3, row: 0, cs: 1, rs: 2, build: () => this.buildNews(), run: () => host.openView('settings', { category: 'system', section: 'Software Update' }) },
+      { id: 'news', col: 3, row: 0, cs: 1, rs: 2, build: () => this.buildNews(), run: () => host.openView('settings', { category: 'system', section: 'System Software' }) },
       { id: 'downloads', col: 3, row: 2, cs: 1, rs: 1, build: () => this.buildDownloads(), run: () => host.openView('downloads') },
     ];
     this.widgets.forEach((w, i) => {

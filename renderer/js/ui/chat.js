@@ -111,7 +111,7 @@ export async function openChat(conv) {
   } catch (err) {
     list.innerHTML = '';
     list.append(h('div', { class: 'chat-empty', text: t("Discord didn't share this conversation. You can still open it in Discord.") }));
-    pushNotification({ title: 'Discord', body: String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), icon: 'party', kind: 'party', silent: true });
+    pushNotification({ error: true, title: 'Discord', body: String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), icon: 'party', kind: 'party', silent: true });
   }
   return ctl;
 }

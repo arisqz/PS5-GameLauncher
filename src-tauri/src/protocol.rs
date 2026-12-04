@@ -9,7 +9,12 @@
 //!
 //! The folders (all but ui/) are also mapped as host names that WebView2
 //! serves itself (FOLDERS), and the page is given those URLs; this handler
-//! still answers the old form (and when a mapping couldn't be made).
+//! still answers the old form (and the page falls back to it when WebView2
+//! won't serve a file).
+//!
+//! Sony's files (main/localassets.json: the SST font, the PS5's icons, sounds
+//! and pictures, made from the user's own firmware dump) are never built in:
+//! a release build finds them in <data folder>/ps5assets/ when they are there.
 
 use crate::Launcher;
 use std::{
@@ -27,11 +32,15 @@ pub const ORIGIN: &str = "http://app.localhost";
 
 /// Folders WebView2 serves itself, straight from disk
 /// (SetVirtualHostNameToFolderMapping, on the launcher's own windows only).
-/// Through this protocol every file was handed over on the main thread
-/// (wry copies it there): a hero picture on each move on Home, 84 MB of
-/// screenshots when the gallery opened (an 82 ms stall, debug mode).
-/// Reserved ".example" names never reach the network. Keep in step with
-/// FOLDERS in renderer/js/bridge.js.
+/// Through this protocol every file is handed over on the main thread (wry
+/// copies it there): 84 MB of screenshots when the gallery opened was an
+/// 82 ms stall (debug mode). Reserved ".example" names never reach the
+/// network. Keep in step with FOLDERS in renderer/js/bridge.js.
+///
+/// (A launcher started from inside an MSIX app, e.g. the Claude desktop
+/// app's terminal, sees a virtualized AppData that WebView2's own process
+/// doesn't: files only in that copy fail with net::ERR_ACCESS_DENIED. The
+/// page then falls back to this protocol for pictures and clips, bridge.js.)
 pub const FOLDERS: &[(&str, &str)] = &[
     ("art", "art.ps5launcher.example"),
     ("avatar", "avatar.ps5launcher.example"),
@@ -55,20 +64,31 @@ pub fn app_url(s: &str) -> Option<String> {
         return Some(format!("app://{rest}"));
     }
     let (host, tail) = s.strip_prefix("https://")?.split_once('/')?;
-    let (root, _) = FOLDERS.iter().find(|(_, h)| *h == host)?;
-    Some(format!("app://{root}/{tail}"))
+    // Also the folders that used to be mapped (<root>.ps5launcher.example).
+    let root = host.strip_suffix(".ps5launcher.example")?;
+    ["art", "avatar", "sounds", "captures", "capthumbs"].contains(&root).then(|| format!("app://{root}/{tail}"))
 }
 
-/// Map FOLDERS in a window of the launcher (again when the capture folder changes).
-pub fn map_folders<R: tauri::Runtime>(app: &AppHandle, win: &tauri::WebviewWindow<R>) {
-    let folders: Vec<(&'static str, PathBuf)> = FOLDERS.iter().filter_map(|(root, host)| root_dir(app, root).map(|p| (*host, p))).collect();
-    crate::webview2::map_folders(win, folders);
+/// A page of the interface.
+pub fn ui_page(page: &str) -> tauri::Url {
+    format!("{ORIGIN}/ui/{page}").parse().unwrap()
 }
 
+/// Map FOLDERS in a new window of the launcher (made on about:blank), then
+/// load its page (webview2::map_folders: the page must start after them).
+pub fn map_folders_and_load<R: tauri::Runtime>(app: &AppHandle, win: &tauri::WebviewWindow<R>, page: &str) {
+    crate::webview2::map_folders(win, folders(app), Some(ui_page(page)));
+}
+
+fn folders(app: &AppHandle) -> Vec<(&'static str, PathBuf)> {
+    FOLDERS.iter().filter_map(|(root, host)| root_dir(app, root).map(|p| (*host, p))).collect()
+}
+
+/// Again when the capture folder changes.
 pub fn remap_folders(app: &AppHandle) {
     for label in ["main", "overlay"] {
         if let Some(w) = app.get_webview_window(label) {
-            map_folders(app, &w);
+            crate::webview2::map_folders(&w, folders(app), None);
         }
     }
 }
@@ -138,6 +158,18 @@ fn ui_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("renderer")
 }
 
+/// main/localassets.json: the interface's paths that are Sony's files.
+fn local_only(rel: &str) -> bool {
+    static PATHS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    let paths = PATHS.get_or_init(|| {
+        serde_json::from_str::<serde_json::Value>(include_str!("../../main/localassets.json"))
+            .ok()
+            .and_then(|v| v["paths"].as_array().map(|a| a.iter().filter_map(|p| p.as_str().map(String::from)).collect()))
+            .unwrap_or_default()
+    });
+    paths.iter().any(|p| if p.ends_with('/') { rel.starts_with(p.as_str()) } else { rel == p })
+}
+
 fn root_dir(app: &AppHandle, root: &str) -> Option<PathBuf> {
     let l = app.state::<Launcher>();
     Some(match root {
@@ -166,6 +198,13 @@ pub fn handle(app: &AppHandle, req: &Request<Vec<u8>>) -> Res {
             Some(s) => Response::builder().status(StatusCode::OK).header(header::CONTENT_TYPE, "text/javascript; charset=utf-8").header(header::CACHE_CONTROL, "no-store").body(Cow::Owned(s.into_bytes())).unwrap(),
             None => status(StatusCode::NOT_FOUND, "not found"),
         };
+    }
+    // Sony's files, from this PC's own copy when there is one. (Asked of the
+    // built-in files, a missing one would come back as index.html: Tauri falls
+    // back to it for any name it doesn't have.)
+    if root == "ui" && !cfg!(debug_assertions) && local_only(rel) {
+        let file = app.state::<Launcher>().dirs.data.join("ps5assets").join(rel.replace('/', "\\"));
+        return serve_file(&file, rel, "no-cache", req.headers().get(header::RANGE).and_then(|v| v.to_str().ok()));
     }
     if root == "ui" && !cfg!(debug_assertions) {
         return match app.asset_resolver().get(rel.to_string()) {

@@ -3,6 +3,7 @@
 //   up down left right confirm back options guide x y l1 r1 l2 r2 select
 
 import { emit, state } from './state.js';
+import { hapticsInUse } from './haptics.js';
 
 const KEYS = {
   ArrowUp: 'up',
@@ -468,8 +469,10 @@ export function connectedPads() {
   return [...(navigator.getGamepads ? navigator.getGamepads() : [])].filter((p) => p && p.connected).map((p) => ({ index: p.index, id: p.id, kind: kindOf(p) }));
 }
 
-export function rumble(strength = 0.25, duration = 40) {
+/** ui: a menu's own feedback (an edge bump): a DualSense gets the PS5's haptic for it instead (haptics.js). */
+export function rumble(strength = 0.25, duration = 40, { ui = false } = {}) {
   if (!gamepadApi || device !== 'gamepad' || lastPad === null) return;
+  if (ui && hapticsInUse()) return;
   const pad = navigator.getGamepads()[lastPad];
   const act = pad && pad.vibrationActuator;
   if (!act || !act.playEffect) return;

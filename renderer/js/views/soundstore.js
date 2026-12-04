@@ -26,7 +26,7 @@ export function openSoundStore({ kind = 'Audio' } = {}) {
   let loading = false;
   let busyId = null;
 
-  const tabs = ['Audio', 'Music'].map((k) => h('button', { class: 'ss-tab', text: t(k === 'Audio' ? 'UI Sounds' : 'Menu Music'), onclick: () => switchTab(k) }));
+  const tabs = ['Audio', 'Music'].map((k) => h('button', { class: 'ss-tab', text: t(k === 'Audio' ? 'Sound Effects' : 'Home Screen Music'), onclick: () => switchTab(k) }));
   const status = h('div', { class: 'ss-status' });
   const grid = h('div', { class: 'ss-grid' });
   const scroller = h('div', { class: 'ss-scroll' }, grid);
@@ -165,7 +165,7 @@ export function openSoundStore({ kind = 'Audio' } = {}) {
             busyId = null;
             render(true);
             sfx.error();
-            pushNotification({ title: t("Couldn't download {name}", { name: it.name }), body: String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), icon: 'info', kind: 'system' });
+            pushNotification({ error: true, title: t("Couldn't download {name}", { name: it.name }), body: String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), icon: 'info', kind: 'system' });
           }
         },
       });

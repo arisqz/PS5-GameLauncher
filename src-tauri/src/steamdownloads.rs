@@ -936,7 +936,7 @@ fn announce(app: &AppHandle) {
             let body = if total != 0.0 { format!("{name} · {}", fmt_bytes(total)) } else { name };
             notify(app, json!({ "title": title, "body": body, "gameId": it["gameId"], "silent": was.is_none() }));
         } else if status == "error" && was.is_some() {
-            notify(app, json!({ "title": format!("Couldn't update {}", crate::util::js_str(&it["name"])), "body": it["error"], "icon": "info", "gameId": it["gameId"] }));
+            notify(app, json!({ "title": format!("Couldn't update {}", crate::util::js_str(&it["name"])), "body": it["error"], "icon": "info", "error": true, "gameId": it["gameId"] }));
         }
     }
 }
@@ -1476,7 +1476,7 @@ fn check_requests(app: &AppHandle) {
         i.requests.remove(&appid);
         drop(i);
         let it = it.unwrap();
-        notify(app, json!({ "title": "Steam didn't start the update", "body": format!("{} · Open Steam › Downloads to start it.", crate::util::js_str(&it["name"])), "icon": "info", "gameId": it["gameId"] }));
+        notify(app, json!({ "title": "Steam didn't start the update", "body": format!("{} · Open Steam › Downloads to start it.", crate::util::js_str(&it["name"])), "icon": "info", "error": true, "gameId": it["gameId"] }));
     }
 }
 

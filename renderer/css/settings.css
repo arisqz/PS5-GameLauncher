@@ -1,5 +1,5 @@
-/* The background is drawn by ui/lightbg.js (a canvas): the PS5's dark room
-   with a spotlight above the top-left corner. */
+/* The background is the PS5's own light (ui/ps5light.js, a canvas): its dark room
+   with a lamp above the top-left corner. Without WebGL2, ui/lightbg.js. */
 .settings-view {
   background: #121219;
 }
@@ -15,7 +15,8 @@
    the page left behind fades and shrinks towards the chosen row; 0.11 s in,
    the other fades in and grows from that row. Only the content scales (about
    the row, set from settings.js): the titles stay and crossfade. The focus
-   ring of the page coming in lights up last (.page-entering). */
+   ring of the row left stretches away, and the other page's comes in with it
+   (ui/focusfx.js). */
 .set-root {
   position: absolute;
   inset: 0;
@@ -44,13 +45,6 @@
 .settings-view.in-page .set-scrollbar {
   transform: scale(0.97);
   transition: opacity 0.3s, transform calc(0.22s * var(--spd)) var(--zoom-out-ease);
-}
-
-.settings-view.page-entering .set-page .fx::before,
-.settings-view.page-entering .set-page .fx::after,
-.settings-view.root-entering .set-root .fx::before,
-.settings-view.root-entering .set-root .fx::after {
-  opacity: 0 !important;
 }
 
 .set-root-title,
@@ -207,9 +201,10 @@
   transition: transform calc(0.4s * var(--spd)) var(--ease-out);
 }
 
-/* Another section of the page: its rows fade in together (no stagger, as on the PS5). */
+/* Another section of the page: its rows fade in together (no stagger, as on
+   the PS5), with its list items' fade in (0.2 s after 0.05 s). */
 .set-list.enter > * {
-  animation: listIn 0.2s var(--ease-out) both;
+  animation: listIn var(--fade-in) both;
 }
 
 /* Another tab of the page: the old rows go at once; the new ones come in 0.11 s
@@ -412,12 +407,12 @@ body.reduce-motion .si-desc {
   text-align: right;
 }
 
-/* ---- Focus ring / glint integration ---------------------------------- */
+/* ---- Focus ring integration ----------------------------------------- */
 /* Row separators are painted as a 1px background line so ::before/::after
-   stay free for the focus ring and glint. */
+   stay free for the focus ring and its area light. */
 .set-root-item {
   --fx-r: 0.6rem;
-  background: linear-gradient(rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.1)) no-repeat 9.6rem 100% / calc(100% - 11.6rem) 1px;
+  background: linear-gradient(rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.12)) no-repeat 9.6rem 100% / calc(100% - 11.6rem) 1px;
 }
 
 .set-root-item:last-child,
@@ -432,7 +427,7 @@ body.reduce-motion .si-desc {
 
 .set-item {
   --fx-r: 1rem;
-  background: linear-gradient(rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.07)) no-repeat 2.6rem 100% / calc(100% - 5.2rem) 1px;
+  background: linear-gradient(rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.06)) no-repeat 2.6rem 100% / calc(100% - 5.2rem) 1px;
 }
 
 .set-item:has(+ .set-item.focused) {
@@ -603,5 +598,20 @@ html.font-sst .si-label {
 }
 
 html.font-sst .si-value {
+  font-size: 2.25rem;
+}
+
+/* The rest of Settings with the PlayStation font. The PS5's Settings app
+   draws its sizes at 15/16 of the UI framework's (measured above: the title
+   XLarge at 4.2rem, rows Normal at 2.8rem, values and descriptions XSmall at
+   2.25rem), so the categories and a page's tabs (Normal) and its section
+   names and notes (XSmall) follow that too. */
+html.font-sst .sri-label,
+html.font-sst .set-nav-item {
+  font-size: 2.8rem;
+}
+
+html.font-sst .set-header,
+html.font-sst .set-note {
   font-size: 2.25rem;
 }

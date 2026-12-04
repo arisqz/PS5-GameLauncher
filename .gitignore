@@ -20,6 +20,22 @@ Thumbs.db
 sstfont/
 renderer/fonts/sst/
 
+# PS5 system icons, made by scripts/ps5-icons.js from a firmware dump (Sony) - local use only, never publish
+renderer/js/ps5icons.js
+
 # Tauri build output
 src-tauri/target/
 src-tauri/gen/
+
+# PS5 system sounds and music, made by scripts/ps5-sounds.js from a firmware dump (Sony) - local use only, never publish
+renderer/sounds/ps5/
+
+# PS5 Explore backgrounds, made by scripts/ps5-backgrounds.js from a firmware dump (Sony) - local use only, never publish
+renderer/media/ps5/
+
+# PS5 background light textures, made by scripts/ps5-light.js from the ShellUI program (Sony) - local use only, never publish
+renderer/media/ps5light/
+# PS5 30th Anniversary design art, made by scripts/ps5-themes.js from a firmware dump (Sony) - local use only, never publish
+renderer/media/ps5theme/
+# The PS5 focus ring's noise texture, made by scripts/ps5-focus.js from a firmware dump (Sony) - local use only, never publish
+renderer/media/ps5focus/

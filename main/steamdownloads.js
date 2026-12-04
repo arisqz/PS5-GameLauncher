@@ -643,7 +643,7 @@ class SteamDownloads {
         const title = game && game.installed === false ? 'Downloading' : 'Downloading update';
         this.notify({ title, body: i.total ? `${i.name} · ${fmtBytes(i.total)}` : i.name, gameId: i.gameId, silent: was === undefined });
       } else if (i.status === 'error' && was !== undefined) {
-        this.notify({ title: `Couldn't update ${i.name}`, body: i.error, icon: 'info', gameId: i.gameId });
+        this.notify({ title: `Couldn't update ${i.name}`, body: i.error, icon: 'info', gameId: i.gameId, error: true });
       }
     }
   }
@@ -1088,7 +1088,7 @@ class SteamDownloads {
       }
       if (this.waitingSteam.has(appid) || now - at < START_TIMEOUT) continue;
       this.requests.delete(appid);
-      this.notify({ title: `Steam didn't start the update`, body: `${i.name} · Open Steam › Downloads to start it.`, icon: 'info', gameId: i.gameId });
+      this.notify({ title: `Steam didn't start the update`, body: `${i.name} · Open Steam › Downloads to start it.`, icon: 'info', gameId: i.gameId, error: true });
     }
   }
 

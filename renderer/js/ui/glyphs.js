@@ -2,7 +2,7 @@
 
 import { getPromptStyle } from '../input.js';
 import { state, on } from '../state.js';
-import { icon } from '../icons.js';
+import { icon, ps5Icon, hasPs5Icons } from '../icons.js';
 import { t } from '../i18n.js';
 
 const PS_SHAPES = {
@@ -65,6 +65,27 @@ const MAP = {
     scroll: ['↑ ↓', 'kb'],
   },
 };
+
+// The PS5's own button glyphs, when its icons are in (icons.js).
+if (hasPs5Icons) {
+  const g = (...names) => [names.map((n) => ps5Icon(n)).join(''), 'p5'];
+  Object.assign(MAP.ps, {
+    confirm: g('psCross'),
+    back: g('psCircle'),
+    x: g('psSquare'),
+    y: g('psTriangle'),
+    options: g('psOptions'),
+    guide: g('psButton'),
+    select: g('psCreate'),
+    l1: g('psL1'),
+    r1: g('psR1'),
+    l2: g('psL2'),
+    r2: g('psR2'),
+    adjust: g('psLeft', 'psRight'),
+    scroll: g('psStickL'),
+    rstick: g('psStickR'),
+  });
+}
 
 export function glyph(action) {
   const pref = state.settings.prompts;

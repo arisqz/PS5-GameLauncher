@@ -12,12 +12,15 @@ import { tileArt, specialArt } from '../ui/tiles.js';
 import { HubPanel, warmLogos } from '../ui/gamehub.js';
 import { tileDownload, updateTileDownloads } from '../ui/downloads.js';
 import { launchGame, gameOptions, isRunning } from '../ui/gameactions.js';
-import { optionsMenu, confirmDialog } from '../ui/dialogs.js';
+import { optionsMenu } from '../ui/dialogs.js';
+import { askExit } from '../power.js';
 import { avatarHtml } from '../ui/avatar.js';
 import { sys, watchMedia, pollMedia, appName } from '../system.js';
 import { t } from '../i18n.js';
 import { addGameFolder } from '../ui/filebrowser.js';
 import { themeFocus } from '../thememusic.js';
+import { exploreBackground } from '../ps5media.js';
+import { designArt } from '../appearance.js';
 
 const BIG = 16.8;
 const SMALL = 10.6;
@@ -51,7 +54,40 @@ export class HomeView {
     on('downloads', () => updateTileDownloads(this.carousel));
     on('settings', (k) => {
       if (k === null || ['homeCount', 'homeSort', 'tileStyle', 'profileName', 'avatar'].includes(k)) this.refresh(true);
+      else if (k === 'exploreBackground') this.updateHero();
+      if (k === null || k === 'appearance') this.updateBanner();
     });
+    on('appearance-art', () => this.updateBanner());
+    this.updateBanner();
+  }
+
+  /*
+   * A 30th Anniversary design's band across the top of Home (System ›
+   * Appearance), as the PS5 places it: from the top left corner, 192rem wide
+   * (its 1080p screen), behind the top bar and the tiles. Scrolling down to
+   * the cards or Explore's widgets slides it up and fades it (css/home.css).
+   */
+  updateBanner() {
+    const a = designArt('header');
+    const b = this.banner;
+    if (!a) {
+      b.classList.remove('on');
+      return;
+    }
+    const url = `url("${a.url}")`;
+    if (b.dataset.url !== a.url) {
+      // A new picture fades in once it has loaded.
+      b.dataset.url = a.url;
+      b.classList.remove('on');
+      const img = new Image();
+      img.onload = () => {
+        if (b.dataset.url !== a.url) return;
+        b.style.backgroundImage = url;
+        b.style.setProperty('--ar', String(a.w / a.h));
+        b.classList.add('on');
+      };
+      img.src = a.url;
+    } else b.classList.add('on');
   }
 
   build() {
@@ -126,7 +162,8 @@ export class HomeView {
     this.libBg = h('div', { class: 'home-libbg' });
     this.libPreview = h('div', { class: 'home-libpreview' });
     this.scroller = h('div', { class: 'home-scroller' }, this.carousel, this.titleEl, this.hub.el);
-    this.el = h('section', { class: 'view home-view' }, this.libBg, this.topbar, this.scroller, this.libPreview, this.exploreHead);
+    this.banner = h('div', { class: 'home-banner' });
+    this.el = h('section', { class: 'view home-view' }, this.libBg, this.banner, this.topbar, this.scroller, this.libPreview, this.exploreHead);
     this.el.addEventListener(
       'wheel',
       (e) => {
@@ -349,6 +386,12 @@ export class HomeView {
       heroBg.set(sys.art, { blur: true });
       return;
     }
+    // Explore: the PS5's Welcome Hub background chosen in Settings (when this copy has them).
+    const ex = it && it.type === 'explore' ? exploreBackground(state.settings.exploreBackground) : null;
+    if (ex) {
+      heroBg.set(ex.url, { video: ex.video, poster: ex.poster, still: true });
+      return;
+    }
     const url = it && it.type === 'game' ? artUrl(it.game, 'hero') : null;
     heroBg.set(url);
   }
@@ -395,11 +438,13 @@ export class HomeView {
   }
 
   /** Down (or ✕) on the Game Library tile: into the library, its covers sliding up into place. */
-  enterLibrary() {
+  enterLibrary(by = 'confirm') {
     const tile = this.tileEls.get('library');
     const inner = tile && (tile.querySelector('.tile-inner') || tile);
     const name = this.titleEl.querySelector('.tt-name');
-    sfx.select();
+    // Down sounds as any move down; ✕ as a choice.
+    if (by === 'down') sfx.move();
+    else sfx.select();
     this.router.open('library', {
       tab: 'game',
       morph: true,
@@ -410,7 +455,7 @@ export class HomeView {
   moveSel(d) {
     if (!this.select(this.sel + d)) {
       sfx.bump();
-      rumble(0.3);
+      rumble(0.3, 40, { ui: true });
       const el = this.tileEls.get(this.items[this.sel]?.key);
       // Edge feedback moves the outer tile; inner entry/press animations keep running.
       bump(el, d < 0 ? 'left' : 'right');
@@ -486,22 +531,28 @@ export class HomeView {
     else if (el === this.profileBtn) this.profileMenu();
   }
 
+  /** The PS5's profile menu: under the avatar, its right edge at the clock's, the name on top. */
   profileMenu() {
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 10;
+    const view = this.el.getBoundingClientRect();
     optionsMenu({
       title: state.settings.profileName || 'Player',
+      look: 'profile',
       anchor: this.profileBtn,
+      // Where the PS5's Home puts it: 118.8rem across, 12.6rem down, 65.2rem wide.
+      at: { right: view.left + 184 * rem, top: view.top + 12.6 * rem },
+      // In the PS5's order: Profile, Switch User, then Log Out last (here: Exit
+      // Launcher). Its Online Status and Trophies have nothing to show here;
+      // the launcher's own window options sit before the last one.
       items: [
-        { label: 'Profile Settings', icon: 'user', run: () => this.router.open('settings', { category: 'users' }) },
-        { label: state.window.fullscreen ? 'Switch to Window' : 'Switch to Full Screen', icon: state.window.fullscreen ? 'minimize' : 'maximize', run: () => api.windowAction('toggleFullscreen') },
+        { label: 'Profile', icon: 'psUser', run: () => this.router.open('settings', { category: 'users' }) },
+        { label: 'Switch User', icon: 'user', run: () => emit('switch-user') },
+        { label: state.window.fullscreen ? 'Switch to Window' : 'Switch to Full Screen', icon: state.window.fullscreen ? 'windowed' : 'maximize', run: () => api.windowAction('toggleFullscreen') },
         { label: 'Minimize Launcher', icon: 'minimize', run: () => api.windowAction('minimize') },
         {
           label: 'Exit Launcher',
-          icon: 'exit',
-          run: async () => {
-            if (await confirmDialog({ title: 'Exit the launcher?', confirmLabel: 'Exit', danger: true })) {
-              await api.windowAction('close');
-            }
-          },
+          icon: 'logout',
+          run: askExit,
         },
       ],
     });
@@ -624,7 +675,7 @@ export class HomeView {
         break;
       case 'down':
         if (this.items[this.sel]?.type === 'explore') this.focusZone('widgets');
-        else if (this.items[this.sel]?.type === 'library') this.enterLibrary();
+        else if (this.items[this.sel]?.type === 'library') this.enterLibrary('down');
         else this.focusZone('actions', 0);
         break;
       case 'confirm':
@@ -718,6 +769,12 @@ export class HomeView {
   }
 
   show(params = {}) {
+    // Back from the library by its tabs (library.js exitToHome): it hands over in place.
+    if (params.fromLibrary) {
+      this.el.classList.add('from-library');
+      clearTimeout(this.fromLibTimer);
+      this.fromLibTimer = setTimeout(() => this.el.classList.remove('from-library', 'anim-back-in'), 500);
+    }
     this.active = true;
     this.syncMediaWatch();
     if (!this.items.length) this.refresh(true);
@@ -741,8 +798,10 @@ export class HomeView {
    * selected tile grows, the top bar drops in and the rest fades up.
    * Resolves as soon as the screen can take input.
    */
-  async playBootIntro(stage) {
+  async playBootIntro(stage, { quiet = false } = {}) {
     const el = this.el;
+    // The PS5's home coming up after logging in (NPXS40002's startup animation).
+    if (!quiet) sfx.home();
     const reduce = document.body.classList.contains('reduce-motion');
     el.classList.add('boot-in');
     document.body.classList.remove('booting');

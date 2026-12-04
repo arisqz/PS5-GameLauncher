@@ -68,7 +68,6 @@
   transition: color 0.25s, background 0.25s;
   --fx-r: 0.4rem;
   --fx-gap: 0rem;
-  --glint: 0.16;
 }
 
 /* The name, plain and as when selected (thicker), stacked in one cell: the
@@ -129,23 +128,29 @@ html.font-sst .lib-tab-name.sel {
   /* The disc fades between dim and light through --lib-filter-lit, the
      glyph flips colour once the disc is about half lit, and the button
      grows on the same timing, so the arrows always stand out and it lights
-     up and grows as one. */
+     up and grows as one. As in the PS5's video (Library Sort Menu): 6% white
+     (its button.fill.enabled) lighting to white in 0.3 s, and back in two
+     frames when its menu opens. */
   --lib-filter-lit: 0;
-  background: rgb(255 255 255 / calc(0.1 + 0.8 * var(--lib-filter-lit)));
+  background: rgb(var(--fill) / calc(0.06 + 0.94 * var(--lib-filter-lit)));
   transition:
-    --lib-filter-lit 0.2s var(--ease),
+    --lib-filter-lit 0.07s linear,
     color 0.05s steps(1, end),
     transform 0.2s var(--ease),
     top 0.5s var(--ease-out);
   --fx-r: 3.7rem;
   --fx-gap: 0.35rem;
-  --glint: 0.3;
 }
 
 .lib-filter.focused {
   --lib-filter-lit: 1;
-  color: #111;
+  color: #141414;
   transform: scale(1.04);
+  transition:
+    --lib-filter-lit 0.3s var(--ease),
+    color 0.05s steps(1, end),
+    transform 0.2s var(--ease),
+    top 0.5s var(--ease-out);
 }
 
 
@@ -213,8 +218,6 @@ html.font-sst .lib-count {
   text-align: left;
   --fx-r: 0.6rem;
   --fx-gap: 0.5rem;
-  --fx-w: 0.3rem;
-  --glint: 0.34;
   transition: transform 0.35s var(--ease-out);
 }
 
@@ -256,12 +259,13 @@ html.font-sst .lib-count {
   background: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.55) 45%, rgba(0, 0, 0, 0.82) 100%);
   opacity: 0;
   transform: translateY(1.2rem);
-  transition: opacity 0.25s var(--ease), transform 0.35s var(--ease-out);
+  transition: opacity var(--fade-out), transform 0.35s var(--ease-out);
 }
 
 .lib-tile.focused .lt-info {
   opacity: 1;
   transform: none;
+  transition: opacity var(--fade-in), transform 0.35s var(--ease-out);
 }
 
 .lt-badge {
@@ -343,7 +347,8 @@ html.font-sst .lib-count {
   position: absolute;
   right: 7rem;
   top: 8.4rem;
-  transition: opacity 0.3s var(--ease);
+  /* A key guide: the PS5's slow fade in (0.25 s after 0.05 s). */
+  transition: opacity var(--fade-in-slow);
 }
 
 /* Stand-alone hub view ---------------------------------------------- */
@@ -553,7 +558,7 @@ html.font-sst .lib-count {
   margin-top: 1rem;
   height: 0.5rem;
   border-radius: 0.25rem;
-  background: rgba(255, 255, 255, 0.16);
+  background: rgb(var(--accent) / 0.16);
   overflow: hidden;
 }
 
@@ -562,12 +567,12 @@ html.font-sst .lib-count {
   height: 100%;
   width: 0;
   border-radius: inherit;
-  background: #fff;
+  background: rgb(var(--fill));
   transition: width 0.9s linear;
 }
 
 .dl-row.waiting .dl-bar i {
-  background: rgba(255, 255, 255, 0.5);
+  background: rgb(var(--fill) / 0.6);
 }
 
 .dl-empty {
@@ -632,8 +637,6 @@ html.font-sst .lib-count {
   text-align: left;
   --fx-r: 0.6rem;
   --fx-gap: 0.5rem;
-  --fx-w: 0.3rem;
-  --glint: 0.3;
   transition: transform 0.35s var(--ease-out);
 }
 
@@ -725,13 +728,14 @@ html.font-sst .lib-count {
   background: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.55) 50%, rgba(0, 0, 0, 0.8) 100%);
   opacity: 0;
   transform: translateY(1rem);
-  transition: opacity 0.25s var(--ease), transform 0.35s var(--ease-out);
+  transition: opacity var(--fade-out), transform 0.35s var(--ease-out);
 }
 
 .gal-tile.focused .gt-info,
 .gt-info.always {
   opacity: 1;
   transform: none;
+  transition: opacity var(--fade-in), transform 0.35s var(--ease-out);
 }
 
 .gal-tile.focused .gt-play {
@@ -835,7 +839,7 @@ html.font-sst .lib-count {
 
 .sel-tile.on .gt-check {
   background: #fff;
-  color: #111;
+  color: #141414;
   box-shadow: none;
 }
 
@@ -1087,7 +1091,7 @@ body.ga-back .settings-view .set-page {
 
 .ga-row.on .ga-check {
   background: #fff;
-  color: #111;
+  color: #141414;
 }
 
 .ga-art {

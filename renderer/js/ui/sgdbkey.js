@@ -29,6 +29,7 @@ export async function sgdbKeyAdded() {
     body: 'Artwork now comes from SteamGridDB first.',
     icon: 'image',
     kind: 'system',
+    template: 'A',
     duringSetup: document.body.classList.contains('in-setup'),
   });
 }
@@ -38,5 +39,5 @@ export async function sgdbKeyEntered(value) {
   if (!value) return;
   const { ok, error } = await checkSgdbKey();
   if (ok) await sgdbKeyAdded();
-  else if (ok === false) pushNotification({ title: 'SteamGridDB Didn’t Accept This Key', body: error || 'Check the key on SteamGridDB’s API page.', icon: 'image', kind: 'system', duringSetup: document.body.classList.contains('in-setup') });
+  else if (ok === false) pushNotification({ error: true, title: 'SteamGridDB Didn’t Accept This Key', body: error || 'Check the key on SteamGridDB’s API page.', icon: 'image', kind: 'system', template: 'A', duringSetup: document.body.classList.contains('in-setup') });
 }

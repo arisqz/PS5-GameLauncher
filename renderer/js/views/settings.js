@@ -7,10 +7,11 @@ import { state, on, api, refreshInfo } from '../state.js';
 import { sfx } from '../sound.js';
 import { mouseActive } from '../input.js';
 import { FocusList } from '../ui/overlay.js';
+import { hideRing, showRing } from '../ui/focusfx.js';
 import { buildSchema } from './settingsSchema.js';
 import { rowHtml, activateRow } from '../ui/rows.js';
 import { loadVolume, loadBrightness, loadNightLight, loadHdr } from '../system.js';
-import { lightBackground } from '../ui/lightbg.js';
+import { settingsLight } from '../ui/ps5light.js';
 import { t } from '../i18n.js';
 
 export class SettingsView {
@@ -98,7 +99,7 @@ export class SettingsView {
     this.page = h('div', { class: 'set-page' }, this.titleEl, this.nav, this.listWrap);
 
     // No button hints in the corner: the PS5's Settings has none.
-    this.light = lightBackground();
+    this.light = settingsLight();
     this.el = h('section', { class: 'view settings-view' }, this.light.el, this.root, this.page);
   }
 
@@ -146,7 +147,8 @@ export class SettingsView {
     // The root's "return" animation must not keep it visible behind the page.
     this.root.classList.remove('enter');
     this.zoomAbout(this.rootNav.current);
-    this.ringLater('page-entering');
+    // The row's ring stretches away; the page's comes in with it (ui/focusfx.js).
+    hideRing(this.rootNav.current);
     this.el.classList.add('in-page');
     this.page.classList.remove('enter');
     void this.page.offsetWidth;
@@ -191,19 +193,13 @@ export class SettingsView {
     for (const el of [this.rootWrap, this.rootBar, this.nav, this.listWrap]) el.style.transformOrigin = `${x - el.offsetLeft}px ${y - el.offsetTop}px`;
   }
 
-  // The focus ring of the page coming in lights up once it has nearly settled.
-  ringLater(cls) {
-    clearTimeout(this.ringTimer);
-    this.el.classList.remove('page-entering', 'root-entering');
-    this.el.classList.add(cls);
-    this.ringTimer = setTimeout(() => this.el.classList.remove(cls), 300);
-  }
-
   closeCategory() {
     this.leaveSection();
     this.mode = 'root';
     this.zoomAbout(this.rootNav.current);
-    this.ringLater('root-entering');
+    // The page's ring goes, and the row's comes in with the list (ui/focusfx.js).
+    hideRing(this.page.querySelector('.fx.focused'));
+    showRing(this.rootNav.current, 'show');
     this.el.classList.remove('in-page');
     replayClass(this.root, 'enter', 600);
     requestAnimationFrame(() => this.scrollRoot(true));
@@ -499,6 +495,7 @@ export class SettingsView {
       this.mode = 'root';
       this.root.classList.remove('enter');
       this.el.classList.remove('in-page');
+      showRing(this.rootNav.current, 'show');
       requestAnimationFrame(() => this.scrollRoot(true));
     }
   }

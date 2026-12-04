@@ -363,7 +363,7 @@ export async function setHdr(index, on) {
   try {
     await api.setHdr(!!on, index);
   } catch (err) {
-    pushNotification({ title: 'HDR', body: cleanError(err), icon: 'display' });
+    pushNotification({ error: true, title: 'HDR', body: cleanError(err), icon: 'display' });
   }
   // What Windows ended up with (a display can refuse).
   setTimeout(loadHdr, 1500);
@@ -375,7 +375,7 @@ export async function setNightLight(on) {
   try {
     await api.setNightLight(!!on);
   } catch (err) {
-    pushNotification({ title: 'Night light', body: cleanError(err), icon: 'moon' });
+    pushNotification({ error: true, title: 'Night light', body: cleanError(err), icon: 'moon' });
     await loadNightLight();
   }
 }
@@ -425,7 +425,7 @@ export async function setBluetooth(on) {
     const res = await api.btRadio(!!on);
     if (res && res !== 'Allowed') pushNotification({ title: 'Bluetooth', body: t("Windows didn't allow this ({reason}).", { reason: res }), icon: 'bluetooth' });
   } catch (err) {
-    pushNotification({ title: 'Bluetooth', body: cleanError(err), icon: 'bluetooth' });
+    pushNotification({ error: true, title: 'Bluetooth', body: cleanError(err), icon: 'bluetooth' });
   }
   followUp([800, 2500]);
 }
@@ -441,7 +441,7 @@ export async function connectDevice(dev, connect = true) {
   try {
     await api.btConnect(dev.address, connect);
   } catch (err) {
-    pushNotification({ title: dev.name, body: cleanError(err), icon: 'bluetooth' });
+    pushNotification({ error: true, title: dev.name, body: cleanError(err), icon: 'bluetooth' });
   }
   // The request is asynchronous on Windows' side — watch the status settle.
   setTimeout(() => markBusy(dev, null), 9000);
@@ -452,9 +452,9 @@ export async function unpairDevice(dev) {
   markBusy(dev, 'Removing…');
   try {
     const res = await api.btUnpair(dev.id);
-    pushNotification({ title: dev.name, body: res === 'Unpaired' ? 'Device removed.' : `Couldn't remove the device (${res}).`, icon: 'bluetooth' });
+    pushNotification({ error: res !== 'Unpaired', title: dev.name, body: res === 'Unpaired' ? 'Device forgotten.' : t("Can't forget the device ({reason}).", { reason: res }), icon: 'bluetooth' });
   } catch (err) {
-    pushNotification({ title: dev.name, body: cleanError(err), icon: 'bluetooth' });
+    pushNotification({ error: true, title: dev.name, body: cleanError(err), icon: 'bluetooth' });
   }
   markBusy(dev, null);
   loadBluetooth();
@@ -502,10 +502,10 @@ export async function pairDevice(dev) {
   try {
     const res = await api.btPair(dev.id);
     const ok = res === 'Paired' || res === 'AlreadyPaired';
-    pushNotification({ title: dev.name, body: ok ? 'Paired and ready to use.' : t('Pairing failed ({reason}). Make sure the device is in pairing mode.', { reason: res }), icon: 'bluetooth' });
+    pushNotification({ error: !ok, title: dev.name, body: ok ? 'Paired and ready to use.' : t('Pairing failed ({reason}). Make sure the device is in pairing mode.', { reason: res }), icon: 'bluetooth' });
     if (ok && sys.btScan) sys.btScan.devices = sys.btScan.devices.filter((x) => x.id !== dev.id);
   } catch (err) {
-    pushNotification({ title: dev.name, body: cleanError(err), icon: 'bluetooth' });
+    pushNotification({ error: true, title: dev.name, body: cleanError(err), icon: 'bluetooth' });
   }
   if (d) d.busy = null;
   emit('btscan');

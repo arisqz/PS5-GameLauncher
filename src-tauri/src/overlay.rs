@@ -56,7 +56,7 @@ pub fn create(app: &AppHandle) -> Option<WebviewWindow> {
     if let Some(w) = app.get_webview_window(LABEL) {
         return Some(w);
     }
-    let builder = WebviewWindowBuilder::new(app, LABEL, crate::ui_url("overlay.html"))
+    let builder = WebviewWindowBuilder::new(app, LABEL, crate::blank_url())
         .title("PS5 Game Launcher Overlay")
         .visible(false)
         .focused(false)
@@ -94,7 +94,7 @@ pub fn create(app: &AppHandle) -> Option<WebviewWindow> {
         }
     };
     crate::webview2::tune(&win, false);
-    crate::protocol::map_folders(app, &win);
+    crate::protocol::map_folders_and_load(app, &win, "overlay.html");
     awake_window(&win, false);
     Some(win)
 }

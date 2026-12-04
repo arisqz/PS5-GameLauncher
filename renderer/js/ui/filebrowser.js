@@ -150,7 +150,7 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
       } catch (err) {
         if (token !== loading) return false;
         sfx.error();
-        toast({ title: t('Can’t open {name}', { name: baseName(next) }), body: t(String((err && err.message) || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')), icon: 'info' });
+        toast({ error: true, template: 'A', title: t('Can’t open {name}', { name: baseName(next) }), body: t(String((err && err.message) || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')), icon: 'info' });
         return false;
       }
       if (token !== loading || done) return false;
@@ -438,7 +438,7 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
               else if (kind === 'file') open(target.replace(/[\\/][^\\/]+$/, '') || target, baseName(target));
               else {
                 sfx.error();
-                toast({ title: t('Can’t open {name}', { name: target }), body: t('This folder isn’t there any more.'), icon: 'info' });
+                toast({ template: 'A', title: t('Can’t open {name}', { name: target }), body: t('This folder isn’t there any more.'), icon: 'info' });
               }
             },
           },
@@ -454,7 +454,7 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
                     await open(dir, baseName(made));
                   } catch (err) {
                     sfx.error();
-                    toast({ title: t('Couldn’t make the folder'), body: t(String((err && err.message) || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')), icon: 'info' });
+                    toast({ error: true, template: 'A', title: t('Couldn’t make the folder'), body: t(String((err && err.message) || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')), icon: 'info' });
                   }
                 },
               }
@@ -626,7 +626,7 @@ export async function showGameLocation(game) {
   const at = await api.gameLocation(game.id).catch(() => null);
   if (!at) {
     sfx.error();
-    toast({ title: game.name, body: t('Its files couldn’t be found.'), icon: 'info' });
+    toast({ error: true, title: game.name, body: t('Its files couldn’t be found.'), icon: 'info', gameId: game.id });
     return;
   }
   await browseFiles({ title: game.name, mode: 'view', start: at.dir, select: at.file });

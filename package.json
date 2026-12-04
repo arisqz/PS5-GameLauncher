@@ -11,7 +11,7 @@
     "start": "node scripts/fetch-concentus.js && node scripts/build-native.js && node scripts/fetch-libviiper.js && electron .",
     "dev": "node scripts/fetch-concentus.js && node scripts/build-native.js && node scripts/fetch-libviiper.js && electron . --dev",
     "build:native": "node scripts/build-native.js --force",
-    "dist": "node scripts/fetch-concentus.js && node scripts/build-native.js && node scripts/fetch-libviiper.js && electron-builder --win",
+    "dist": "node scripts/fetch-concentus.js && node scripts/build-native.js && node scripts/fetch-libviiper.js && electron-builder --win && node scripts/ps5-local-assets.js",
     "dist:dir": "node scripts/fetch-concentus.js && node scripts/build-native.js && node scripts/fetch-libviiper.js && electron-builder --win dir",
     "rust": "node scripts/fetch-concentus.js && node scripts/build-native.js && node scripts/fetch-libviiper.js && cargo run --manifest-path src-tauri/Cargo.toml",
     "dist:rust": "node scripts/build-rust.js"
@@ -28,6 +28,13 @@
       "!main/native/*.cs",
       "!main/native/*.cmd",
       "renderer/**",
+      "!renderer/fonts/sst/**",
+      "!renderer/js/ps5icons.js",
+      "!renderer/sounds/ps5/**",
+      "!renderer/media/ps5/**",
+      "!renderer/media/ps5light/**",
+      "!renderer/media/ps5theme/**",
+      "!renderer/media/ps5focus/**",
       "package.json"
     ],
     "asarUnpack": [

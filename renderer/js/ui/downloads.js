@@ -84,10 +84,10 @@ export async function startUpdate(game) {
   sfx.select();
   try {
     await api.downloadsUpdate(game.id);
-    pushNotification({ title: 'Update requested', body: game.name, icon: 'download', kind: 'downloads', silent: true });
+    pushNotification({ title: 'Update requested', body: game.name, icon: 'download', kind: 'downloads', gameId: game.id, silent: true });
   } catch (err) {
     sfx.error();
-    pushNotification({ title: t("Couldn't update {name}", { name: game.name }), body: String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), icon: 'info', kind: 'downloads' });
+    pushNotification({ error: true, title: t("Can't update {name}", { name: game.name }), body: String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), icon: 'info', kind: 'downloads', gameId: game.id });
   }
 }
 
@@ -104,10 +104,10 @@ export async function startInstall(game) {
   if (library === null) return; // cancelled
   try {
     await api.downloadsInstall(game.id, library);
-    if (!library) pushNotification({ title: 'Confirm the install in Steam', body: game.name, icon: 'download', kind: 'downloads', silent: true });
+    if (!library) pushNotification({ title: 'Confirm the install in Steam', body: game.name, icon: 'download', kind: 'downloads', gameId: game.id, silent: true });
   } catch (err) {
     sfx.error();
-    pushNotification({ title: t("Couldn't download {name}", { name: game.name }), body: String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), icon: 'info', kind: 'downloads' });
+    pushNotification({ error: true, title: t("Can't download {name}", { name: game.name }), body: String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), icon: 'info', kind: 'downloads', gameId: game.id });
   }
 }
 

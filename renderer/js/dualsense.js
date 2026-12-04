@@ -33,6 +33,17 @@ export function mainBattery() {
   return state.dualsense.find((p) => typeof p.battery === 'number') || null;
 }
 
+/** The PS5's battery icon for a controller: its level (empty to 5%, low to 40,
+ *  half to 70, then full, as the PS5 sorts them), with the bolt while charging. */
+export function batteryIcon(p) {
+  const n = typeof p.battery === 'number' && p.battery >= 0 && p.battery <= 100 ? p.battery : null;
+  const level = n === null ? null : n <= 5 ? 'Empty' : n <= 40 ? 'Low' : n <= 70 ? 'Half' : 'Full';
+  return p.power === 'full' ? 'batteryCharged'
+    : p.power === 'charging' ? (level === null ? 'batteryCharging' : level === 'Full' ? 'batteryCharged' : `batteryCharging${level}`)
+      : level === null ? 'batteryUnknown'
+        : `battery${level}`;
+}
+
 const POWER = {
   discharging: 'Discharging',
   charging: 'Charging',

@@ -1,9 +1,11 @@
 /* ------------------------------------------------------------------ */
-/* On-screen keyboard (ui/osk.js), as the PS5's: measured from a video  */
-/* of it and a 1920 × 1080 screenshot (192 × 108rem). 87.2rem wide: an  */
-/* empty suggestions bar, four rows of eleven keys (7.48rem apart, the  */
-/* focus box 6.2rem square) and two rows of function keys, 5.3rem high. */
-/* The panel lets a little of what's behind it through, as the PS5's.  */
+/* On-screen keyboard (ui/osk.js), as the PS5's, by its own numbers     */
+/* (Sce.Vsh.ShellUI.Ime, 1080p px = 0.1rem): 87.2rem wide              */
+/* (DefaultUnitViewManager.DefaultWidth 872), a suggestions bar, the    */
+/* keys (MainKeyAreaView: 5.4rem keys, four rows 1rem apart and 1rem    */
+/* from the edges, 26.6rem in all; 3.6rem at the sides) and the        */
+/* function keys (FunctionAreaPanel: 5.4rem high, 0.2rem apart, 11.2rem */
+/* in all). The panel lets a little of what's behind it through.       */
 /* ------------------------------------------------------------------ */
 .osk {
   /* The arrival flash, measured on the PS5's keyboard: it adds ~135 of 255 at
@@ -29,65 +31,80 @@
 }
 
 .osk-keys {
-  padding: 0.3rem 2.44rem 0.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 1rem 3.6rem;
+}
+
+/* A page's keys fade out and the next page's in, 0.1 s each
+   (MainKeyAreaView.ChangePanelHide/ShowAnimationTime). */
+.osk-keys .osk-key {
+  transition: color 0.1s linear;
+}
+
+.osk-keys.swap .osk-key {
+  color: transparent;
 }
 
 .osk-row {
-  display: grid;
-  grid-template-columns: repeat(11, 1fr);
-  justify-items: center;
-  align-items: center;
-  height: 6.6rem;
+  display: flex;
+  justify-content: space-between;
+  height: 5.4rem;
 }
 
+/* The focus 0.4rem round the key (6.2rem square on a 5.4rem key). */
 .osk-key {
   position: relative;
-  width: 6.2rem;
-  height: 6.2rem;
+  width: 5.4rem;
+  height: 5.4rem;
   display: grid;
   place-items: center;
   border-radius: 0.35rem;
-  --fx-r: 0.35rem;
+  /* (The ring's corners 0.35rem round, as the key's: its radius is --fx-r plus 0.4rem.) */
+  --fx-r: -0.05rem;
+  --fx-gap: 0.1rem;
   font-size: 3.2rem;
   font-weight: 300;
   line-height: 1;
   color: rgba(255, 255, 255, 0.92);
 }
 
-/* The focused character turns bold and a size up at once; the ring and the
-   arrival flash are the list rows' (.fx-in). */
+/* The focused character turns bold and a size up at once. */
 .osk-key.focused {
   font-size: 3.5rem;
   font-weight: 700;
   color: #fff;
-  /* the box's faint fill comes in with its ring, after the flash */
   background: rgba(255, 255, 255, 0.035);
-  transition: background-color 0.06s linear 0.13s;
 }
 
-/* Function keys. */
+/* Function keys: 0.1rem margins round each (FunctionAreaPanel.Margin 1). */
 .osk-fn {
   display: flex;
   flex-direction: column;
-  gap: 0.37rem;
-  padding: 0 0.15rem 0.2rem;
+  gap: 0.2rem;
+  padding: 0.1rem 0.2rem;
 }
 
 .osk-fn-row {
   display: flex;
-  gap: 0.37rem;
-  height: 5.3rem;
+  gap: 0.2rem;
+  height: 5.4rem;
 }
 
 .osk-tabs {
   display: flex;
-  flex-basis: 0;
+  gap: 0.2rem;
+  background: none;
+}
+
+.osk-tabs .osk-cell {
   background: var(--osk-cell);
 }
 
 .osk-cell {
   position: relative;
-  flex-basis: 0;
+  flex: none;
   min-width: 0;
   display: grid;
   place-items: center;
@@ -95,11 +112,6 @@
   --fx-r: 0.2rem;
   background: var(--osk-cell);
   color: #fff;
-}
-
-.osk-tabs .osk-cell {
-  flex: 1 1 0;
-  background: none;
 }
 
 .osk-lbl {
@@ -120,9 +132,9 @@
   font-weight: 400;
 }
 
-/* The page in use: a grey bar along its bottom. */
+/* The page in use: a grey bar along its bottom (ImeButton.SelectBarHeight 4). */
 .osk-cell.tab.active {
-  box-shadow: inset 0 -0.32rem 0 rgba(255, 255, 255, 0.42);
+  box-shadow: inset 0 -0.4rem 0 rgba(255, 255, 255, 0.42);
 }
 
 .k-acc .osk-lbl {
@@ -225,24 +237,29 @@
   transition: opacity 0.12s var(--ease);
 }
 
+/* The field (ImeDialogBaseScene): 2.4rem in from the sides, its title in a
+   4.4rem space (the label 3.4rem high), the text in 7.2rem, a 0.2rem line
+   under it (DefaultUnitViewManager.DialogUnderlineHeight). */
 .okb-field {
   display: flex;
   flex-direction: column;
-  justify-content: flex-start;
-  gap: 0.5rem;
-  min-height: 11.2rem;
-  padding: 1.5rem 1.6rem 1.4rem;
+  padding: 0 2.4rem;
   background: rgba(16, 19, 22, 0.94);
-  border-bottom: 0.3rem solid rgba(255, 255, 255, 0.14);
+  border-bottom: 0.2rem solid rgba(255, 255, 255, 0.14);
   cursor: text;
 }
 
 .okb-title {
+  box-sizing: border-box;
+  height: 4.4rem;
+  padding-top: 1rem;
   font-size: 1.7rem;
+  line-height: 3.4rem;
   color: rgba(255, 255, 255, 0.55);
 }
 
 .okb-input {
+  height: 7.2rem;
   width: 100%;
   border: 0;
   padding: 0;
@@ -266,4 +283,14 @@
   overflow: hidden;
   backdrop-filter: blur(2.4rem);
   box-shadow: 0 2.4rem 7rem rgba(0, 0, 0, 0.45);
+}
+
+/* The PS5 keyboard's own keys (with its icons, icons.js): one square size. */
+.osk-ic.ps5 {
+  width: 3.4rem;
+  height: 3.4rem;
+}
+
+.k-more .osk-ic.ps5 {
+  height: 3.4rem;
 }

@@ -375,7 +375,7 @@ export class GalleryView {
       }
       if (!fromWheel) {
         sfx.bump();
-        rumble(0.3);
+        rumble(0.3, 40, { ui: true });
         bump(this.gridNav.current, delta === 1 ? 'right' : delta === -1 ? 'left' : delta > 0 ? 'down' : 'up');
       }
       return;

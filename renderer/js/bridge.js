@@ -34,6 +34,28 @@
     return host ? `https://${host}/${slash < 0 ? '' : rest.slice(slash + 1)}` : `http://app.localhost/${rest}`;
   };
 
+  // A picture or clip WebView2 won't serve from a mapped folder (started from
+  // inside an MSIX app, the launcher sees a virtualized AppData that WebView2
+  // doesn't: net::ERR_ACCESS_DENIED): once more through the
+  // app protocol, which reads the file itself. (A mapped host's first label
+  // is its root there: captures.ps5launcher.example -> /captures/.)
+  const viaProtocol = (u) => {
+    const m = typeof u === 'string' && /^https:\/\/([a-z]+)\.ps5launcher\.example\//.exec(u);
+    return m ? `http://app.localhost/${m[1]}/${u.slice(m[0].length)}` : null;
+  };
+  document.addEventListener(
+    'error',
+    (e) => {
+      const el = e.target;
+      if (!(el instanceof HTMLImageElement || el instanceof HTMLMediaElement || el instanceof HTMLSourceElement)) return;
+      const alt = viaProtocol(el.getAttribute('src'));
+      if (!alt) return;
+      el.setAttribute('src', alt);
+      if (el instanceof HTMLSourceElement && el.parentElement instanceof HTMLMediaElement) el.parentElement.load();
+    },
+    true
+  );
+
   // The same names and channels as main/preload.js.
   const CHANNELS = {
     getState: 'state:get',
@@ -103,6 +125,7 @@
     capturePickDir: 'capture:pickDir',
     captureOpen: 'capture:open',
     padFallback: 'pad:fallback',
+    padHaptic: 'pad:haptic',
     soundPacks: 'sounds:list',
     browseSoundPacks: 'sounds:browse',
     downloadSoundPack: 'sounds:download',

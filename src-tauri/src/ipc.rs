@@ -500,7 +500,11 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             let payload = json!({
                 "title": s("title", ""), "body": s("body", ""), "icon": s("icon", "bell"),
                 "image": if truthy(&n["image"]) { json!(crate::util::js_str(&n["image"])) } else { Value::Null },
-                "duration": (if dur != 0.0 { dur } else { 5000.0 }).min(15000.0),
+                "art": if truthy(&n["art"]) { json!(crate::util::js_str(&n["art"])) } else { Value::Null },
+                "template": match n["template"].as_str() { Some(t @ ("A" | "B")) => json!(t), _ => Value::Null },
+                "interactive": n["interactive"].as_bool().map(Value::Bool).unwrap_or(Value::Null),
+                "error": n["error"].as_bool() == Some(true),
+                "duration": (if dur != 0.0 { dur } else { 5000.0 }).min(20000.0),
                 "kind": s("kind", "system"),
             });
             overlay::popup(&app, payload).await;
@@ -515,6 +519,8 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
         // live: straight from the helper (its output counters), not the last state it announced.
         "passthrough:status" => Ok(controller::status(&app, truthy(&arg(&args, 0))).await),
         "dualsense:info" => Ok(controller::dualsense_info(&app, truthy(&arg(&args, 0))).await),
+        // The PS5's menu haptics on the DualSense pressed last ({ name, pcm?, gain? }; see renderer/js/haptics.js).
+        "pad:haptic" => Ok(l.system.request("padHaptic", arg(&args, 0), 3000).await.unwrap_or(Value::Null)),
 
         /* ---------------- Sound themes ---------------- */
         "sounds:list" => Ok(Value::Array(soundpacks::list(&l.dirs.sounds))),
@@ -626,7 +632,7 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
                     "screenshot" => "Couldn't take the screenshot",
                     _ => "Couldn't record",
                 };
-                capture_note(&app, json!({ "title": title, "body": e, "icon": "info" }));
+                capture_note(&app, json!({ "title": title, "body": e, "icon": "info", "error": true }));
             }
             r
         }

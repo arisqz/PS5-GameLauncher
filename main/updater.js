@@ -96,7 +96,7 @@ class Updater {
         await this.check().catch(() => {});
         const l = this.state.latest;
         if (this.state.status === 'available' && l && l.version !== before) {
-          this.send('notify', { title: 'Update available', body: `PS5 Game Launcher ${l.version}`, icon: 'download', kind: 'system' });
+          this.send('notify', { title: 'Update available', body: `PS5 Game Launcher ${l.version}`, icon: 'download', kind: 'system', template: 'A' });
         }
       }
       this.timer = setTimeout(run, AUTO_EVERY);

@@ -10,11 +10,14 @@
   place-items: center;
   background: rgba(0, 0, 0, 0.35);
   opacity: 0;
-  transition: opacity 0.25s var(--ease);
+  transition: opacity var(--popup-out);
 }
 
+/* A dialog shows and hides with the PS5's popup presets (0.5 s and 0.2 s,
+   each after the press's 0.1 s). */
 .dialog-overlay.open {
   opacity: 1;
+  transition: opacity var(--popup-in);
 }
 
 .dialog {
@@ -23,16 +26,17 @@
   max-height: 90vh;
   padding: 4.4rem 4.8rem 3.6rem;
   border-radius: 2.2rem;
-  background: rgba(30, 32, 39, 0.98);
+  background: var(--menu);
   box-shadow: 0 3rem 9rem rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.06);
   transform: scale(0.95) translateY(2rem);
-  transition: transform 0.4s var(--ease-out);
+  transition: transform var(--popup-out);
   display: flex;
   flex-direction: column;
 }
 
 .dialog-overlay.open .dialog {
   transform: none;
+  transition: transform var(--popup-in);
 }
 
 .dlg-title {
@@ -63,19 +67,19 @@
   padding: 0 3.2rem;
   border-radius: 3.2rem;
   font-size: 2.4rem;
-  background: rgba(255, 255, 255, 0.1);
+  background: rgb(var(--accent) / 0.06);
   transition: background 0.2s, color 0.06s steps(1, end), transform 0.25s var(--ease-out), box-shadow 0.2s;
 }
 
 .dlg-btn.focused {
-  background: #fff;
-  color: #111;
+  background: rgb(var(--fill));
+  color: #141414;
   transform: scale(1.04);
   box-shadow: 0 0 0 0.3rem rgba(255, 255, 255, 0.35);
 }
 
 .dlg-btn.danger.focused {
-  background: #ff6b6b;
+  background: #ed2024;
   color: #fff;
 }
 
@@ -239,14 +243,24 @@
 }
 
 /* Toasts -----------------------------------------------------------------
-   The PS5's notification, measured from a PS5 video at 1440p: a card 65.1 x
-   11.14rem, 2.93rem from the top and 3.26rem from the right, corners 1rem,
-   nearly opaque and a little lighter on its left (40 -> 23 grey). The picture
-   6.4rem square, 2.42rem in; the text 2.2rem after it: the title small and
-   grey, the message below it larger and white. On the right a white disc
-   (3.6rem, centred 4.95rem from the edge) with the button mark; 0.4 s after
-   the card a thin ring grows round it (to 6.2rem). The card comes in where it
-   stays: its panel first, its content fading in over 0.2 s. */
+   The PS5's notification pop-ups (its notification overlay, NPXS40011:
+   LAYOUT_VALUES module 9, the card 2467, the stack 2518, the motion 2468,
+   the layouts 444/500, the PS button mark 502, the icon types 1134).
+   The stack: 2.93rem from the top and 3.26rem from the right (measured from
+   a PS5 video), the newest on top, each lined up on the right.
+   The card: the light mat, corners 1.6rem, as wide as its text needs
+   (8rem to 65.2rem), 2.4rem in from both sides.
+   Two layouts (ui/toast.js picks one):
+   - A: the message (Normal, white, lines 4.2rem, up to 3), 1.6rem from the
+     top, a grey line under it (XSmall at 70%, lines 3.4rem, 0.4rem below,
+     1-2 lines); the icon 2.4rem from the top and bottom, 1.6rem when the
+     message is one line alone;
+   - B: the grey line first (1 line), the message under it (up to 2); the
+     icon 2.4rem from the top and bottom.
+   1.6rem under the text; 2rem between the icon and the text; icons on top.
+   In: from 2rem to the right while fading in, 0.3 s after 0.06 s; out: a
+   0.3 s fade; both on Breeze. Its slot grows over 0.36 s as it comes, and
+   closes over 0.36 s 0.2 s after it starts to go, so the others glide. */
 #toasts {
   position: fixed;
   top: calc(var(--chrome) + 2.93rem);
@@ -254,53 +268,122 @@
   z-index: 900;
   display: flex;
   flex-direction: column;
-  gap: 1.4rem;
+  align-items: flex-end;
   pointer-events: none;
+  transition: transform 0.36s var(--ease);
+}
+
+/* On Home, while its top row shows, the PS5 moves its pop-ups 9rem down,
+   under the clock, so they don't cover it (NPXS40011's "non-disruptive
+   position": Home active and at its top row; 90 px, 0.36 s Smooth Breeze). */
+body:has(.home-view.active:not(.scrolled):not(.explore-deep)) #toasts {
+  transform: translateY(9rem);
+}
+
+/* (Its card's margin inside it, so the slot's size takes in the gap.) */
+.toast-slot {
+  display: flow-root;
+}
+
+.toast-slot > * {
+  margin-bottom: 1.4rem;
 }
 
 .toast {
-  width: 65.1rem;
-  min-height: 11.14rem;
+  position: relative;
   display: flex;
-  align-items: center;
-  gap: 2.2rem;
-  padding: 1.6rem 3.15rem 1.6rem 2.42rem;
-  border-radius: 1rem;
-  background: linear-gradient(90deg, rgba(40, 42, 46, 0.97), rgba(23, 25, 29, 0.97));
+  align-items: flex-start;
+  width: fit-content;
+  min-width: 8rem;
+  max-width: 65.2rem;
+  min-height: 7.4rem;
+  padding: 0 2.4rem;
+  border-radius: 1.6rem;
+  background: var(--light-mat);
   box-shadow: 0 1.2rem 3.6rem rgba(0, 0, 0, 0.35);
+  overflow: hidden;
   opacity: 0;
-  transition: opacity 0.07s linear;
+  transform: translateX(2rem);
+  transition: opacity 0.3s var(--ps5-breeze) 0.06s, transform 0.3s var(--ps5-breeze) 0.06s;
 }
 
-.toast > * {
-  opacity: 0;
-  transition: opacity 0.2s linear 0.03s;
-}
-
-.toast.in,
-.toast.in > * {
+.toast.in {
   opacity: 1;
+  transform: none;
 }
 
-.toast.out,
-.toast.out > * {
+.toast.out {
   opacity: 0;
-  transition: opacity 0.3s linear;
+  transform: none;
+  transition: opacity 0.3s var(--ps5-breeze);
 }
 
+/* The picture: 6.4rem, on top. */
 .toast-icon {
+  position: relative;
   flex: none;
   width: 6.4rem;
   height: 6.4rem;
-  border-radius: 0.2rem;
-  background: rgba(255, 255, 255, 0.08);
+  margin: 2.4rem 2rem 2.4rem 0;
   display: grid;
   place-items: center;
-  font-size: 3.2rem;
+}
+
+.toast.one .toast-icon {
+  margin-top: 1.6rem;
+  margin-bottom: 1.6rem;
+}
+
+/* A glyph, plain: the PS5's drawn in its 6.4rem box (its icons here are
+   cropped to 49.2 of their 64 units), ours about as big. */
+.toast-icon.ti-glyph {
+  font-size: 4.8rem;
+}
+
+.toast-icon.ti-glyph > svg.ps5 {
+  font-size: 4.92rem;
+}
+
+/* A picture (Url): on a faint base; a person's round; a capture's wide
+   (11.4rem) and whole. */
+.toast-icon.ti-url {
+  background: rgba(255, 255, 255, 0.05);
   overflow: hidden;
 }
 
-.toast-icon img {
+.toast-icon.ti-url img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.toast-icon.ti-url.ti-circle {
+  border-radius: 50%;
+}
+
+.toast-icon.ti-url.ti-landscape {
+  width: 11.4rem;
+}
+
+.toast-icon.ti-url.ti-landscape img {
+  object-fit: contain;
+}
+
+/* A game's (AssociatedTitle): its art on a faint square, the game glyph at
+   70% under it while it loads. */
+.toast-icon.ti-title {
+  background: rgba(255, 255, 255, 0.06);
+  overflow: hidden;
+  font-size: 3.2rem;
+}
+
+.toast-icon.ti-title > svg {
+  opacity: 0.7;
+}
+
+.toast-icon.ti-title > img {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -311,47 +394,83 @@
 }
 
 .toast-text {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   display: flex;
   flex-direction: column;
+  padding: 1.6rem 0;
 }
 
-.toast-title {
-  font-size: 2.45rem;
-  font-weight: 300;
-  line-height: 3.4rem;
-  color: rgba(255, 255, 255, 0.68);
-  white-space: nowrap;
+.toast-text > * + * {
+  margin-top: 0.4rem;
+}
+
+.toast-msg,
+.toast-sub {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
-.toast-body {
-  margin-top: 0.3rem;
+.toast-msg {
   font-size: 3rem;
   font-weight: 400;
   line-height: 4.2rem;
   color: #fff;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  -webkit-line-clamp: 3;
 }
 
-html.font-sst .toast-title {
+.toast-sub {
+  font-size: 2.45rem;
+  font-weight: 300;
+  line-height: 3.4rem;
+  color: rgba(255, 255, 255, 0.7);
+  -webkit-line-clamp: 1;
+}
+
+.tpl-A .toast-sub {
+  -webkit-line-clamp: 2;
+}
+
+.tpl-B .toast-msg {
+  -webkit-line-clamp: 2;
+}
+
+html.font-sst .toast-sub {
   font-size: 2.25rem;
 }
 
-html.font-sst .toast-body {
+html.font-sst .toast-msg {
   font-size: 2.95rem;
 }
 
-.toast-go {
+/* The PS button mark, on the ones it opens: 4.8rem, 3.2rem from the top and
+   2.6rem from the right, 1.8rem after the text; 0.3 s in, a glow grows
+   round it (6.2rem). */
+.interactive .toast-text {
+  margin-right: 1.8rem;
+}
+
+.toast-ps {
   position: relative;
   flex: none;
-  width: 3.6rem;
-  height: 3.6rem;
-  margin-left: 1rem;
+  width: 4.8rem;
+  height: 4.8rem;
+  margin: 3.2rem 0.2rem 0 auto;
+  display: grid;
+  place-items: center;
+  color: #fff;
+}
+
+.toast-ps > svg.ps5 {
+  font-size: 3.69rem;
+}
+
+/* (Without the PS5's mark: a white disc with a controller.) */
+.toast-ps > i {
+  width: 3.54rem;
+  height: 3.54rem;
   border-radius: 50%;
   background: #fff;
   color: #17191d;
@@ -360,14 +479,14 @@ html.font-sst .toast-body {
   font-size: 2.3rem;
 }
 
-.toast-go svg {
+.toast-ps > i svg {
   stroke-width: 2.2;
 }
 
-.toast-go::after {
+.toast-ps::after {
   content: '';
   position: absolute;
-  inset: -0.2rem;
+  inset: 0.43rem;
   border-radius: 50%;
   box-shadow: 0 0 0 0.35rem rgba(255, 255, 255, 0.9);
   opacity: 0;
@@ -375,13 +494,109 @@ html.font-sst .toast-body {
   transition: opacity 0.1s linear, transform 0.17s cubic-bezier(0.2, 0.7, 0.3, 1);
 }
 
-.toast.ring .toast-go::after {
+.toast.ring .toast-ps::after {
   opacity: 1;
   transform: scale(1.3);
 }
 
-.progress-toast .toast-go {
-  display: none;
+.progress-toast {
+  width: 65.2rem;
+}
+
+.progress-toast .toast-text {
+  flex: 1;
+}
+
+/* The controllers' batteries after picking a user (ui/toast.js padStatus).
+   This is the PS5's DeviceConnectionIndicator notification (NPXS40003
+   TemplateDeviceConnection, module 2970, with Devices 2971, the device item
+   1142 and DEVICE_LAYOUT_VALUES 619):
+   - at most 65.2rem wide;
+   - devices 1.6rem from the top and bottom (1.2rem when there are several
+     lines, 0.8rem between lines), 3.6rem from the sides (1.8rem when a line
+     is full);
+   - at most 5 to a line, 2.4rem apart;
+   - each device at least 10.4rem by 6.4rem: the 6.4rem controller with its
+     4.8rem battery 0.8rem over its right edge, both on the bottom line.
+   It sits in the toast stack, on the toast's card. Coming in and going are
+   NPXS40011's for every pop-up (module 2468): in, from 2rem to the right
+   while fading in, 0.3 s after 0.06 s; out, fading 0.3 s; both on Breeze. */
+.pad-pop {
+  max-width: 65.2rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+  padding: 1.6rem 3.6rem;
+  border-radius: 1.6rem;
+  background: var(--light-mat);
+  box-shadow: 0 1.2rem 3.6rem rgba(0, 0, 0, 0.35);
+  opacity: 0;
+  transform: translateX(2rem);
+  transition: opacity 0.3s var(--ps5-breeze) 0.06s, transform 0.3s var(--ps5-breeze) 0.06s;
+}
+
+.pad-pop.in {
+  opacity: 1;
+  transform: none;
+}
+
+.pad-pop.out {
+  opacity: 0;
+  transform: none;
+  transition: opacity 0.3s var(--ps5-breeze);
+}
+
+.pad-pop.multi {
+  padding-top: 1.2rem;
+  padding-bottom: 1.2rem;
+}
+
+.pad-pop.full {
+  padding-left: 1.8rem;
+  padding-right: 1.8rem;
+}
+
+.pad-pop-line {
+  display: flex;
+  gap: 2.4rem;
+}
+
+.pad-pop-dev {
+  display: flex;
+  justify-content: center;
+  min-width: 10.4rem;
+  min-height: 6.4rem;
+}
+
+.pad-pop-dev > span {
+  display: flex;
+  align-items: flex-end;
+}
+
+.pad-pop-pad {
+  font-size: 6.4rem;
+}
+
+.pad-pop-bat {
+  margin-left: -0.8rem;
+  font-size: 4.8rem;
+}
+
+/* Dialogs with the PlayStation font, as the PS5's own (its apps' dialog
+   styles): the title XLarge, the text under it Normal (lines 42 px). */
+html.font-sst .dlg-title {
+  font-size: var(--ps-xl);
+  line-height: 6.4rem;
+}
+
+html.font-sst .dlg-msg {
+  font-size: var(--ps-normal);
+  line-height: 4.2rem;
+}
+
+html.font-sst .info-body {
+  font-size: var(--ps-xs);
+  line-height: 3.4rem;
 }
 
 .toast-bar {
@@ -716,12 +931,11 @@ body.reduce-motion .launch-overlay {
   bottom: 3.6rem;
 }
 
-/* ---- Focus ring / glint integration ---------------------------------- */
+/* ---- Focus ring integration ---------------------------------- */
 .dlg-btn {
   position: relative;
   --fx-r: 3.2rem;
   --fx-gap: 0.35rem;
-  --glint: 0.22;
 }
 
 .dlg-btn.focused {
@@ -738,7 +952,6 @@ body.reduce-motion .launch-overlay {
 
 .sr-art {
   --fx-r: 1.4rem;
-  --glint: 0.34;
 }
 
 .sr-tile.focused .sr-art {
@@ -852,7 +1065,6 @@ body.reduce-motion .launch-overlay {
   background: rgba(24, 26, 33, 0.85);
   transition: transform 0.3s var(--ease-out), background 0.2s;
   --fx-r: 1.6rem;
-  --glint: 0.16;
   animation: fadeUp 0.45s var(--ease-out) both;
 }
 
@@ -927,7 +1139,7 @@ body.reduce-motion .launch-overlay {
 
 .ss-tag.on {
   background: rgba(255, 255, 255, 0.94);
-  color: #111;
+  color: #141414;
 }
 
 .ss-tag.busy {
@@ -1240,11 +1452,12 @@ body.reduce-motion .launch-overlay {
   color: var(--text-2);
   font-size: 2.1rem;
   opacity: 0;
-  transition: opacity 0.2s;
+  transition: opacity var(--fade-out);
 }
 
 .cb-status.show {
   opacity: 1;
+  transition: opacity var(--fade-in);
 }
 
 /* Media Gallery viewer (the gallery itself is in library.css) -------------- */
@@ -1318,12 +1531,13 @@ body.reduce-motion .launch-overlay {
   font-size: 2.2rem;
   font-variant-numeric: tabular-nums;
   opacity: 0;
-  transition: opacity 0.2s;
+  transition: opacity var(--fade-out);
   pointer-events: none;
 }
 
 .gv-osd.show {
   opacity: 1;
+  transition: opacity var(--fade-in);
 }
 
 .gv-bar {
@@ -1458,8 +1672,8 @@ body.reduce-motion .launch-overlay {
 }
 
 .fp-btn.focused {
-  background: #fff;
-  color: #111;
+  background: rgb(var(--fill));
+  color: #141414;
 }
 
 .fp-btn.disabled {
@@ -1524,6 +1738,10 @@ html.font-sst .cm-item {
   font-size: 3rem;
 }
 
+.cm-item.fx-in {
+  --fx-at-y: -0.22rem;
+}
+
 .cm-item.fx-in::before {
   inset: -0.22rem 0;
 }
@@ -1536,13 +1754,17 @@ html.font-sst .cm-item {
   place-items: center;
   font-size: 2.6rem;
   color: transparent;
-  background: rgba(255, 255, 255, 0.28);
-  transition: background 0.15s, color 0.15s;
+  background: rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 0 0 0.2rem rgba(255, 255, 255, 0.24);
+  transition: background 0.15s, color 0.15s, box-shadow 0.15s;
 }
 
 .cm-item.on .cm-box {
-  background: #fff;
-  color: #111;
+  color: #fff;
+}
+
+.cm-item.focused .cm-box {
+  box-shadow: inset 0 0 0 0.2rem rgba(255, 255, 255, 0.24), 0 0 0.8rem 0.4rem rgba(255, 255, 255, 0.25);
 }
 
 /* Download a game (launcher's own "where to install", instead of Steam's dialog) */
@@ -1899,7 +2121,7 @@ body[data-input="mouse"] .fb-crumb:hover {
 
 .fb-row.on .fb-check {
   background: #fff;
-  color: #111;
+  color: #141414;
 }
 
 .fb-icon {
@@ -1979,8 +2201,8 @@ body[data-input="mouse"] .fb-crumb:hover {
 }
 
 .fb-btn.primary {
-  background: #fff;
-  color: #111;
+  background: rgb(var(--fill));
+  color: #141414;
 }
 
 .fb-btn.disabled {
@@ -2085,7 +2307,7 @@ body[data-input="mouse"] .fb-crumb:hover {
   inset: 0;
   z-index: -1;
   border-radius: inherit;
-  background: linear-gradient(90deg, #222429, #17191d);
+  background: linear-gradient(90deg, var(--menu-a), var(--menu-b));
   opacity: 0;
   transition: opacity 0.12s linear 0.1s;
 }
@@ -2123,8 +2345,12 @@ body[data-input="mouse"] .fb-crumb:hover {
   text-align: left;
 }
 
-/* The ring a little taller than the option, as on the PS5, and the glint
-   filling it as far as it does in other rows (just inside the ring). */
+/* The ring a little taller than the option, as on the PS5, and the area
+   light filling it as far as it does in other rows (just inside the ring). */
+.psel-item.fx-in {
+  --fx-at-y: -0.38rem;
+}
+
 .psel-item.fx-in::before {
   inset: -0.38rem 0;
 }
@@ -2212,11 +2438,11 @@ html.font-sst .psel-item {
 
 .pom-panel {
   border-radius: 0.3rem;
-  background: linear-gradient(90deg, #222429, #17191d);
+  background: linear-gradient(90deg, var(--menu-a), var(--menu-b));
 }
 
 .pom-box.open-sub .pom-panel {
-  background: linear-gradient(90deg, #17191d, #101215);
+  background: linear-gradient(90deg, var(--menu-b), var(--menu-c));
 }
 
 .pom-list {
@@ -2253,6 +2479,10 @@ html.font-sst .psel-item {
   color: rgba(255, 255, 255, 0.75);
 }
 
+.pom-item.fx-in {
+  --fx-at-y: -0.22rem;
+}
+
 .pom-item.fx-in::before {
   inset: -0.22rem 0;
 }
@@ -2268,8 +2498,9 @@ html.font-sst .psel-item {
 }
 
 /* The ring comes on from a touch larger. */
+/* (As in the PS5's videos: from 1.04x, 0.18 s, on its c10 curve.) */
 .pom-overlay.ring-in .pom-item.focused::before {
-  animation: pomRingIn 0.18s cubic-bezier(0.2, 0.7, 0.3, 1) both;
+  animation: pomRingIn 0.18s var(--ps5-c10) both;
 }
 
 @keyframes pomRingIn {
@@ -2295,12 +2526,15 @@ html.font-sst .psel-item {
 }
 
 /* What the menu is for (the tile, or the row whose choices open beside it)
-   loses its ring: it grows a little and fades as it leaves. */
+   loses its ring at once (the PS5's videos: gone from one frame to the next;
+   the menu is a scene of its own, and the PS5 unbinds the ring rather than
+   hiding it). */
 .menu-src.fx::before,
 .menu-src .fx::before,
 .pom-item.active::before,
 .fp-row.active::before {
-  animation: fxRingLeave 0.1s ease-out forwards;
+  opacity: 0 !important;
+  transition: none !important;
 }
 
 .menu-src.fx::after,
@@ -2314,11 +2548,105 @@ html.font-sst .psel-item {
   transition: none !important;
 }
 
-@keyframes fxRingLeave {
-  from { opacity: 1; transform: none; }
-  to { opacity: 0; transform: scale(1.05); }
+/* The profile menu, as the PS5's Home builds it (NPXS40002, its "my mini
+   profile" function control): a 65.2rem x 21.6-81rem frame at 118.8rem across
+   and 12.6rem down, corners 1.6rem, on the light mat. Its name sits in an 8rem
+   header, Small at 70%, 3.2rem in (the header's 2.4rem inside the list's
+   0.8rem). Rows from a video at 1440p: 9.8rem apart,
+   a solid icon (3.6rem) 3.4rem in, the name 10rem in, faint lines between them
+   (not round the focused one). Opening, the frame fades in over 0.25 s (Blast)
+   after 0.05 s and its contents over 0.15 s (linear); closing, the contents go
+   in 0.1 s and the frame in 0.3 s (linear). A wave crosses the first row once
+   it is in and its ring comes 0.17 s in (video). */
+.pom-box.pom-profile {
+  width: 65.2rem;
+  min-width: 0;
+  transform: none;
+  transition: opacity 0.3s linear;
+}
+
+.pom-overlay.open .pom-box.pom-profile {
+  transition: opacity 0.25s var(--ease-out) 0.05s;
+}
+
+.pom-overlay.closing .pom-box.pom-profile {
+  visibility: visible;
+}
+
+.pom-profile .pom-panel {
+  min-height: 21.6rem;
+  border-radius: 1.6rem;
+  background: var(--light-mat);
+}
+
+.pom-profile .pom-panel > * {
+  opacity: 0;
+  transition: opacity 0.1s linear;
+}
+
+.pom-overlay.open .pom-profile .pom-panel > * {
+  opacity: 1;
+  transition: opacity 0.15s linear;
+}
+
+.pom-head {
+  display: flex;
+  align-items: center;
+  height: 8rem;
+  padding: 0 3.2rem;
+  font-size: 2.9rem;
+  font-weight: 300;
+  color: rgba(255, 255, 255, 0.7);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* (Room above the first choice for its ring, which reaches 0.22rem above it:
+   the list scrolls, so it would clip it there. The choices stay where they were.) */
+.pom-profile .pom-list {
+  padding: 0.3rem 0.3rem 0.6rem;
+  margin-top: -0.3rem;
+}
+
+.pom-profile .pom-item {
+  height: 9.8rem;
+  padding-left: 3.1rem;
+  font-size: 3.35rem;
+  font-weight: 300;
+}
+
+.pom-ic {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 3.6rem;
+  margin-right: 3rem;
+  font-size: 3.6rem;
+}
+
+html.font-sst .pom-head {
+  font-size: var(--ps-small);
+}
+
+html.font-sst .pom-profile .pom-item {
+  font-size: 3rem;
+}
+
+.pom-profile .pom-item + .pom-item {
+  background: linear-gradient(rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.06)) no-repeat 9.7rem 0 / calc(100% - 12.3rem) 0.1rem;
+}
+
+.pom-profile .pom-item.focused,
+.pom-profile .pom-item.focused + .pom-item {
+  background-size: 0 0;
 }
 
 .pom-box.open-sub .pom-item:not(.active) {
   color: rgba(255, 255, 255, 0.4);
+}
+
+/* The avatar's own ring goes too while its menu is open (PS5). */
+.tb-icon.menu-src {
+  box-shadow: none;
 }

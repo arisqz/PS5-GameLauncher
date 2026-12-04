@@ -8,6 +8,9 @@ import { ytdlp, loadYtdlp } from '../thememusic.js';
 import { AVATARS } from '../ui/avatar.js';
 import { guideCategory } from './guide.js';
 import { openSoundStore } from './soundstore.js';
+import { withBuiltinPacks } from '../sound.js';
+import { exploreBackgroundList } from '../ps5media.js';
+import { APPEARANCES } from '../appearance.js';
 import { openGallery } from './gallery.js';
 import { emit, on } from '../state.js';
 import { LANGUAGES } from '../i18n.js';
@@ -96,11 +99,11 @@ function deviceMenu(d, anchor) {
     });
   }
   items.push({
-    label: 'Remove Device',
+    label: 'Forget Device',
     icon: 'trash',
     danger: true,
     run: async () => {
-      if (await confirmDialog({ title: t('Remove {name}?', { name: d.name }), message: 'You will need to pair it again to use it with this PC.', confirmLabel: 'Remove', danger: true })) {
+      if (await confirmDialog({ title: t('Forget {name}?', { name: d.name }), message: 'You will need to pair it again to use it with this PC.', confirmLabel: 'Forget', danger: true })) {
         await unpairDevice(d);
       }
     },
@@ -159,7 +162,7 @@ async function downloadYtdlp() {
     ytdlp.state = await api.ytdlpInstall();
     return true;
   } catch (err) {
-    pushNotification({ title: 'yt-dlp couldn’t be downloaded', body: String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), icon: 'info', kind: 'system' });
+    pushNotification({ error: true, title: 'Can’t download yt-dlp', body: String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), icon: 'info', kind: 'system', template: 'A' });
     return false;
   }
 }
@@ -183,7 +186,7 @@ function themeMusicItems() {
   const y = ytdlp.state;
   const installed = !!(y && y.installed);
   const items = [
-    { type: 'toggle', label: 'Game Theme Music', get: () => state.settings.themeMusic === true && installed, set: (v) => setThemeMusic(v), disabled: !!(y && y.installing) },
+    { type: 'toggle', label: 'Game Theme Music', desc: 'Play a game’s theme music when you select it.', get: () => state.settings.themeMusic === true && installed, set: (v) => setThemeMusic(v), disabled: !!(y && y.installing) },
     { type: 'range', key: 'themeMusicVolume', label: 'Theme Music Volume', min: 0, max: 100, step: 5, unit: '%' },
   ];
   if (y && y.installing) items.push({ type: 'info', label: 'yt-dlp', value: t('Downloading… {p}%', { p: Math.round((y.progress || 0) * 100) }) });
@@ -207,7 +210,7 @@ function themeMusicItems() {
   }
   // Every installed game's theme, found and downloaded now instead of when it's first selected.
   const f = ytdlp.fetch;
-  if (installed) items.push(onOff('themeMusicNewGames', 'Get Theme Music for New Games'));
+  if (installed) items.push(onOff('themeMusicNewGames', 'Get Theme Music for New Games', 'Download the theme music of games as they’re added to your library.'));
   if (installed && f && f.running) {
     items.push(
       { type: 'info', label: 'Getting Theme Music', value: t('{done} of {total}', { done: f.done, total: f.total }) + (f.current ? ` · ${f.current}` : '') },
@@ -245,7 +248,7 @@ function themeMusicItems() {
   return items;
 }
 
-/** Settings › System › Software Update: this launcher's updates from its GitHub Releases page. */
+/** Settings › System › System Software: this launcher's updates from its GitHub Releases page. */
 function updateItems() {
   const s = update.state;
   const l = s && s.latest;
@@ -284,7 +287,7 @@ function updateItems() {
       icon: 'restart',
       label: 'Restart and Install',
       run: async () => {
-        if (await confirmDialog({ title: t('Install {v}?', { v: l.version }), message: 'The launcher closes, installs the update and starts again. Your settings and library stay.', confirmLabel: 'Restart and Install' })) installUpdate();
+        if (await confirmDialog({ title: t('Install {v}?', { v: l.version }), message: 'The launcher will close and update, then start again. Your settings and library stay.', confirmLabel: 'Restart and Install' })) installUpdate();
       },
     });
   }
@@ -296,7 +299,7 @@ function updateItems() {
       run: () => infoDialog({ title: l.name || l.version, html: l.notes.split('\n').map((line) => `<p>${line.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c])}</p>`).join('') }),
     });
   }
-  items.push(onOff('autoUpdateCheck', 'Check for Updates Automatically'));
+  items.push(onOff('autoUpdateCheck', 'Check for Updates Automatically', 'The launcher will regularly check for the latest version, and let you know when an update is available.'));
   return items;
 }
 
@@ -364,7 +367,7 @@ function outputItems() {
         try {
           await setOutput(d.id);
         } catch (err) {
-          pushNotification({ title: "Couldn't switch the output device", body: String(err.message || err), icon: 'info' });
+          pushNotification({ error: true, title: "Can't switch the output device", body: String(err.message || err), icon: 'info', template: 'A' });
         }
       },
     })),
@@ -472,7 +475,7 @@ function passthroughItems() {
 let packList = null;
 async function loadPacks() {
   try {
-    packList = await api.soundPacks();
+    packList = await withBuiltinPacks(await api.soundPacks());
   } catch {
     packList = [];
   }
@@ -482,16 +485,16 @@ on('soundpacks-changed', () => loadPacks());
 
 // UI sounds come as files named after the Steam Deck sounds, or (newer packs)
 // as "mappings" from those names to the pack's own files.
-const isUiPack = (p) => p.files.some((f) => /^(deck_ui_|confirmation_|bumper_end)/i.test(f)) || Object.keys(p.mappings || {}).length > 0;
+const isUiPack = (p) => p.ui || p.files.some((f) => /^(deck_ui_|confirmation_|bumper_end)/i.test(f)) || Object.keys(p.mappings || {}).length > 0;
 const isMusicPack = (p) => !!p.music;
 
-/** UI Sounds / Menu Music: the theme in use (a drop-down), browsing, removing. */
+/** Sound Effects / Home Screen Music: the theme in use (a drop-down), browsing, removing. */
 function packChoiceItems(kind) {
   const music = kind === 'music';
   const key = music ? 'musicPack' : 'soundPack';
   const items = music
-    ? [onOff('ambient', 'Menu Music'), { type: 'range', key: 'ambientVolume', label: 'Music Volume', min: 0, max: 100, step: 5, unit: '%' }]
-    : [onOff('uiSounds', 'Interface Sounds'), { type: 'range', key: 'uiVolume', label: 'Interface Volume', min: 0, max: 100, step: 5, unit: '%' }];
+    ? [onOff('ambient', 'Home Screen Music', 'Play background music while you’re in the launcher.'), { type: 'range', key: 'ambientVolume', label: 'Music Volume', min: 0, max: 100, step: 5, unit: '%' }]
+    : [onOff('uiSounds', 'Sound Effects', 'Play sounds when you move around and select items.'), { type: 'range', key: 'uiVolume', label: 'Interface Volume', min: 0, max: 100, step: 5, unit: '%' }];
   if (packList === null) {
     items.push({ type: 'header', label: 'Looking for sound themes', busy: true });
     return items;
@@ -521,7 +524,8 @@ function packChoiceItems(kind) {
     },
   });
   items.push({ type: 'action', icon: 'download', label: music ? 'Browse Menu Music…' : 'Browse Sound Themes…', run: () => openSoundStore({ kind: music ? 'Music' : 'Audio' }) });
-  if (packs.length) {
+  const removable = packs.filter((p) => !p.builtin);
+  if (removable.length) {
     items.push({
       type: 'action',
       icon: 'trash',
@@ -530,9 +534,9 @@ function packChoiceItems(kind) {
         const choice = await optionsMenu({
           title: music ? 'Delete Menu Music' : 'Delete a Sound Theme',
           anchor: el,
-          items: packs.map((p) => ({ id: p.id, label: p.name, hint: p.author, icon: 'trash' })),
+          items: removable.map((p) => ({ id: p.id, label: p.name, hint: p.author, icon: 'trash' })),
         });
-        const p = choice && packs.find((x) => x.id === choice.id);
+        const p = choice && removable.find((x) => x.id === choice.id);
         if (!p) return;
         const both = isUiPack(p) && isMusicPack(p);
         const ok = await confirmDialog({
@@ -636,7 +640,7 @@ const NOTIFY_KINDS = [
   { id: 'party', label: 'Party and Voice Chat', icon: 'mic' },
   { id: 'controller', label: 'Controllers', icon: 'gamepad' },
   { id: 'game', label: 'Game Sessions', icon: 'play' },
-  { id: 'capture', label: 'Captures', icon: 'camera' },
+  { id: 'capture', label: 'Captures', icon: 'fCaptures' },
   { id: 'downloads', label: 'Downloads', icon: 'download' },
   { id: 'library', label: 'Library and Artwork', icon: 'library' },
   { id: 'system', label: 'System', icon: 'settings' },
@@ -694,7 +698,7 @@ function capturesCategory() {
               label: 'Recent Gameplay Length',
               options: [15, 30, 60, 180, 300, 600].map((v) => ({ value: v, label: lengthLabel(v) })),
             },
-            onOff('captureCreateButton', 'Create Button Opens Capture Menu'),
+            onOff('captureCreateButton', 'Create Button Opens Capture Menu', 'Press the Create button on your controller to open the capture menu.'),
             { type: 'action', icon: 'gallery', label: 'Open Media Gallery', run: () => openGallery() },
             {
               type: 'note',
@@ -727,7 +731,7 @@ function capturesCategory() {
         label: 'Audio',
         items: () => [
           onOff('captureGameAudioOnly', 'Game Audio Only', 'Off: everything you hear on the PC is recorded (music, voice chat…).'),
-          onOff('captureMic', 'Include Microphone'),
+          onOff('captureMic', 'Include Microphone', 'Record your microphone’s audio along with the game’s.'),
         ],
       },
       {
@@ -765,8 +769,8 @@ function notificationsCategory() {
       {
         label: 'Pop-Ups',
         items: () => [
-          onOff('notifPopups', 'Allow Pop-Up Notifications'),
-          onOff('notifPreview', 'Show Preview'),
+          onOff('notifPopups', 'Allow Pop-Up Notifications', 'Show notifications in pop-ups when they arrive.'),
+          onOff('notifPreview', 'Show Preview', 'Show a preview of notification details in pop-ups.'),
           {
             type: 'choice',
             key: 'notifDuration',
@@ -775,6 +779,7 @@ function notificationsCategory() {
               { value: 'short', label: 'Short' },
               { value: 'default', label: 'Default' },
               { value: 'long', label: 'Long' },
+              { value: 'xlong', label: 'Extra Long' },
             ],
           },
           {
@@ -846,12 +851,12 @@ export function buildSchema(router) {
         {
           label: 'Scanning',
           items: () => [
-            onOff('scanSteam', 'Scan Steam Library'),
+            onOff('scanSteam', 'Scan Steam Library', 'Add your installed Steam games to the Game Library.'),
             onOff('steamOwned', 'Show Steam Games That Aren’t Installed', 'Games you own on Steam show in the Game Library, ready to download.'),
-            onOff('scanEpic', 'Scan Epic Games Library'),
-            onOff('scanXbox', 'Scan Xbox / Microsoft Store Games'),
-            onOff('scanUbisoft', 'Scan Ubisoft Connect Library'),
-            onOff('rescanOnStartup', 'Scan for New Games at Startup'),
+            onOff('scanEpic', 'Scan Epic Games Library', 'Add your installed Epic Games to the Game Library.'),
+            onOff('scanXbox', 'Scan Xbox / Microsoft Store Games', 'Add your installed Xbox and Microsoft Store games to the Game Library.'),
+            onOff('scanUbisoft', 'Scan Ubisoft Connect Library', 'Add your installed Ubisoft Connect games to the Game Library.'),
+            onOff('rescanOnStartup', 'Scan for New Games at Startup', 'Look for newly installed games each time the launcher starts.'),
             onOff('steamAutoUpdate', 'Update Steam Games Right Away', 'When a game has an update, the launcher asks Steam to download it straight away instead of on Steam’s schedule.'),
             { type: 'action', label: 'Scan Now', icon: 'refresh', run: () => api.scan() },
             { type: 'header', label: 'Detected' },
@@ -876,7 +881,7 @@ export function buildSchema(router) {
               run: async () => {
                 const n = await api.restoreExcluded();
                 await refreshInfo();
-                pushNotification({ title: 'Removed games restored', body: t(n === 1 ? '1 entry will show up again.' : '{n} entries will show up again.', { n }), icon: 'refresh' });
+                pushNotification({ template: 'A', title: 'Removed games restored', body: t(n === 1 ? '1 entry will show up again.' : '{n} entries will show up again.', { n }), icon: 'refresh' });
               },
             },
           ],
@@ -967,12 +972,24 @@ export function buildSchema(router) {
                 { value: 'off', label: 'Black' },
               ],
             },
-            onOff('heroMotion', 'Slow Zoom on Game Art'),
+            onOff('heroMotion', 'Slow Zoom on Game Art', 'Slowly zoom in on the selected game’s art on the home screen.'),
+            // The PS5's Welcome Hub backgrounds, when this copy has them (scripts/ps5-backgrounds.js).
+            ...(exploreBackgroundList().length
+              ? [
+                  {
+                    type: 'choice',
+                    key: 'exploreBackground',
+                    label: 'Explore Background',
+                    options: [{ value: '', label: 'Theme Background' }, ...exploreBackgroundList().map((b) => ({ value: b.id, label: b.label }))],
+                    desc: 'Shown behind Explore on Home, as on the PS5.',
+                  },
+                ]
+              : []),
           ],
         },
         {
           label: 'Clock',
-          items: () => [onOff('showClock', 'Show Clock'), onOff('clock24', '24-Hour Clock')],
+          items: () => [onOff('showClock', 'Show Clock', 'Show the time at the top right of the home screen.'), onOff('clock24', '24-Hour Clock', 'Show the time in 24-hour format.')],
         },
       ],
     },
@@ -990,12 +1007,13 @@ export function buildSchema(router) {
               : [
                   { type: 'header', label: 'Windows' },
                   { type: 'range', label: 'System Volume', min: 0, max: 100, step: 2, unit: '%', get: () => sys.volume, set: (v) => setVolume(v) },
-                  { type: 'toggle', label: 'Mute', get: () => sys.muted, set: (v) => setMute(v) },
+                  { type: 'toggle', label: 'Mute', desc: 'Mute all sound on this PC.', get: () => sys.muted, set: (v) => setMute(v) },
                 ],
         },
-        { label: 'Output Device', items: outputItems, onEnter: () => loadOutputs() },
-        { label: 'UI Sounds', items: () => packChoiceItems('ui'), onEnter: () => loadPacks() },
-        { label: 'Menu Music', items: () => packChoiceItems('music'), onEnter: () => loadPacks() },
+        // The PS5's tab and switch names: Audio Output, Sound Effects, Home Screen Music.
+        { label: 'Audio Output', items: outputItems, onEnter: () => loadOutputs() },
+        { label: 'Sound Effects', items: () => packChoiceItems('ui'), onEnter: () => loadPacks() },
+        { label: 'Home Screen Music', items: () => packChoiceItems('music'), onEnter: () => loadPacks() },
         { label: 'Game Theme Music', items: themeMusicItems, onEnter: () => loadYtdlp() },
       ],
     },
@@ -1065,7 +1083,7 @@ export function buildSchema(router) {
             sys.hdr && sys.hdr.length && !hdrDisplays().length ? { type: 'info', icon: 'display', label: 'HDR', value: 'Not supported by this display' } : null,
             sys.nightLight === null
               ? null
-              : { type: 'toggle', icon: 'nightLight', label: 'Night Light', get: () => !!sys.nightLight, set: (v) => setNightLight(v) },
+              : { type: 'toggle', icon: 'nightLight', label: 'Night Light', desc: 'Show warmer colors on your display to reduce blue light.', get: () => !!sys.nightLight, set: (v) => setNightLight(v) },
             onOff('fullscreen', 'Full Screen', 'Press F11 at any time to toggle full screen.'),
             onOff('hardwareAcceleration', 'Hardware Acceleration', 'Use GPU acceleration when available. Fully close and reopen the launcher after changing this setting.'),
             {
@@ -1084,7 +1102,7 @@ export function buildSchema(router) {
         },
         {
           label: 'Motion',
-          items: () => [onOff('reduceMotion', 'Reduce Motion')],
+          items: () => [onOff('reduceMotion', 'Reduce Motion', 'Reduce motion effects and screen movement.')],
         },
       ],
     },
@@ -1126,7 +1144,7 @@ export function buildSchema(router) {
                   { value: 'keyboard', label: 'Keyboard' },
                 ],
               },
-              onOff('vibration', 'Vibration'),
+              onOff('vibration', 'Vibration', 'Get feedback through vibrations on your controller while navigating the launcher.'),
             ];
           },
         },
@@ -1153,7 +1171,7 @@ export function buildSchema(router) {
       icon: 'fSystem',
       desc: 'Startup and game launch behaviour',
       sections: [
-        { label: 'Software Update', items: updateItems, onEnter: () => loadUpdate() },
+        { label: 'System Software', items: updateItems, onEnter: () => loadUpdate() },
         {
           label: 'Language and Font',
           items: () => [
@@ -1178,10 +1196,24 @@ export function buildSchema(router) {
           ],
         },
         {
+          // As on the PS5 (System › Appearance), but the sounds stay separate: Sound › Sound Effects.
+          label: 'Appearance',
+          items: () => [
+            {
+              type: 'choice',
+              key: 'appearance',
+              label: 'Design',
+              icon: 'sparkle',
+              options: APPEARANCES.map((a) => ({ value: a.value, label: a.label })),
+              desc: 'Pick a design from your favourite generation of PlayStation, as in the PS5’s 30th Anniversary update. It changes the background light and the colours, and the art on Home and the quick menu. Sound effects stay as set in Sound › Sound Effects.',
+            },
+          ],
+        },
+        {
           label: 'Startup',
           items: () => [
-            onOff('launchAtStartup', 'Start with Windows'),
-            onOff('welcomeScreen', 'Show Welcome Screen'),
+            onOff('launchAtStartup', 'Start with Windows', 'Start the launcher when you sign in to Windows.'),
+            onOff('welcomeScreen', 'Show Welcome Screen', 'Choose a user each time the launcher starts.'),
             { type: 'action', icon: 'restart', label: 'Run Setup Again', run: async () => (await import('./setup.js')).runSetup() },
           ],
         },
@@ -1189,7 +1221,7 @@ export function buildSchema(router) {
           label: 'In-Game Overlay',
           items: () => [
             onOff('overlay', 'Quick Menu Over Games', 'Press the Guide / PS button while playing to open the quick menu on top of the game. It is a separate window, so nothing is injected into the game. It shows over borderless and most full-screen games; games running in exclusive full screen may minimize while it is open.'),
-            onOff('overlayHotkey', 'Keyboard Shortcut (Ctrl+Alt+Home)'),
+            onOff('overlayHotkey', 'Keyboard Shortcut (Ctrl+Alt+Home)', 'Ctrl+Alt+Home works as the PS button, and Ctrl+Alt+End as the Create button.'),
             onOff('pauseGames', 'Pause Game While Menus Are Open', 'Pausing keeps your button presses from reaching the game while the quick menu or home screen is in front. Games with anti-cheat are never paused (nothing touches them), and neither are games connected to a server, since pausing would disconnect them. Change it per game in its Options › Pause in Menus.'),
             {
               type: 'toggle',
@@ -1217,7 +1249,7 @@ export function buildSchema(router) {
                 { value: 'close', label: 'Close Launcher' },
               ],
             },
-            onOff('restoreOnExit', 'Return to Launcher When Game Closes'),
+            onOff('restoreOnExit', 'Return to Launcher When Game Closes', 'When you close a game, the launcher comes back to the front.'),
             onOff('preferDirect', 'Start Games Directly', 'Xbox games always start directly, without the Xbox app. Steam starts hidden in the tray and Epic in silent mode, so no store window opens. With Start Games Directly on, Epic games that run offline start from their own executable without the Epic launcher. Online games still need their store for sign-in. Change it per game in its Options › Launch Method.'),
             { type: 'note', label: 'Play time is tracked for games started directly from an executable. Steam play time is read from your Steam client.' },
           ],
@@ -1330,8 +1362,12 @@ export function buildSchema(router) {
       ],
     },
   ];
-  // Same order as the console's settings list.
-  const order = ['guide', 'library', 'home', 'notifications', 'users', 'system', 'storage', 'sound', 'screen', 'bluetooth', 'accessories', 'captures', 'about'];
+  // The console's order (its Settings app: Guide & Tips, Accessibility,
+  // Network, Users and Accounts, Family, System, Storage, Sound, Screen and
+  // Video, Accessories, Saved Data and Game/App Settings, Notifications,
+  // Captures and Broadcasts). The launcher's own go where they fit: Bluetooth
+  // with Accessories, Library and Home Screen in the games' place, About last.
+  const order = ['guide', 'users', 'system', 'storage', 'sound', 'screen', 'accessories', 'bluetooth', 'library', 'home', 'notifications', 'captures', 'about'];
   return order.map((id) => cats.find((c) => c.id === id)).filter(Boolean);
 }
 

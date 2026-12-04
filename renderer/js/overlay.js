@@ -5,7 +5,7 @@
 import { state, on, emit, loadState, api } from './state.js';
 import { initDualsense } from './dualsense.js';
 import { setHandler, setGamepadPolling, externalAction } from './input.js';
-import { configureSound, unlockAudio, setSoundPacks, resetAudio } from './sound.js';
+import { configureSound, unlockAudio, setSoundPacks, resetAudio, withBuiltinPacks } from './sound.js';
 import { topOverlay } from './ui/overlay.js';
 import { watchFocusRings } from './ui/focusfx.js';
 import { QuickMenu } from './views/quickmenu.js';
@@ -15,6 +15,7 @@ import { loadFriends } from './steamfriends.js';
 import { setLanguage, language } from './i18n.js';
 import { toast } from './ui/toast.js';
 import { openCaptureBar } from './ui/capturebar.js';
+import { applyAppearance } from './appearance.js';
 
 const router = {
   home: (params) => api.overlayNavigate({ view: 'home', params }),
@@ -29,11 +30,12 @@ function applySettings() {
   document.documentElement.style.setProperty('--ui-scale', String((s.uiScale || 100) / 100));
   document.body.classList.toggle('reduce-motion', !!s.reduceMotion);
   document.documentElement.classList.toggle('font-sst', s.font === 'sst');
+  applyAppearance();
   configureSound(s);
   const key = `${s.soundPack || ''}|${s.musicPack || ''}`;
   if (key !== packsKey) {
     packsKey = key;
-    api.soundPacks().then((list) => setSoundPacks(list, s.soundPack, null)).catch(() => {});
+    api.soundPacks().then(withBuiltinPacks).then((list) => setSoundPacks(list, s.soundPack, null)).catch(() => {});
   }
   updateClock();
 }

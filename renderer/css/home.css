@@ -150,6 +150,45 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
 }
 
 /* ------------------------------------------------------------------ */
+/* A 30th Anniversary design's band across the top (System › Appearance, */
+/* js/views/home.js updateBanner), placed as the PS5's HomeBanner: from  */
+/* the top left, its 1080p screen's width, behind the bar and the tiles. */
+/* ------------------------------------------------------------------ */
+.home-banner {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  aspect-ratio: var(--ar, 3.2);
+  background: top left / 100% 100% no-repeat;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.4s var(--ease), translate calc(0.5s * var(--spd)) var(--ease-out);
+}
+
+.home-banner.on {
+  opacity: 1;
+}
+
+/* Down to the cards or Explore's widgets: up until only its last 16.6rem
+   would be left (the top bar's 12.6 and 4 more), and out. */
+.home-view.scrolled .home-banner.on,
+.home-view.explore-deep .home-banner.on {
+  opacity: 0;
+  translate: 0 calc(16.6rem - 100%);
+}
+
+/* At start-up it comes in with the top bar. */
+.home-view.boot-in .home-banner,
+.home-view.boot-ring:not(.boot-top) .home-banner {
+  opacity: 0;
+}
+
+.home-view.boot-top .home-banner.on {
+  animation: fadeIn 0.75s var(--ease) both;
+}
+
+/* ------------------------------------------------------------------ */
 /* Scroller (moves up when the cards are focused)                       */
 /* ------------------------------------------------------------------ */
 .home-scroller {
@@ -852,7 +891,7 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   cursor: pointer;
 }
 
-/* ---- Focus ring / glint integration ---------------------------------- */
+/* ---- Focus ring integration ---------------------------------- */
 /* (The tabs' ring: measured on the PS5, see .tb-tab above.) */
 .tb-tab {
   position: relative;
@@ -875,10 +914,10 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
 
 /* Let the ring follow the button's hover scale. Its shared 1.05 -> 1
    animation otherwise shrinks against the growing button, with different
-   durations, and changes the masked edge's rasterization as it settles. */
+   durations, and changes the masked edge's rasterization as it settles.
+   (No fade of its own: ui/focusfx.js times it, and it goes at once.) */
 .topbar .fx::before {
   transform: none;
-  transition: opacity 0.2s var(--ease);
 }
 
 .tb-online {
@@ -896,8 +935,6 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
 .tile {
   --fx-r: 1.5rem;
   --fx-gap: 0.5rem;
-  --fx-w: 0.32rem;
-  --glint: 0.34;
 }
 
 .tile.focused .tile-inner {
@@ -910,7 +947,6 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   will-change: transform;
   --fx-r: 3.6rem;
   --fx-gap: 0.4rem;
-  --glint: 0.22;
 }
 
 .hub-btn.focused {
@@ -920,7 +956,6 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
 .hub-card {
   overflow: visible;
   --fx-r: 1.6rem;
-  --glint: 0.14;
 }
 
 .hub-card > * {
@@ -1049,7 +1084,7 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   margin-top: 1.1rem;
   height: 0.6rem;
   border-radius: 0.3rem;
-  background: rgba(255, 255, 255, 0.22);
+  background: rgb(var(--accent) / 0.22);
   overflow: hidden;
 }
 
@@ -1059,7 +1094,7 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   height: 100%;
   width: 0;
   border-radius: inherit;
-  background: #fff;
+  background: rgb(var(--fill));
   transition: width 0.9s linear;
 }
 
@@ -1075,11 +1110,12 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   box-shadow: 0 0 0 0.15rem rgba(0, 0, 0, 0.3);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.3s var(--ease);
+  transition: opacity var(--fade-out);
 }
 
 .tile-dl.active {
   opacity: 1;
+  transition: opacity var(--fade-in);
 }
 
 .tile-dl.paused i {
@@ -1296,7 +1332,7 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   width: 100%;
   height: 0.5rem;
   border-radius: 0.3rem;
-  background: rgba(255, 255, 255, 0.18);
+  background: rgb(var(--accent) / 0.18);
   overflow: hidden;
 }
 
@@ -1304,7 +1340,7 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: #fff;
+  background: rgb(var(--fill));
   transition: width 0.6s var(--ease-out);
 }
 
@@ -1609,11 +1645,12 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   gap: 0.8rem;
   font-size: 1.5rem;
   opacity: 0;
-  transition: opacity 0.25s var(--ease);
+  transition: opacity var(--fade-out);
 }
 
 .ex-storage.focused .ex-pager {
   opacity: 1;
+  transition: opacity var(--fade-in);
 }
 
 .ex-dots {
@@ -1961,7 +1998,47 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   transition: opacity 0.3s linear 0.5s;
 }
 
+/* Back from the library by its tabs: Home takes over in place, its preview
+   already showing (no screen change), the rest coming in. */
+.view.home-view.from-library.anim-back-in {
+  animation: none;
+}
+
+.home-view.from-library .home-libbg,
+.home-view.from-library .home-libpreview {
+  opacity: 1;
+  transition: none;
+}
+
+.home-view.from-library .topbar,
+.home-view.from-library .home-scroller {
+  animation: fadeIn 0.22s linear both;
+}
+
 /* Its covers don't take focus here. */
 .home-libpreview .lib-tile {
   transform: none;
+}
+
+/* With the PlayStation font, Home at the PS5's sizes: Games / Media Large
+   (its Home app's space switcher), a game's name beside the tiles Normal.
+   A game with no logo shows its name as the game hub does: 2XLarge (54 px,
+   lines 76 px), 3XLarge (72 / 100) for the big one, in Light. */
+html.font-sst .tb-tab {
+  font-size: var(--ps-l);
+}
+
+html.font-sst .tile-title {
+  font-size: var(--ps-normal);
+}
+
+html.font-sst .hub-title {
+  font-size: var(--ps-2xl);
+  line-height: 7.6rem;
+  letter-spacing: 0;
+}
+
+html.font-sst .hub-title.big {
+  font-size: var(--ps-3xl);
+  line-height: 10rem;
 }

@@ -169,7 +169,7 @@ pub fn start(app: &AppHandle) {
                 check(&app).await;
                 let st = public_state(&app);
                 if st["status"] == "available" && st["latest"]["version"] != before {
-                    send(&app, "notify", json!({ "title": "Update available", "body": format!("PS5 Game Launcher {}", crate::util::js_str(&st["latest"]["version"])), "icon": "download", "kind": "system" }));
+                    send(&app, "notify", json!({ "title": "Update available", "body": format!("PS5 Game Launcher {}", crate::util::js_str(&st["latest"]["version"])), "icon": "download", "kind": "system", "template": "A" }));
                 }
             }
             tokio::time::sleep(Duration::from_millis(AUTO_EVERY)).await;

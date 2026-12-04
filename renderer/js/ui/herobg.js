@@ -80,8 +80,75 @@ async function heroCanvas(img) {
   }
 }
 
+/** Cross-fade to the finished picture (or video). */
+function show(pic, url, my, { blur, still }) {
+  const tint = tintCache.get(url);
+  if (tint) appEl.style.setProperty('--tint', tint);
+
+  const next = layers[active ^ 1];
+  const prev = layers[active];
+  next.querySelectorAll('video').forEach(stopVideo);
+  next.replaceChildren(pic);
+  // Keep each image's treatment through its entire fade, including hide().
+  next.classList.toggle('blur-art', blur);
+  // Restart only the incoming layer. The outgoing layer keeps its drift
+  // while opacity fades, so it never snaps back to its unscaled artwork.
+  next.classList.remove('show', 'drifting');
+  void next.offsetWidth;
+  next.classList.add('show');
+  next.classList.toggle('still', !!still);
+  if (!still) next.classList.add('drifting');
+  prev.classList.remove('show');
+  active ^= 1;
+  root.classList.add('has-image');
+  // The canvas is fully covered once the fade finishes (and a video left behind stops).
+  setTimeout(() => {
+    if (my !== token) return;
+    if (current) background.setVisible(false);
+    pauseHidden();
+  }, 900);
+}
+
+/** A looping silent video, playing once it can (or after 1.5 s). */
+function loadVideo(url, poster) {
+  const v = document.createElement('video');
+  v.className = 'hero-img hero-video';
+  v.muted = true;
+  v.loop = true;
+  v.playsInline = true;
+  v.preload = 'auto';
+  if (poster) v.poster = poster;
+  v.src = url;
+  return new Promise((resolve) => {
+    const done = () => {
+      v.play().catch(() => {});
+      resolve(v);
+    };
+    v.addEventListener('canplay', done, { once: true });
+    v.addEventListener('error', done, { once: true });
+    setTimeout(done, 1500);
+  });
+}
+
+function stopVideo(v) {
+  v.pause();
+  v.removeAttribute('src');
+  v.load();
+}
+
+// Videos in a layer that isn't showing hold their decoder: paused (and played
+// again when their layer shows).
+function pauseHidden() {
+  layers.forEach((l, i) => l.querySelectorAll('video').forEach((v) => (i === active && l.classList.contains('show') ? v.play().catch(() => {}) : v.pause())));
+}
+
 export const heroBg = {
-  async set(url, { blur = false } = {}) {
+  /**
+   * video: url is a looping silent video (the PS5's animated Explore
+   * backgrounds), poster its first frame. still: no slow zoom (the PS5's own
+   * backgrounds stand still).
+   */
+  async set(url, { blur = false, video = false, poster = null, still = false } = {}) {
     blur = !!blur;
     if (url === current && blur === currentBlur) return;
     current = url;
@@ -91,6 +158,21 @@ export const heroBg = {
       layers.forEach((l) => l.classList.remove('show'));
       root.classList.remove('has-image');
       background.setVisible(true);
+      setTimeout(() => my === token && pauseHidden(), 900);
+      return;
+    }
+    if (video) {
+      const v = await loadVideo(url, poster);
+      if (my !== token) return stopVideo(v);
+      if (poster && !tintCache.has(url)) {
+        const ready = await preparePicture(poster, { width: 64, tint: true });
+        if (ready) {
+          tintCache.set(url, ready.tint);
+          ready.bmp.close();
+        }
+        if (my !== token) return stopVideo(v);
+      }
+      show(v, url, my, { blur, still });
       return;
     }
     // On screen as a canvas, decoded and scaled to the screen beforehand. An
@@ -128,26 +210,7 @@ export const heroBg = {
       pic = await heroCanvas(img);
       if (my !== token) return;
     }
-    const tint = tintCache.get(url);
-    if (tint) appEl.style.setProperty('--tint', tint);
-
-    const next = layers[active ^ 1];
-    const prev = layers[active];
-    next.replaceChildren(pic);
-    // Keep each image's treatment through its entire fade, including hide().
-    next.classList.toggle('blur-art', blur);
-    // Restart only the incoming layer. The outgoing layer keeps its drift
-    // while opacity fades, so it never snaps back to its unscaled artwork.
-    next.classList.remove('show', 'drifting');
-    void next.offsetWidth;
-    next.classList.add('show', 'drifting');
-    prev.classList.remove('show');
-    active ^= 1;
-    root.classList.add('has-image');
-    // The canvas is fully covered once the fade finishes.
-    setTimeout(() => {
-      if (my === token && current) background.setVisible(false);
-    }, 900);
+    show(pic, url, my, { blur, still });
   },
   deep(on) {
     root.classList.toggle('deep', !!on);

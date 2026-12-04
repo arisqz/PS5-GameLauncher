@@ -86,7 +86,7 @@ async function chooseEmulator(c, start = null) {
   const sw = r[c.platform];
   if (r.rejected) {
     sfx.error();
-    pushNotification({ title: t('Couldn’t use {name}', { name: baseName(exe) }), body: t((sw && sw.error) || 'This doesn’t look like a yuzu-based emulator.'), icon: 'info', kind: 'library' });
+    pushNotification({ error: true, title: t('Can’t use {name}', { name: baseName(exe) }), body: t((sw && sw.error) || 'This doesn’t look like a yuzu-based emulator.'), icon: 'info', kind: 'library' });
     return;
   }
   state.emulators = r;

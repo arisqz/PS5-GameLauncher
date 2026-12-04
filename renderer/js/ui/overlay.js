@@ -16,9 +16,10 @@ export function overlayCount() {
 
 /**
  * Mount an overlay element. `handle(action, meta)` receives input while it is
- * on top. Returns a controller with close().
+ * on top. Returns a controller with close(). closeDelay: how long it stays
+ * after close() for its way out (a dialog's popup hiding takes 0.3 s).
  */
-export function mountOverlay(el, handle, { onClose, closeDelay = 260, dimApp = false } = {}) {
+export function mountOverlay(el, handle, { onClose, closeDelay = 320, dimApp = false } = {}) {
   let closed = false;
   const o = {
     el,

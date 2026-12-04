@@ -13,6 +13,7 @@ import { BootStage } from '../ui/bootstage.js';
 import { optionsMenu, confirmDialog, textDialog } from '../ui/dialogs.js';
 import { profiles, activeProfileId, useProfile, addProfile, updateProfile, removeProfile, pickProfileImage } from '../profiles.js';
 import { t } from '../i18n.js';
+import { powerOptions } from '../power.js';
 
 const STEP = 35.2; // rem between avatar centres
 
@@ -24,10 +25,12 @@ const STEP = 35.2; // rem between avatar centres
  *   quiet: no start-up sound (the window was only reloaded).
  */
 export async function runBoot({ welcome, setHandler, intro, setup = null, quiet = false }) {
-  // The Settings light rays (ui/lightbg.js) behind the welcome screen too,
-  // not the spotlight (the user's choice, 2026-11-29).
-  const stage = new BootStage({ rays: true }).mount();
-  if (!quiet) sfx.boot();
+  // The PS5's background light (ui/ps5light.js) behind the welcome screen too,
+  // not the spotlight (the user's choice, 2026-11-29). The particles: the PS5's
+  // login preset, or its setup one before a first-time setup.
+  const stage = new BootStage({ rays: true, particles: setup ? 'spread' : 'bottom' }).mount();
+  // The PS5's start-up sounds: its first boot's (with the setup), else its cold boot's.
+  if (!quiet) setup ? sfx.initialBoot() : sfx.boot();
   setHandler(() => {});
   if (setup) {
     await setup(stage);
@@ -248,20 +251,11 @@ class Welcome {
     if (this.busy) return;
     sfx.select();
     this.busy = true;
-    const ask = (title, message, label, fn) => async () => {
-      if (await confirmDialog({ title, message, confirmLabel: label, danger: true })) fn();
-    };
     await optionsMenu({
       title: 'Power',
       anchor: this.powerBtn,
       side: 'above',
-      items: [
-        { label: 'Exit Launcher', icon: 'exit', run: ask('Exit the launcher?', '', 'Exit', () => api.windowAction('close')) },
-        { label: 'Minimize Launcher', icon: 'minimize', run: () => api.windowAction('minimize') },
-        { label: 'Sleep', icon: 'moon', run: ask('Put the PC to sleep?', '', 'Sleep', () => api.power('sleep')) },
-        { label: 'Restart PC', icon: 'restart', run: ask('Restart the PC?', 'Unsaved work in other apps will be lost.', 'Restart', () => api.power('restart')) },
-        { label: 'Turn Off PC', icon: 'power', danger: true, run: ask('Turn off the PC?', 'Unsaved work in other apps will be lost.', 'Turn Off', () => api.power('shutdown')) },
-      ],
+      items: powerOptions().map(({ label, icon: ic, run }) => ({ label, icon: ic, run })),
     });
     this.busy = false;
   }

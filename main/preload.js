@@ -70,6 +70,7 @@ contextBridge.exposeInMainWorld('api', {
   capturePickDir: invoke('capture:pickDir'),
   captureOpen: invoke('capture:open'),
   padFallback: invoke('pad:fallback'),
+  padHaptic: invoke('pad:haptic'),
   soundPacks: invoke('sounds:list'),
   browseSoundPacks: invoke('sounds:browse'),
   downloadSoundPack: invoke('sounds:download'),

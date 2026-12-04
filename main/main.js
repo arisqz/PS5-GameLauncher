@@ -49,6 +49,7 @@ const DEFAULT_SETTINGS = {
   showStore: true,
   background: 'animated',
   heroMotion: true,
+  exploreBackground: '',
   showClock: true,
   clock24: false,
   // Sound
@@ -89,6 +90,9 @@ const DEFAULT_SETTINGS = {
   // Interface typeface: sst (PlayStation's SST, from renderer/fonts/sst; Segoe UI
   // stands in where those files aren't there) | system (Segoe UI)
   font: 'sst',
+  // System › Appearance: ps5, or a PS5 30th Anniversary design: ps1 | ps2 | ps3 | ps4
+  // (the background light, the colours, and the art made by scripts/ps5-themes.js)
+  appearance: 'ps5',
   // Sound themes (deckthemes.com audio packs): installed pack ids, or null for the built-in sounds
   soundPack: null,
   musicPack: null,
@@ -778,11 +782,18 @@ function start() {
     // app://captures/... -> clips and screenshots, app://capthumbs/... -> their thumbnails
     const roots = { ui: rendererDir, art: artDir, avatar: avatarDir, sounds: packs.dir };
     const rootOf = (host) => (host === 'captures' ? obs.dir : host === 'capthumbs' ? obs.thumbDir : roots[host]);
+    // Sony's files (localassets.json: the SST font, the PS5's icons, sounds and
+    // pictures, made from the user's own firmware dump) are never packed into
+    // a release: an installed launcher finds them in <data>/ps5assets/.
+    const localOnly = require('./localassets.json').paths;
+    const isLocalOnly = (rel) => localOnly.some((p) => (p.endsWith('/') ? rel.startsWith(p) : rel === p));
+    const localAssets = path.join(app.getPath('userData'), 'ps5assets');
     protocol.handle('app', async (req) => {
       const u = new URL(req.url);
-      const base = rootOf(u.hostname) || null;
+      let base = rootOf(u.hostname) || null;
       if (!base) return new Response('not found', { status: 404 });
       const rel = decodeURIComponent(u.pathname).replace(/^\/+/, '') || 'index.html';
+      if (u.hostname === 'ui' && isLocalOnly(rel) && !fs.existsSync(path.join(base, rel))) base = localAssets;
       const file = path.normalize(path.join(base, rel));
       // Inside the root (also when the root is a drive like D:\).
       const inside = path.relative(base, file);
@@ -1180,7 +1191,7 @@ function start() {
     applyEmulation();
     if (g.source === 'emulator' && emulators.PLATFORMS.includes(g.platform)) {
       const note = await applySwitchPlayers(g).catch((err) => (console.warn('[switch players]', err), 'The emulator’s players couldn’t be set up.'));
-      if (note) send('notify', { title: g.name, body: note, icon: 'gamepad', kind: 'game' });
+      if (note) send('notify', { title: g.name, body: note, icon: 'gamepad', kind: 'game', gameId: g.id });
     }
     setTimeout(applyEmulation, 91000); // it never showed up: back to the usual controller
     g.lastPlayed = Date.now();
@@ -1324,6 +1335,8 @@ function start() {
   });
   // live: straight from the helper (its output counters), not the last state it announced.
   ipcMain.handle('passthrough:status', (_e, live) => (!live && passthrough.state) || system.request('passthroughStatus', {}, 3000).catch(() => null));
+  // The PS5's menu haptics on the DualSense pressed last ({ name, pcm?, gain? }; see renderer/js/haptics.js).
+  ipcMain.handle('pad:haptic', (_e, a) => system.request('padHaptic', a || {}, 3000).catch(() => null));
 
   /* Captures (OBS) */
   const captureNote = (n) => send('notify', { icon: 'camera', kind: 'capture', ...n });
@@ -1332,7 +1345,7 @@ function start() {
     const m = Math.floor(n / 60);
     return m ? `${m} min${n % 60 ? ` ${n % 60} s` : ''}` : `${n} s`;
   };
-  const captureError = (title, err) => captureNote({ title, body: String((err && err.message) || err), icon: 'info' });
+  const captureError = (title, err) => captureNote({ title, body: String((err && err.message) || err), icon: 'info', error: true });
   // The newest capture, for the quick menu's card (both windows: the overlay doesn't get notifications).
   let lastCapture = null;
   const captureSaved = (n) => {
@@ -1398,7 +1411,18 @@ function start() {
 
   ipcMain.handle('notify:popup', (_e, n) => {
     if (!n || typeof n !== 'object') return;
-    overlay.popup({ title: String(n.title || ''), body: String(n.body || ''), icon: String(n.icon || 'bell'), image: n.image ? String(n.image) : null, duration: Math.min(15000, Number(n.duration) || 5000), kind: String(n.kind || 'system') });
+    overlay.popup({
+      title: String(n.title || ''),
+      body: String(n.body || ''),
+      icon: String(n.icon || 'bell'),
+      image: n.image ? String(n.image) : null,
+      art: n.art ? String(n.art) : null,
+      template: n.template === 'A' || n.template === 'B' ? n.template : null,
+      interactive: typeof n.interactive === 'boolean' ? n.interactive : null,
+      error: n.error === true,
+      duration: Math.min(20000, Number(n.duration) || 5000),
+      kind: String(n.kind || 'system'),
+    });
   });
   ipcMain.handle('games:running', () => monitor.list());
   async function continueGame(id) {

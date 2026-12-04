@@ -65,11 +65,50 @@ syncVersion();
 // The native helper and its libraries (as `npm run dist`).
 for (const s of ['fetch-concentus.js', 'build-native.js', 'fetch-libviiper.js']) run(process.execPath, [path.join(__dirname, s)]);
 
-console.log(`\nBuilding the launcher ${version} (release) ...`);
-run('cargo', ['build', '--release', '--features', 'custom-protocol'], { cwd: tauri });
+// The interface to build in: renderer/ without Sony's files (main/localassets.json:
+// the SST font, the PS5's icons, sounds and pictures). They stay on the PC
+// they were made on; an installed launcher finds them in <data>/ps5assets/.
+const ui = path.join(out, 'ui');
+const localOnly = require(path.join(root, 'main', 'localassets.json')).paths;
+const isLocalOnly = (rel) => localOnly.some((p) => (p.endsWith('/') ? rel.startsWith(p) || `${rel}/` === p : rel === p));
+fs.rmSync(ui, { recursive: true, force: true });
+let left = 0;
+fs.cpSync(path.join(root, 'renderer'), ui, {
+  recursive: true,
+  filter: (from) => {
+    const rel = path.relative(path.join(root, 'renderer'), from).split(path.sep).join('/');
+    if (rel && isLocalOnly(rel)) {
+      left++;
+      return false;
+    }
+    return true;
+  },
+});
+for (const p of localOnly) if (fs.existsSync(path.join(ui, p))) throw new Error(`${p} would be built in`);
+console.log(`\nInterface staged in ${path.relative(root, ui)} (${left} of Sony's files and folders left out)`);
 
-fs.rmSync(stage, { recursive: true, force: true });
+console.log(`\nBuilding the launcher ${version} (release) ...`);
+// (Relative to src-tauri/, as in tauri.conf.json: an absolute C:\… reads as a URL, and nothing is built in.)
+const frontendDist = path.relative(tauri, ui).split(path.sep).join('/');
+run('cargo', ['build', '--release', '--features', 'custom-protocol'], { cwd: tauri, env: { ...process.env, TAURI_CONFIG: JSON.stringify({ build: { frontendDist } }) } });
+// The interface is built in (its files' names are in the exe), and Sony's aren't.
+{
+  const exe = fs.readFileSync(path.join(tauri, 'target', 'release', 'ps5-game-launcher.exe'));
+  if (!exe.includes('/js/app.js')) throw new Error('the interface was not built in');
+  if (exe.includes('/fonts/sst/SST') || exe.includes('/media/ps5theme/ps')) throw new Error("Sony's files were built in");
+}
+
+// Empty the stage rather than remove it: a terminal sitting in it (cd
+// dist\rust\stage, to start the exe) keeps the folder itself from going.
 fs.mkdirSync(stage, { recursive: true });
+for (const name of fs.readdirSync(stage)) {
+  try {
+    fs.rmSync(path.join(stage, name), { recursive: true, force: true });
+  } catch (e) {
+    console.error(`\n${path.relative(root, path.join(stage, name))} is in use (${e.code}). Close the launcher started from the stage (and its tray icon), then build again.`);
+    process.exit(1);
+  }
+}
 fs.copyFileSync(path.join(tauri, 'target', 'release', 'ps5-game-launcher.exe'), path.join(stage, EXE));
 // The stage is the portable layout: programs at the top, the rest in folders.
 for (const [f, dir] of [['syshelper.exe', ''], ['libVIIPER.dll', ''], ['Concentus.dll', ''], ['libVIIPER-licenses.txt', 'licenses'], ['Concentus-license.txt', 'licenses']]) {
@@ -116,3 +155,10 @@ for (const f of fs.readdirSync(out)) {
   const p = path.join(out, f);
   if (fs.statSync(p).isFile()) console.log(`  ${f}  ${(fs.statSync(p).size / 1048576).toFixed(1)} MB`);
 }
+
+// Sony's files this PC has made (the SST font, the PS5's icons, its sounds and
+// haptics…) aren't in the build: an installed launcher reads them from its
+// data folder's ps5assets/. Refresh this PC's copy there, so the build
+// installed here has them (and the newest of them). Never part of a release.
+console.log("\nThis PC's own PS5 files (not in the build):");
+run(process.execPath, [path.join(__dirname, 'ps5-local-assets.js')]);

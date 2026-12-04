@@ -349,7 +349,7 @@ export class LibraryView {
       }
       if (!fromWheel) {
         sfx.bump();
-        rumble(0.3);
+        rumble(0.3, 40, { ui: true });
         bump(this.gridNav.current, delta === 1 ? 'right' : delta === -1 ? 'left' : delta > 0 ? 'down' : 'up');
       }
       return;
@@ -454,7 +454,11 @@ export class LibraryView {
       else if (action === 'down') {
         if (this.games.length) this.setZone('grid');
         else this.setZone('filter');
-      } else if (action === 'up') sfx.bump();
+      } else if (action === 'up') {
+        // Up from the tabs: back to Home's tile, as the way in, backwards.
+        if (this.entryFrom && this.router.stack[this.router.stack.length - 2] === 'home') this.exitToHome();
+        else sfx.bump();
+      }
       else return false;
       return true;
     }
@@ -521,6 +525,7 @@ export class LibraryView {
    * sort button comes in, and the tabs last (0.38 s on).
    */
   playEntry(from) {
+    this.entryFrom = from;
     const el = this.el;
     const ease = 'cubic-bezier(0.25, 0.7, 0.3, 1)';
     this.grid.classList.remove('stagger');
@@ -544,9 +549,55 @@ export class LibraryView {
     this.entryTimer = setTimeout(() => el.classList.remove('from-home', 'anim-in'), 650);
   }
 
+  /**
+   * Back to Home's Game Library tile (Up from the tabs): the way in, backwards.
+   * The covers slide down to where Home previews them, the badge and name go
+   * back to the tile and its name, the tabs and sort button fade; then Home
+   * takes over in place (its preview is where the covers are).
+   */
+  exitToHome() {
+    if (this.exiting) return;
+    this.exiting = true;
+    sfx.move();
+    const from = this.entryFrom;
+    const ease = 'cubic-bezier(0.25, 0.7, 0.3, 1)';
+    const ms = 220;
+    // The covers from the top, as Home shows them.
+    if (this.gridNav) this.gridNav.set(0, { silent: true });
+    this.applyZone();
+    this.grid.style.transition = 'none';
+    this.grid.style.transform = '';
+    void this.grid.offsetHeight;
+    this.grid.style.transition = '';
+    const anims = [];
+    const fly = (node, rect, { scale = true } = {}) => {
+      if (!node || !rect || !rect.width) return;
+      const r = node.getBoundingClientRect();
+      if (!r.width) return;
+      const s = scale ? rect.width / r.width : 1;
+      const dx = rect.left + rect.width / 2 - (r.left + r.width / 2);
+      const dy = rect.top + rect.height / 2 - (r.top + r.height / 2);
+      anims.push(node.animate([{ transform: 'none' }, { transform: `translate(${dx}px, ${dy}px) scale(${s})` }], { duration: ms, easing: ease, fill: 'forwards' }));
+    };
+    fly(this.el.querySelector('.lib-badge'), from.tile);
+    fly(this.el.querySelector('.lib-title'), from.title, { scale: false });
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 10;
+    anims.push(this.gridWrap.animate([{ transform: 'none' }, { transform: `translateY(${11.2 * rem}px)` }], { duration: ms, easing: ease, fill: 'forwards' }));
+    for (const node of [this.filterBtn, this.el.querySelector('.lib-tabs')]) anims.push(node.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 100, easing: 'linear', fill: 'forwards' }));
+    setTimeout(() => {
+      this.router.back({ morph: true, fromLibrary: true });
+      setTimeout(() => {
+        anims.forEach((a) => a.cancel());
+        this.exiting = false;
+      }, 200);
+    }, ms);
+  }
+
   show(params = {}, dir) {
     // From Home's tile: no screen change (see playEntry); set before anything measures.
     if (params.fromHome) this.el.classList.add('from-home');
+    // Opened some other way: Up from the tabs has no tile to go back to.
+    else if (dir !== 'back' && dir !== 'same') this.entryFrom = null;
     this.active = true;
     const keep = dir === 'back' || !!params.keep;
     if (params.tab && params.tab !== this.tab) this.tab = params.tab;

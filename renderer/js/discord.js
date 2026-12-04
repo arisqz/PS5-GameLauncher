@@ -14,7 +14,7 @@ api.on('discord:state', (s) => {
   party.state = s;
   emit('discord');
   if (prev && prev.status !== 'ready' && s.status === 'ready' && prev.status === 'authorizing') {
-    pushNotification({ title: 'Discord connected', body: s.user ? t('Signed in as {name}', { name: s.user.name }) : '', icon: 'party', duringSetup: document.body.classList.contains('in-setup') });
+    pushNotification({ title: 'Discord connected', body: s.user ? t('Signed in as {name}', { name: s.user.name }) : '', icon: 'party', template: 'A', duringSetup: document.body.classList.contains('in-setup') });
   }
 });
 

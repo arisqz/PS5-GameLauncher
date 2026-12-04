@@ -166,10 +166,10 @@ export async function steamGridDBPicker(game) {
             try {
               await api.sgdbApply(game.id, chosenKind, it.id);
               applied.set(chosenKind, it.id);
-              pushNotification({ title: 'Artwork updated', body: game.name, icon: 'image', silent: false });
+              pushNotification({ title: 'Artwork updated', body: game.name, icon: 'image', gameId: game.id, silent: false });
             } catch (e) {
               sfx.error();
-              pushNotification({ title: "Couldn't download artwork", body: errorText(e), icon: 'info' });
+              pushNotification({ error: true, title: "Can't download artwork", body: errorText(e), icon: 'info', template: 'A', gameId: game.id });
             } finally { busyId = null; if (!ctl.closed) render(true); }
           } },
         ] });

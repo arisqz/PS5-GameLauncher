@@ -9,11 +9,53 @@
   inset: 0;
   background: linear-gradient(180deg, rgba(0, 0, 0, 0.2) 0%, rgba(0, 0, 0, 0.35) 55%, rgba(0, 0, 0, 0.6) 100%);
   opacity: 0;
-  transition: opacity 0.35s var(--ease);
+  transition: opacity 0.3s var(--ps5-blast);
 }
 
 .qm.open .qm-shade {
   opacity: 1;
+}
+
+/* A 30th Anniversary design's art (System › Appearance, js/views/quickmenu.js),
+   placed as on the PS5: the corner top right, the band from the bottom left
+   (the screen's width); they fade in and out with the menu (its 0.3 s). On
+   the art the bar has no dark band of its own, as there. */
+.qm-art {
+  position: absolute;
+  background: center / 100% 100% no-repeat;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.3s var(--ease);
+}
+
+.qm-art-top {
+  top: 0;
+  right: 0;
+}
+
+.qm-art-bottom {
+  left: 0;
+  bottom: 0;
+  width: 100%;
+}
+
+.qm.open .qm-art {
+  opacity: 1;
+}
+
+.qm.closing .qm-art {
+  opacity: 0;
+}
+
+.qm.has-art .qm-bar {
+  background: none;
+}
+
+/* The PS2 design puts its key guide on a dark mat (key-guide.overlay.fill). */
+html[data-appearance="ps2"] .qm.has-art .qm-hints {
+  padding: 0.6rem 1.4rem;
+  border-radius: 1rem;
+  background: rgb(var(--mat) / 0.88);
 }
 
 .qm-top {
@@ -21,7 +63,7 @@
   top: 3.6rem;
   right: 7rem;
   opacity: 0;
-  transition: opacity 0.4s var(--ease);
+  transition: opacity 0.3s var(--ps5-blast);
 }
 
 .qm.open .qm-top {
@@ -34,10 +76,11 @@
 }
 
 /* Cards ----------------------------------------------------------------- */
-/* As on the PS5 (from a recording, frame by frame): the selected card is
-   bigger (43.5 x 52.5rem against 36 x 39.6rem), the cards share their bottom
-   line, and the row slides (about 0.4 s) so the selected card stands in the
-   slot at the left; the card before it peeks in at the screen's edge. */
+/* As the PS5's control centre cards (its activity cards, from its code): 36 x
+   40rem, the selected one 43.2 x 52rem, growing in 0.3 s (Blast). The cards
+   share their bottom line, and the row slides (about 0.4 s, from a recording)
+   so the selected card stands in the slot at the left; the card before it
+   peeks in at the screen's edge. */
 .qm-cards {
   position: absolute;
   left: 8.6rem;
@@ -46,7 +89,7 @@
   align-items: flex-end;
   gap: 1.6rem;
   translate: calc(var(--qi, 0) * -37.6rem) 0;
-  transition: opacity 0.3s var(--ease), transform 0.4s var(--ease-out), translate 0.42s cubic-bezier(0.2, 0.75, 0.25, 1);
+  transition: opacity 0.3s var(--ps5-blast), transform 0.3s var(--ps5-blast), translate 0.42s cubic-bezier(0.2, 0.75, 0.25, 1);
 }
 
 .qm.panel-open .qm-cards {
@@ -58,23 +101,23 @@
 .qm-card {
   flex: none;
   width: 36rem;
-  height: 39.6rem;
+  height: 40rem;
   border-radius: 1.6rem;
   background: rgba(30, 32, 39, 0.92);
   text-align: left;
   display: flex;
   flex-direction: column;
-  transition: box-shadow 0.22s var(--ease), background 0.22s, width 0.28s cubic-bezier(0.2, 0.75, 0.25, 1), height 0.28s cubic-bezier(0.2, 0.75, 0.25, 1);
+  transition: box-shadow 0.22s var(--ease), background 0.22s, width 0.3s var(--ps5-blast), height 0.3s var(--ps5-blast);
 }
 
 .qm-cards.active .qm-card.focused {
-  width: 43.5rem;
-  height: 52.5rem;
+  width: 43.2rem;
+  height: 52rem;
 }
 
 .qm-card .qc-img {
   flex: none;
-  transition: height 0.28s cubic-bezier(0.2, 0.75, 0.25, 1);
+  transition: height 0.3s var(--ps5-blast);
 }
 
 .qm-cards.active .qm-card.focused .qc-img {
@@ -90,12 +133,13 @@
   height: 34.5rem;
 }
 
+/* In and out with the menu (the PS5's 0.3 s, Blast). */
 .qm-card.anim {
-  animation: qmCardIn 0.55s var(--ease-out) both;
+  animation: qmCardIn 0.3s var(--ps5-blast) both;
 }
 
 .qm.closing .qm-card {
-  animation: qmCardOut 0.25s var(--ease) both;
+  animation: qmCardOut 0.3s var(--ps5-blast) both;
 }
 
 @keyframes qmCardIn {
@@ -141,22 +185,28 @@
   filter: drop-shadow(0 0.4rem 1.2rem rgba(0, 0, 0, 0.7));
 }
 
+/* The card's words, as the PS5's (from its code): 2.4rem in from the sides
+   and 1.6rem up from the bottom; the title Normal and bold, the line above
+   and below it XSmall at 70%. */
 .qc-text {
-  padding: 2rem 2.4rem;
+  margin-top: auto;
+  padding: 1.2rem 2.4rem 1.6rem;
 }
 
 .qc-cap {
-  font-size: 1.9rem;
-  color: var(--text-3);
+  font-size: var(--ps-xs);
+  font-weight: 300;
+  line-height: 1.25;
+  color: rgb(255 255 255 / 0.7);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .qc-title {
-  margin-top: 0.8rem;
-  font-size: 2.5rem;
-  font-weight: 600;
+  margin-top: 0.4rem;
+  font-size: var(--ps-normal);
+  font-weight: 700;
   line-height: 1.25;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -173,7 +223,7 @@
   height: 16rem;
   background: linear-gradient(180deg, rgba(8, 9, 13, 0) 0%, rgba(8, 9, 13, 0.78) 45%, rgba(8, 9, 13, 0.92) 100%);
   transform: translateY(100%);
-  transition: transform 0.45s var(--ease-out);
+  transition: transform 0.3s var(--ps5-blast);
 }
 
 .qm.open .qm-bar {
@@ -262,7 +312,7 @@
   right: 7rem;
   bottom: 5.4rem;
   opacity: 0;
-  transition: opacity 0.4s var(--ease) 0.15s;
+  transition: opacity 0.3s var(--ps5-blast) 0.1s;
   font-size: 1.8rem;
 }
 
@@ -288,21 +338,33 @@
   padding: 2rem;
   pointer-events: auto;
   box-shadow: 0 2rem 6rem rgba(0, 0, 0, 0.55);
-  animation: panelUp 0.38s var(--ease-out) both;
+  animation: panelRise 0.3s var(--ps5-blast) both, panelFade 0.25s var(--ps5-blast) 0.05s both;
 }
 
+/* As the PS5's function cards (from its code): in, a fade of 0.25 s after
+   0.05 s while it rises in 0.3 s (Blast); out, a 0.1 s fade. */
 .qm-panel.out {
-  animation: panelDown 0.24s var(--ease) both;
+  animation: panelOut 0.1s linear both;
   pointer-events: none;
 }
 
-@keyframes panelUp {
-  from { opacity: 0; transform: translateY(3rem) scale(0.97); }
-  to { opacity: 1; transform: none; }
+@keyframes panelRise {
+  from { transform: translateY(2rem); }
+  to { transform: none; }
 }
 
+@keyframes panelFade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes panelOut {
+  to { opacity: 0; }
+}
+
+/* Going with the whole menu (its 0.3 s). */
 @keyframes panelDown {
-  to { opacity: 0; transform: translateY(2rem) scale(0.98); }
+  to { opacity: 0; transform: translateY(3rem); }
 }
 
 .qp-head {
@@ -452,8 +514,8 @@
 }
 
 .qp-btn.sel {
-  background: #fff;
-  color: #111;
+  background: rgb(var(--fill));
+  color: #141414;
   box-shadow: 0 0 0 0.3rem rgba(255, 255, 255, 0.35), 0 0.8rem 2.4rem rgba(0, 0, 0, 0.4);
   transform: scale(1.06);
 }
@@ -631,8 +693,10 @@
 
 .qc-sub {
   margin-top: 0.4rem;
-  font-size: 1.9rem;
-  color: var(--text-2);
+  font-size: var(--ps-xs);
+  font-weight: 300;
+  line-height: 1.25;
+  color: rgb(255 255 255 / 0.7);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -701,10 +765,9 @@
   to { transform: none; }
 }
 
-/* ---- Focus ring / glint integration ---------------------------------- */
+/* ---- Focus ring integration ---------------------------------- */
 .qm-card {
   --fx-r: 1.6rem;
-  --glint: 0.18;
 }
 
 .qm-card .qc-img {
@@ -737,8 +800,6 @@
   );
   --fx-r: 3.3rem;
   --fx-gap: 0.42rem;
-  --fx-w: 0.26rem;
-  --glint: 0.5;
   --qm-indicator-shift: 0rem;
 }
 
@@ -794,21 +855,246 @@
   box-shadow: none;
 }
 
-/* The PS5's ring (and its light) reaches nearly to the panel's sides, 0.25rem
-   in, with square-ish corners (measured on a screenshot of the Sound panel).
-   Drawn wider than the row, into the panel's padding, so nothing moves. */
+/* The quick menu's panels, as the PS5's (measured on screenshots of its Sound
+   and Mic panels at 1080p; widths from its control centre's code: 652 px and,
+   with sliders, 784 px, at most 810 px tall): 65.2rem wide, 78.4rem with sliders, their bottoms
+   19.9rem up, centred over their icon, corners 1.2rem, a dark grey a little
+   lighter towards the bottom left. The name small and grey 2.4rem in, the
+   first row 7.7rem down; rows 9.8rem apart: a solid icon 2.8rem in, the name
+   10rem in, a value or slider (23.8rem) ending 2.4rem from the right; section
+   names small and grey; a faint line between rows (not round the focused
+   one); the ring 0.3rem in from the sides, square-ish. Sizes for the
+   PlayStation font, with the default font's equivalents. */
+.qm-panel:not(.gamebase) {
+  bottom: 19.9rem;
+  width: 65.2rem;
+  max-height: min(81rem, calc(100% - 26rem));
+  padding: 0 0.3rem 1.7rem;
+  border-radius: 1.2rem;
+  background: linear-gradient(30deg, rgb(41, 43, 47), rgb(23, 24, 28) 70%);
+}
+
+.qm-panel.wide:not(.gamebase) {
+  width: 78.4rem;
+}
+
+.qm-panel:not(.gamebase) .qp-head {
+  height: 7.7rem;
+  padding: 0 2.1rem;
+  gap: 1.4rem;
+  font-size: 2.9rem;
+  font-weight: 300;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.qm-panel:not(.gamebase) .qp-rows {
+  gap: 0;
+}
+
 .qm-panel:not(.gamebase) .qp-row {
   --fx-r: 0.4rem;
-  --qp-reach: 1.75rem;
+  gap: 2.4rem;
+  min-height: 9.8rem;
+  padding: 1rem 2.1rem 1rem 2.5rem;
+  border-radius: 0.4rem;
 }
 
-.qm-panel:not(.gamebase) .qp-row.fx-in::before,
-.qm-panel:not(.gamebase) .qp-row > .fx-wave {
-  inset: 0 calc(-1 * var(--qp-reach));
+.qm-panel:not(.gamebase) .qp-ic {
+  flex: none;
+  width: 4.8rem;
+  font-size: 4.2rem;
+  color: #fff;
 }
 
-.qm-panel:not(.gamebase) .qp-row.fx-in::after {
-  inset: calc(var(--fx-w) + 0.15rem) calc(var(--fx-w) + 0.15rem - var(--qp-reach));
+.qm-panel:not(.gamebase) .qp-label {
+  font-size: 3.3rem;
+  font-weight: 300;
+}
+
+.qm-panel:not(.gamebase) .qp-sub {
+  font-size: 2.2rem;
+}
+
+/* Descriptions, as the PS5's list rows (PUI DescriptionListItem, shown for
+   the focused row only): 2.4rem light in the secondary grey (white 72%),
+   0.8rem under the name and 0.6rem over the row's end. The row opens to it in
+   0.2s, 0.07s after it gains focus. The name and the icon (and a value) stay
+   where they are, level at the top (the PS5 pins the icon there too). */
+.qp-desc {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 0.2s var(--ps5-blast), opacity 0.2s var(--ps5-blast);
+}
+
+.qp-desc > span {
+  min-height: 0;
+  overflow: hidden;
+  font-size: var(--ps-xs);
+  font-weight: 300;
+  line-height: 1.3;
+  color: rgb(255 255 255 / 0.72);
+  white-space: normal;
+}
+
+.qp-desc > span::before {
+  content: "";
+  display: block;
+  height: 0.8rem;
+}
+
+/* (0.6rem, plus the 0.6rem our ring takes inside the row: the PS5 draws it outside.) */
+.qp-desc > span::after {
+  content: "";
+  display: block;
+  height: 1.2rem;
+}
+
+.qp-row.focused .qp-desc {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition-delay: 0.07s;
+}
+
+.qm-panel:not(.gamebase) .qp-row.has-desc {
+  align-items: flex-start;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+.qm-panel:not(.gamebase) .qp-row.has-desc > .qp-ic,
+.qm-panel:not(.gamebase) .qp-row.has-desc > .qp-val,
+.qm-panel:not(.gamebase) .qp-row.has-desc > .qp-chev {
+  height: 9.8rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.qm-panel:not(.gamebase) .qp-row.has-desc > .switch {
+  margin-top: calc((9.8rem - 3.17rem) / 2);
+}
+
+.qm-panel:not(.gamebase) .qp-row.has-desc > .qp-text {
+  gap: 0;
+  padding-top: calc((9.8rem - 4rem) / 2);
+}
+
+.qm-panel:not(.gamebase) .qp-row.has-desc .qp-label {
+  line-height: 4rem;
+}
+
+/* A secondary line too (a Bluetooth device's state): both lines centred in the row. */
+.qm-panel:not(.gamebase) .qp-row.has-desc.has-sub > .qp-text {
+  padding-top: calc((9.8rem - 7rem) / 2);
+}
+
+.qm-panel:not(.gamebase) .qp-row.has-desc .qp-sub {
+  line-height: 3rem;
+}
+
+/* A controller's battery on the right, as in the PS5's Accessories card:
+   its battery icon (the PS5's own when there, else a drawn one). */
+.qp-batt-ic {
+  flex: none;
+  display: flex;
+  align-items: center;
+  font-size: 4.2rem;
+  color: #fff;
+}
+
+.qp-batt {
+  position: relative;
+  flex: none;
+  width: 3.2rem;
+  height: 1.6rem;
+  margin-right: 0.8rem;
+  padding: 0.22rem;
+  border: 0.2rem solid currentColor;
+  border-radius: 0.4rem;
+  color: #fff;
+}
+
+.qp-batt::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: -0.56rem;
+  width: 0.28rem;
+  height: 0.6rem;
+  margin-top: -0.3rem;
+  border-radius: 0 0.14rem 0.14rem 0;
+  background: currentColor;
+}
+
+.qp-batt i {
+  display: block;
+  width: var(--lvl, 0%);
+  height: 100%;
+  border-radius: 0.14rem;
+  background: currentColor;
+}
+
+.qp-batt.low i {
+  background: #e5484d;
+}
+
+.qp-batt.charging i {
+  background: #2fd27e;
+}
+
+.reduce-motion .qp-desc {
+  transition: none;
+}
+
+.qm-panel:not(.gamebase) .qp-val {
+  font-size: 2.6rem;
+  font-weight: 300;
+  color: rgba(255, 255, 255, 0.75);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 34rem;
+}
+
+.qm-panel:not(.gamebase) .qp-row.t-range .ps-slider {
+  width: 23.8rem;
+}
+
+.qm-panel:not(.gamebase) .qp-row.t-section {
+  min-height: 6.7rem;
+  padding: 1.7rem 2.1rem 0;
+}
+
+.qm-panel:not(.gamebase) .qp-section {
+  font-size: 2.6rem;
+  font-weight: 300;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+html.font-sst .qm-panel:not(.gamebase) .qp-head {
+  font-size: var(--ps-small);
+}
+
+html.font-sst .qm-panel:not(.gamebase) .qp-label {
+  font-size: var(--ps-normal);
+}
+
+html.font-sst .qm-panel:not(.gamebase) .qp-val,
+html.font-sst .qm-panel:not(.gamebase) .qp-section {
+  font-size: var(--ps-xs);
+}
+
+/* The line between two rows, from the names to the values' edge. */
+.qm-panel:not(.gamebase) .qp-row:not(.t-section) + .qp-row:not(.t-section) {
+  background: linear-gradient(rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.06)) no-repeat 9.7rem 0 / calc(100% - 11.8rem) 0.1rem;
+}
+
+.qm-panel:not(.gamebase) .qp-row.focused + .qp-row,
+.qm-panel:not(.gamebase) .qp-row.focused,
+.qm-panel:not(.gamebase) .qp-row.adjusting + .qp-row,
+.qm-panel:not(.gamebase) .qp-row.adjusting {
+  background-size: 0 0;
 }
 
 /* Button rows use their individual controls for feedback, not a row-wide sweep. */
@@ -822,7 +1108,6 @@
   position: relative;
   --fx-r: 4.5rem;
   --fx-gap: 0.35rem;
-  --glint: 0.4;
 }
 
 .qp-btn.sel {
@@ -834,7 +1119,7 @@
 }
 
 .qm.closing .qm-panel {
-  animation: panelDown 0.24s var(--ease) both;
+  animation: panelDown 0.3s var(--ps5-blast) both;
 }
 
 /* ---- Party (Discord) ------------------------------------------------- */
@@ -1122,7 +1407,7 @@
 }
 
 .qm-bar {
-  transition: transform 0.45s var(--ease-out), height 0.45s var(--ease-out);
+  transition: transform 0.3s var(--ps5-blast), height 0.45s var(--ease-out);
 }
 
 /* As on the PS5 (from a recording): a black band over the lower half that
@@ -1160,8 +1445,6 @@
   font-size: 2.8rem;
   --fx-r: 0.6rem;
   --fx-gap: 0rem;
-  --fx-w: 0.18rem;
-  --glint: 0.1;
 }
 
 /* No light disc while customizing; --qm-disc stays 0 too, or the disc would
@@ -1310,7 +1593,7 @@
   margin-top: 0.8rem;
   height: 0.5rem;
   border-radius: 0.25rem;
-  background: rgba(255, 255, 255, 0.18);
+  background: rgb(var(--accent) / 0.18);
   overflow: hidden;
 }
 
@@ -1319,7 +1602,7 @@
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: #fff;
+  background: rgb(var(--fill));
   transition: width 0.9s linear;
 }
 
@@ -1893,26 +2176,7 @@
    to 47% in 0.15 s (from a PS5 video). */
 .qm-panel {
   border-radius: 1.2rem;
-  background: radial-gradient(
-    ellipse farthest-corner at 3.2% 97.5%,
-    rgb(40.5, 43.4, 46.8) 0%,
-    rgb(40.2, 43, 46.2) 6%,
-    rgb(39.9, 42.6, 46) 10%,
-    rgb(39, 41.2, 45) 14%,
-    rgb(38.4, 39.6, 44.2) 18%,
-    rgb(37.5, 38.4, 42.5) 22%,
-    rgb(36.3, 36.9, 41.5) 26%,
-    rgb(34.4, 35.9, 40.4) 30%,
-    rgb(33, 34.1, 39.1) 34%,
-    rgb(31.2, 32.5, 37.4) 38%,
-    rgb(29.2, 31.4, 36.2) 42%,
-    rgb(27.8, 30.3, 35) 46%,
-    rgb(25.9, 28.6, 34) 50%,
-    rgb(24.6, 27.3, 32.3) 54%,
-    rgb(24.3, 26.4, 31.4) 58%,
-    rgb(24.6, 25.8, 30.9) 64%,
-    rgb(24.8, 25.9, 30.9) 100%
-  );
+  background: var(--light-mat);
   box-shadow: 0 2rem 6rem rgba(0, 0, 0, 0.55), inset 0 0 0 200rem rgba(18, 20, 26, 0);
   transition: box-shadow 0.1s linear;
 }
@@ -1942,4 +2206,15 @@
 .qp-row.adjusting > .fx-wave {
   opacity: 0 !important;
   transition: none !important;
+}
+
+/* The bar's solid icons as large as the PS5's (its house 2.9rem across). */
+.qm-btn .qm-ic > svg {
+  width: 3.7rem;
+  height: 3.7rem;
+}
+
+.qm-hints .glyph.p5 svg {
+  width: 3.9rem;
+  height: 3.9rem;
 }

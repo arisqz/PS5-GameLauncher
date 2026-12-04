@@ -160,7 +160,7 @@ export async function deleteGames(list) {
   }
   for (const f of res.failed) {
     const g = list.find((x) => x.id === f.id);
-    pushNotification({ title: t('Couldn’t delete {name}', { name: g ? g.name : '' }), body: t(f.error), icon: 'info', kind: 'system' });
+    pushNotification({ error: true, title: t('Couldn’t delete {name}', { name: g ? g.name : '' }), body: t(f.error), icon: 'info', kind: 'system' });
   }
   await loadStorage();
   return res.deleted.length > 0;
@@ -172,7 +172,7 @@ export async function deleteGame(game) {
   const g = st.games.find((x) => x.id === game.id);
   if (!g || !canDelete(g)) {
     sfx.error();
-    pushNotification({ title: t('Couldn’t delete {name}', { name: game.name }), body: g ? t(blockedText(g)) : t('It isn’t installed on this PC.'), icon: 'info', kind: 'system' });
+    pushNotification({ error: true, title: t('Couldn’t delete {name}', { name: game.name }), body: g ? t(blockedText(g)) : t('It isn’t installed on this PC.'), icon: 'info', kind: 'system' });
     return false;
   }
   return deleteGames([g]);

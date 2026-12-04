@@ -112,6 +112,12 @@ namespace PS5GameLauncher
             return r.TryGetValue(k, out v) && v != null ? Convert.ToInt32(v) : def;
         }
 
+        static double Dbl(Dictionary<string, object> r, string k, double def)
+        {
+            object v;
+            return r.TryGetValue(k, out v) && v != null ? Convert.ToDouble(v) : def;
+        }
+
         static long Long(Dictionary<string, object> r, string k)
         {
             object v;
@@ -189,6 +195,8 @@ namespace PS5GameLauncher
                 case "passthroughStatus": return Passthrough.Status();
                 case "dualsenseInfo": return PadInfo.List(Bool(req, "refresh"));
                 case "gamepads": return Pad.Gamepads();
+                case "padHaptic": return UiHaptics.Play(Str(req, "name"), Str(req, "pcm"), Dbl(req, "gain", 1));
+                case "padHapticStatus": return UiHaptics.Status();
                 case "drives":
                     // Local drives (Settings › Storage): letter, label, size and free space.
                     return DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady).Select(d => new Dictionary<string, object>
@@ -1939,7 +1947,7 @@ namespace PS5GameLauncher
             Lib.SetDualSenseOutputCallback(v.Dev, v.OnOutput);
             if (v.Bluetooth)
             {
-                v.Haptics = new BluetoothHaptics(v.Out);
+                v.Haptics = new BluetoothHaptics(v.Out, v.Path);
                 v.Speaker = NewSpeaker(v);
                 v.OnHaptics = (h, pcm, length) => v.Haptics.Push(pcm, (int)length);
                 v.OnReset = h =>
@@ -2525,6 +2533,20 @@ namespace PS5GameLauncher
             get { lock (VirtualSlots) return expectVirtual > 0 && Environment.TickCount - expectUntil < 0; }
         }
 
+        /// <summary>The writer to a passthrough pad's real controller, if it has one (UiHaptics).</summary>
+        public static PadWriter WriterFor(string path)
+        {
+            Virtual v;
+            lock (Gate) return Pads.TryGetValue(path, out v) ? v.Out : null;
+        }
+
+        /// <summary>A game streams HD haptics to this real Bluetooth controller right now (UiHaptics mixes into them).</summary>
+        public static bool GameHapticsActive(string path)
+        {
+            Virtual v;
+            lock (Gate) return Pads.TryGetValue(path, out v) && v.Haptics != null && Environment.TickCount - v.Haptics.LastSend < 40;
+        }
+
         /// <summary>A real DualSense showed up (called from the HID reader).</summary>
         public static void OnConnected(string path, string pid)
         {
@@ -2822,13 +2844,19 @@ namespace PS5GameLauncher
         {
             const int Factor = 16;
             readonly PadWriter writer;
+            readonly string path;
             readonly object gate = new object();
             readonly byte[] frames = new byte[64];
             byte[] pcm = new byte[0];
             int filled, n, sumLeft, sumRight;
             byte seq, counter;
+            public volatile int LastSend = Environment.TickCount - 100000; // when the game's stream last sent (UiHaptics mixes into it)
 
-            public BluetoothHaptics(PadWriter writer) { this.writer = writer; }
+            public BluetoothHaptics(PadWriter writer, string path)
+            {
+                this.writer = writer;
+                this.path = path;
+            }
 
             /// <summary>Called on libVIIPER's thread with the PCM of one USB transfer.</summary>
             public void Push(IntPtr data, int length)
@@ -2872,11 +2900,13 @@ namespace PS5GameLauncher
                 r[5] = r[6] = r[7] = r[8] = r[9] = 0x40;
                 r[10] = counter++;
                 r[11] = 0x92; r[12] = 0x40; // packet 0x12 (sized, 64 bytes): haptics
+                UiHaptics.MixInto(path, frames); // the launcher's menu haptics, while it's in front
                 Array.Copy(frames, 0, r, 13, frames.Length);
                 var crc = Crc32(new byte[] { 0xA2 }, 0, 1, 0xFFFFFFFF);
                 crc = ~Crc32(r, 0, 138, crc);
                 r[138] = (byte)crc; r[139] = (byte)(crc >> 8); r[140] = (byte)(crc >> 16); r[141] = (byte)(crc >> 24);
                 writer.PostHaptics(r);
+                LastSend = Environment.TickCount;
             }
         }
 
@@ -2901,7 +2931,7 @@ namespace PS5GameLauncher
         static OpusFrameEncoder NewOpus() { return new OpusFrameEncoder(); }
 
         /// <summary>A Bluetooth report's CRC (seeded with 0xA2) over its first len bytes, written after them.</summary>
-        static void PutCrc(byte[] r, int len)
+        internal static void PutCrc(byte[] r, int len)
         {
             var crc = Crc32(new byte[] { 0xA2 }, 0, 1, 0xFFFFFFFF);
             crc = ~Crc32(r, 0, len, crc);
@@ -3697,7 +3727,7 @@ namespace PS5GameLauncher
             }
         }
 
-        static IntPtr Format()
+        internal static IntPtr Format()
         {
             // WAVEFORMATEXTENSIBLE: 4 channels (FL FR BL BR), 16-bit PCM, 48 kHz.
             var b = new byte[40];
@@ -3771,6 +3801,414 @@ namespace PS5GameLauncher
         }
 
         public void Dispose() { stop = true; }
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* The PS5's menu haptics on a DualSense                              */
+    /* ------------------------------------------------------------------ */
+
+    /// <summary>
+    /// The PS5 menus' haptics: its *_vibration waveforms (48 kHz stereo, one channel
+    /// per voice coil; the launcher sends each once, from sounds/ps5/haptics) played
+    /// on the DualSense pressed last, with the UI sounds they belong to. Over USB they
+    /// go to the pad's own audio device (channels 3-4, where games put theirs); over
+    /// Bluetooth as report 0x32 (3 kHz, 8-bit, as BluetoothHaptics sends a game's),
+    /// streamed on for a few seconds after, since a pad whose haptics went idle plays
+    /// a short tap wrongly (from idle it gets a few silent reports first). While a
+    /// game on a passthrough pad streams haptics of its own, these are mixed in.
+    /// </summary>
+    static class UiHaptics
+    {
+        static readonly object Gate = new object();
+        static readonly Dictionary<string, short[]> Waves = new Dictionary<string, short[]>();
+        static readonly Dictionary<string, Player> Players = new Dictionary<string, Player>();
+        static volatile string lastPad;
+        static volatile bool lastBluetooth;
+        static int played;
+
+        /// <summary>A button or stick of a PlayStation pad moved (the HID reader): haptics go to it.</summary>
+        public static void Pressed(string path, bool bluetooth)
+        {
+            lastBluetooth = bluetooth;
+            lastPad = path;
+        }
+
+        public static void Gone(string path)
+        {
+            Player p;
+            lock (Gate)
+            {
+                if (lastPad == path) lastPad = null;
+                if (!Players.TryGetValue(path, out p)) return;
+                Players.Remove(path);
+            }
+            p.Dispose();
+        }
+
+        /// <summary>
+        /// Plays a waveform. pcm (base64, 16-bit stereo, 48 kHz) comes with a name's
+        /// first use; without it, a name this helper doesn't have answers need = true.
+        /// </summary>
+        public static object Play(string name, string pcm, double gain)
+        {
+            short[] wave;
+            name = name ?? "";
+            lock (Gate)
+            {
+                if (!string.IsNullOrEmpty(pcm))
+                {
+                    var b = Convert.FromBase64String(pcm);
+                    wave = new short[b.Length / 4 * 2];
+                    Buffer.BlockCopy(b, 0, wave, 0, wave.Length * 2);
+                    Waves[name] = wave;
+                }
+                else if (!Waves.TryGetValue(name, out wave)) return new Dictionary<string, object> { { "need", true } };
+            }
+            var path = lastPad;
+            if (path == null || gain <= 0) return new Dictionary<string, object> { { "played", false } };
+            Player p;
+            lock (Gate)
+            {
+                if (!Players.TryGetValue(path, out p))
+                {
+                    p = lastBluetooth ? (Player)new BluetoothPlayer(path) : new WiredPlayer(path);
+                    Players[path] = p;
+                }
+            }
+            p.Add(wave, Math.Min(gain, 2));
+            Interlocked.Increment(ref played);
+            return new Dictionary<string, object> { { "played", true } };
+        }
+
+        public static object Status()
+        {
+            lock (Gate)
+            {
+                return new Dictionary<string, object>
+                {
+                    { "pad", lastPad ?? "" }, { "bluetooth", lastBluetooth }, { "played", played },
+                    { "waves", Waves.Keys.ToList() }, { "players", Players.Values.Select(p => p.Describe()).ToList() },
+                };
+            }
+        }
+
+        /// <summary>For a game's Bluetooth haptics (BluetoothHaptics): ours mixed into its next 32 frames.</summary>
+        public static void MixInto(string path, byte[] frames)
+        {
+            Player p;
+            lock (Gate) Players.TryGetValue(path, out p);
+            var bt = p as BluetoothPlayer;
+            if (bt != null) bt.MixInto(frames);
+        }
+
+        static byte Clip8(int v) { return (byte)(sbyte)Math.Max(-128, Math.Min(127, v)); }
+        static short Clip16(int v) { return (short)Math.Max(-32768, Math.Min(32767, v)); }
+
+        /// <summary>Stereo frames waiting to play, added together; what's taken is cleared.</summary>
+        sealed class Mixer
+        {
+            readonly int[] ring;
+            readonly int cap;
+            int head, pending;
+
+            public Mixer(int frames) { cap = frames; ring = new int[frames * 2]; }
+
+            public int Pending { get { return pending; } }
+
+            /// <summary>Adds stereo frames (interleaved) starting `at` frames from now.</summary>
+            public void Add(int[] stereo, int at)
+            {
+                var n = Math.Min(stereo.Length / 2, cap - at);
+                for (int i = 0; i < n; i++)
+                {
+                    var k = (head + at + i) % cap * 2;
+                    ring[k] += stereo[i * 2];
+                    ring[k + 1] += stereo[i * 2 + 1];
+                }
+                pending = Math.Max(pending, at + n);
+            }
+
+            public void Take(int[] dst, int frames)
+            {
+                for (int i = 0; i < frames; i++)
+                {
+                    var k = (head + i) % cap * 2;
+                    dst[i * 2] = ring[k];
+                    dst[i * 2 + 1] = ring[k + 1];
+                    ring[k] = ring[k + 1] = 0;
+                }
+                head = (head + frames) % cap;
+                pending = Math.Max(0, pending - frames);
+            }
+
+            public void Clear()
+            {
+                Array.Clear(ring, 0, ring.Length);
+                pending = 0;
+            }
+        }
+
+        abstract class Player : IDisposable
+        {
+            protected const int KeepAlive = 4000; // ms streamed on after the last waveform
+            protected readonly string Path;
+            protected readonly object Lock = new object();
+            protected readonly AutoResetEvent Wake = new AutoResetEvent(false);
+            protected volatile bool Stop;
+
+            protected Player(string path) { Path = path; }
+
+            public abstract void Add(short[] wave, double gain);
+            public abstract string Describe();
+
+            public void Dispose()
+            {
+                Stop = true;
+                Wake.Set();
+            }
+        }
+
+        /// <summary>Report 0x32 every 10.67 ms: 32 stereo frames at 3 kHz, 8-bit.</summary>
+        sealed class BluetoothPlayer : Player
+        {
+            const int Rate = 3000, PerReport = 32, Warmup = 3;
+            static readonly double Period = System.Diagnostics.Stopwatch.Frequency * (double)PerReport / Rate;
+
+            [DllImport("winmm.dll")] static extern int timeBeginPeriod(int ms);
+            [DllImport("winmm.dll")] static extern int timeEndPeriod(int ms);
+
+            readonly Mixer mix = new Mixer(Rate * 4);
+            readonly int[] chunk = new int[PerReport * 2];
+            readonly int[] mixed = new int[PerReport * 2];
+            volatile bool streaming;
+            Passthrough.PadWriter own;
+            byte seq, counter;
+            int sent, mixedIn;
+
+            public BluetoothPlayer(string path) : base(path)
+            {
+                new Thread(Run) { IsBackground = true, Name = "ui-haptics", Priority = ThreadPriority.AboveNormal }.Start();
+            }
+
+            public override string Describe()
+            {
+                return "bluetooth " + (streaming ? "streaming" : "idle") + ", reports " + sent + ", mixed into the game's " + mixedIn;
+            }
+
+            public override void Add(short[] wave, double gain)
+            {
+                // 16 frames of 48 kHz averaged into one: 3 kHz, the pad's own rate (as BluetoothHaptics).
+                var frames = wave.Length / 2 / 16;
+                var s = new int[frames * 2];
+                for (int i = 0; i < frames; i++)
+                {
+                    int l = 0, r = 0;
+                    for (int k = 0; k < 16; k++)
+                    {
+                        l += wave[(i * 16 + k) * 2];
+                        r += wave[(i * 16 + k) * 2 + 1];
+                    }
+                    s[i * 2] = (int)(l / 16 * gain);
+                    s[i * 2 + 1] = (int)(r / 16 * gain);
+                }
+                lock (Lock) mix.Add(s, streaming ? 0 : Warmup * PerReport);
+                Wake.Set();
+            }
+
+            public void MixInto(byte[] frames)
+            {
+                lock (Lock)
+                {
+                    if (mix.Pending == 0) return;
+                    mix.Take(mixed, PerReport);
+                }
+                for (int i = 0; i < PerReport * 2; i++) frames[i] = Clip8((sbyte)frames[i] + (mixed[i] >> 8));
+                mixedIn++;
+            }
+
+            void Run()
+            {
+                while (!Stop)
+                {
+                    Wake.WaitOne(1000);
+                    lock (Lock) if (mix.Pending == 0) continue;
+                    timeBeginPeriod(1);
+                    try { Stream(); }
+                    catch { lock (Lock) mix.Clear(); }
+                    finally
+                    {
+                        timeEndPeriod(1);
+                        streaming = false;
+                    }
+                }
+                if (own != null) own.Dispose();
+            }
+
+            void Stream()
+            {
+                double due = System.Diagnostics.Stopwatch.GetTimestamp();
+                var lastSound = Environment.TickCount;
+                streaming = true;
+                while (!Stop)
+                {
+                    bool any;
+                    lock (Lock) any = mix.Pending > 0;
+                    if (any) lastSound = Environment.TickCount;
+                    else if (Environment.TickCount - lastSound > KeepAlive) return;
+                    // A game streaming its own carries ours (MixInto); otherwise this sends.
+                    if (!Passthrough.GameHapticsActive(Path))
+                    {
+                        lock (Lock) mix.Take(chunk, PerReport);
+                        Send();
+                    }
+                    due += Period;
+                    var now = System.Diagnostics.Stopwatch.GetTimestamp();
+                    if (due < now - Period) due = now; // stalled: carry on from now
+                    while (!Stop)
+                    {
+                        var left = (due - System.Diagnostics.Stopwatch.GetTimestamp()) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                        if (left <= 0) break;
+                        Thread.Sleep(left > 2 ? (int)left - 1 : 1);
+                    }
+                }
+            }
+
+            void Send()
+            {
+                // A passthrough pad's own writer, so its reports and these take turns.
+                var w = Passthrough.WriterFor(Path);
+                if (w == null)
+                {
+                    if (own == null) own = new Passthrough.PadWriter(Path, true);
+                    w = own;
+                }
+                var r = new byte[w.Length];
+                r[0] = 0x32;
+                r[1] = (byte)(seq << 4);
+                seq = (byte)((seq + 1) & 0x0F);
+                r[2] = 0x91; r[3] = 0x07; // packet 0x11 (sized, 7 bytes): mic off, buffer lengths
+                r[4] = 0xFE;
+                r[5] = r[6] = r[7] = r[8] = r[9] = 0x40;
+                r[10] = counter++;
+                r[11] = 0x92; r[12] = 0x40; // packet 0x12 (sized, 64 bytes): haptics
+                for (int i = 0; i < PerReport * 2; i++) r[13 + i] = Clip8(chunk[i] >> 8);
+                Passthrough.PutCrc(r, 138);
+                w.PostHaptics(r);
+                sent++;
+            }
+        }
+
+        /// <summary>The pad's audio device (shared mode, 4 channels): the haptics on channels 3-4.</summary>
+        sealed class WiredPlayer : Player
+        {
+            readonly Mixer mix = new Mixer(48000 * 4);
+            string state = "idle";
+
+            public WiredPlayer(string path) : base(path)
+            {
+                new Thread(Run) { IsBackground = true, Name = "ui-haptics-usb", Priority = ThreadPriority.AboveNormal }.Start();
+            }
+
+            public override string Describe() { return "usb " + state; }
+
+            public override void Add(short[] wave, double gain)
+            {
+                var s = new int[wave.Length];
+                for (int i = 0; i < s.Length; i++) s[i] = (int)(wave[i] * gain);
+                lock (Lock) mix.Add(s, 0);
+                Wake.Set();
+            }
+
+            void Run()
+            {
+                while (!Stop)
+                {
+                    Wake.WaitOne(1000);
+                    lock (Lock) if (mix.Pending == 0) continue;
+                    try { Stream(); }
+                    catch (Exception e)
+                    {
+                        state = "failed: " + e.Message;
+                        lock (Lock) mix.Clear();
+                    }
+                }
+            }
+
+            void Stream()
+            {
+                var endpoint = Endpoints.ForDevice(Path);
+                if (endpoint == null)
+                {
+                    state = "no audio device";
+                    lock (Lock) mix.Clear();
+                    return;
+                }
+                IAudioClient client = null;
+                var fmt = WiredOutput.Format();
+                try
+                {
+                    var en = (IMMDeviceEnumerator)new MMDeviceEnumerator();
+                    IMMDevice dev;
+                    Marshal.ThrowExceptionForHR(en.GetDevice(endpoint, out dev));
+                    var iid = typeof(IAudioClient).GUID;
+                    object o;
+                    Marshal.ThrowExceptionForHR(dev.Activate(ref iid, 23, IntPtr.Zero, out o));
+                    client = (IAudioClient)o;
+                    using (var wake = new AutoResetEvent(false))
+                    {
+                        // Shared mode (a game's own stream mixes with this), 20 ms, woken every device period.
+                        Marshal.ThrowExceptionForHR(client.Initialize(0, 0x00040000 | 0x80000000 | 0x08000000, 200000, 0, fmt, IntPtr.Zero));
+                        Marshal.ThrowExceptionForHR(client.SetEventHandle(wake.SafeWaitHandle.DangerousGetHandle()));
+                        uint size;
+                        client.GetBufferSize(out size);
+                        var riid = typeof(IAudioRenderClient).GUID;
+                        object ro;
+                        Marshal.ThrowExceptionForHR(client.GetService(ref riid, out ro));
+                        var render = (IAudioRenderClient)ro;
+                        var frames = new int[size * 2];
+                        var bytes = new byte[size * 8];
+                        Marshal.ThrowExceptionForHR(client.Start());
+                        state = "playing";
+                        var lastSound = Environment.TickCount;
+                        while (!Stop)
+                        {
+                            wake.WaitOne(100);
+                            uint queued;
+                            if (client.GetCurrentPadding(out queued) != 0) break;
+                            var n = (int)(size - queued);
+                            if (n <= 0) continue;
+                            bool any;
+                            lock (Lock)
+                            {
+                                any = mix.Pending > 0;
+                                mix.Take(frames, n);
+                            }
+                            if (any) lastSound = Environment.TickCount;
+                            else if (Environment.TickCount - lastSound > KeepAlive) break;
+                            Array.Clear(bytes, 0, n * 8);
+                            for (int i = 0; i < n; i++)
+                            {
+                                var l = Clip16(frames[i * 2]);
+                                var r = Clip16(frames[i * 2 + 1]);
+                                bytes[i * 8 + 4] = (byte)l; bytes[i * 8 + 5] = (byte)(l >> 8);
+                                bytes[i * 8 + 6] = (byte)r; bytes[i * 8 + 7] = (byte)(r >> 8);
+                            }
+                            IntPtr p;
+                            if (render.GetBuffer((uint)n, out p) != 0) continue;
+                            Marshal.Copy(bytes, 0, p, n * 8);
+                            render.ReleaseBuffer((uint)n, 0);
+                        }
+                        client.Stop();
+                        state = "idle";
+                    }
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(fmt);
+                    if (client != null) Marshal.ReleaseComObject(client);
+                }
+            }
+        }
     }
 
     static class Pad
@@ -4383,6 +4821,7 @@ namespace PS5GameLauncher
                         {
                             Update(src, mask);
                             Stick(src, (rx - 128) / 128.0, (ry - 128) / 128.0);
+                            if (mask > 0) UiHaptics.Pressed(path, bt);
                         }
                         PadInfo.OnReport(path, buf, read);
                         Passthrough.OnReport(path, pid, buf, read);
@@ -4394,6 +4833,7 @@ namespace PS5GameLauncher
             {
                 Update(src, 0);
                 lock (Gate) HidOpen.Remove(path);
+                UiHaptics.Gone(path);
                 PadInfo.OnGone(path);
                 Passthrough.OnGone(path);
             }

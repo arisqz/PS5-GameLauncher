@@ -197,8 +197,6 @@ body.booting.views-ready .boot-stage {
   transition: transform 0.45s var(--ease-out), scale 0.3s var(--ease);
   --fx-r: 14.5rem;
   --fx-gap: 0.75rem;
-  --fx-w: 0.32rem;
-  --glint: 0.22;
 }
 
 .ws-item.sel .ws-av {

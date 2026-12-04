@@ -1,10 +1,10 @@
 // Control-centre style quick menu (Guide / PS button, Home or F1).
 
 import { h, escapeHtml, clamp, timeAgo, bump } from '../util.js';
-import { icon } from '../icons.js';
+import { icon, ps5Icon } from '../icons.js';
 import { state, on, api, artUrl, sortGames, gamesIn, setSetting, lastActive, emit, currentGame, activeDownloads, findGame, isInstalled } from '../state.js';
 import { sfx } from '../sound.js';
-import { mouseActive, connectedPads, rumble } from '../input.js';
+import { mouseActive, connectedPads } from '../input.js';
 import { mountOverlay, FocusList, topOverlay } from '../ui/overlay.js';
 import { confirmDialog, sliderDialog, optionsMenu, textDialog } from '../ui/dialogs.js';
 import { party, discordCmd, discordConnect, statusText, inCall, conversations, discordGuilds, discordVoiceChannels, discordDirectChats, joinVoice } from '../discord.js';
@@ -12,10 +12,12 @@ import { steam, loadFriends, openFriend, friendsList, onlineCount, presenceText 
 import { openChat } from '../ui/chat.js';
 import { launchGame, PAD_EMULATION as EMULATION, emulationName, controllerModeLabel, padEmulationLabel, pickControllerMode, pickPadEmulation } from '../ui/gameactions.js';
 import { tileArt } from '../ui/tiles.js';
+import { designArt } from '../appearance.js';
+import { powerOptions } from '../power.js';
 import { renderHints } from '../ui/glyphs.js';
 import { sliderHtml, setSlider, dragSlider } from '../ui/slider.js';
 import { t } from '../i18n.js';
-import { mainBattery, modelName, powerLabel, batteryText, connectionLabel } from '../dualsense.js';
+import { mainBattery, modelName, powerLabel, batteryIcon } from '../dualsense.js';
 import { statusText as dlStatus, progressOf, fmtLeft, pulsing } from '../ui/downloads.js';
 import {
   sys,
@@ -73,6 +75,38 @@ export async function pickOutputDevice(anchor) {
 
 // Always shown; everything else can be hidden with "Customize".
 const FIXED = new Set(['home', 'game', 'notifications', 'settings', 'power']);
+
+// The bar's and the panels' icons are solid, as on the PS5 (icons.js qm*).
+const SOLID = {
+  home: 'qmHome',
+  library: 'psLibrary',
+  bell: 'qmBell',
+  party: 'qmParty',
+  search: 'tbSearch',
+  music: 'qmMusic',
+  volume: 'qmVolume',
+  mute: 'qmMute',
+  speaker: 'qmVolume',
+  bluetooth: 'qmBluetooth',
+  gamepad: 'qmPad',
+  display: 'qmDisplay',
+  settings: 'tbSettings',
+  power: 'qmPower',
+  mic: 'qmMic',
+  user: 'qmUser',
+};
+const solid = (name) => SOLID[name] || name;
+
+/** A DualSense's battery as the PS5 draws it (dualsense.js batteryIcon). */
+function batteryHtml(p) {
+  const n = typeof p.battery === 'number' && p.battery >= 0 && p.battery <= 100 ? p.battery : null;
+  const tip = escapeHtml(n === null ? t(powerLabel(p)) : `${n}% · ${t(powerLabel(p))}`);
+  const ps = ps5Icon(batteryIcon(p));
+  if (ps) return `<span class="qp-batt-ic" title="${tip}">${ps}</span>`;
+  if (n === null && p.power !== 'full') return '';
+  const lvl = p.power === 'full' ? 100 : Math.max(8, n);
+  return `<span class="qp-batt${p.power === 'charging' ? ' charging' : n <= 15 ? ' low' : ''}" style="--lvl:${lvl}%" title="${tip}"><i></i></span>`;
+}
 
 function sessionText(g) {
   const since = state.runningSince[g.id];
@@ -194,7 +228,7 @@ export class QuickMenu {
     }
     this.ctl.close();
     this.ctl = null;
-    if (this.onClosed) setTimeout(this.onClosed, 380);
+    if (this.onClosed) setTimeout(this.onClosed, 340);
   }
 
   /* ---------------------------------------------------------------- */
@@ -233,7 +267,7 @@ export class QuickMenu {
     const barEls = this.items.map((it, i) => {
       const ic = it.game
         ? `<img src="${escapeHtml(gameIconUrl(it.game) || '')}" alt="">`
-        : icon(it.id === 'sound' && (sys.muted || sys.volume === 0) ? 'mute' : it.icon);
+        : icon(solid(it.id === 'sound' && (sys.muted || sys.volume === 0) ? 'mute' : it.icon));
       const el = h(
         'button',
         {
@@ -606,10 +640,17 @@ export class QuickMenu {
     this.panelHost = h('div', { class: 'qm-panel-host' });
     this.hints = h('div', { class: 'qm-hints' });
     renderHints(this.hints, [['options', 'Customize']]);
+    // A 30th Anniversary design's art (System › Appearance), as the PS5's
+    // control center has it: a corner behind the clock, top right, at its own
+    // size, and a band across the bottom behind the cards and the bar.
+    const top = designArt('top');
+    const bottom = designArt('bottom');
     this.el = h(
       'div',
-      { class: `overlay qm${this.overlay ? ' in-game' : ''}` },
+      { class: `overlay qm${this.overlay ? ' in-game' : ''}${bottom ? ' has-art' : ''}` },
       h('div', { class: 'qm-shade' }),
+      bottom && h('div', { class: 'qm-art qm-art-bottom', style: { backgroundImage: `url("${bottom.url}")`, aspectRatio: String(bottom.w / bottom.h) } }),
+      top && h('div', { class: 'qm-art qm-art-top', style: { backgroundImage: `url("${top.url}")`, width: `${top.w}rem`, height: `${top.h}rem` } }),
       h('div', { class: 'qm-top' }, h('div', { class: 'qm-clock', dataset: { clock: '' } })),
       this.cardRow,
       this.panelHost,
@@ -629,7 +670,7 @@ export class QuickMenu {
     }, 30000);
     this.ctl = mountOverlay(this.el, (a) => this.handle(a), {
       dimApp: true,
-      closeDelay: 380,
+      closeDelay: 340,
       onClose: () => {
         this.ctl = null;
         clearInterval(this.ticker);
@@ -789,7 +830,7 @@ export class QuickMenu {
     const def = it.panel();
     const rows = def.rows.map((r, ri) => {
       const el = h('button', {
-        class: `qp-row fx fx-in t-${r.type || 'action'}${r.danger ? ' danger' : ''}${r.cls ? ` ${r.cls}` : ''}`,
+        class: `qp-row fx fx-in t-${r.type || 'action'}${r.danger ? ' danger' : ''}${r.desc ? ' has-desc' : ''}${r.cls ? ` ${r.cls}` : ''}`,
         onmouseenter: () => {
           if (mouseActive() && this.panel && r.type !== 'section') {
             this.zone = 'panel';
@@ -822,7 +863,7 @@ export class QuickMenu {
       return el;
     });
     const player = def.player ? this.buildPlayer() : null;
-    const headIcon = def.tabs ? '' : it.game ? `<span class="qp-game-ic"><img src="${escapeHtml(gameIconUrl(it.game) || '')}" alt=""></span>` : icon(it.icon);
+    const headIcon = def.tabs ? '' : it.game ? `<span class="qp-game-ic"><img src="${escapeHtml(gameIconUrl(it.game) || '')}" alt=""></span>` : '';
     let content = [
       h('div', {
         class: `qp-head${def.headClass ? ` ${def.headClass}` : ''}`,
@@ -838,7 +879,7 @@ export class QuickMenu {
         h('button', {
           class: `gb-tab fx gb-${tb.id}${tb.id === def.tab ? ' on' : ''}`,
           title: t(tb.label),
-          html: (RAIL_ICONS[tb.icon] ? railIcon(tb.icon) : icon(tb.icon)) + '<i class="gb-dot"></i>',
+          html: (ps5Icon(tb.icon) || (RAIL_ICONS[tb.icon] ? railIcon(tb.icon) : icon(tb.icon))) + '<i class="gb-dot"></i>',
           onclick: () => {
             this.zone = 'rail';
             this.switchTab(tb.id);
@@ -873,19 +914,20 @@ export class QuickMenu {
       if (Math.abs(to - from) > 1) {
         panelEl.style.height = `${from}px`;
         void panelEl.offsetHeight;
-        panelEl.style.transition = 'height 0.32s var(--ease-out)';
+        panelEl.style.transition = 'height 0.3s var(--ps5-blast)';
         panelEl.style.height = `${to}px`;
         clearTimeout(panelEl._hTimer);
         panelEl._hTimer = setTimeout(() => {
           panelEl.style.height = '';
           panelEl.style.transition = '';
-        }, 360);
+        }, 340);
       } else {
         panelEl.style.transition = '';
       }
     } else {
       if (this.panel) this.dismissPanelEl(this.panel.el);
-      panelEl = h('div', { class: `qm-panel${it.wide ? ' wide' : ''}${def.tabs ? ' gamebase' : ''}` }, ...content);
+      const roomy = it.wide || def.rows.some((r) => r.type === 'range');
+      panelEl = h('div', { class: `qm-panel${roomy ? ' wide' : ''}${def.tabs ? ' gamebase' : ''}` }, ...content);
       this.panelHost.append(panelEl);
       const r = this.barNav.els[i].getBoundingClientRect();
       const pw = panelEl.offsetWidth;
@@ -945,7 +987,7 @@ export class QuickMenu {
     if (!this.panel || this.items[this.panel.index].id !== id) return;
     this.panel.nav.els.forEach((el) => this.renderRow(el));
     const ic = this.barNav.els[this.barIndex('sound')].querySelector('.qm-ic');
-    if (ic) ic.innerHTML = icon(sys.muted || sys.volume === 0 ? 'mute' : 'volume');
+    if (ic) ic.innerHTML = icon(solid(sys.muted || sys.volume === 0 ? 'mute' : 'volume'));
   }
 
   closePanel() {
@@ -1065,14 +1107,22 @@ export class QuickMenu {
     if (r.type === 'range') {
       const ic = typeof r.icon === 'function' ? r.icon() : r.icon;
       // As on the PS5's Sound card: icon, name and the slider on one line.
-      put(`${ic ? `<span class="qp-ic">${icon(ic)}</span>` : ''}<span class="qp-text"><span class="qp-label">${escapeHtml(t(r.label))}</span></span>${sliderHtml((val / (r.max || 100)) * 100)}`);
+      put(`${ic ? `<span class="qp-ic">${icon(solid(ic))}</span>` : ''}<span class="qp-text"><span class="qp-label">${escapeHtml(t(r.label))}</span></span>${sliderHtml((val / (r.max || 100)) * 100)}`);
       return;
     }
     let right = '';
     if (r.type === 'toggle') right = `<span class="switch${val ? ' on' : ''}"><i></i></span>`;
     else if (val !== undefined && val !== null && val !== '') right = `<span class="qp-val">${escapeHtml(t(val))}</span>`;
+    // Something drawn on the right instead of a value (a controller's battery).
+    if (r.rightHtml) right += r.rightHtml();
     if (r.chevron) right += `<span class="qp-chev">${icon('chevronRight')}</span>`;
-    put(`${r.icon ? `<span class="qp-ic">${icon(typeof r.icon === 'function' ? r.icon() : r.icon)}</span>` : ''}<span class="qp-text"><span class="qp-label">${escapeHtml(t(r.label))}</span>${r.sub ? `<span class="qp-sub">${escapeHtml(t(typeof r.sub === 'function' ? r.sub() : r.sub))}</span>` : ''}</span>${right}`);
+    // A secondary line and a description (PS5: the description shows under the focused row only, see quickmenu.css .qp-desc).
+    const sub = typeof r.sub === 'function' ? r.sub() : r.sub;
+    const descText = typeof r.desc === 'function' ? r.desc() : r.desc;
+    const desc = descText ? `<span class="qp-desc"><span>${escapeHtml(t(descText))}</span></span>` : '';
+    el.classList.toggle('has-desc', !!descText);
+    el.classList.toggle('has-sub', !!sub);
+    put(`${r.icon ? `<span class="qp-ic">${icon(solid(typeof r.icon === 'function' ? r.icon() : r.icon))}</span>` : ''}<span class="qp-text"><span class="qp-label">${escapeHtml(t(typeof r.label === 'function' ? r.label() : r.label))}</span>${sub ? `<span class="qp-sub">${escapeHtml(t(sub))}</span>` : ''}${desc}</span>${right}`);
   }
 
   async activateRow(r, el) {
@@ -1234,7 +1284,7 @@ export class QuickMenu {
         },
       });
     }
-    rows.push({ type: 'toggle', icon: 'sparkle', label: 'Launcher Ambient Music', value: () => s().ambient, toggle: () => setSetting('ambient', !s().ambient) });
+    rows.push({ type: 'toggle', icon: 'sparkle', label: 'Home Screen Music', value: () => s().ambient, toggle: () => setSetting('ambient', !s().ambient) });
     return { title: 'Music', player: true, rows };
   }
 
@@ -1244,29 +1294,30 @@ export class QuickMenu {
     if (sys.volume !== null) {
       rows.push(
         {
+          icon: 'qmOutput',
+          label: 'Output Device',
+          value: () => {
+            const d = currentOutput();
+            return d ? d.name : sys.outputs === null ? 'Checking…' : 'No playback device';
+          },
+          run: (el) => pickOutputDevice(el),
+        },
+        // (The PS5's Sound card: Output Device, then Volume with its speaking icon.)
+        {
           type: 'range',
-          icon: () => (sys.muted || sys.volume === 0 ? 'mute' : 'volume'),
+          icon: () => (sys.muted || sys.volume === 0 ? 'mute' : 'soundSpeaking'),
           label: 'Volume',
           step: 2,
           value: () => sys.volume ?? 0,
           set: (v) => setVolume(v),
         },
-        { type: 'toggle', icon: 'mute', label: 'Mute', value: () => sys.muted, toggle: () => setMute(!sys.muted) },
-        {
-          icon: () => (currentOutput() ? outputIcon(currentOutput()) : 'speaker'),
-          label: 'Output Device',
-          sub: () => {
-            const d = currentOutput();
-            return d ? d.name : sys.outputs === null ? 'Checking…' : 'No playback device';
-          },
-          chevron: true,
-          run: (el) => pickOutputDevice(el),
-        }
+        { type: 'toggle', icon: 'mute', label: 'Mute', value: () => sys.muted, toggle: () => setMute(!sys.muted) }
       );
     }
     rows.push(
-      { type: 'toggle', icon: 'music', label: 'Interface Sounds', value: () => s().uiSounds, toggle: () => setSetting('uiSounds', !s().uiSounds) },
-      { type: 'range', label: 'Interface Volume', value: () => s().uiVolume ?? 60, set: (v) => setSetting('uiVolume', v) }
+      { type: 'section', label: 'Launcher Sounds' },
+      { type: 'toggle', icon: 'music', label: 'Sound Effects', desc: 'Play sounds when you move around and select things.', value: () => s().uiSounds, toggle: () => setSetting('uiSounds', !s().uiSounds) },
+      { type: 'range', icon: 'volume', label: 'Interface Volume', value: () => s().uiVolume ?? 60, set: (v) => setSetting('uiVolume', v) }
     );
     return { title: 'Sound', rows, onOpen: () => loadOutputs() };
   }
@@ -1625,7 +1676,7 @@ export class QuickMenu {
       if (!ok) return;
     }
     if (await joinVoice(c.id)) {
-      sfx.select();
+      sfx.partyJoin();
       this.dcView = null;
       this.switchTab('party');
     }
@@ -1634,7 +1685,10 @@ export class QuickMenu {
   async leaveCall() {
     const ch = party.state && party.state.channel;
     if (!ch) return;
-    if (await confirmDialog({ title: t('Leave {name}?', { name: ch.name }), confirmLabel: 'Leave', danger: true })) discordCmd('leave');
+    if (await confirmDialog({ title: t('Leave {name}?', { name: ch.name }), confirmLabel: 'Leave', danger: true })) {
+      sfx.partyLeave();
+      discordCmd('leave');
+    }
   }
 
   gamePanel(g) {
@@ -1671,7 +1725,7 @@ export class QuickMenu {
   }
 
   async closeGame(g) {
-    const ok = await confirmDialog({ title: t('Close {name}?', { name: g.name }), message: 'Unsaved progress may be lost.', confirmLabel: 'Close Game', danger: true });
+    const ok = await confirmDialog({ title: t('Close {name}?', { name: g.name }), message: 'You’ll lose any unsaved progress.', confirmLabel: 'Close Game', danger: true });
     if (!ok) return;
     if (this.overlay) {
       // The launcher hides this window itself once the home screen is in
@@ -1699,24 +1753,32 @@ export class QuickMenu {
     if (!bt.available) {
       return { title: 'Bluetooth', rows: [{ icon: 'bluetooth', label: 'Bluetooth', sub: bt.error || 'No Bluetooth adapter found', value: 'Unavailable' }] };
     }
+    // In the PS5's design language (its Settings › Accessories › Bluetooth
+    // Accessories): the switch, the paired accessories with their state as
+    // the second line, what pressing one does under the focused one.
     const rows = [{ type: 'toggle', icon: 'bluetooth', label: 'Bluetooth', value: () => !!(sys.bt && sys.bt.on), toggle: () => setBluetooth(!(sys.bt && sys.bt.on)) }];
-    if (bt.on) {
+    if (bt.on && bt.devices.length) {
+      rows.push({ type: 'section', label: 'Bluetooth Accessories' });
       for (const d of bt.devices.slice(0, 6)) {
+        const cur = () => (sys.bt && sys.bt.devices.find((x) => x.id === d.id)) || d;
+        const ic = deviceIcon(d);
         rows.push({
-          icon: deviceIcon(d),
+          icon: ic === 'gamepad' ? 'controller' : ic,
           label: d.name,
-          sub: () => {
-            const cur = (sys.bt && sys.bt.devices.find((x) => x.id === d.id)) || d;
-            return deviceStatus(cur) + (cur.audio || cur.connected || cur.busy ? '' : ' · turn it on to connect');
+          sub: () => deviceStatus(cur()),
+          desc: () => {
+            const c = cur();
+            if (c.busy) return '';
+            if (!c.audio) return c.connected ? '' : 'Turn the accessory on to connect it.';
+            return c.connected ? 'Select to disconnect.' : 'Select to connect.';
           },
-          value: d.audio && !d.busy ? (d.connected ? 'Disconnect' : 'Connect') : '',
-          run: () => (d.audio ? connectDevice(d, !d.connected) : null),
+          run: () => (d.audio && !cur().busy ? connectDevice(d, !cur().connected) : null),
         });
       }
     }
     rows.push({
       icon: 'plus',
-      label: 'Add a Device…',
+      label: 'Add a Device',
       chevron: true,
       run: () => {
         this.close();
@@ -1739,24 +1801,28 @@ export class QuickMenu {
   }
 
   accessoriesPanel() {
-    // DualSense controllers come with what they report (battery, connection);
-    // the browser's own entry for them (the virtual one, too) is left out.
+    // As the PS5's Accessories card: each controller with its icon (a USB
+    // one has its own), its name and its battery icon on the right; pressing
+    // one goes to Controller Settings. DualSense controllers come with what
+    // they report; the browser's own entry for them (the virtual one, too)
+    // is left out.
     const ds = state.dualsense || [];
+    const settings = () => {
+      this.close();
+      this.router.open('settings', { category: 'accessories' });
+    };
     const rows = ds.map((p) => ({
-      icon: 'gamepad',
+      icon: p.connection === 'usb' ? 'controllerUsb' : 'controller',
       label: modelName(p),
-      sub: `${t(connectionLabel(p))} · ${t(p.power ? powerLabel(p) : 'Unknown')}`,
-      value: batteryText(p),
-      run: () => rumble(0.8, 260),
+      rightHtml: () => batteryHtml(p),
+      run: settings,
     }));
     const pads = connectedPads().filter((p) => !(ds.length && /product: 0?(ce6|df2)/i.test(p.id)));
     rows.push(
       ...pads.map((p) => ({
-        icon: 'gamepad',
+        icon: 'controller',
         label: p.id.replace(/\s*\(.*\)\s*$/, '') || 'Controller',
-        sub: p.kind === 'ps' ? 'PlayStation controller' : 'Xbox / XInput controller',
-        value: `#${p.index + 1}`,
-        run: () => rumble(0.8, 260),
+        run: settings,
       }))
     );
     // Controller passthrough: what games see the DualSense as. In a game that
@@ -1768,15 +1834,16 @@ export class QuickMenu {
         const g = currentGame();
         return g && g.controllerMode !== 'real' ? g : null;
       };
-      rows.push({
-        icon: 'gamepad',
+      rows.push({ type: 'section', label: 'Controller Passthrough' }, {
+        icon: 'controller',
         label: 'Emulate DualSense As',
         sub: () => {
           const g = game();
           if (st.realGame) return t('Off while {name} uses the real controller', { name: st.realGame });
           if (g) return g.padEmulation && g.padEmulation !== 'default' ? t('For {name}', { name: g.name }) : t('{name} uses the default', { name: g.name });
-          return 'What games see your controller as';
+          return '';
         },
+        desc: 'What games see your controller as.',
         value: () => {
           const g = game();
           return g ? padEmulationLabel(g) : emulationName(state.settings.passthroughEmulation);
@@ -1827,19 +1894,23 @@ export class QuickMenu {
         type: 'toggle',
         icon: 'display',
         label: hdr.length > 1 ? `HDR · ${d.name || `Display ${d.index + 1}`}` : 'HDR',
+        desc: 'Brighter highlights and richer colors, in games that support it.',
         value: () => !!(sys.hdr[d.index] && sys.hdr[d.index].on),
         toggle: () => setHdr(d.index, !(sys.hdr[d.index] && sys.hdr[d.index].on)),
       });
     }
     if (sys.nightLight !== null) {
-      rows.push({ type: 'toggle', icon: 'nightLight', label: 'Night Light', value: () => !!sys.nightLight, toggle: () => setNightLight(!sys.nightLight) });
+      rows.push({ type: 'toggle', icon: 'nightLight', label: 'Night Light', desc: 'Show warmer colors to cut down on blue light.', value: () => !!sys.nightLight, toggle: () => setNightLight(!sys.nightLight) });
     }
     rows.push(
+      { type: 'section', label: 'Launcher' },
       { type: 'toggle', icon: 'maximize', label: 'Full Screen', value: () => state.window.fullscreen, toggle: async () => setSetting('fullscreen', !state.window.fullscreen) },
-      { type: 'toggle', icon: 'sparkle', label: 'Reduce Motion', value: () => s().reduceMotion, toggle: () => setSetting('reduceMotion', !s().reduceMotion) },
+      // (The PS5's own wording, from Settings › Accessibility › Display and Visual Effects.)
+      { type: 'toggle', icon: 'sparkle', label: 'Reduce Motion', desc: 'Reduce motion effects and screen movement.', value: () => s().reduceMotion, toggle: () => setSetting('reduceMotion', !s().reduceMotion) },
       {
         icon: 'display',
         label: 'Interface Size',
+        desc: 'Make everything in the launcher bigger or smaller.',
         value: () => `${s().uiScale || 100}%`,
         run: async () => {
           const steps = [80, 90, 100, 110, 125];
@@ -1943,19 +2014,7 @@ export class QuickMenu {
   }
 
   powerPanel() {
-    const confirmRun = (title, message, label, fn) => async () => {
-      if (await confirmDialog({ title, message, confirmLabel: label, danger: true })) fn();
-    };
-    return {
-      title: 'Power',
-      rows: [
-        { icon: 'minimize', label: 'Minimize Launcher', run: () => (this.close(), api.windowAction('minimize')) },
-        { icon: 'exit', label: 'Exit Launcher', run: confirmRun('Exit the launcher?', '', 'Exit', () => api.windowAction('close')) },
-        { icon: 'moon', label: 'Sleep', run: confirmRun('Put the PC to sleep?', '', 'Sleep', () => api.power('sleep')) },
-        { icon: 'restart', label: 'Restart PC', run: confirmRun('Restart the PC?', 'Unsaved work in other apps will be lost.', 'Restart', () => api.power('restart')) },
-        { icon: 'power', label: 'Turn Off PC', danger: true, run: confirmRun('Turn off the PC?', 'Unsaved work in other apps will be lost.', 'Turn Off', () => api.power('shutdown')) },
-      ],
-    };
+    return { title: 'Power', rows: powerOptions({ close: () => this.close() }) };
   }
 
   /* ---------------------------------------------------------------- */
@@ -2034,12 +2093,8 @@ export class QuickMenu {
       const p = this.panel;
       if (action === 'up' || action === 'down') {
         const next = p.railIndex + (action === 'up' ? -1 : 1);
-        if (next < 0) sfx.bump();
-        else if (next >= p.rail.length) {
-          this.zone = 'bar';
-          sfx.move();
-          this.applyFocus();
-        } else {
+        if (next < 0 || next >= p.rail.length) sfx.bump();
+        else {
           p.railIndex = next;
           this.switchTab(p.tabs[next].id);
         }
@@ -2070,9 +2125,11 @@ export class QuickMenu {
           this.applyFocus();
         } else sfx.bump();
       } else if (action === 'down') {
-        if (!nav.move(1)) this.zone = 'bar';
-        sfx.move();
-        this.applyFocus();
+        // The bottom of an open panel is its end (PS5): Back closes it.
+        if (nav.move(1)) {
+          sfx.move();
+          this.applyFocus();
+        } else sfx.bump();
       } else if (action === 'left' || action === 'right') {
         if (!this.adjustRow(action === 'left' ? -1 : 1)) sfx.bump();
       } else if (action === 'confirm') this.activateRow(nav.current._row, nav.current);

@@ -33,7 +33,15 @@ async function tintOf(bmp) {
 self.onmessage = async (e) => {
   const { id, url, width, cover, contain, tint } = e.data;
   try {
-    const res = await fetch(url);
+    // A file WebView2 won't serve from a mapped folder: through the app
+    // protocol instead (as bridge.js does for pictures on the page).
+    const m = /^https:\/\/([a-z]+)\.ps5launcher\.example\//.exec(url);
+    const alt = m ? `http://app.localhost/${m[1]}/${url.slice(m[0].length)}` : null;
+    let res = await fetch(url).catch((err) => {
+      if (!alt) throw err;
+      return null;
+    });
+    if (alt && !(res && res.ok)) res = await fetch(alt);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const full = await createImageBitmap(await res.blob());
     // width: about that wide; cover: [w, h] just big enough to fill that box;

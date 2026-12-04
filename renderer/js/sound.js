@@ -2,6 +2,7 @@
 // and the player for game theme music.
 
 import { probe } from './probe.js';
+import { feel, configureHaptics } from './haptics.js';
 
 let ctx = null;
 let master = null;
@@ -141,34 +142,61 @@ function noise({ dur = 0.3, gain = 0.08, from = 400, to = 4000, q = 1.2, delay =
 /* ------------------------------------------------------------------ */
 
 // Which pack file plays for which UI sound; the first file the pack has wins.
+// The PS5's own sounds (sounds/ps5, see ps5Sounds()) go by the names of its
+// psfx_* sounds, a Steam Deck Audio Loader pack's by the Deck's.
 const PACK_SOUNDS = {
-  move: ['deck_ui_navigation.wav'],
-  tick: ['deck_ui_tile_scroll.wav', 'deck_ui_navigation.wav'],
-  select: ['deck_ui_default_activation.wav', 'confirmation_positive.wav'],
-  back: ['deck_ui_out_of_game_detail.wav', 'deck_ui_hide_modal.wav'],
-  toggleOn: ['deck_ui_switch_toggle_on.wav'],
-  toggleOff: ['deck_ui_switch_toggle_off.wav', 'deck_ui_switch_toggle_on.wav'],
-  bump: ['deck_ui_bumper_end_02.wav', 'bumper_end.wav'],
-  open: ['deck_ui_show_modal.wav'],
-  close: ['deck_ui_hide_modal.wav'],
-  menuIn: ['deck_ui_side_menu_fly_in.wav', 'deck_ui_show_modal.wav'],
-  menuOut: ['deck_ui_side_menu_fly_out.wav', 'deck_ui_hide_modal.wav'],
-  notify: ['deck_ui_toast.wav'],
-  message: ['deck_ui_message_toast.wav', 'deck_ui_toast.wav'],
-  launch: ['deck_ui_launch_game.wav'],
-  error: ['confirmation_negative.wav'],
-  tab: ['deck_ui_tab_transition_01.wav'],
-  detailIn: ['deck_ui_into_game_detail.wav'],
-  sliderUp: ['deck_ui_slider_up.wav'],
-  sliderDown: ['deck_ui_slider_down.wav'],
-  type: ['deck_ui_typing.wav'],
+  move: ['focus_move.wav', 'deck_ui_navigation.wav'],
+  tick: ['focus_move.wav', 'deck_ui_tile_scroll.wav', 'deck_ui_navigation.wav'],
+  select: ['enter.wav', 'deck_ui_default_activation.wav', 'confirmation_positive.wav'],
+  back: ['cancel.wav', 'deck_ui_out_of_game_detail.wav', 'deck_ui_hide_modal.wav'],
+  toggleOn: ['switch_on.wav', 'deck_ui_switch_toggle_on.wav'],
+  toggleOff: ['switch_off.wav', 'deck_ui_switch_toggle_off.wav', 'deck_ui_switch_toggle_on.wav'],
+  bump: ['cannot_move_focus.wav', 'deck_ui_bumper_end_02.wav', 'bumper_end.wav'],
+  open: ['open_dialog.wav', 'deck_ui_show_modal.wav'],
+  close: ['cancel.wav', 'deck_ui_hide_modal.wav'],
+  menuIn: ['open_control_center.wav', 'deck_ui_side_menu_fly_in.wav', 'deck_ui_show_modal.wav'],
+  menuOut: ['close_control_center.wav', 'deck_ui_side_menu_fly_out.wav', 'deck_ui_hide_modal.wav'],
+  notify: ['informative_toasts_something_to_read.wav', 'deck_ui_toast.wav'],
+  message: ['informative_toasts_something_to_read.wav', 'deck_ui_message_toast.wav', 'deck_ui_toast.wav'],
+  launch: ['enter.wav', 'deck_ui_launch_game.wav'],
+  error: ['error.wav', 'confirmation_negative.wav'],
+  tab: ['change_space.wav', 'deck_ui_tab_transition_01.wav'],
+  detailIn: ['enter.wav', 'deck_ui_into_game_detail.wav'],
+  sliderUp: ['slider_level_meter.wav', 'deck_ui_slider_up.wav'],
+  sliderDown: ['slider_level_meter.wav', 'deck_ui_slider_down.wav'],
+  type: ['text_input.wav', 'deck_ui_typing.wav'],
+  // Only the PS5 has these; other themes play the nearest one above.
+  optionsOpen: ['open_option_menu.wav'],
+  optionsClose: ['close_option_menu.wav'],
+  errorDialog: ['open_error_dialog.wav'],
+  yes: ['yes_in_dialog.wav'],
+  no: ['no_in_dialog.wav'],
+  checkOn: ['checkbox_on.wav'],
+  checkOff: ['checkbox_off.wav'],
+  kbMove: ['focus_move_in_keyboard.wav'],
+  kbBack: ['backspace.wav'],
+  kbOpen: ['open_osk.wav'],
+  kbPanel: ['change_panel.wav'],
+  screenshot: ['take_screenshot.wav'],
+  partyJoin: ['join_party.wav'],
+  partyLeave: ['leave_party.wav'],
+  toastAction: ['interactive_toasts_something_to_do.wav'],
+  toastError: ['error_toasts_something_is_broken.wav'],
+  neutral: ['neutral_in_dialog.wav'],
+  kbError: ['error_in_text_box.wav'],
+  home: ['open_home.wav'],
+  logOut: ['log_out.wav'],
+  boot: ['sfx_coldboot.wav'],
+  initialBoot: ['sfx_initialboot.wav'],
+  warmBoot: ['sfx_warmboot.wav'],
 };
 
-let pack = null; // { id, files: Set, ignore: Set, mappings, buffers: Map }
-let music = null; // { id, buffer }
+let pack = null; // { id, files: Set, ignore: Set, mappings, buffers: Map, gain }
+let music = null; // { id, buffer, loop, gain }
 
 async function loadBuffer(id, file) {
-  const res = await fetch(window.appUrl(`app://sounds/${encodeURIComponent(id)}/${encodeURIComponent(file)}`));
+  const url = id.startsWith('builtin:') ? `sounds/ps5/${file}` : window.appUrl(`app://sounds/${encodeURIComponent(id)}/${encodeURIComponent(file)}`);
+  const res = await fetch(url);
   if (!res.ok) throw new Error(file);
   return ensure().decodeAudioData(await res.arrayBuffer());
 }
@@ -182,7 +210,7 @@ export async function setSoundPacks(list, soundId, musicId) {
   const sp = find(soundId);
   if (!sp) pack = null;
   else if (!pack || pack.id !== sp.id) {
-    const next = { id: sp.id, files: new Set(sp.files), ignore: new Set(sp.ignore || []), mappings: sp.mappings || {}, buffers: new Map() };
+    const next = { id: sp.id, files: new Set(sp.files), ignore: new Set(sp.ignore || []), mappings: sp.mappings || {}, buffers: new Map(), gain: dbToGain(sp.gainDb) };
     const wanted = new Set();
     for (const names of Object.values(PACK_SOUNDS)) for (const f of names) if (next.files.has(f)) wanted.add(f);
     for (const arr of Object.values(next.mappings)) if (Array.isArray(arr)) arr.forEach((f) => next.files.has(f) && wanted.add(f));
@@ -190,11 +218,11 @@ export async function setSoundPacks(list, soundId, musicId) {
     pack = next;
   }
   const mp = find(musicId);
-  const musicFile = mp && mp.files.find((f) => /^menu_music\./i.test(f));
+  const musicFile = mp && (mp.musicFile || mp.files.find((f) => /^menu_music\./i.test(f)));
   if (!musicFile) music = null;
   else if (!music || music.id !== mp.id) {
     try {
-      music = { id: mp.id, buffer: await loadBuffer(mp.id, musicFile) };
+      music = { id: mp.id, buffer: await loadBuffer(mp.id, musicFile), loop: mp.loop || null, gain: dbToGain(mp.gainDb) };
     } catch {
       music = null;
     }
@@ -223,16 +251,169 @@ function packSound(key) {
     const c = ensure();
     const src = c.createBufferSource();
     src.buffer = buf;
-    src.connect(sfxBus);
+    if (pack.gain === 1) src.connect(sfxBus);
+    else {
+      const g = c.createGain();
+      g.gain.value = pack.gain;
+      src.connect(g).connect(sfxBus);
+    }
     src.start();
     return true;
   }
   return false;
 }
 
+/** Whether the theme in use has its own sound for this (the PS5's own events). */
+function packHas(key) {
+  return !!pack && (PACK_SOUNDS[key] || []).some((name) => !pack.ignore.has(name) && pack.buffers.has(name));
+}
+
+function dbToGain(db) {
+  return db ? Math.pow(10, db / 20) : 1;
+}
+
+/* The PS5's own sounds ------------------------------------------------
+ * scripts/ps5-sounds.js makes sounds/ps5/ from a PS5 firmware dump (Sony's
+ * sounds: they stay on the PC they were made on, out of git). With them,
+ * Settings offers its UI sounds as the "PlayStation 5" theme (and the 30th
+ * Anniversary PS1-PS4 cursor sounds as themes of their own), and its
+ * home-screen music. */
+let ps5Meta = null;
+export function ps5Sounds() {
+  if (!ps5Meta) ps5Meta = fetch('sounds/ps5/pack.json').then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  return ps5Meta;
+}
+
+const PS5_THEMES = [
+  ['ps5', 'PlayStation 5', ''],
+  ['ps5-ps1', 'PlayStation (30th Anniversary)', '1_'],
+  ['ps5-ps2', 'PlayStation 2 (30th Anniversary)', '2_'],
+  ['ps5-ps3', 'PlayStation 3 (30th Anniversary)', '3_'],
+  ['ps5-ps4', 'PlayStation 4 (30th Anniversary)', '4_'],
+];
+
+/** The installed packs, after the PS5's own when this copy has them. */
+export async function withBuiltinPacks(list) {
+  const m = await ps5Sounds();
+  if (!m) return list;
+  const files = [...m.ui, ...Object.values(m.boot || {})];
+  const out = PS5_THEMES.filter(([, , pre]) => !pre || files.includes(`${pre}focus_move.wav`)).map(([id, name, pre]) => ({
+    id: `builtin:${id}`,
+    name,
+    author: 'PS5 system',
+    builtin: true,
+    ui: true,
+    files,
+    gainDb: m.uiGainDb,
+    // The 30th Anniversary themes change the cursor, accept and back sounds only.
+    mappings: pre ? Object.fromEntries(['focus_move', 'enter', 'cancel'].map((k) => [`${k}.wav`, [`${pre}${k}.wav`]])) : {},
+  }));
+  const home = m.music && m.music.home;
+  if (home) out.push({ id: 'builtin:ps5-music', name: 'PlayStation 5', author: 'PS5 system', builtin: true, music: true, files: [home.file], musicFile: home.file, loop: home, gainDb: home.gainDb });
+  return [...out, ...list];
+}
+
 let lastMove = 0;
+let lastError = 0;
 
 export const sfx = {
+  // The PS5's own events: other themes play the nearest everyday sound.
+  optionsOpen(sub = false) {
+    if (!enabled) return;
+    if (!packHas('optionsOpen')) return this.open();
+    // (A side menu's own sound is its row's accept.)
+    if (!sub) packSound('optionsOpen');
+  },
+  optionsClose(sub = false) {
+    if (!enabled) return;
+    if (!sub && packSound('optionsClose')) return;
+    this.back();
+  },
+  errorDialog() {
+    if (!enabled || packSound('errorDialog')) return;
+    this.error();
+  },
+  yes() {
+    if (!enabled || packSound('yes')) return;
+    this.select();
+  },
+  no() {
+    if (!enabled || packSound('no')) return;
+    this.back();
+  },
+  check(on = true) {
+    if (!enabled || packSound(on ? 'checkOn' : 'checkOff')) return;
+    this.toggle(on);
+  },
+  kbMove() {
+    if (!enabled) return;
+    if (!packHas('kbMove')) return this.move();
+    const now = performance.now();
+    if (now - lastMove < 28) return;
+    lastMove = now;
+    packSound('kbMove');
+  },
+  kbBack() {
+    if (!enabled || packSound('kbBack')) return;
+    this.type();
+  },
+  kbOpen() {
+    if (!enabled || packSound('kbOpen')) return;
+    this.open();
+  },
+  kbPanel() {
+    if (!enabled || packSound('kbPanel')) return;
+    this.tab();
+  },
+  screenshot() {
+    if (!enabled || packSound('screenshot')) return;
+    this.select();
+  },
+  partyJoin() {
+    if (!enabled || packSound('partyJoin')) return;
+    this.select();
+  },
+  partyLeave() {
+    if (!enabled || packSound('partyLeave')) return;
+    this.back();
+  },
+  toastAction() {
+    if (!enabled || packSound('toastAction')) return;
+    this.message();
+  },
+  toastError() {
+    // (The error tone that just played for the same failure is enough.)
+    if (!enabled || performance.now() - lastError < 400) return;
+    if (packSound('toastError')) return;
+    this.notify();
+  },
+  // A dialog's neutral button (an OK that only closes it).
+  neutral() {
+    if (!enabled || packSound('neutral')) return;
+    this.select();
+  },
+  // The keyboard: a key that can't be used, or no room for more text.
+  kbError() {
+    if (!enabled || packSound('kbError')) return;
+    this.bump();
+  },
+  // The home screen's start-up animation (after the welcome screen, or the boot).
+  home() {
+    if (!enabled) return;
+    packSound('home');
+  },
+  logOut() {
+    if (!enabled || packSound('logOut')) return;
+    this.back();
+  },
+  initialBoot() {
+    if (!enabled || packSound('initialBoot')) return;
+    this.boot();
+  },
+  warmBoot() {
+    if (!enabled || packSound('warmBoot')) return;
+    this.boot();
+  },
   move() {
     if (!enabled) return;
     const now = performance.now();
@@ -285,7 +466,7 @@ export const sfx = {
     [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, i) => tone({ freq: f, dur: 0.9, gain: 0.05, delay: i * 0.07, wet: 0.8, type: 'triangle', filter: 4000 }));
   },
   boot() {
-    if (!enabled) return;
+    if (!enabled || packSound('boot')) return;
     [261.63, 392, 523.25, 659.25, 987.77].forEach((f, i) => tone({ freq: f, dur: 2.8, gain: 0.035, attack: 0.6, delay: i * 0.12, wet: 1, type: 'sine' }));
   },
   menuIn() {
@@ -317,13 +498,64 @@ export const sfx = {
     this.tick();
   },
   error() {
-    if (!enabled || packSound('error')) return;
+    if (!enabled) return;
+    lastError = performance.now();
+    if (packSound('error')) return;
     tone({ freq: 330, dur: 0.16, gain: 0.1, type: 'triangle', wet: 0.2 });
     tone({ freq: 247, dur: 0.22, gain: 0.1, type: 'triangle', delay: 0.11, wet: 0.2 });
   },
 };
 
-export function configureSound({ uiSounds, uiVolume }) {
+/* The PS5 plays a haptic with many of its sounds (haptics.js), whichever sound
+ * theme is in use and whether or not UI sounds are on; by the sound's name.
+ * Only the outermost call counts (a missing sound falls back to another). */
+const HAPTICS = {
+  move: 'focus_move',
+  tick: 'focus_move',
+  select: 'enter',
+  launch: 'enter',
+  detailIn: 'enter',
+  back: 'cancel',
+  close: 'cancel',
+  bump: 'cannot_move_focus',
+  open: 'open_dialog',
+  menuIn: 'open_control_center',
+  menuOut: 'close_control_center',
+  notify: 'informative_toasts_something_to_do',
+  message: 'informative_toasts_something_to_do',
+  toastAction: 'interactive_toasts_something_to_do',
+  toastError: 'error_toasts_something_is_broken',
+  error: 'error',
+  errorDialog: 'open_error_dialog',
+  tab: 'change_space',
+  slider: 'slider_level_meter',
+  type: 'text_input',
+  kbMove: 'focus_move_in_keyboard',
+  kbBack: 'backspace',
+  kbPanel: 'change_panel',
+  screenshot: 'take_screenshot',
+  toggle: (on = true) => (on ? 'switch_on' : 'switch_off'),
+  check: (on = true) => (on ? 'checkbox_on' : 'checkbox_off'),
+};
+let inSfx = 0;
+for (const [key, fn] of Object.entries(sfx)) {
+  sfx[key] = function (...args) {
+    if (inSfx === 0) {
+      const h = HAPTICS[key];
+      feel(typeof h === 'function' ? h(...args) : h);
+    }
+    inSfx++;
+    try {
+      return fn.apply(this, args);
+    } finally {
+      inSfx--;
+    }
+  };
+}
+
+export function configureSound(s) {
+  const { uiSounds, uiVolume } = s;
+  configureHaptics(s);
   enabled = uiSounds !== false;
   volume = Math.max(0, Math.min(1, (uiVolume ?? 60) / 100));
   if (sfxBus) sfxBus.gain.setTargetAtTime(volume, ctx.currentTime, 0.05);
@@ -346,10 +578,13 @@ let musicPosition = null; // Retained across focus loss and audio-output resets.
 function rememberMusicPosition() {
   if (!amb || !amb.buffer || !ctx) return;
   const duration = amb.buffer.duration;
-  musicPosition = {
-    buffer: amb.buffer,
-    offset: duration > 0 ? (amb.offset + Math.max(0, ctx.currentTime - amb.startedAt)) % duration : 0,
-  };
+  let at = amb.offset + Math.max(0, ctx.currentTime - amb.startedAt);
+  // (A track with loop points plays its start once, then goes round between them.)
+  const l = amb.loop;
+  if (l && l.loopEnd > l.loopStart) {
+    if (at > l.loopEnd) at = l.loopStart + ((at - l.loopStart) % (l.loopEnd - l.loopStart));
+  } else at = duration > 0 ? at % duration : 0;
+  musicPosition = { buffer: amb.buffer, offset: Math.min(at, duration) };
 }
 
 function stopAmbient() {
@@ -374,7 +609,7 @@ export function setAmbient(on, vol = 0.35) {
   const track = music ? music.id : null;
   if (amb && amb.track !== track) stopAmbient();
   if (amb) {
-    amb.out.gain.setTargetAtTime(music ? vol : vol * 0.5, c.currentTime, 0.5);
+    amb.out.gain.setTargetAtTime(music ? vol * music.gain : vol * 0.5, c.currentTime, 0.5);
     return;
   }
   const out = c.createGain();
@@ -384,13 +619,17 @@ export function setAmbient(on, vol = 0.35) {
     const src = c.createBufferSource();
     src.buffer = music.buffer;
     src.loop = true;
+    if (music.loop && music.loop.loopEnd > music.loop.loopStart) {
+      src.loopStart = music.loop.loopStart;
+      src.loopEnd = music.loop.loopEnd;
+    }
     src.connect(out);
     // Buffer sources are single-use. Recreate one at the paused offset rather
     // than restarting the track, even when resetAudio rebuilt the context.
     const offset = musicPosition?.buffer === music.buffer ? musicPosition.offset : 0;
     src.start(0, offset);
-    amb = { out, voices: [[src]], timer: null, sparkle: null, track, buffer: music.buffer, offset, startedAt: c.currentTime };
-    out.gain.setTargetAtTime(vol, c.currentTime, 1.2);
+    amb = { out, voices: [[src]], timer: null, sparkle: null, track, buffer: music.buffer, loop: music.loop, offset, startedAt: c.currentTime };
+    out.gain.setTargetAtTime(vol * music.gain, c.currentTime, 1.2);
     return;
   }
   musicPosition = null;
