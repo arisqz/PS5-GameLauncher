@@ -170,7 +170,7 @@ unsafe fn icon_to_png(icon: HICON) -> Option<Vec<u8>> {
 
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromRect, MONITORINFO, MONITOR_DEFAULTTOPRIMARY};
-use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW};
+use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW};
 
 /// The full rectangle (physical pixels) of the monitor showing most of the
 /// given rectangle; the primary monitor when there is none.
@@ -196,6 +196,13 @@ fn hwnd(h: isize) -> HWND {
 pub fn show_topmost_at(h: isize, (x, y, w, ht): (i32, i32, i32, i32)) {
     unsafe {
         let _ = SetWindowPos(hwnd(h), Some(HWND_TOPMOST), x, y, w, ht, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
+}
+
+/// Size and place a hidden window without showing it.
+pub fn place_hidden(h: isize, (x, y, w, ht): (i32, i32, i32, i32)) {
+    unsafe {
+        let _ = SetWindowPos(hwnd(h), None, x, y, w, ht, SWP_NOACTIVATE | SWP_NOZORDER);
     }
 }
 
@@ -623,4 +630,17 @@ pub fn single_instance(dir: &Path, on_second: impl Fn() + Send + 'static) -> boo
         }
     }
     true
+}
+
+/// The process a window belongs to (0 if none).
+pub fn window_pid(h: isize) -> u32 {
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetWindowThreadProcessId(h: isize, pid: *mut u32) -> u32;
+    }
+    let mut pid = 0u32;
+    if h != 0 {
+        unsafe { GetWindowThreadProcessId(h, &mut pid) };
+    }
+    pid
 }

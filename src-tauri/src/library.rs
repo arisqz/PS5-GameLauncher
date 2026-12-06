@@ -209,6 +209,7 @@ async fn scan_inner(app: &AppHandle, silent: bool) -> Value {
     let scan_epic = truthy(&settings["scanEpic"]);
     let (scan_xbox, scan_ubi) = (settings["scanXbox"] != false, settings["scanUbisoft"] != false);
     let owned = settings["steamOwned"] != false;
+    let epic_owned = settings["epicOwned"] != false;
     let folders: Vec<String> = settings["folders"].as_array().map(|a| a.iter().filter_map(|f| f.as_str().map(str::to_string)).collect()).unwrap_or_default();
 
     let mut found = Vec::new();
@@ -227,7 +228,7 @@ async fn scan_inner(app: &AppHandle, silent: bool) -> Value {
         let mut found = Vec::new();
         let (mut epic, mut xbox, mut ubi) = (None, None, None);
         if scan_epic {
-            let r = scanner::scan_epic();
+            let r = scanner::scan_epic(epic_owned);
             epic = Some(r.is_some());
             found.extend(r.unwrap_or_default());
         }
@@ -351,7 +352,7 @@ fn merge(app: &AppHandle, settings: &Value, found: Vec<Value>) -> Vec<Value> {
         if let Some(&i) = index.get(&id) {
             let g = list[i].as_object_mut().unwrap();
             let own_args = (t(g.get("argsEdited")) && g.get("launch").is_some_and(|l| l["type"] == "exe")).then(|| g["launch"]["args"].clone());
-            for k in ["launch", "direct", "directSafe", "storeId", "altDirs", "path", "folder", "installDir", "exe", "sizeOnDisk", "steamPlaytime", "steamLastPlayed", "installed"] {
+            for k in ["launch", "direct", "directSafe", "storeId", "altDirs", "path", "folder", "installDir", "exe", "sizeOnDisk", "steamPlaytime", "steamLastPlayed", "installed", "epicInstall", "epicSlug"] {
                 if let Some(v) = r.get(k) {
                     g.insert(k.into(), v.clone());
                 }

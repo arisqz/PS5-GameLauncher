@@ -16,9 +16,10 @@ import { setLanguage, language } from './i18n.js';
 import { toast } from './ui/toast.js';
 import { openCaptureBar } from './ui/capturebar.js';
 import { applyAppearance } from './appearance.js';
+import { Ripple, DEGREE, rippleSupported, rippleMask, layer, drawCover } from './ui/ripple.js';
 
 const router = {
-  home: (params) => api.overlayNavigate({ view: 'home', params }),
+  home: (params, from) => api.overlayNavigate({ view: 'home', params, from: from || null }),
   open: (view, params) => api.overlayNavigate({ view, params }),
   openSearch: () => api.overlayNavigate({ view: 'search' }),
 };
@@ -101,6 +102,7 @@ async function main() {
       }
       return;
     }
+    quick.endPrewarm();
     if (!quick.ctl) quick.open();
     updateClock();
   });
@@ -116,9 +118,111 @@ async function main() {
   watchFocusRings();
   // In-game sleep: close the audio output until the next menu or notification.
   on('sleep', (asleep) => asleep && resetAudio());
+  // Going to the launcher with the game's picture: it goes under our closing
+  // menu (the game as it is, frozen), so the launcher coming up behind this
+  // window never shows through. Once it has drawn Home, this window plays the
+  // wave back to it (a hole out of the Home button, the launcher behind) and
+  // only then goes: there's no hand-over for an old picture to show in.
+  // With WebGL2 that wave is the PS5's own ripple (ui/ripple.js), the game's
+  // picture rippling away (CustomImageRipple, Normal); what's left of the
+  // menu over it goes as the ripple passes. Else a CSS mask over all of it.
+  let cover = null;
+  let rip = null;
+  let from = null;
+  let revealing = null;
+  const remnants = () => [...document.body.children].filter((el) => el !== cover && el.tagName !== 'SCRIPT');
+  const uncover = () => {
+    if (rip) rip.destroy();
+    rip = null;
+    if (cover) cover.remove();
+    cover = null;
+    clearTimeout(revealing);
+    revealing = null;
+    document.body.classList.remove('ov-reveal');
+    remnants().forEach((el) => {
+      el.style.webkitMaskImage = '';
+      el.style.maskImage = '';
+    });
+  };
+  api.on('overlay:cover', async (c) => {
+    uncover();
+    const src = c && c.frame;
+    from = (c && c.from) || null;
+    if (!src) return;
+    const img = new Image();
+    img.src = src;
+    await img.decode().catch(() => {});
+    if (rippleSupported() && !document.body.classList.contains('reduce-motion')) {
+      const canvas = document.createElement('canvas');
+      canvas.className = 'ov-cover';
+      document.body.prepend(canvas);
+      try {
+        rip = new Ripple(canvas);
+      } catch {}
+      if (rip && rip.ok) {
+        const w = canvas.width;
+        const h = canvas.height;
+        rip.set(0, layer(w, h, (ctx) => drawCover(ctx, img, { x: 0, y: 0, w, h })));
+        rip.set(1, null);
+        rip.draw(0);
+        cover = canvas;
+      } else {
+        rip = null;
+        canvas.remove();
+      }
+    }
+    if (!cover) {
+      img.className = 'ov-cover';
+      cover = img;
+      document.body.prepend(img);
+    }
+    requestAnimationFrame(() => requestAnimationFrame(() => api.overlayCovered()));
+  });
+  api.on('overlay:reveal', () => {
+    const left = () => {
+      if (!revealing) return;
+      clearTimeout(revealing);
+      revealing = null;
+      api.overlayLeft().catch(() => {});
+    };
+    const b = document.body;
+    const p = from || { x: 0.5, y: 0.5 };
+    if (rip) {
+      revealing = setTimeout(left, 2000);
+      const origin = [p.x, p.y];
+      const parts = remnants();
+      rip
+        .play({
+          origin,
+          degree: DEGREE.normal,
+          kind: 'image',
+          onFrame: (P) => {
+            const mask = rippleMask(origin, P, DEGREE.normal, window.innerWidth, window.innerHeight);
+            parts.forEach((el) => {
+              el.style.webkitMaskImage = mask;
+              el.style.maskImage = mask;
+            });
+          },
+        })
+        .then(left);
+      return;
+    }
+    b.style.setProperty('--lx', `${p.x * window.innerWidth}px`);
+    b.style.setProperty('--ly', `${p.y * window.innerHeight}px`);
+    revealing = setTimeout(left, 1200);
+    if (b.classList.contains('reduce-motion')) return left();
+    b.addEventListener('animationend', function end(e) {
+      if (e.target !== b || e.animationName !== 'arriveOut') return;
+      b.removeEventListener('animationend', end);
+      left();
+    });
+    b.classList.add('ov-reveal');
+  });
+  api.on('overlay:open', uncover);
   // The window was hidden without the page closing its menu (it opened the
   // launcher, or the game ended): close what is left, quietly.
   api.on('overlay:hidden', () => {
+    uncover();
     if (capture) capture.close();
     if (quick.ctl) quick.close({ quiet: true });
   });
@@ -136,6 +240,8 @@ async function main() {
   on('settings', applySettings);
   on('clock', updateClock);
   setInterval(updateClock, 5000);
+  // The menu once, unseen, while this window is still hidden (see QuickMenu.prewarm).
+  quick.prewarm().catch(() => {});
 }
 
 main().catch((err) => console.error(err));

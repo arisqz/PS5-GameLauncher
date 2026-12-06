@@ -108,7 +108,7 @@ class Library {
     }
     if (s.scanEpic) {
       try {
-        const epic = await scanner.scanEpic();
+        const epic = await scanner.scanEpic({ owned: s.epicOwned !== false });
         this.epicFound = epic.found;
         found.push(...epic.games);
       } catch (err) {
@@ -200,7 +200,7 @@ class Library {
       const g = byId.get(r.id);
       if (g) {
         const ownArgs = g.argsEdited && g.launch && g.launch.type === 'exe' ? g.launch.args : null;
-        for (const k of ['launch', 'direct', 'directSafe', 'storeId', 'altDirs', 'path', 'folder', 'installDir', 'exe', 'sizeOnDisk', 'steamPlaytime', 'steamLastPlayed', 'installed']) {
+        for (const k of ['launch', 'direct', 'directSafe', 'storeId', 'altDirs', 'path', 'folder', 'installDir', 'exe', 'sizeOnDisk', 'steamPlaytime', 'steamLastPlayed', 'installed', 'epicInstall', 'epicSlug']) {
           if (r[k] !== undefined) g[k] = r[k];
         }
         // Arguments the user set for a shortcut/.exe game win over the shortcut's own.

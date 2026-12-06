@@ -506,6 +506,35 @@ pub fn on_ended(app: &AppHandle, id: &str, minutes: i64) {
 /* Launching                                                         */
 /* ---------------------------------------------------------------- */
 
+/// A running game's window as it is now (a JPEG data URL; null without one):
+/// Continue's wave brings it in, as a PS5 does with the game's screen.
+pub async fn frame(app: &AppHandle, id: &str) -> Value {
+    let l = launcher(app);
+    let Some(r) = l.monitor.get(id) else { return Value::Null };
+    match l.system.request("captureProc", json!({ "pid": r.pid, "width": 1920 }), 900).await {
+        Ok(v) => v["data"].as_str().map_or(Value::Null, |d| json!(format!("data:image/jpeg;base64,{d}"))),
+        Err(_) => Value::Null,
+    }
+}
+
+/// The game under the in-game menu as it is now (a JPEG data URL): the window
+/// that was in front when the menu opened if it's a running game's, else the
+/// most recent game's own window (never another program's).
+pub async fn menu_frame(app: &AppHandle, front: Option<i64>) -> Option<String> {
+    let l = launcher(app);
+    let list = l.monitor.list();
+    let pids: Vec<u64> = list.as_array().map(|a| a.iter().filter_map(|r| r["pid"].as_u64()).collect()).unwrap_or_default();
+    let req = match front.filter(|h| pids.contains(&(winapi::window_pid(*h as isize) as u64))) {
+        Some(h) => ("captureWindow", json!({ "hwnd": h, "width": 1920 })),
+        None => {
+            let (_, r) = l.monitor.current()?;
+            ("captureProc", json!({ "pid": r.pid, "width": 1920 }))
+        }
+    };
+    let v = l.system.request(req.0, req.1, 900).await.ok()?;
+    v["data"].as_str().map(|d| format!("data:image/jpeg;base64,{d}"))
+}
+
 pub async fn continue_game(app: &AppHandle, id: &str) -> Value {
     let l = launcher(app);
     let Some(r) = l.monitor.get(id) else { return json!({ "continued": false }) };

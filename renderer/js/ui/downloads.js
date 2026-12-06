@@ -1,5 +1,6 @@
-// Steam updates in the interface: wording, progress, the tile progress bar and
-// starting an update (the data comes from main/steamdownloads.js).
+// Steam updates and Epic downloads in the interface: wording, progress, the
+// tile progress bar and starting an update (the data comes from
+// main/steamdownloads.js and main/epicdownloads.js).
 
 import { h, fmtBytes, escapeHtml } from '../util.js';
 import { icon } from '../icons.js';
@@ -38,7 +39,7 @@ export function statusText(d) {
   if (!d) return '';
   switch (d.status) {
     case 'downloading':
-      return d.phase === 'preparing' ? t('Preparing…') : t('Downloading update');
+      return d.phase === 'preparing' ? t('Preparing…') : d.install ? t('Downloading…') : t('Downloading update');
     case 'installing':
       return d.phase === 'checking' ? t('Checking game files…') : d.phase === 'verifying' ? t('Verifying…') : t('Installing…');
     case 'queued':
@@ -48,6 +49,7 @@ export function statusText(d) {
       if (d.waitingSteam) return t('Starting Steam…');
       return d.phase === 'confirm' ? t('Confirm the install in Steam') : t('Starting…');
     case 'paused':
+      if (d.source === 'epic') return d.launcherRunning ? t('Paused') : t('Waiting for the Epic Games Launcher');
       return d.steamRunning ? t('Paused') : t('Waiting for Steam');
     case 'error':
       return d.error ? t(d.error) : t("Couldn't update");
@@ -78,10 +80,15 @@ export function sizeLine(d) {
   return `${fmtBytes(d.done)}/${fmtBytes(d.total)}${left ? ` (${left})` : ''}`;
 }
 
-/** Ask Steam to update the game now. */
+/** Ask Steam to update the game now (Epic: its launcher, where downloads are resumed). */
 export async function startUpdate(game) {
   if (!game) return;
   sfx.select();
+  if (game.source === 'epic') {
+    api.downloadsOpenEpic();
+    pushNotification({ title: 'Resume the download in the Epic Games Launcher', body: game.name, icon: 'download', kind: 'downloads', gameId: game.id, silent: true });
+    return;
+  }
   try {
     await api.downloadsUpdate(game.id);
     pushNotification({ title: 'Update requested', body: game.name, icon: 'download', kind: 'downloads', gameId: game.id, silent: true });
@@ -95,6 +102,18 @@ export async function startUpdate(game) {
 export async function startInstall(game) {
   if (!game) return;
   sfx.select();
+  // An Epic game: Epic's own install dialog (where to, then its download); the
+  // library has it as installed once Epic is done.
+  if (game.source === 'epic') {
+    try {
+      await api.downloadsInstall(game.id);
+      pushNotification({ title: 'Finish the install in the Epic Games Launcher', body: game.name, icon: 'download', kind: 'downloads', gameId: game.id, silent: true });
+    } catch (err) {
+      sfx.error();
+      pushNotification({ error: true, title: t("Can't download {name}", { name: game.name }), body: String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), icon: 'info', kind: 'downloads', gameId: game.id });
+    }
+    return;
+  }
   let info = null;
   try {
     info = await api.downloadsInstallInfo(game.id);

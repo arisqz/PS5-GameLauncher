@@ -103,6 +103,10 @@
     gamesRunning: 'games:running',
     overlayClosed: 'overlay:closed',
     overlayNavigate: 'overlay:navigate',
+    launcherDrawn: 'launcher:drawn',
+    overlayCovered: 'overlay:covered',
+    overlayLeft: 'overlay:left',
+    gameFrame: 'game:frame',
     overlayToggle: 'overlay:toggle',
     popupInGame: 'notify:popup',
     passthroughStatus: 'passthrough:status',
@@ -114,6 +118,7 @@
     downloadsInstall: 'downloads:install',
     downloadsInstallInfo: 'downloads:installInfo',
     downloadsOpenSteam: 'downloads:openSteam',
+    downloadsOpenEpic: 'downloads:openEpic',
     captureState: 'capture:state',
     captureEncoders: 'capture:encoders',
     captureList: 'capture:list',
@@ -133,6 +138,12 @@
     installSoundPack: 'sounds:installLocal',
 
     searchSteam: 'steam:search',
+    storeQuery: 'store:query',
+    storeItems: 'store:items',
+    storeFeatured: 'store:featured',
+    storeSearch: 'store:search',
+    storeTags: 'store:tags',
+    storeApp: 'store:app',
 
     updateState: 'update:state',
     updateCheck: 'update:check',
@@ -205,7 +216,7 @@
     debugOpenFolder: 'debug:openFolder',
   };
 
-  const EVENTS = ['library:changed', 'scan:progress', 'notify', 'game:exited', 'game:running', 'window:state', 'settings:changed', 'discord:state', 'steamfriends:state', 'achievements:changed', 'update:state', 'ytdlp:state', 'theme:fetch', 'navigate', 'pad:action', 'pad:stick', 'overlay:open', 'overlay:close', 'overlay:hidden', 'overlay:toast', 'game:started', 'discord:message', 'discord:chat', 'passthrough:state', 'dualsense:state', 'storage:changed', 'capture:state', 'capture:saved', 'app:sleep', 'downloads:state', 'debug:sample'];
+  const EVENTS = ['library:changed', 'scan:progress', 'notify', 'game:exited', 'game:running', 'window:state', 'settings:changed', 'discord:state', 'steamfriends:state', 'achievements:changed', 'update:state', 'ytdlp:state', 'theme:fetch', 'navigate', 'pad:action', 'pad:stick', 'overlay:open', 'overlay:close', 'overlay:hidden', 'overlay:cover', 'overlay:reveal', 'overlay:toast', 'game:started', 'discord:message', 'discord:chat', 'passthrough:state', 'dualsense:state', 'storage:changed', 'capture:state', 'capture:saved', 'app:sleep', 'downloads:state', 'debug:sample'];
 
   // Answers that are raw bytes (theme music audio): an ArrayBuffer, or null.
   const BINARY = new Set(['theme:audio', 'theme:trackAudio']);

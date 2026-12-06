@@ -6,7 +6,7 @@
   inset: 0;
   overflow: hidden;
   background: #121319;
-  transition: opacity var(--leave, 0.7s) var(--ease);
+  transition: opacity var(--leave, 0.7s) var(--leave-ease, var(--ease));
 }
 
 .boot-stage.leave {
@@ -119,6 +119,12 @@
    home screen in the intro's first frames (~100 ms of GPU work, the intro
    stuttered). */
 body.booting:not(.views-ready) #views {
+  visibility: hidden;
+}
+/* The page starts booting (index.html): until the stage is up, black, not
+   Home's old animated background or the hero art for a few frames. */
+body.booting #bg-canvas,
+body.booting:not(.views-ready) #hero-bg {
   visibility: hidden;
 }
 /* (The stage stays above all of them until the intro starts; then the usual order.) */
@@ -429,4 +435,114 @@ body.booting.views-ready .boot-stage {
 .drop-hint span {
   font-size: 2.4rem;
   color: var(--text-2);
+}
+
+/* ------------------------------------------------------------------ */
+/* Cold boot (views/boot.js ColdBoot): the warning, then the PS button */
+/* ------------------------------------------------------------------ */
+/* Placed as on the PS5 (its boot recording, 2560 x 1440 = 192 x 108 rem). */
+.cold-boot {
+  position: absolute;
+  inset: 0;
+  /* Not quite white: the PS5's lines measure about 90% of it. */
+  color: #e8e8e8;
+  font-weight: 300;
+}
+
+.cb-warning {
+  position: absolute;
+  left: 31.4rem;
+  right: 31.4rem;
+  top: 50%;
+  translate: 0 -50%;
+  font-size: 1.9rem;
+  line-height: 2.62rem;
+  text-transform: uppercase;
+  opacity: 0;
+  transition: opacity 0.15s linear;
+}
+
+.cold-boot.warn .cb-warning {
+  opacity: 1;
+}
+
+.cb-prompt {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 23rem;
+  text-align: center;
+  font-size: 2.4rem;
+  line-height: 3.8rem;
+  opacity: 0;
+  transition: opacity 0.2s linear;
+}
+
+/* The PS5's 1000 x 1000 movie, its disc (170 px, centre 495.5 / 499.5) at the screen's centre, 56.3rem down. */
+.cb-button {
+  position: absolute;
+  left: calc(50% - 24.9rem);
+  top: 31.2rem;
+  width: 50.25rem;
+  height: 50.25rem;
+  /* Its black adds nothing and its glow lands on the light, softened as on
+     the PS5 (screened, not added: added, the halo burns out around the disc). */
+  mix-blend-mode: screen;
+  opacity: 0;
+}
+
+.cb-movie {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.cold-boot.ask .cb-prompt,
+.cold-boot.button .cb-button {
+  opacity: 1;
+}
+
+.cold-boot.out .cb-prompt,
+.cold-boot.out .cb-button {
+  opacity: 0;
+  transition: opacity 0.3s linear;
+}
+
+/* Without the movie: a disc of our own with a ring that swells and fades, at the movie's pace. */
+.cb-button.own .cb-disc,
+.cb-button.own .cb-ring {
+  position: absolute;
+  left: 49.55%;
+  top: 49.95%;
+  width: 8.54rem;
+  height: 8.54rem;
+  margin: -4.27rem 0 0 -4.27rem;
+  border-radius: 50%;
+}
+
+.cb-button.own .cb-disc {
+  display: grid;
+  place-items: center;
+  background: #fff;
+  color: #000;
+  font-size: 3rem;
+  font-weight: 700;
+}
+
+.cb-button.own .cb-disc .ic {
+  width: 70%;
+  height: 70%;
+}
+
+.cb-button.own .cb-ring {
+  border: 0.5rem solid #fff;
+  box-shadow: 0 0 2.4rem rgba(255, 255, 255, 0.5);
+  animation: cbRing 3.37s linear infinite;
+}
+
+@keyframes cbRing {
+  0%, 12% { opacity: 0; scale: 1; }
+  16% { opacity: 1; scale: 1.75; }
+  60% { opacity: 0.35; scale: 2.15; }
+  85%, 100% { opacity: 0; scale: 2.2; }
 }

@@ -149,7 +149,7 @@ export class ExploreHub {
   buildPad() {
     const ds = state.dualsense.find((p) => typeof p.battery === 'number') || state.dualsense[0] || null;
     const pads = connectedPads();
-    const name = ds ? (ds.model === 'edge' ? 'DualSense Edge' : 'DualSense') : pads[0] ? pads[0].id.replace(/\s*\(.*\)\s*$/, '') : t('No Controller');
+    const name = ds ? (ds.model === 'xbox' ? ds.name || 'Controller' : ds.model === 'edge' ? 'DualSense Edge' : 'DualSense') : pads[0] ? pads[0].id.replace(/\s*\(.*\)\s*$/, '') : t('No Controller');
     const level = ds && typeof ds.battery === 'number' ? clamp(ds.battery, 0, 100) : null;
     const lit = level === null ? (ds || pads.length ? 100 : 0) : level;
     const charging = ds && (ds.power === 'charging' || ds.power === 'full');

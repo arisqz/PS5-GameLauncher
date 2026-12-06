@@ -21,6 +21,7 @@ import { addGameFolder } from '../ui/filebrowser.js';
 import { themeFocus } from '../thememusic.js';
 import { exploreBackground } from '../ps5media.js';
 import { designArt, designBannerOn } from '../appearance.js';
+import { storeFeatured, heroOf } from './store.js';
 
 // The PS5's game row (NPXS40002, its "strand"): tiles 106 px, the focused one
 // scaled 1.585 to 168 px; 8 px between two tiles (itemMargin), and 16.8 px
@@ -31,6 +32,39 @@ const SMALL = 10.6;
 const GAP = 0.8;
 const SEL_GAP = 1.678;
 const ANCHOR = 17.4;
+
+/**
+ * A React Native Animated.spring from rest as a CSS easing: its step response
+ * for stiffness k, damping c and mass m (the oscillator RN solves; neither
+ * spring here overshoots), sampled into linear(). dur: until it's within
+ * 0.05 % of the end.
+ */
+function springEase(k, c, m = 1) {
+  const w0 = Math.sqrt(k / m);
+  const z = c / (2 * Math.sqrt(k * m));
+  const left = (t) => {
+    if (z < 1) {
+      const wd = w0 * Math.sqrt(1 - z * z);
+      return Math.max(0, Math.exp(-z * w0 * t) * (Math.cos(wd * t) + ((z * w0) / wd) * Math.sin(wd * t)));
+    }
+    if (z === 1) return (1 + w0 * t) * Math.exp(-w0 * t);
+    const s = w0 * Math.sqrt(z * z - 1);
+    const r1 = -z * w0 + s;
+    const r2 = -z * w0 - s;
+    return (r2 * Math.exp(r1 * t) - r1 * Math.exp(r2 * t)) / (r2 - r1);
+  };
+  let dur = 0.1;
+  while (left(dur) > 5e-4 && dur < 4) dur += 0.01;
+  const n = 48;
+  const pts = Array.from({ length: n + 1 }, (_, i) => (i === n ? 1 : +(1 - left((dur * i) / n)).toFixed(4)));
+  const ok = typeof CSS !== 'undefined' && CSS.supports('transition-timing-function', 'linear(0, 1)');
+  return { dur: +dur.toFixed(2), ease: ok ? `linear(${pts.join(', ')})` : 'cubic-bezier(0.25, 1, 0.5, 1)' };
+}
+
+// NPXS40002's spring presets (its SPRING_OPTIONS_SLOW / _SLOWER: overshoot
+// clamped, native driver), for the build-in after logging in.
+const SPRING_SLOW = springEase(130, 25);
+const SPRING_SLOWER = springEase(100, 20);
 
 export class HomeView {
   constructor(router) {
@@ -61,7 +95,7 @@ export class HomeView {
     on('running', () => this.refresh());
     on('downloads', () => updateTileDownloads(this.carousel));
     on('settings', (k) => {
-      if (k === null || ['homeCount', 'homeSort', 'tileStyle', 'profileName', 'avatar'].includes(k)) this.refresh(true);
+      if (k === null || ['homeCount', 'homeSort', 'tileStyle', 'profileName', 'avatar', 'homeStore'].includes(k)) this.refresh(true);
       else if (k === 'exploreBackground') this.updateHero();
       if (k === null || k === 'appearance' || k === 'designBanner') this.updateBanner();
     });
@@ -163,6 +197,9 @@ export class HomeView {
     });
     // Explore scrolled in (its widgets focused): its name top left, as on the PS5.
     this.exploreHead = h('div', { class: 'explore-head', html: `<span class="eh-icon">${icon('explore')}</span><span>${t('Explore')}</span>` });
+    // A game's page scrolled in (its Play button or cards focused): its tile
+    // small in the top-left corner with its name, as on the PS5 (syncHubDeep).
+    this.gameHead = h('div', { class: 'game-head', 'aria-hidden': 'true' }, h('div', { class: 'gh-tile' }), h('span', { class: 'gh-name' }));
 
     // On the Game Library tile, as on the PS5: the library's own background
     // and, under the tile, its first covers where the library will have them
@@ -171,7 +208,7 @@ export class HomeView {
     this.libPreview = h('div', { class: 'home-libpreview' });
     this.scroller = h('div', { class: 'home-scroller' }, this.carousel, this.titleEl, this.hub.el);
     this.banner = h('div', { class: 'home-banner' });
-    this.el = h('section', { class: 'view home-view' }, this.libBg, this.banner, this.topbar, this.scroller, this.libPreview, this.exploreHead);
+    this.el = h('section', { class: 'view home-view' }, this.libBg, this.banner, this.topbar, this.scroller, this.libPreview, this.exploreHead, this.gameHead);
     this.el.addEventListener(
       'wheel',
       (e) => {
@@ -201,6 +238,8 @@ export class HomeView {
       const list = homeGames('game');
       // Explore first, where Home starts (as on the PS5).
       items.push({ type: 'explore', key: 'explore' });
+      // The Steam Store next to it, where the PS5 has PlayStation Store (when Steam is here).
+      if ((state.info.steam || state.games.some((g) => g.source === 'steam')) && s.homeStore !== false) items.push({ type: 'store', key: 'store' });
       if (!state.games.length) items.push({ type: 'add', key: 'add' });
       for (const g of list) items.push({ type: 'game', key: `g:${g.id}`, game: g });
     } else {
@@ -288,7 +327,7 @@ export class HomeView {
         const inner = h('div', { class: 'tile-inner' }, art);
         el = h('div', { class: `tile tile-${it.type} fx` }, inner);
         if (it.game && isRunning(it.game)) el.append(h('div', { class: 'tile-running' }));
-        if (it.game && it.game.steamAppId) el.append(tileDownload(it.game));
+        if (it.game && (it.game.steamAppId || it.game.source === 'epic')) el.append(tileDownload(it.game));
         el._sig = sig;
         el.addEventListener('mouseenter', () => {
           if (mouseActive() && el._index === this.sel) this.focusZone('carousel', null, true);
@@ -369,7 +408,9 @@ export class HomeView {
     const it = this.items[this.sel];
     let html = '';
     if (it) {
-      if (it.type === 'game') html = `<span class="badge">${sourceLabel(it.game)}</span><span class="tt-name"></span>`;
+      // A game: its name alone, as on the PS5 (no store tag).
+      // Where it's from, after its name.
+      if (it.type === 'game') html = `<span class="tt-name"></span><span class="badge">${sourceLabel(it.game)}</span>`;
       else if (it.type === 'nowplaying') html = `<span class="badge">${t('NOW PLAYING')}</span><span class="tt-name"></span>`;
       else html = '<span class="tt-name"></span>';
     }
@@ -381,7 +422,7 @@ export class HomeView {
           ? it.game.name
           : it.type === 'nowplaying'
             ? appName(sys.media && sys.media.app)
-            : t({ library: 'Game Library', explore: 'Explore', add: 'Add Games', 'media-empty': 'Media' }[it.type] || '');
+            : t({ library: 'Game Library', explore: 'Explore', store: 'Steam Store', add: 'Add Games', 'media-empty': 'Media' }[it.type] || '');
     }
     if (animate) replayClass(this.titleEl, 'swap');
   }
@@ -405,6 +446,15 @@ export class HomeView {
     // Without one: the welcome screen's light and particles, not the theme's waves.
     if (it && it.type === 'explore') {
       heroBg.stage(true);
+      return;
+    }
+    // The Steam Store: its first featured game's art (streamed from Steam), as the PS5's store tile shows a promotion.
+    if (it && it.type === 'store') {
+      heroBg.set(null, { dir });
+      storeFeatured().then((list) => {
+        const url = heroOf(list[0]);
+        if (url && this.active && this.items[this.sel] === it) heroBg.set(url, { dir });
+      });
       return;
     }
     const url = it && it.type === 'game' ? artUrl(it.game, 'hero') : null;
@@ -510,11 +560,84 @@ export class HomeView {
     else if (z === 'cards') this.hub.cardNav.refocus();
     else if (z === 'widgets' && this.hub.explore) this.hub.explore.refocus();
 
+    this.syncHubDeep(z);
     this.el.classList.toggle('scrolled', z === 'cards');
     this.el.classList.toggle('explore-deep', z === 'widgets');
     if (z !== 'widgets' && this.hub.explore) this.hub.explore.reset();
     heroBg.deep(z === 'cards');
     this.tabs.forEach((t) => t.classList.toggle('active', t.dataset.tab === this.tab));
+  }
+
+  /**
+   * Down from a tile to its Play button, as on the PS5 (its video of it,
+   * 2026-12-04): the tile shrinks into the top-left corner (8rem, 4.8rem in)
+   * with its name beside it, while the top bar and the other tiles go up and
+   * out and the page rises 15rem (css/home.css .hub-deep). All on the PS5's
+   * default move, 0.3 s Blast. Back up, the same in reverse. The tile and the
+   * name are copies that fly; the real ones stay hidden meanwhile.
+   */
+  syncHubDeep(z) {
+    const it = this.items[this.sel];
+    const want = (z === 'actions' || z === 'cards') && !!it && it.type !== 'explore' && it.type !== 'library' && it.type !== 'store';
+    const was = this.el.classList.contains('hub-deep');
+    if (want === was) return;
+    const [ghTile, ghName] = this.gameHead.children;
+    const moving = this.active && !document.body.classList.contains('reduce-motion');
+    if (want) {
+      const tile = this.tileEls.get(it.key);
+      const inner = tile && tile.querySelector('.tile-inner');
+      const name = this.titleEl.querySelector('.tt-name');
+      const copy = inner ? inner.cloneNode(true) : null;
+      // Composite tile art is drawn on canvases, which cloneNode leaves blank.
+      if (copy) {
+        const src = inner.querySelectorAll('canvas');
+        copy.querySelectorAll('canvas').forEach((cv, i) => {
+          try { cv.getContext('2d').drawImage(src[i], 0, 0); } catch { /* tainted or empty */ }
+        });
+      }
+      ghTile.replaceChildren(...(copy ? [copy] : []));
+      ghName.textContent = name ? name.textContent : '';
+      // Where they start: measured now, before anything moves (and kept for the way back).
+      this.deepFrom = { tile: inner && inner.getBoundingClientRect(), name: name && name.getBoundingClientRect() };
+      this.el.classList.add('hub-deep');
+      if (moving) this.flyHead(false);
+    } else {
+      this.el.classList.remove('hub-deep');
+      if (moving && this.deepFrom) this.flyHead(true);
+    }
+  }
+
+  /** The copies between the tile's place (from) and the corner; back: the other way. */
+  flyHead(back) {
+    const [ghTile, ghName] = this.gameHead.children;
+    const css = getComputedStyle(document.documentElement);
+    const easing = css.getPropertyValue('--ease-out').trim() || 'ease-out';
+    const duration = 300 * (parseFloat(css.getPropertyValue('--spd')) || 1);
+    [ghTile, ghName].forEach((el) => el.getAnimations().forEach((a) => a.cancel()));
+    const token = (this.flyToken = (this.flyToken || 0) + 1);
+    this.el.classList.remove('gh-flying');
+    const { tile, name } = this.deepFrom;
+    const anims = [];
+    const play = (el, from) => {
+      const frames = [{ transform: from }, { transform: getComputedStyle(el).transform }];
+      anims.push(el.animate(back ? frames.reverse() : frames, { duration, easing, fill: back ? 'forwards' : 'none' }));
+    };
+    if (tile && tile.width) {
+      const r = ghTile.getBoundingClientRect();
+      play(ghTile, `translate(${tile.left - r.left}px, ${tile.top - r.top}px) scale(${tile.width / ghTile.offsetWidth})`);
+    }
+    if (name && name.width) {
+      const r = ghName.getBoundingClientRect();
+      play(ghName, `translate(${name.left - r.left}px, ${name.top + name.height / 2 - (r.top + r.height / 2)}px)`);
+    }
+    if (!back) return;
+    // The way back: the copies stay up until they land, then the real tile shows.
+    this.el.classList.add('gh-flying');
+    Promise.all(anims.map((a) => a.finished.catch(() => {}))).then(() => {
+      if (token !== this.flyToken) return;
+      this.el.classList.remove('gh-flying');
+      anims.forEach((a) => a.cancel());
+    });
   }
 
   switchTab(tab) {
@@ -588,7 +711,10 @@ export class HomeView {
     // Started from its cover: the launch screen comes out of the cover.
     if (it.type === 'game') this.hub.item && this.hub.item.key === it.key ? this.hub.activateAction(0, el) : launchGame(it.game, { from: el });
     else if (it.type === 'library') this.enterLibrary();
-    else if (it.type === 'media-empty') {
+    else if (it.type === 'store') {
+      sfx.select();
+      this.router.open('store');
+    } else if (it.type === 'media-empty') {
       sfx.select();
       this.router.open('library', { tab: 'media' });
     } else if (it.type === 'explore') {
@@ -696,6 +822,7 @@ export class HomeView {
       case 'down':
         if (this.items[this.sel]?.type === 'explore') this.focusZone('widgets');
         else if (this.items[this.sel]?.type === 'library') this.enterLibrary('down');
+        else if (this.items[this.sel]?.type === 'store') this.activateTile();
         else this.focusZone('actions', 0);
         break;
       case 'confirm':
@@ -813,70 +940,105 @@ export class HomeView {
   }
 
   /**
-   * The PS5 boot build-in, played over the boot stage: the tile row grows out
-   * of the middle of the screen, the stage fades to reveal the hero, the
-   * selected tile grows, the top bar drops in and the rest fades up.
-   * Resolves as soon as the screen can take input.
+   * The PS5's Home build-in after logging in, over the boot stage: NPXS40002's
+   * startup animation (its useAnimationReducer, read from the Home app's
+   * Hermes bytecode), springs from rest:
+   *   0 ms: the row (its "switcher") slides in from a screen width to the
+   *     right, its opacity on the same spring, and its tiles grow from nothing
+   *     about their middles, 30 ms apart (Animated.stagger), all SLOWER. The
+   *     tiles are all small, the row (168 − 106) / 2 px lower. psfx_open_home.
+   *   600 ms: 'finished'. The focus (the selected tile grows), the hero (the
+   *     BG layer's CrossFade, 300 ms, p = 1 − (1 − t)², as the PS5 video
+   *     measures), the row up into place, the top bar ("system") down from
+   *     20 px above as it fades in: SLOW.
+   *   933 ms: the selected tile's title fades in (SLOW).
+   *   1450 ms: the hub up from 20 px below as it fades in (SLOW). Its
+   *     onAnimationEnd lets notifications through again (SUPPRESS_OFF).
+   * Resolves at 'finished', when the screen takes input.
+   * shown: the row's first frame (Home's music starts with open_home).
+   * settled: the 1450 ms step (the battery pop-up and the like may show).
    */
-  async playBootIntro(stage, { quiet = false } = {}) {
+  async playBootIntro(stage, { quiet = false, shown = () => {}, settled = () => {} } = {}) {
     const el = this.el;
-    // The PS5's home coming up after logging in (NPXS40002's startup animation).
-    if (!quiet) sfx.home();
+    const car = this.carousel;
     const reduce = document.body.classList.contains('reduce-motion');
+    const slow = SPRING_SLOW;
+    const slower = SPRING_SLOWER;
+    el.style.setProperty('--boot-slow', slow.ease);
+    el.style.setProperty('--boot-slow-dur', `${slow.dur}s`);
     el.classList.add('boot-in');
     document.body.classList.remove('booting');
     emit('clock');
     const remPx = parseFloat(getComputedStyle(document.documentElement).fontSize) || 10;
-    const mid = this.carousel.getBoundingClientRect().width / remPx / 2;
+    const wide = car.getBoundingClientRect().width || innerWidth;
     const k = SMALL / BIG;
     const rowX = (i) => ANCHOR + (i - this.sel) * (SMALL + GAP);
     const tiles = this.items.map((it, i) => [i, this.tileEls.get(it.key)]).filter(([, t]) => t);
+    // open_home and Home's music together as the row shows (the user,
+    // 2026-12-05; the PS5 plays open_home as the animation starts).
+    const first = new AbortController();
+    const show = () => {
+      if (first.signal.aborted) return;
+      first.abort();
+      if (!quiet) sfx.home();
+      shown();
+    };
 
-    if (!reduce) {
-      // Start: tiny tiles bunched up around the middle of the screen.
-      tiles.forEach(([i, t]) => {
-        const cx = mid + (rowX(i) + SMALL / 2 - mid) * 0.3;
-        const s = k * 0.14;
-        t.style.transition = 'none';
-        t.style.transform = `translate3d(${cx - (BIG * s) / 2}rem, ${(SMALL - BIG * s) / 2}rem, 0) scale(${s})`;
-        t.style.opacity = '0';
-        t.classList.remove('off');
-      });
-      void this.carousel.offsetWidth;
-      // Spread out into a row of equal small tiles, the middle ones first.
+    if (reduce) show();
+    else {
+      // From: a screen width to the right, see-through, lower, each tile shrunk to nothing.
+      car.style.transition = 'none';
+      car.style.transform = `translateX(${wide}px)`;
+      car.style.translate = `0 ${(BIG - SMALL) / 2}rem`;
+      car.style.opacity = '0';
       tiles.forEach(([i, t]) => {
         const x = rowX(i);
-        const delay = Math.min(1, Math.abs(x + SMALL / 2 - mid) / mid) * 0.14;
-        t.style.transition = `transform 0.9s var(--ease-out) ${delay}s, opacity 0.4s var(--ease) ${delay}s`;
-        t.style.transform = `translate3d(${x}rem,0,0) scale(${k})`;
-        t.style.opacity = '';
+        t.style.transition = 'none';
+        t.style.transform = `translate3d(${x + SMALL / 2}rem, ${SMALL / 2}rem, 0) scale(0)`;
+        t.classList.remove('sel');
         t.classList.toggle('off', x < -SMALL || x > 260);
       });
-      await sleep(820);
+      void car.offsetWidth;
+      // (The row's own fade: its tiles' transitions bubble up too.)
+      car.addEventListener('transitionstart', (e) => e.target === car && e.propertyName === 'opacity' && show(), { signal: first.signal });
+      setTimeout(show, 200);
+      car.style.transition = `transform ${slower.dur}s ${slower.ease}, opacity ${slower.dur}s ${slower.ease}, translate ${slow.dur}s ${slow.ease}`;
+      car.style.transform = 'translateX(0px)';
+      car.style.opacity = '1';
+      // Scale and the offset to the middle move together, so the tile grows about its middle.
+      let n = 0;
+      tiles.forEach(([i, t]) => {
+        const x = rowX(i);
+        const onScreen = x > -SMALL && x * remPx < wide;
+        t.style.transition = onScreen ? `transform ${slower.dur}s ${slower.ease} ${n++ * 30}ms` : 'none';
+        t.style.transform = `translate3d(${x}rem,0,0) scale(${k})`;
+      });
+      await sleep(600);
     }
 
-    // Reveal the hero, settle into the normal layout (the selected tile grows).
-    tiles.forEach(([, t]) => (t.style.transition = ''));
-    stage.leave(reduce ? 300 : 800);
+    // 'finished': the focus, the hero, the row into place, the top bar.
+    tiles.forEach(([, t]) => (t.style.transition = reduce ? '' : `transform ${slow.dur}s ${slow.ease}, opacity 0.3s var(--ease)`));
     this.layout();
+    car.style.translate = '0px 0px';
+    stage.leave(300, 'cubic-bezier(0.3333, 0.6667, 0.6667, 1)');
     el.classList.remove('boot-in');
-    el.classList.add('boot-ring');
-    const steps = reduce
-      ? [[0, 'boot-top boot-title boot-hub']]
-      : [
-          [180, 'boot-top'],
-          [380, 'boot-title'],
-          [650, 'boot-hub'],
-        ];
+    el.classList.add('boot-ring', 'boot-top');
     (async () => {
-      let t = 0;
-      for (const [at, cls] of steps) {
-        await sleep(at - t);
-        t = at;
-        el.classList.add(...cls.split(' '));
-      }
-      await sleep(1100);
+      const springMs = slow.dur * 1000;
+      if (!reduce) {
+        await sleep(333);
+        el.classList.add('boot-title');
+        await sleep(517);
+      } else el.classList.add('boot-title');
+      el.classList.add('boot-hub');
+      settled();
+      // The tiles' own moves again once the focus spring is done (600 ms + its length).
+      await sleep(reduce ? 300 : Math.max(0, 600 + springMs - 1450));
+      tiles.forEach(([, t]) => (t.style.transition = ''));
+      // And the rest once the hub's is.
+      await sleep(reduce ? 0 : 1450 + springMs + 100 - Math.max(1450, 600 + springMs));
       el.classList.remove('boot-ring', 'boot-top', 'boot-title', 'boot-hub');
+      car.style.transition = car.style.transform = car.style.translate = car.style.opacity = '';
     })();
   }
 }

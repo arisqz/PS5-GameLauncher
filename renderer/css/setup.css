@@ -229,6 +229,47 @@ body.in-setup #toasts > :not(.during-setup) {
   fill: rgba(22, 24, 32, 0.9);
 }
 
+/* The Appearance step: the PS5's own preview of the focused design (its
+   quick menu over the design, 16:9), where the drawing would be. */
+.su-preview {
+  position: absolute;
+  left: 98.7rem;
+  top: 29rem;
+  width: 76rem;
+  height: 42.75rem;
+  border-radius: 1.2rem;
+  overflow: hidden;
+  background: #11141a;
+  box-shadow: 0 0 0 0.15rem rgba(255, 255, 255, 0.12), 0 2rem 5rem rgba(0, 0, 0, 0.45);
+}
+
+.su-page:not(.has-preview) .su-preview,
+.su-page.has-preview .su-art {
+  display: none;
+}
+
+.su-page.in .su-preview {
+  animation: suIn calc(0.55s * var(--spd)) var(--ease-out) 0.07s both;
+}
+
+.su-page.back.in .su-preview {
+  animation-name: suInBack;
+}
+
+.su-preview img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity 0.3s var(--ease);
+}
+
+.su-preview img.on {
+  opacity: 1;
+}
+
 /* SteamGridDB in the setup's Artwork step: as much of the right side as the
    explanation below it leaves. */
 .su-web {

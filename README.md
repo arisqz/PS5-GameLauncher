@@ -2,7 +2,7 @@
 
 A controller-first game launcher for Windows with a PS5-style interface: the welcome screen, the home carousel, the quick menu, the in-game overlay and the settings pages all look and move like the console's. It finds your Steam, Epic, Xbox, Ubisoft and shortcut-folder games, fetches their artwork, and starts them full screen.
 
-Built with Rust ([Tauri](https://tauri.app) on Windows' WebView2) and plain HTML, CSS and JavaScript (no framework, no build step), plus a small native helper for the Windows features a browser can't reach. Since 1.3.0 it uses about half the memory of the earlier Electron builds, and the installer is about 5 MB.
+Built with Rust ([Tauri](https://tauri.app) on Windows' WebView2) and plain HTML, CSS and JavaScript (no framework, no build step), plus a small native helper for the Windows features a browser can't reach. Since 1.3.0 it uses about half the memory of the earlier Electron builds.
 
 > Not affiliated with or endorsed by Sony Interactive Entertainment. "PlayStation" and "PS5" are trademarks of Sony Interactive Entertainment Inc. Game artwork belongs to its respective owners.
 
@@ -63,7 +63,7 @@ npm run rust
 ```
 
 - `npm run rust` builds and starts a debug build (it reads `renderer/` from disk, so a page reload picks up changes; DevTools protocol on port 9334). Add `-- -- --windowed` to start in a window instead of full screen.
-- `npm run dist:rust` builds the release into `dist/rust/`: the installer, the portable zip and `latest.yml` (upload all three to a release; the in-app updater needs `latest.yml` for the checksums). It needs NSIS's `makensis` (on PATH, in Tauri's or electron-builder's cache, or set `MAKENSIS`).
+- `npm run dist:rust` builds the release into `dist/rust/`: the installer, the portable zip and `latest.yml` (upload all three to a release; the in-app updater needs `latest.yml` for the checksums). The installer needs [NSIS](https://nsis.sourceforge.io) (its usual install folder, on PATH, in Tauri's or electron-builder's cache, or set `MAKENSIS`); without it you still get the zip. The release carries the PS5 files this PC has made (`main/localassets.json`) in a `ps5assets` folder next to the exe; they are never in git. Its copy (`scripts/release-assets.js`) leaves out the Explore tab's animated backgrounds and has the large PS5 sounds (menu music, boot sounds) as Ogg Opus at 256 kbps, encoded with Electron's Chromium, so run `npm install` first.
 - The Electron build still runs from the same `renderer/` with `npm start` / `npm run dist`, but releases are the Rust build. `src-tauri/PORTING.md` describes how the two fit together.
 
 The native helper (`main/native/syshelper.exe`) is compiled automatically from `syshelper.cs` before every build. It uses the C# compiler that ships with Windows, so no Visual Studio or .NET SDK is needed. To rebuild it by hand, run `npm run build:native`.

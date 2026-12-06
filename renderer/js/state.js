@@ -202,10 +202,10 @@ export function findGame(id) {
   return state.games.find((g) => g.id === id);
 }
 
-/** A Steam update to do or under way for this game, or null. */
+/** A Steam update to do, or a Steam / Epic download under way, for this game, or null. */
 export function downloadFor(game) {
-  if (!game || !game.steamAppId) return null;
-  return (state.downloads.items || []).find((d) => d.gameId === game.id || (!d.gameId && d.appid === String(game.steamAppId))) || null;
+  if (!game) return null;
+  return (state.downloads.items || []).find((d) => d.gameId === game.id || (!d.gameId && game.steamAppId && d.appid === String(game.steamAppId))) || null;
 }
 
 /** Downloads that are happening (not just updates waiting to be started). */

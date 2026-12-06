@@ -9,6 +9,7 @@ set OPUS=
 if exist Concentus.dll set OPUS=/r:Concentus.dll /define:OPUS
 "%FW%\csc.exe" /nologo /codepage:65001 /optimize+ /target:exe /platform:x64 /out:syshelper.exe ^
   /r:"%WM%\Windows.Foundation.winmd" /r:"%WM%\Windows.Media.winmd" /r:"%WM%\Windows.Storage.winmd" /r:"%WM%\Windows.Devices.winmd" ^
+  /r:"%WM%\Windows.Graphics.winmd" /r:"%WM%\Windows.Security.winmd" ^
   /r:"%FW%\System.Runtime.dll" /r:"%FW%\System.Runtime.InteropServices.WindowsRuntime.dll" ^
   /r:System.Web.Extensions.dll /r:System.Management.dll %OPUS% ^
   syshelper.cs

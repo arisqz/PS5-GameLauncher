@@ -55,6 +55,12 @@ export function designArt(part, id = appearance()) {
   return a ? { url: `media/ps5theme/${a.file}`, w: a.w, h: a.h } : null;
 }
 
+/** The PS5's own preview of a design (its quick menu over the design), or null. */
+export function designPreview(id = appearance()) {
+  const a = art[id] && art[id].preview;
+  return a ? `media/ps5theme/${a.file}` : null;
+}
+
 /** Put the chosen design on (at start, and when the setting changes). */
 export function applyAppearance() {
   const id = appearance();

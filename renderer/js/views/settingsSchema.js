@@ -407,7 +407,7 @@ function inputItems() {
 /* DualSense info ---------------------------------------------------- */
 // The same details DualSense Client shows on its device page.
 function dualsenseItems() {
-  const pads = state.dualsense || [];
+  const pads = (state.dualsense || []).filter((p) => p.model !== 'xbox');
   if (!pads.length) return [{ type: 'info', label: 'No DualSense connected', value: 'Connect it with USB or Bluetooth' }];
   const yes = (v, on, off) => (v === undefined ? 'Unknown' : v ? on : off);
   const items = [];
@@ -884,6 +884,7 @@ export function buildSchema(router) {
             onOff('scanSteam', 'Scan Steam Library', 'Add your installed Steam games to the Game Library.'),
             onOff('steamOwned', 'Show Steam Games That Aren’t Installed', 'Games you own on Steam show in the Game Library, ready to download.'),
             onOff('scanEpic', 'Scan Epic Games Library', 'Add your installed Epic Games to the Game Library.'),
+            onOff('epicOwned', 'Show Epic Games That Aren’t Installed', 'Games you own on Epic show in the Game Library, ready to install with the Epic Games Launcher.'),
             onOff('scanXbox', 'Scan Xbox / Microsoft Store Games', 'Add your installed Xbox and Microsoft Store games to the Game Library.'),
             onOff('scanUbisoft', 'Scan Ubisoft Connect Library', 'Add your installed Ubisoft Connect games to the Game Library.'),
             onOff('rescanOnStartup', 'Scan for New Games at Startup', 'Look for newly installed games each time the launcher starts.'),
@@ -987,6 +988,7 @@ export function buildSchema(router) {
                 { value: 'playtime', label: 'Most Played' },
               ],
             },
+            onOff('homeStore', 'Show Steam Store', 'A Steam Store tile next to Explore, as the PS5 has PlayStation Store. Pictures in the store are streamed from Steam, not saved.'),
           ],
         },
         {
@@ -1160,10 +1162,15 @@ export function buildSchema(router) {
             // With passthrough on the launcher doesn't use the browser's controller list (see input.js):
             // DualSense controllers come from the helper then.
             const pads = connectedPads().map((p) => ({ label: p.id.replace(/\s*\(.*\)\s*$/, '') || 'Gamepad', value: p.kind === 'ps' ? 'PlayStation' : 'Xbox / XInput' }));
-            if (!pads.length) for (const p of state.dualsense || []) pads.push({ label: modelName(p), value: 'PlayStation' });
+            // With passthrough the helper reads them all: its list (Xbox pads too).
+            const ds = state.dualsense || [];
+            if (!pads.length) for (const p of ds) pads.push({ label: modelName(p), value: p.model === 'xbox' ? 'Xbox / XInput' : 'PlayStation' });
+            // Xbox / XInput controllers' batteries (the helper: GameInput, else XInput).
+            const xbox = ds.filter((p) => p.model === 'xbox');
             return [
               { type: 'header', label: 'Connected' },
               ...(pads.length ? pads.map((p) => ({ type: 'info', label: p.label, value: p.value })) : [{ type: 'info', label: 'No controllers detected', value: 'Press a button' }]),
+              ...(xbox.length ? [{ type: 'header', label: 'Battery Level' }, ...xbox.map((p) => ({ type: 'info', label: modelName(p), value: typeof p.battery === 'number' ? `${batteryText(p)} · ${t(powerLabel(p))}` : t(powerLabel(p)) }))] : []),
               {
                 type: 'choice',
                 key: 'prompts',
@@ -1251,6 +1258,7 @@ export function buildSchema(router) {
           label: 'Startup',
           items: () => [
             onOff('launchAtStartup', 'Start with Windows', 'Start the launcher when you sign in to Windows.'),
+            onOff('coldBoot', 'Cold Boot Animation', 'When Windows starts the launcher, play the PS5’s start-up: its particles and light, then “Press the PS button on your controller.” Opening the launcher yourself goes straight in.'),
             onOff('welcomeScreen', 'Show Welcome Screen', 'Choose a user each time the launcher starts.'),
             { type: 'action', icon: 'restart', label: 'Run Setup Again', run: async () => (await import('./setup.js')).runSetup() },
           ],

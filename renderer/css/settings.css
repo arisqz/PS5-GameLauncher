@@ -386,6 +386,19 @@ body.reduce-motion .si-desc {
   display: block;
 }
 
+/* A radio row's tick (the chosen one of a few rows). */
+.si-radio {
+  display: flex;
+  width: 3rem;
+  height: 3rem;
+  color: var(--text-1, #fff);
+}
+
+.si-radio svg {
+  width: 100%;
+  height: 100%;
+}
+
 .si-chev {
   font-size: 2.8rem;
   color: var(--text-4);

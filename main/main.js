@@ -21,10 +21,12 @@ const { GameMonitor } = require('./gamemonitor');
 const { SoundPacks } = require('./soundpacks');
 const { ObsBridge } = require('./obs');
 const { SteamDownloads } = require('./steamdownloads');
+const { EpicDownloads } = require('./epicdownloads');
 const { Storage } = require('./storage');
 const files = require('./files');
 const { gpuPreference } = require('./gpu');
 const emulators = require('./emulators');
+const steamStore = require('./steamstore');
 
 const DEFAULT_SETTINGS = {
   // Library
@@ -41,6 +43,8 @@ const DEFAULT_SETTINGS = {
   steamAutoUpdate: false,
   // Steam games the account owns but hasn't installed show in the library (to download)
   steamOwned: true,
+  epicOwned: true,
+  homeStore: true,
   sgdbKey: '',
   artSource: 'steam',
   tileStyle: 'auto',
@@ -513,6 +517,16 @@ function start() {
       installed: () => library.scan({ silent: true }).catch(() => {}),
     },
   });
+  // Epic installs and updates (main/epicdownloads.js), in the same list as Steam's.
+  const epicDownloads = new EpicDownloads({
+    library,
+    system,
+    monitor,
+    send,
+    state: () => downloads.publicState(),
+    installed: () => library.scan({ silent: true }).catch(() => {}),
+  });
+  downloads.epic = epicDownloads;
 
   // Guide / PS button (from the helper) and the keyboard shortcut.
   let lastGuide = 0;
@@ -793,17 +807,20 @@ function start() {
     const roots = { ui: rendererDir, art: artDir, avatar: avatarDir, sounds: packs.dir };
     const rootOf = (host) => (host === 'captures' ? obs.dir : host === 'capthumbs' ? obs.thumbDir : roots[host]);
     // Sony's files (localassets.json: the SST font, the PS5's icons, sounds and
-    // pictures, made from the user's own firmware dump) are never packed into
-    // a release: an installed launcher finds them in <data>/ps5assets/.
+    // pictures) are never packed into the app or kept in git: a release has
+    // them in ps5assets\ next to the exe (package.json extraFiles), and a copy
+    // in <data>/ps5assets/ still works.
     const localOnly = require('./localassets.json').paths;
     const isLocalOnly = (rel) => localOnly.some((p) => (p.endsWith('/') ? rel.startsWith(p) : rel === p));
-    const localAssets = path.join(app.getPath('userData'), 'ps5assets');
+    const shippedAssets = path.join(path.dirname(process.execPath), 'ps5assets');
+    const dataAssets = path.join(app.getPath('userData'), 'ps5assets');
+    const localAssetsFor = (rel) => (fs.existsSync(path.join(shippedAssets, rel)) ? shippedAssets : dataAssets);
     protocol.handle('app', async (req) => {
       const u = new URL(req.url);
       let base = rootOf(u.hostname) || null;
       if (!base) return new Response('not found', { status: 404 });
       const rel = decodeURIComponent(u.pathname).replace(/^\/+/, '') || 'index.html';
-      if (u.hostname === 'ui' && isLocalOnly(rel) && !fs.existsSync(path.join(base, rel))) base = localAssets;
+      if (u.hostname === 'ui' && isLocalOnly(rel) && !fs.existsSync(path.join(base, rel))) base = localAssetsFor(rel);
       const file = path.normalize(path.join(base, rel));
       // Inside the root (also when the root is a drive like D:\).
       const inside = path.relative(base, file);
@@ -852,6 +869,7 @@ function start() {
     overlay.create();
     monitor.start();
     setTimeout(() => downloads.start().catch((err) => console.warn('[downloads]', err)), 2500);
+    setTimeout(() => epicDownloads.start(), 2500);
     applyHotkey();
     applyCaptureButton();
     obs.onSettings().catch(() => {});
@@ -886,6 +904,7 @@ function start() {
   app.on('window-all-closed', () => {
     monitor.stop();
     downloads.stop();
+    epicDownloads.stop();
     system.stop();
     discord.close();
     steamFriends.stop();
@@ -959,7 +978,7 @@ function start() {
         app.setLoginItemSettings(opts);
       } catch {}
     }
-    const rescanKeys = ['scanSteam', 'scanEpic', 'scanXbox', 'scanUbisoft', 'steamOwned'];
+    const rescanKeys = ['scanSteam', 'scanEpic', 'scanXbox', 'scanUbisoft', 'steamOwned', 'epicOwned'];
     if (rescanKeys.some((k) => k in patch && patch[k] !== prev[k])) library.scan({ silent: true });
     return s;
   });
@@ -1524,9 +1543,17 @@ function start() {
   });
   // Install a Steam game the account owns (Steam's install dialog opens).
   // library: the Steam library folder picked in the launcher (no Steam dialog); without it Steam's own dialog opens.
-  ipcMain.handle('downloads:install', (_e, id, library) => {
+  ipcMain.handle('downloads:install', (_e, id, libraryDir) => {
+    // An Epic game the account owns: Epic's own install dialog; the library picks it up once Epic has it.
+    const epic = library.find(String(id || ''));
+    if (epic && epic.source === 'epic') {
+      if (!/^com\.epicgames\.launcher:\/\/apps\//.test(epic.epicInstall || '')) throw new Error("This game can't be installed from here.");
+      shell.openExternal(epic.epicInstall);
+      require('./scanner').watchEpicInstalls(() => library.scan({ silent: true }));
+      return { handedOff: 'epic' };
+    }
     const g = library_(id);
-    return library ? downloads.installTo(g.steamAppId, library, { name: g.name, gameId: g.id }) : downloads.install(g.steamAppId, { name: g.name, gameId: g.id });
+    return libraryDir ? downloads.installTo(g.steamAppId, libraryDir, { name: g.name, gameId: g.id }) : downloads.install(g.steamAppId, { name: g.name, gameId: g.id });
   });
   ipcMain.handle('downloads:installInfo', (_e, id) => downloads.installInfo(library_(id).steamAppId));
   function library_(id) {
@@ -1535,6 +1562,11 @@ function start() {
     return g;
   }
   ipcMain.handle('downloads:openSteam', () => shell.openExternal('steam://open/downloads'));
+  // The Epic Games Launcher's window (it comes forward if it's running).
+  ipcMain.handle('downloads:openEpic', () => {
+    const exe = path.join(process.env.LOCALAPPDATA || '', 'Epic Games', 'Launcher', 'EpicGamesLauncher.exe');
+    if (fs.existsSync(exe)) shell.openPath(exe).catch(() => {});
+  });
 
   /* Settings › Storage › Games and Apps: drives, installed games, deleting them. */
   const storage = new Storage({ library, system, steam: downloads, monitor, settings, dataDir, send });
@@ -1543,10 +1575,18 @@ function start() {
 
   ipcMain.handle('steam:search', (_e, term) => searchSteam(String(term || '')).catch(() => []));
 
+  // The Steam Store screen (main/steamstore.js): Steam's public store API, pictures streamed by the page.
+  ipcMain.handle('store:query', (_e, q, lang) => steamStore.query(q || {}, lang));
+  ipcMain.handle('store:items', (_e, ids, lang) => steamStore.items(ids, lang));
+  ipcMain.handle('store:featured', (_e, lang) => steamStore.featured(lang));
+  ipcMain.handle('store:search', (_e, term, lang) => steamStore.search(term, lang));
+  ipcMain.handle('store:tags', (_e, lang) => steamStore.tags(lang));
+  ipcMain.handle('store:app', (_e, appid, lang) => steamStore.app(appid, lang));
+
   ipcMain.handle('cache:size', () => library.cacheSize());
   ipcMain.handle('app:dataDir', () => dataDir);
   ipcMain.handle('app:openExternal', (_e, url) => {
-    if (/^(steam:\/\/|discord:\/\/|https:\/\/(store\.steampowered\.com|www\.steamgriddb\.com|discord\.com\/developers|steamcommunity\.com\/dev\/apikey|github\.com\/nefarius\/HidHide|github\.com\/Alia5\/VIIPER|obsproject\.com)\/?)/.test(String(url))) {
+    if (/^(steam:\/\/|discord:\/\/|com\.epicgames\.launcher:\/\/(store|apps)\/|https:\/\/(store\.steampowered\.com|store\.epicgames\.com|www\.steamgriddb\.com|discord\.com\/developers|steamcommunity\.com\/dev\/apikey|github\.com\/nefarius\/HidHide|github\.com\/Alia5\/VIIPER|obsproject\.com)\/?)/.test(String(url))) {
       return shell.openExternal(url);
     }
     return null;

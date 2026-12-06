@@ -125,6 +125,8 @@ const solid = (name) => SOLID[name] || name;
 
 /** A DualSense's battery as the PS5 draws it (dualsense.js batteryIcon). */
 function batteryHtml(p) {
+  // (A pad that doesn't report one: no battery icon at all.)
+  if (p.power === 'notReported') return '';
   const n = typeof p.battery === 'number' && p.battery >= 0 && p.battery <= 100 ? p.battery : null;
   const tip = escapeHtml(n === null ? t(powerLabel(p)) : `${n}% · ${t(powerLabel(p))}`);
   const ps = ps5Icon(batteryIcon(p));
@@ -269,7 +271,8 @@ export class QuickMenu {
     const close = () => this.close();
     const g = currentGame();
     return [
-      { id: 'home', icon: 'home', label: 'Home', run: () => (close(), this.router.home()) },
+      // (Where the Home button is goes along: the wave back to Home starts there.)
+      { id: 'home', icon: 'home', label: 'Home', run: () => { const at = this.pointOf('.qm-home .qm-ic'); close(); this.router.home(undefined, at); } },
       g ? { id: 'game', game: g, label: g.name, panel: () => this.gamePanel(g) } : null,
       { id: 'library', icon: 'library', label: 'Game Library', run: () => (close(), this.router.open('library')) },
       { id: 'notifications', icon: 'bell', label: 'Notifications', panel: () => this.notificationsPanel() },
@@ -284,6 +287,13 @@ export class QuickMenu {
       { id: 'settings', icon: 'settings', label: 'Settings', run: () => (close(), this.router.open('settings')) },
       { id: 'power', icon: 'power', label: 'Power', panel: () => this.powerPanel() },
     ].filter(Boolean);
+  }
+
+  /** The middle of one of our elements, as fractions of the window (null if not on screen). */
+  pointOf(sel) {
+    const el = this.el && this.el.querySelector(sel);
+    const r = el && el.getBoundingClientRect();
+    return r && r.width ? { x: (r.left + r.width / 2) / window.innerWidth, y: (r.top + r.height / 2) / window.innerHeight } : null;
   }
 
   barItems(hiddenList = state.settings.qmHidden) {
@@ -645,8 +655,9 @@ export class QuickMenu {
     return (m && m.active ? `${m.app}|${m.key}|${m.status}|${sys.artKey}` : 'none') + '|' + p + '|' + activeDownloads().map((d) => d.appid).join(',') + '|' + (state.lastCapture ? state.lastCapture.time : '');
   }
 
-  open() {
-    sfx.menuIn();
+  /** quiet: no sound (prewarm). */
+  open({ quiet = false } = {}) {
+    if (!quiet) sfx.menuIn();
     this.zone = 'bar';
     this.panel = null;
     this.cardNav = null;
@@ -717,6 +728,44 @@ export class QuickMenu {
     this.updatePartyIcon();
     emit('clock');
     this.applyFocus();
+  }
+
+  /**
+   * Build the menu once, unseen: the in-game window does it right after its
+   * page loads, while the window is still hidden (at the screen's size). Its
+   * fonts, text shaping, pictures and code are then ready, so the first PS
+   * button press over a game doesn't stutter: that open alone spent ~130 ms
+   * laying out, shaping text and decoding before its first full frame, while
+   * its animations ran on.
+   */
+  async prewarm() {
+    if (this.ctl) return;
+    this.open({ quiet: true });
+    const el = this.el;
+    el.classList.add('prewarm');
+    this.prewarming = el;
+    try {
+      await document.fonts.ready;
+      el.getBoundingClientRect();
+      await Promise.all([...el.querySelectorAll('img')].map((i) => i.decode().catch(() => {})));
+      el.getBoundingClientRect();
+    } finally {
+      this.endPrewarm();
+    }
+  }
+
+  /** Put the unseen menu away (at once when the real one is wanted meanwhile). */
+  endPrewarm() {
+    const el = this.prewarming;
+    if (!el) return;
+    this.prewarming = null;
+    if (this.ctl && this.el === el) {
+      const cb = this.onClosed;
+      this.onClosed = null;
+      this.close({ quiet: true });
+      this.onClosed = cb;
+    }
+    el.remove();
   }
 
   updateBadge() {
@@ -1007,7 +1056,7 @@ export class QuickMenu {
     } else {
       if (this.panel) this.dismissPanelEl(this.panel.el);
       const roomy = it.wide || def.rows.some((r) => r.type === 'range');
-      panelEl = h('div', { class: `qm-panel${roomy ? ' wide' : ''}${def.tabs ? ' gamebase' : ''}` }, ...content);
+      panelEl = h('div', { class: `qm-panel${roomy ? ' wide' : ''}${def.tabs ? ' gamebase' : ''}${def.panelClass ? ` ${def.panelClass}` : ''}` }, ...content);
       this.panelHost.append(panelEl);
       const r = this.barNav.els[i].getBoundingClientRect();
       const pw = panelEl.offsetWidth;
@@ -2028,7 +2077,9 @@ export class QuickMenu {
       rightHtml: () => batteryHtml(p),
       run: settings,
     }));
-    const pads = connectedPads().filter((p) => !(ds.length && /product: 0?(ce6|df2)/i.test(p.id)));
+    // (An Xbox controller with its battery is in ds already: not again from the browser's list.)
+    const xbox = ds.some((p) => p.model === 'xbox');
+    const pads = connectedPads().filter((p) => !(ds.length && /product: 0?(ce6|df2)/i.test(p.id)) && !(xbox && /xinput|xbox/i.test(p.id)));
     rows.push(
       ...pads.map((p) => ({
         icon: 'controller',
@@ -2105,17 +2156,17 @@ export class QuickMenu {
         type: 'toggle',
         icon: 'display',
         label: hdr.length > 1 ? `HDR · ${d.name || `Display ${d.index + 1}`}` : 'HDR',
-        desc: 'Brighter highlights and richer colors, in games that support it.',
         value: () => !!(sys.hdr[d.index] && sys.hdr[d.index].on),
         toggle: () => setHdr(d.index, !(sys.hdr[d.index] && sys.hdr[d.index].on)),
       });
     }
     if (sys.nightLight !== null) {
-      rows.push({ type: 'toggle', icon: 'nightLight', label: 'Night Light', desc: 'Show warmer colors to cut down on blue light.', value: () => !!sys.nightLight, toggle: () => setNightLight(!sys.nightLight) });
+      rows.push({ type: 'toggle', icon: 'nightLight', label: 'Night Light', value: () => !!sys.nightLight, toggle: () => setNightLight(!sys.nightLight) });
     }
+    // The launcher's own rows after a gap (a section title would make the
+    // card taller than it can be: it would scroll).
     rows.push(
-      { type: 'section', label: 'Launcher' },
-      { type: 'toggle', icon: 'maximize', label: 'Full Screen', value: () => state.window.fullscreen, toggle: async () => setSetting('fullscreen', !state.window.fullscreen) },
+      { type: 'toggle', icon: 'maximize', label: 'Full Screen', cls: 'qp-gap', value: () => state.window.fullscreen, toggle: async () => setSetting('fullscreen', !state.window.fullscreen) },
       // (The PS5's own wording, from Settings › Accessibility › Display and Visual Effects.)
       { type: 'toggle', icon: 'sparkle', label: 'Reduce Motion', value: () => s().reduceMotion, toggle: () => setSetting('reduceMotion', !s().reduceMotion) },
       {
@@ -2131,6 +2182,9 @@ export class QuickMenu {
     );
     return {
       title: 'Screen',
+      // It stays still: no descriptions opening under the rows (the card
+      // would grow and scroll as the focus moves).
+      panelClass: 'static',
       rows,
       onOpen: () => {
         if (sys.displays === null) loadBrightness();

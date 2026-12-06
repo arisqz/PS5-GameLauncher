@@ -59,6 +59,7 @@ contextBridge.exposeInMainWorld('api', {
   downloadsInstall: invoke('downloads:install'),
   downloadsInstallInfo: invoke('downloads:installInfo'),
   downloadsOpenSteam: invoke('downloads:openSteam'),
+  downloadsOpenEpic: invoke('downloads:openEpic'),
   captureState: invoke('capture:state'),
   captureEncoders: invoke('capture:encoders'),
   captureList: invoke('capture:list'),
@@ -78,6 +79,12 @@ contextBridge.exposeInMainWorld('api', {
   installSoundPack: invoke('sounds:installLocal'),
 
   searchSteam: invoke('steam:search'),
+  storeQuery: invoke('store:query'),
+  storeItems: invoke('store:items'),
+  storeFeatured: invoke('store:featured'),
+  storeSearch: invoke('store:search'),
+  storeTags: invoke('store:tags'),
+  storeApp: invoke('store:app'),
 
   updateState: invoke('update:state'),
   updateCheck: invoke('update:check'),

@@ -57,7 +57,8 @@ pub fn on_helper_event(app: &AppHandle, event: &str, msg: Value) {
         "pad" => {
             let Some(action) = msg.get("action").filter(|a| truthy(a)) else { return };
             let payload = json!({ "action": action, "repeat": truthy(&msg["repeat"]), "kind": msg["kind"] });
-            if overlay::visible(app) {
+            // (Its window going, playing the wave back to Home: the launcher's.)
+            if overlay::visible(app) && !overlay::leaving(app) {
                 send_to(app, "overlay", "pad:action", payload);
             } else if reads_pad(app) && main_active(app) {
                 // With controller passthrough the launcher reads the real
@@ -68,7 +69,7 @@ pub fn on_helper_event(app: &AppHandle, event: &str, msg: Value) {
         }
         // The right stick (the pointer on the setup's SteamGridDB page), the same way.
         "stick" => {
-            if overlay::visible(app) {
+            if overlay::visible(app) && !overlay::leaving(app) {
                 return;
             }
             if reads_pad(app) && main_active(app) {

@@ -301,6 +301,11 @@ Section "Install"
   File /nonfatal "${STAGE}\licenses\*.txt"
   SetOutPath "$INSTDIR\icons"
   File "${STAGE}\icons\icon.ico"
+  ; The PS5 files (scripts/build-rust.js stages them): this version's set
+  ; whole, so none of an older one's are left over.
+  RMDir /r "$INSTDIR\ps5assets"
+  SetOutPath "$INSTDIR\ps5assets"
+  File /nonfatal /r "${STAGE}\ps5assets\*.*"
   ; (back to the install folder: shortcuts take $OUTDIR as their working folder)
   SetOutPath "$INSTDIR"
   ; The first Rust builds kept these next to the exe.
@@ -405,6 +410,7 @@ Section "Uninstall"
   RMDir "$INSTDIR\licenses"
   Delete "$INSTDIR\icons\icon.ico"
   RMDir "$INSTDIR\icons"
+  RMDir /r "$INSTDIR\ps5assets"
   Delete "$INSTDIR\libVIIPER-licenses.txt"
   Delete "$INSTDIR\Concentus-license.txt"
   Delete "$INSTDIR\icon.ico"

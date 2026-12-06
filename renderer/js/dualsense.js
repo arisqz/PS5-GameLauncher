@@ -1,7 +1,9 @@
 // What connected DualSense controllers tell about themselves (battery,
 // connection, firmware), read by the helper from the controllers it already
 // listens to (main/native/syshelper.cs, PadInfo). Settings › Accessories shows
-// it, and the quick menu's Accessories icon shows the battery.
+// it, and the quick menu's Accessories icon shows the battery. Xbox
+// controllers that report a battery (GameInput, XboxPads) come in the same
+// list, as model 'xbox' with a name, battery and power only.
 
 import { api, state, emit } from './state.js';
 import { t } from './i18n.js';
@@ -25,6 +27,7 @@ export function refreshDualsense() {
 }
 
 export function modelName(p) {
+  if (p.model === 'xbox') return p.name || 'Wireless Controller';
   return p.model === 'edge' ? 'DualSense Edge Wireless Controller' : 'DualSense Wireless Controller';
 }
 
@@ -52,6 +55,8 @@ const POWER = {
   temperature: 'Battery Temperature Problem',
   error: 'Charging Error',
   unknown: 'Unknown',
+  // An Xbox / XInput pad that tells Windows it's wired (on a cable, or a dongle in Xbox 360 mode).
+  notReported: 'Battery Not Reported',
 };
 
 export function powerLabel(p) {
@@ -59,9 +64,12 @@ export function powerLabel(p) {
 }
 
 export function batteryText(p) {
-  return typeof p.battery === 'number' ? `${p.battery}%` : t('Unknown');
+  if (typeof p.battery !== 'number') return t(p.power === 'notReported' ? 'Not Reported' : 'Unknown');
+  // XInput only knows 4 levels.
+  if (p.approx) return t(p.battery <= 5 ? 'Empty' : p.battery <= 30 ? 'Low' : p.battery <= 60 ? 'Medium' : 'Full');
+  return `${p.battery}%`;
 }
 
 export function connectionLabel(p) {
-  return p.connection === 'usb' ? 'USB' : 'Bluetooth';
+  return p.connection === 'usb' ? 'USB' : p.connection === 'wireless' ? 'Wireless' : p.connection === 'xinput' ? 'XInput' : 'Bluetooth';
 }

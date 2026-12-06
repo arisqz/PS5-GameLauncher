@@ -1,4 +1,4 @@
-// Settings rows (toggle, choice, range, text, action, info, drive, step),
+// Settings rows (toggle, choice, radio, range, text, action, info, drive, step),
 // shared by the Settings view and the first-time setup: what a row shows and
 // what pressing it does.
 
@@ -24,6 +24,9 @@ export function rowHtml(d) {
       const opt = d.options.find((o) => String(o.value) === String(cur));
       return `${label}<span class="si-value">${escapeHtml(opt ? t(opt.label) : String(cur ?? ''))}</span>`;
     }
+    // One of a few choices, each a row of its own: a tick on the chosen one.
+    case 'radio':
+      return `${label}<span class="si-radio">${d.get() ? icon('check') : ''}</span>`;
     case 'range': {
       const v = (d.get ? d.get() : s[d.key]) ?? 0;
       return `${label}<span class="si-value si-range">${sliderHtml(((v - (d.min || 0)) / ((d.max || 100) - (d.min || 0))) * 100, 'thin')}<span class="si-num">${v}${d.unit || ''}</span></span>`;
@@ -73,6 +76,13 @@ export async function activateRow(d, el, rerender) {
       }
       break;
     }
+    case 'radio':
+      sfx.select();
+      if (!d.get()) {
+        await d.set();
+        rerender();
+      }
+      break;
     case 'range': {
       sfx.select();
       const get = d.get || (() => s[d.key]);

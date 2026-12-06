@@ -195,8 +195,29 @@ const PACK_SOUNDS = {
 
 let pack = null; // { id, files: Set, ignore: Set, mappings, buffers: Map, gain }
 let music = null; // { id, buffer, loop, gain }
+// 'boot' while the boot screens are up, 'home' from Home on. own: the boot
+// screens play the PS5's own onboarding track whatever music is chosen, even
+// with the menu music off (the cold boot: nobody is signed in yet on a PS5).
+let musicScene = 'home';
+let sceneOwn = false;
+const PS5_MUSIC = 'builtin:ps5-music';
+// The PS5's own boot sounds, when this PC has them (sounds/ps5): its cold boot
+// chime and its onboarding track ({ loop, gain, buffer }). Loaded for the boot
+// screens only, let go at Home (the track is large).
+let ps5Boot = null; // { chime, chimeGain, track }
+let ps5BootLoad = null; // { chime: Promise, track: Promise }
+// The PS5's own sounds for moments the chosen theme has none for (Home coming
+// up), when this PC has them: key -> { buffer, gain }, loaded with the theme.
+const PS5_FALLBACK = { home: 'open_home.wav' };
+const ps5Fallback = new Map();
 
 async function loadBuffer(id, file) {
+  // A release's copy has the PS5's large sounds as Ogg Opus (pack.json's
+  // "encoded": WAV name -> file, scripts/release-assets.js).
+  if (id.startsWith('builtin:')) {
+    const m = await ps5Sounds();
+    if (m && m.encoded && m.encoded[file]) file = m.encoded[file];
+  }
   const url = id.startsWith('builtin:') ? `sounds/ps5/${file}` : window.appUrl(`app://sounds/${encodeURIComponent(id)}/${encodeURIComponent(file)}`);
   const res = await fetch(url);
   if (!res.ok) throw new Error(file);
@@ -206,8 +227,9 @@ async function loadBuffer(id, file) {
 /**
  * Apply the chosen sound and music packs (ids from Settings, metadata from
  * api.soundPacks()). Missing or ignored sounds keep the built-in ones.
+ * onSounds: called once the sound theme is in, before the music loads.
  */
-export async function setSoundPacks(list, soundId, musicId) {
+export async function setSoundPacks(list, soundId, musicId, onSounds = () => {}) {
   const find = (id) => (id && list.find((p) => p.id === id)) || null;
   const sp = find(soundId);
   if (!sp) pack = null;
@@ -219,6 +241,8 @@ export async function setSoundPacks(list, soundId, musicId) {
     await Promise.all([...wanted].map((f) => loadBuffer(sp.id, f).then((b) => next.buffers.set(f, b)).catch(() => {})));
     pack = next;
   }
+  await loadPs5Fallback();
+  onSounds();
   const mp = find(musicId);
   const musicFile = mp && (mp.musicFile || mp.files.find((f) => /^menu_music\./i.test(f)));
   if (!musicFile) music = null;
@@ -229,7 +253,86 @@ export async function setSoundPacks(list, soundId, musicId) {
       music = null;
     }
   }
+  // (The PS5's music on the boot screens: its onboarding track there.)
+  if (musicScene === 'boot' && music && music.id === PS5_MUSIC) await loadPs5Boot().track;
   return { sound: !!pack, music: !!music };
+}
+
+async function loadPs5Fallback() {
+  const m = await ps5Sounds();
+  await Promise.all(
+    Object.entries(PS5_FALLBACK).map(async ([key, file]) => {
+      if (packHas(key)) return ps5Fallback.delete(key);
+      if (ps5Fallback.has(key) || !m || !m.ui.includes(file)) return;
+      const buffer = await loadBuffer('builtin:ps5', file).catch(() => null);
+      if (buffer) ps5Fallback.set(key, { buffer, gain: dbToGain(m.uiGainDb) });
+    })
+  );
+}
+
+/** Play a sound's buffer at a gain, `delay` seconds from now (on the audio clock). */
+function playBuffer(buffer, gain, delay = 0) {
+  const c = ensure();
+  const src = c.createBufferSource();
+  const g = c.createGain();
+  src.buffer = buffer;
+  g.gain.value = gain;
+  src.connect(g).connect(sfxBus);
+  src.start(c.currentTime + delay);
+}
+
+function loadPs5Boot() {
+  if (!ps5BootLoad) {
+    const box = (ps5Boot = { chime: null, chimeGain: 1, track: null });
+    const meta = ps5Sounds();
+    ps5BootLoad = {
+      chime: meta.then(async (m) => {
+        if (!m || !m.boot || !m.boot.cold) return;
+        box.chime = await loadBuffer('builtin:ps5', m.boot.cold).catch(() => null);
+        box.chimeGain = dbToGain(m.uiGainDb);
+      }),
+      track: meta.then(async (m) => {
+        const t = m && m.music && m.music.onboarding;
+        if (!t) return;
+        const buffer = await loadBuffer('builtin:ps5', t.file).catch(() => null);
+        if (buffer) box.track = { loop: t, gain: dbToGain(t.gainDb), buffer };
+      }),
+    };
+  }
+  return ps5BootLoad;
+}
+
+/** Resolves once the PS5's cold boot chime has loaded (or isn't on this PC). */
+export function ps5ChimeReady() {
+  return loadPs5Boot().chime;
+}
+
+/**
+ * The menu music's place: 'boot' for the boot screens (the cold boot and the
+ * user select), or 'home'. own: they play the PS5's onboarding track whatever
+ * music is chosen and whether the menu music is on (the cold boot); otherwise
+ * only with the PS5's music chosen. Loads it first; the next setAmbient
+ * crossfades. Home lets the PS5's boot sounds go again.
+ */
+export async function setMusicScene(scene, { own = false } = {}) {
+  musicScene = scene;
+  sceneOwn = scene === 'boot' && own;
+  if (scene !== 'boot') {
+    ps5Boot = null;
+    ps5BootLoad = null;
+  } else if (own || (music && music.id === PS5_MUSIC)) await loadPs5Boot().track;
+}
+
+/** The boot screens play the PS5's onboarding track whatever the menu music setting (the cold boot's). */
+export function ps5BootMusic() {
+  return musicScene === 'boot' && sceneOwn && !!(ps5Boot && ps5Boot.track);
+}
+
+/** The track the menu music plays now: { key, buffer, loop, gain, boot }. */
+function musicTrack() {
+  const t = musicScene === 'boot' && ps5Boot && ps5Boot.track;
+  if (t && (sceneOwn || (music && music.id === PS5_MUSIC))) return { key: 'ps5:boot', buffer: t.buffer, loop: t.loop, gain: t.gain, boot: true };
+  return music ? { key: music.id, buffer: music.buffer, loop: music.loop, gain: music.gain, boot: false } : null;
 }
 
 /** The sound pack in use (id), or null for the built-in sounds. */
@@ -311,7 +414,7 @@ export async function withBuiltinPacks(list) {
     mappings: pre ? Object.fromEntries(['focus_move', 'enter', 'cancel'].map((k) => [`${k}.wav`, [`${pre}${k}.wav`]])) : {},
   }));
   const home = m.music && m.music.home;
-  if (home) out.push({ id: 'builtin:ps5-music', name: 'PlayStation 5', author: 'PS5 system', builtin: true, music: true, files: [home.file], musicFile: home.file, loop: home, gainDb: home.gainDb });
+  if (home) out.push({ id: PS5_MUSIC, name: 'PlayStation 5', author: 'PS5 system', builtin: true, music: true, files: [home.file], musicFile: home.file, loop: home, gainDb: home.gainDb });
   return [...out, ...list];
 }
 
@@ -407,8 +510,10 @@ export const sfx = {
   },
   // The home screen's start-up animation (after the welcome screen, or the boot).
   home() {
-    if (!enabled) return;
-    packSound('home');
+    if (!enabled || packSound('home')) return;
+    // (The PS5's own when the theme has none and this PC has it.)
+    const f = ps5Fallback.get('home');
+    if (f) playBuffer(f.buffer, f.gain);
   },
   logOut() {
     if (!enabled || packSound('logOut')) return;
@@ -417,6 +522,14 @@ export const sfx = {
   initialBoot() {
     if (!enabled || packSound('initialBoot')) return;
     this.boot();
+  },
+  // The cold boot: the PS5's own chime whatever the sound theme, when this PC
+  // has it (ps5ChimeReady), else the theme's start-up sound; `delay` s from now.
+  coldBoot(delay = 0) {
+    if (!enabled) return;
+    const chime = ps5Boot && ps5Boot.chime;
+    if (chime) playBuffer(chime, ps5Boot.chimeGain, delay);
+    else setTimeout(() => this.boot(), delay * 1000);
   },
   warmBoot() {
     if (!enabled || packSound('warmBoot')) return;
@@ -595,16 +708,25 @@ function rememberMusicPosition() {
   musicPosition = { buffer: amb.buffer, offset: Math.min(at, duration) };
 }
 
-function stopAmbient() {
+function stopAmbient(fade = 0.8) {
   if (!amb) return;
   probe('ambientStop');
   rememberMusicPosition();
   const a = amb;
   amb = null;
-  a.out.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.8);
+  a.out.gain.setTargetAtTime(0.0001, ctx.currentTime, fade);
   clearInterval(a.timer);
   clearInterval(a.sparkle);
-  setTimeout(() => a.voices.forEach((v) => v.forEach((o) => o.stop())), 4000);
+  setTimeout(() => a.voices.forEach((v) => v.forEach((o) => o.stop())), fade * 5000);
+}
+
+/**
+ * The menu music fades out at once (inaudible in about 0.7 s) and starts from
+ * its beginning next time: the boot screens are done, Home's music follows.
+ */
+export function fadeOutMusic() {
+  stopAmbient(0.14);
+  musicPosition = null;
 }
 
 export function setAmbient(on, vol = 0.35) {
@@ -613,31 +735,38 @@ export function setAmbient(on, vol = 0.35) {
     return;
   }
   const c = ensure();
-  // The track changed (a music pack finished loading, or was switched): crossfade.
-  const track = music ? music.id : null;
+  // The track changed (a music pack finished loading, or was switched, or Home
+  // took over from the boot screens' track): crossfade.
+  const cur = musicTrack();
+  const track = cur ? cur.key : null;
   if (amb && amb.track !== track) stopAmbient();
   if (amb) {
-    amb.out.gain.setTargetAtTime(music ? vol * music.gain : vol * 0.5, c.currentTime, 0.5);
+    amb.out.gain.setTargetAtTime(cur ? vol * cur.gain : vol * 0.5, c.currentTime, 0.5);
     return;
   }
   const out = c.createGain();
   out.gain.value = 0.0001;
   out.connect(master);
-  if (music) {
+  if (cur) {
     const src = c.createBufferSource();
-    src.buffer = music.buffer;
+    src.buffer = cur.buffer;
     src.loop = true;
-    if (music.loop && music.loop.loopEnd > music.loop.loopStart) {
-      src.loopStart = music.loop.loopStart;
-      src.loopEnd = music.loop.loopEnd;
+    if (cur.loop && cur.loop.loopEnd > cur.loop.loopStart) {
+      src.loopStart = cur.loop.loopStart;
+      src.loopEnd = cur.loop.loopEnd;
     }
     src.connect(out);
     // Buffer sources are single-use. Recreate one at the paused offset rather
     // than restarting the track, even when resetAudio rebuilt the context.
-    const offset = musicPosition?.buffer === music.buffer ? musicPosition.offset : 0;
+    // (Another track's place is let go: it may hold the boot track.)
+    const offset = musicPosition?.buffer === cur.buffer ? musicPosition.offset : 0;
+    musicPosition = null;
     src.start(0, offset);
-    amb = { out, voices: [[src]], timer: null, sparkle: null, track, buffer: music.buffer, loop: music.loop, offset, startedAt: c.currentTime };
-    out.gain.setTargetAtTime(vol * music.gain, c.currentTime, 1.2);
+    amb = { out, voices: [[src]], timer: null, sparkle: null, track, buffer: cur.buffer, loop: cur.loop, offset, startedAt: c.currentTime };
+    // The PS5's tracks come in at their full level from their first note, as on
+    // the PS5 (they open softly by themselves); otherwise the music fades in.
+    if ((cur.boot || cur.key === PS5_MUSIC) && offset === 0) out.gain.setValueAtTime(vol * cur.gain, c.currentTime);
+    else out.gain.setTargetAtTime(vol * cur.gain, c.currentTime, 1.2);
     return;
   }
   musicPosition = null;

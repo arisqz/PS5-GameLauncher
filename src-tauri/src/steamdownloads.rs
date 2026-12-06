@@ -794,7 +794,10 @@ fn items(app: &AppHandle) -> Vec<Value> {
 }
 
 pub fn public_state(app: &AppHandle) -> Value {
-    json!({ "available": steam_path(app).is_some(), "steamRunning": steam_running(app), "items": items(app) })
+    // Epic installs and updates show in the same list (epicdownloads.rs).
+    let mut list = items(app);
+    list.extend(crate::epicdownloads::items(app));
+    json!({ "available": steam_path(app).is_some() || crate::epicdownloads::available(), "steamRunning": steam_running(app), "items": list })
 }
 
 fn publish(app: &AppHandle, now: bool) {

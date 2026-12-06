@@ -185,7 +185,7 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
 }
 
 .home-view.boot-top .home-banner.on {
-  animation: fadeIn 0.75s var(--ease) both;
+  animation: fadeIn var(--boot-slow-dur, 0.75s) var(--boot-slow, var(--ease)) both;
 }
 
 /* ------------------------------------------------------------------ */
@@ -194,7 +194,17 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
 .home-scroller {
   position: absolute;
   inset: 0;
-  transition: transform calc(0.6s * var(--spd)) var(--ease-out);
+  /* The PS5's default move, 0.3 s Blast (fitted to its video of going down
+     a game's page, 2026-12-04; PUI DefaultAnimationDuration). */
+  transition: transform calc(0.3s * var(--spd)) var(--ease-out);
+}
+
+/* Down from a tile to its Play button (zone 'actions'), as on the PS5: the
+   page rises 15rem (the cards row comes up from below), the top bar and the
+   other tiles go up and out, and the tile itself shrinks into the top-left
+   corner with its name beside it (.game-head, flown there by home.js). */
+.home-view.hub-deep .home-scroller {
+  transform: translateY(-15rem);
 }
 
 .home-view.scrolled .home-scroller {
@@ -286,8 +296,10 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   to { opacity: 1; translate: 0 0; }
 }
 
-/* Boot build-in (HomeView.playBootIntro): everything but the tiles waits,
-   then the top bar drops in from above and the rest fades up. */
+/* Boot build-in (HomeView.playBootIntro, NPXS40002's startup animation):
+   everything but the tiles waits, then the top bar comes down 2rem, the
+   title fades in and the hub comes up 2rem, each on the PS5's SLOW spring
+   (--boot-slow, set by the intro). */
 .home-view.boot-in .topbar,
 .home-view.boot-in .tile-title,
 .home-view.boot-in .hub {
@@ -308,24 +320,24 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
 }
 
 .home-view.boot-top .topbar {
-  animation: bootTopIn 0.75s var(--ease-out) both;
+  animation: bootTopIn var(--boot-slow-dur, 0.75s) var(--boot-slow, var(--ease-out)) both;
 }
 
 .home-view.boot-title .tile-title {
-  animation: fadeIn 0.5s var(--ease) both;
+  animation: fadeIn var(--boot-slow-dur, 0.5s) var(--boot-slow, var(--ease)) both;
 }
 
 .home-view.boot-hub .hub {
-  animation: bootHubIn 0.75s var(--ease-out) both;
+  animation: bootHubIn var(--boot-slow-dur, 0.75s) var(--boot-slow, var(--ease-out)) both;
 }
 
 @keyframes bootTopIn {
-  from { opacity: 0; transform: translateY(-8rem); }
+  from { opacity: 0; transform: translateY(-2rem); }
   to { opacity: 1; transform: none; }
 }
 
 @keyframes bootHubIn {
-  from { opacity: 0; transform: translateY(3rem); }
+  from { opacity: 0; transform: translateY(2rem); }
   to { opacity: 1; transform: none; }
 }
 
@@ -462,6 +474,10 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   font-weight: 400;
   white-space: nowrap;
   transition: opacity 0.17s var(--ease), transform 0.17s var(--ease);
+}
+
+.tile-title .badge {
+  flex: none;
 }
 
 .tile-title .tt-name {
@@ -1007,7 +1023,7 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   margin-top: 18rem;
 }
 
-.home-view:not(.scrolled) .hub-cards {
+.home-view:not(.scrolled):not(.hub-deep) .hub-cards {
   opacity: 0;
   transform: translateY(6rem);
   pointer-events: none;
@@ -1035,16 +1051,25 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   to { opacity: 1; transform: none; }
 }
 
-/* Glassy Play / … buttons (white when selected). */
+/* Play / … as the PS5 draws its buttons (PUI color tokens): button.fill
+   white at 5.9% (#FFFFFF0F), flat, no blur or edge; focused, button.fill.focused
+   white with button.label.focused #141414. Measured on the user's PS5
+   screenshot too: the art (6, 19, 40) shows through as (25, 36, 55). */
 .hub-btn {
-  background: rgba(255, 255, 255, 0.13);
-  backdrop-filter: blur(2.4rem) saturate(1.5);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1), 0 0.8rem 2.4rem rgba(0, 0, 0, 0.18);
+  background: rgb(var(--accent) / 0.059);
+  backdrop-filter: none;
+  box-shadow: none;
   font-weight: 600;
 }
 
+.hub-btn.focused {
+  background: rgb(var(--fill));
+  color: #141414;
+  box-shadow: none;
+}
+
 .hub-btn:not(.focused):hover {
-  background: rgba(255, 255, 255, 0.2);
+  background: rgb(var(--accent) / 0.12);
 }
 
 /* Steam updates ----------------------------------------------------- */
@@ -1249,6 +1274,79 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
 
 .ex-w svg.ic {
   flex: none;
+}
+
+/* A game's page scrolled in (see .hub-deep above), measured on the PS5's
+   video at 1080p: the tile 8rem square, 4.8rem from the top and left
+   (its corners 16 on 106, as on the row); the name Normal Light from
+   17.2rem, centred on the tile. */
+.game-head {
+  position: absolute;
+  left: 4.8rem;
+  top: 4.8rem;
+  width: 8rem;
+  height: 8rem;
+  pointer-events: none;
+  opacity: 0;
+  z-index: 4;
+}
+
+.home-view.hub-deep .game-head,
+.home-view.gh-flying .game-head {
+  opacity: 1;
+}
+
+.gh-tile {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 16.8rem;
+  height: 16.8rem;
+  transform-origin: 0 0;
+  transform: scale(0.47619);
+}
+
+.gh-tile .tile-inner {
+  box-shadow: none;
+}
+
+.gh-name {
+  position: absolute;
+  left: 12.4rem;
+  top: 0;
+  height: 8rem;
+  display: flex;
+  align-items: center;
+  max-width: 200rem;
+  font-size: 3rem;
+  font-weight: 300;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+html.font-sst .gh-name {
+  font-size: var(--ps-normal);
+}
+
+.home-view.hub-deep .tile.sel,
+.home-view.gh-flying .tile.sel,
+.home-view.hub-deep .tile-title,
+.home-view.gh-flying .tile-title {
+  visibility: hidden;
+}
+
+.home-view.hub-deep .topbar,
+.home-view.hub-deep .carousel {
+  opacity: 0;
+  transform: translateY(-6rem);
+  pointer-events: none;
+  transition: opacity calc(0.15s * var(--spd)) var(--ease), transform calc(0.3s * var(--spd)) var(--ease-out);
+}
+
+.home-view.hub-deep .home-banner.on {
+  opacity: 0;
+  translate: 0 calc(16.6rem - 100%);
 }
 
 /* Explore scrolled in: the tile row goes, its name stays top left. */
@@ -2054,8 +2152,9 @@ html.font-sst .hub-title.big {
    bottom is from the screen's bottom: level with the Play button's). The
    trophy glyph 4.3 rem, 2.25 rem in; the labels start 8.8 rem in, 2.1 rem
    grey (as wide as the PS5's words) over values 3.1 rem light; "Earned" right-aligned 2.5 rem from the
-   right. The pills (source, play time) stay level with the buttons, left
-   of it. */
+   right. A game with trophies shows the box and no play time; one without,
+   its play time pill (level with the buttons). No launcher tag there (it's
+   after the name, over the tiles). */
 .hub-stats:has(> .hub-trophy:not(.none)) {
   top: auto;
   bottom: 1.8rem;

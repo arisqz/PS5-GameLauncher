@@ -1,7 +1,8 @@
 // First-time setup, like a new PS5's: a full-screen flow over the Settings
 // light rays and the welcome screen's particles, the first thing a new user
 // sees. Choosing the language comes first and can't be skipped; the rest
-// (better artwork, Discord, game folders, sounds, game theme music) can.
+// (the design, better artwork, Discord, game folders, sounds, game theme
+// music) can.
 // Progress shows bottom left, one bar per part, as on the PS5.
 //
 // Shown by app.js at start-up while setupDone isn't set (over the boot stage,
@@ -10,7 +11,7 @@
 
 import { h, sleep, clamp, escapeHtml } from '../util.js';
 import { icon } from '../icons.js';
-import { api, state, on, setSetting, pushNotification } from '../state.js';
+import { api, state, on, emit, setSetting, pushNotification } from '../state.js';
 import { sfx, unlockAudio } from '../sound.js';
 import { mouseActive, getPromptStyle } from '../input.js';
 import { mountOverlay, FocusList } from '../ui/overlay.js';
@@ -25,6 +26,7 @@ import { loadYtdlp } from '../thememusic.js';
 import { discordItems, themeMusicItems, packChoiceItems, loadPacks } from './settingsSchema.js';
 import { checkSgdbKey, sgdbKeyAdded } from '../ui/sgdbkey.js';
 import { WebPointer } from '../ui/webpointer.js';
+import { APPEARANCES, appearance, designPreview } from '../appearance.js';
 
 const SGDB_API = 'https://www.steamgriddb.com/profile/preferences/api';
 const DISCORD_APPS = 'https://discord.com/developers/applications';
@@ -62,7 +64,7 @@ function discordSetupRows() {
 }
 
 // The parts of the progress bar, and the steps in each.
-const SECTIONS = ['Language', 'Games and Friends', 'Sound'];
+const SECTIONS = ['Language', 'Appearance', 'Games and Friends', 'Sound'];
 
 // Rows the setup leaves to Settings (removing things, long explanations go to the side).
 const keepRow = (d) => d && d.type !== 'note' && !d.danger && !/^(Remove|Delete|Install)\b/.test(d.label || '');
@@ -75,8 +77,27 @@ const STEPS = [
     required: true,
   },
   {
-    id: 'artwork',
+    id: 'appearance',
     section: 1,
+    title: 'Choose a Design',
+    sub: 'Pick a design from your favourite generation of PlayStation, as in the PS5’s 30th Anniversary update.',
+    art: 'appearance',
+    // The PS5's own preview of the focused design beside the rows (scripts/ps5-themes.js).
+    preview: true,
+    done: () => true,
+    desc: () => 'It changes the background light and the colours, and the art on Home and in the quick menu. You can change it at any time in Settings › System › Appearance.',
+    rows: () =>
+      APPEARANCES.map((a) => ({
+        type: 'radio',
+        label: a.label,
+        design: a.value,
+        get: () => appearance() === a.value,
+        set: () => setSetting('appearance', a.value),
+      })),
+  },
+  {
+    id: 'artwork',
+    section: 2,
     title: 'Get Better Artwork',
     sub: 'Steam has artwork for Steam games. For everything else, a free SteamGridDB API key gets you covers, backgrounds and logos.',
     // SteamGridDB itself on the right (signing in with Steam, then its API
@@ -105,7 +126,7 @@ const STEPS = [
   },
   {
     id: 'discord',
-    section: 1,
+    section: 2,
     title: 'Connect Discord',
     sub: 'See your voice channel and party in the quick menu, mute and leave calls with the controller, and read your messages.',
     // The Discord Developer Portal on the right, where the application the
@@ -124,7 +145,7 @@ const STEPS = [
   },
   {
     id: 'folders',
-    section: 1,
+    section: 2,
     title: 'Add Your Games',
     sub: 'Steam, Epic Games, Xbox and Ubisoft Connect games are found by themselves. Add folders with your other games.',
     art: 'folders',
@@ -165,7 +186,7 @@ const STEPS = [
   },
   {
     id: 'sounds',
-    section: 2,
+    section: 3,
     title: 'Choose Your Sounds',
     sub: 'Music for the menus and the sounds of moving around them. More themes can be downloaded right here.',
     art: 'sounds',
@@ -176,7 +197,7 @@ const STEPS = [
   },
   {
     id: 'themes',
-    section: 2,
+    section: 3,
     title: 'Game Theme Music',
     sub: 'Play each game’s own theme music while it’s selected, like on the PS5.',
     art: 'themes',
@@ -188,6 +209,8 @@ const STEPS = [
 
 // Line drawings beside the rows, in the spirit of the PS5's setup pictures.
 const ART = {
+  appearance:
+    '<rect x="10" y="22" width="84" height="56" rx="5"/><path class="open thin" d="M10 64c22-10 46-12 84-4"/><rect x="26" y="40" width="22" height="16" rx="2.5"/><rect x="52" y="40" width="22" height="16" rx="2.5"/><path class="thin" d="M30 72h44"/><circle cx="96" cy="86" r="16"/><path class="open thin" d="M88 86a8 8 0 0 1 16 0M96 78v-3M86 80l-2-2M106 80l2-2"/>',
   artwork:
     '<g transform="rotate(8 64 62)"><rect x="34" y="20" width="58" height="76" rx="5"/></g><g transform="rotate(-6 52 68)"><rect x="22" y="28" width="58" height="76" rx="5"/><circle cx="38" cy="48" r="6"/><path d="M28 94 44 70l11 13 8-9 12 20z"/></g><path class="thin" d="M100 14v12M94 20h12M108 40v7M104.5 43.5h7"/>',
   discord:
@@ -270,6 +293,7 @@ class Setup {
 
     const rerender = () => this.renderRows(true);
     for (const evt of ['settings', 'games', 'discord', 'soundpacks', 'ytdlp', 'info']) this.offs.push(on(evt, rerender));
+    this.offs.push(on('appearance-art', () => this.onRowFocus()));
     this.offs.push(on('device', () => this.renderHints()));
     this.show(0);
   }
@@ -286,6 +310,8 @@ class Setup {
   async show(dir) {
     const st = this.step;
     this.busy = true;
+    // (app.js: the intro's music plays through the language step only.)
+    emit('setup-step', st.id);
     // The SteamGridDB page (if it was up) goes with its step, and its pointer.
     clearInterval(this.webTimer);
     this.web = null;
@@ -379,6 +405,9 @@ class Setup {
     this.btnRow = h('div', { class: 'su-btns' });
     const side = st.web ? this.buildWeb(st.web) : h('div', { class: 'su-art', html: `<svg viewBox="0 0 120 120" aria-hidden="true">${ART[st.art] || ''}</svg>` });
     this.page.append(this.listWrap, side, this.descEl, this.btnRow);
+    // Pictures of the choices (where there are some), in place of the drawing.
+    this.previewEl = st.preview ? h('div', { class: 'su-preview' }) : null;
+    if (this.previewEl) this.page.append(this.previewEl);
     this.renderRows(false);
   }
 
@@ -732,12 +761,27 @@ class Setup {
     const d = el && el._def;
     const st = this.step;
     const text = (st.id === 'artwork' && this.sgdbError) || (d && d.desc) || (st.desc && st.desc()) || (this.notes && this.notes[0]) || '';
+    if (st.preview) this.showPreview((d && d.design) || appearance());
     if (this.descEl && this.descEl.textContent !== t(text)) {
       this.descEl.textContent = t(text);
       // A long explanation in smaller type, under a smaller picture.
       this.page.classList.toggle('long-desc', t(text).length > 150);
     }
     this.scrollList(instant);
+  }
+
+  /** The PS5's picture of a design beside the rows (cross-faded). */
+  showPreview(id) {
+    if (!this.previewEl) return;
+    const url = designPreview(id);
+    this.page.classList.toggle('has-preview', !!url);
+    if (!url) return;
+    let img = [...this.previewEl.children].find((x) => x.dataset.id === id);
+    if (!img) {
+      img = h('img', { src: url, alt: '', dataset: { id } });
+      this.previewEl.append(img);
+    }
+    for (const x of this.previewEl.children) x.classList.toggle('on', x === img);
   }
 
   scrollList(instant = false) {

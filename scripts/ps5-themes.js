@@ -8,6 +8,9 @@
 //   control_center_psN_bottom.dds the band behind the quick menu's cards
 // (BC7 textures, made into PNGs here: scripts/bc7.js), plus manifest.json with
 // their sizes on a 1080p screen, where the PS5 shows them at 3/4 of their own.
+// Also the PS5's own previews of each design, PS5 included (its Settings app,
+// NPXS40008 …/system/appearance/assets/texture/30thAnniv_Settings_Preview_*):
+// the setup's Appearance step shows them.
 // Without the folder, the designs change the background light and the colours
 // only.
 //
@@ -132,6 +135,39 @@ for (const [id, name] of [['ps1', 'ps'], ['ps2', 'ps2'], ['ps3', 'ps3'], ['ps4',
     console.log(`  ${out}  ${d.width}x${d.height}`);
   }
   if (Object.keys(t).length) themes[id] = t;
+}
+
+// The previews (PNGs already): the quick menu's ("CC") and Settings' ("list").
+function findFile(d, name, depth = 0) {
+  if (depth > 12) return null;
+  let entries;
+  try {
+    entries = fs.readdirSync(d, { withFileTypes: true });
+  } catch {
+    return null;
+  }
+  for (const e of entries) if (e.isFile() && e.name === name) return path.join(d, e.name);
+  for (const e of entries) {
+    if (!e.isDirectory()) continue;
+    const r = findFile(path.join(d, e.name), name, depth + 1);
+    if (r) return r;
+  }
+  return null;
+}
+const first = findFile(root, '30thAnniv_Settings_Preview_PS5_CC.png');
+if (!first) console.warn('  no 30thAnniv_Settings_Preview_*.png (NPXS40008): no previews');
+else {
+  const dir = path.dirname(first);
+  for (const [id, name] of [['ps1', 'PS'], ['ps2', 'PS2'], ['ps3', 'PS3'], ['ps4', 'PS4'], ['ps5', 'PS5']]) {
+    for (const [part, kind] of [['preview', 'CC'], ['previewList', 'list']]) {
+      const f = path.join(dir, `30thAnniv_Settings_Preview_${name}_${kind}.png`);
+      if (!fs.existsSync(f)) continue;
+      const out = `${id}-${part === 'preview' ? 'preview' : 'preview-list'}.png`;
+      fs.copyFileSync(f, path.join(OUT, out));
+      (themes[id] = themes[id] || {})[part] = { file: out };
+      console.log(`  ${out}`);
+    }
+  }
 }
 
 fs.writeFileSync(path.join(OUT, 'manifest.json'), JSON.stringify({ generated: 'scripts/ps5-themes.js', themes }, null, 2));

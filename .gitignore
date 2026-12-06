@@ -39,3 +39,5 @@ renderer/media/ps5light/
 renderer/media/ps5theme/
 # The PS5 focus ring's noise texture, made by scripts/ps5-focus.js from a firmware dump (Sony) - local use only, never publish
 renderer/media/ps5focus/
+# The PS5 cold boot's PS button movie and particle textures, made by scripts/ps5-boot.js from a firmware dump (Sony) - local use only, never publish
+renderer/media/ps5boot/

@@ -1,0 +1,751 @@
+/* ------------------------------------------------------------------ */
+/* Steam Store (views/store.js), laid out as the PS5's PlayStation      */
+/* Store (NPXS40047's layout values, 1080p px / 10): the content 17.2rem */
+/* in, strands 157.6rem wide holding 6 tiles 3.2rem apart, buttons      */
+/* 7.2rem high 1.6rem apart, the detail column 104.8rem, editions        */
+/* 50.4rem wide 3rem apart with art 28.35rem high, 4.8rem between parts. */
+/* Pictures are Steam's, streamed from its CDN.                          */
+/* ------------------------------------------------------------------ */
+
+.store-view,
+.storeapp-view {
+  overflow: hidden;
+}
+
+/* Over the focused game's art: dark at the left and the bottom (the text's
+   side), and darker still once the page has moved down past the top. */
+.store-view::before,
+.storeapp-view::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(90deg, rgba(0, 0, 0, 0.62) 0%, rgba(0, 0, 0, 0.3) 45%, rgba(0, 0, 0, 0) 70%),
+    linear-gradient(180deg, rgba(0, 0, 0, 0.45) 0%, rgba(0, 0, 0, 0) 22%, rgba(0, 0, 0, 0) 52%, rgba(0, 0, 0, 0.8) 100%);
+  transition: background-color 0.4s var(--ease);
+}
+
+.store-view.st-deep::before,
+.storeapp-view.st-deep::before {
+  background-color: rgba(0, 0, 0, 0.58);
+}
+
+.st-header {
+  z-index: 2;
+}
+
+.st-tabs {
+  z-index: 2;
+}
+
+/* Search, at the end of the tab row (the PS5 store's top-right icons). */
+.st-search {
+  position: absolute;
+  z-index: 2;
+  top: 12.35rem;
+  right: 17.2rem;
+  width: 7.4rem;
+  height: 7.4rem;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  background: rgb(var(--accent) / 0.059);
+  transition: background 0.25s var(--ease), color 0.05s steps(1, end), transform 0.2s var(--ease);
+  --fx-r: 3.7rem;
+  --fx-gap: 0.35rem;
+}
+
+.st-search svg {
+  width: 3.2rem;
+  height: 3.2rem;
+}
+
+.st-search.focused {
+  background: rgb(var(--fill));
+  color: #141414;
+  transform: scale(1.04);
+}
+
+.st-search::before {
+  transform: none;
+}
+
+/* The key guide sits up on the header line (as the stand-alone hub's), clear of the tiles. */
+.st-hints {
+  position: absolute;
+  z-index: 2;
+  right: 7rem;
+  top: 8.4rem;
+  transition: opacity var(--fade-in-slow);
+}
+
+/* Down a game's page the rows pass under it: it fades (as the hub's). */
+.storeapp-view.st-deep .st-hints {
+  opacity: 0;
+}
+
+/* The pages, under the header (the content slides up beneath it). */
+.st-body {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, transparent 21rem, #000 25.2rem, #000 100%);
+  mask-image: linear-gradient(180deg, transparent 0, transparent 21rem, #000 25.2rem, #000 100%);
+}
+
+.st-page {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  transition: transform calc(0.5s * var(--spd, 1)) var(--ease-out);
+}
+
+.st-page.st-enter {
+  animation: fadeIn 0.3s var(--ease) both;
+}
+
+/* Strands -------------------------------------------------------------- */
+.st-strands {
+  position: relative;
+  padding: 26rem 0 40rem;
+}
+
+.st-page.with-promo .st-strands {
+  padding-top: 70rem;
+}
+
+.st-strand {
+  position: relative;
+  margin-bottom: 4.8rem;
+}
+
+.st-label {
+  height: 3.2rem;
+  margin: 0 17.2rem 1.6rem;
+  font-size: 2.4rem;
+  line-height: 3.2rem;
+  font-weight: 400;
+  color: #fff;
+  white-space: nowrap;
+}
+
+.st-clip {
+  position: relative;
+}
+
+.st-track {
+  display: flex;
+  gap: 3.2rem;
+  padding: 0 17.2rem;
+  transition: transform calc(0.4s * var(--spd, 1)) var(--ease-out);
+}
+
+.st-note {
+  padding: 0 17.2rem;
+  font-size: 2rem;
+  color: var(--text-3);
+}
+
+.st-note:empty {
+  display: none;
+}
+
+/* Tiles: the library capsule (2:3) or, wide, the store capsule (616 × 353). */
+.st-tile {
+  position: relative;
+  flex: none;
+  width: 23.6rem;
+  text-align: left;
+  --fx-r: 0.6rem;
+  --fx-gap: 0.5rem;
+  transition: transform 0.35s var(--ease-out);
+}
+
+.st-tile.wide {
+  width: 36rem;
+}
+
+.st-art {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  border-radius: 0.6rem;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.06);
+  box-shadow: 0 0.8rem 2.4rem rgba(0, 0, 0, 0.35);
+}
+
+.st-tile.wide .st-art {
+  aspect-ratio: 616 / 353;
+}
+
+.st-art img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.st-art img.broken {
+  display: none;
+}
+
+/* No library capsule: the store's header, whole, over a blurred copy of it. */
+.st-art img.fallback,
+.st-art.headed .st-head {
+  object-fit: contain;
+}
+
+.st-art.headed .st-blur {
+  filter: blur(2.4rem) brightness(0.55) saturate(1.3);
+  transform: scale(1.3);
+}
+
+.st-tile.focused {
+  transform: scale(1.02);
+}
+
+.st-tile.focused .st-art {
+  box-shadow: 0 1.6rem 3.6rem rgba(0, 0, 0, 0.55);
+}
+
+.st-meta {
+  padding: 1.4rem 0.2rem 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.st-name {
+  font-size: 1.9rem;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.st-tile.focused .st-name {
+  color: #fff;
+}
+
+.st-price {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  min-height: 2.6rem;
+  font-size: 1.9rem;
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.sp-final {
+  font-weight: 500;
+}
+
+.sp-orig {
+  color: var(--text-3);
+  font-size: 0.88em;
+}
+
+/* The PS Store's discount label: white on its blue. */
+.sp-disc {
+  padding: 0.1rem 0.7rem;
+  border-radius: 0.4rem;
+  background: #0070d1;
+  color: #fff;
+  font-size: 0.88em;
+  font-weight: 600;
+}
+
+.sp-owned,
+.sp-soon {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  color: var(--text-2);
+}
+
+.sp-owned svg {
+  width: 2rem;
+  height: 2rem;
+}
+
+/* Loading: the tiles' places, pulsing. */
+.st-tile.ghost .st-art {
+  animation: stGhost 1.4s ease-in-out infinite;
+  box-shadow: none;
+}
+
+.st-tile.ghost {
+  pointer-events: none;
+}
+
+@keyframes stGhost {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 1; }
+}
+
+/* Latest's top: the focused featured game's logo, line, rating and price. */
+.st-promo {
+  position: absolute;
+  left: 17.2rem;
+  top: 27rem;
+  width: 96rem;
+  height: 39rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+.sp-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2rem;
+  animation: fadeUp 0.35s var(--ease-out) both;
+}
+
+.sp-logo-slot {
+  height: 18rem;
+  display: flex;
+  align-items: flex-end;
+}
+
+.sp-logo {
+  max-width: 60rem;
+  max-height: 18rem;
+  object-fit: contain;
+  object-position: left bottom;
+  filter: drop-shadow(0 0.4rem 1.6rem rgba(0, 0, 0, 0.5));
+}
+
+.sp-title {
+  font-size: 6rem;
+  font-weight: 300;
+  line-height: 1.1;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-shadow: 0 0.2rem 1rem rgba(0, 0, 0, 0.5);
+}
+
+.sp-short {
+  max-width: 80rem;
+  font-size: 2.2rem;
+  line-height: 1.4;
+  color: var(--text-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.sp-line {
+  display: flex;
+  align-items: center;
+  gap: 2.4rem;
+  font-size: 2.4rem;
+}
+
+.sp-pricebox {
+  display: inline-flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+.sp-review {
+  color: var(--text-2);
+  font-size: 2.1rem;
+}
+
+/* Grids (Deals, Browse) ------------------------------------------------- */
+.st-page.grid {
+  top: 25.2rem;
+  bottom: 0;
+  overflow: hidden;
+  transition: none;
+}
+
+.st-grid-wrap {
+  position: relative;
+  padding: 2.6rem 17.2rem 9rem;
+  transition: transform calc(0.5s * var(--spd, 1)) var(--ease-out);
+}
+
+.st-count {
+  height: 3.5rem;
+  margin-bottom: 2rem;
+  font-size: 2.3rem;
+  font-weight: 300;
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.st-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 23.6rem);
+  column-gap: 3.2rem;
+  row-gap: 2rem;
+}
+
+.st-grid .st-tile {
+  animation: fadeUp 0.45s var(--ease-out) backwards;
+}
+
+.st-filter {
+  top: 8.4rem;
+}
+
+/* Search results: the library capsule in the search row's place. */
+.store-search .sr-tile.st-sr,
+.store-search .st-sr .sr-art {
+  width: 19rem;
+}
+
+.store-search .st-sr .sr-art {
+  height: 28.5rem;
+  border-radius: 0.6rem;
+  overflow: hidden;
+}
+
+.store-search .st-sr .sr-art > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+}
+
+.store-search .st-sr .st-art {
+  position: absolute;
+  inset: 0;
+  aspect-ratio: auto;
+}
+
+.store-search .st-sr .st-price {
+  font-size: 1.7rem;
+}
+
+/* A game's page ---------------------------------------------------------- */
+.sa-scroller {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  padding-bottom: 60rem;
+  transition: transform calc(0.5s * var(--spd, 1)) var(--ease-out);
+}
+
+.sa-top {
+  position: relative;
+  min-height: 100vh;
+  padding: 17rem 17.2rem 0;
+  box-sizing: border-box;
+  animation: fadeIn 0.3s var(--ease) both;
+}
+
+.sa-head {
+  height: 22rem;
+  display: flex;
+  align-items: flex-end;
+}
+
+.sa-logo {
+  max-width: 64rem;
+  max-height: 22rem;
+  object-fit: contain;
+  object-position: left bottom;
+  filter: drop-shadow(0 0.4rem 1.6rem rgba(0, 0, 0, 0.5));
+}
+
+.sa-title {
+  font-size: 6.4rem;
+  font-weight: 300;
+  line-height: 1.1;
+  max-width: 120rem;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-shadow: 0 0.2rem 1rem rgba(0, 0, 0, 0.5);
+}
+
+.sa-who {
+  margin-top: 2.4rem;
+  font-size: 2.2rem;
+  color: var(--text-2);
+}
+
+.sa-facts {
+  margin-top: 1.4rem;
+  display: flex;
+  align-items: center;
+  gap: 2.4rem;
+  min-height: 4.8rem;
+  font-size: 2rem;
+  color: var(--text-2);
+}
+
+.sa-review {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.8rem;
+}
+
+.sa-review svg {
+  width: 2.2rem;
+  height: 2.2rem;
+}
+
+.sa-rating {
+  height: 4.8rem;
+  width: auto;
+}
+
+.sa-price {
+  margin-top: 2.6rem;
+  display: flex;
+  align-items: center;
+  gap: 1.4rem;
+  min-height: 4.4rem;
+  font-size: 3.6rem;
+}
+
+.sa-price .sp-final {
+  font-weight: 400;
+}
+
+.sa-actions {
+  margin-top: 2.4rem;
+  display: flex;
+  align-items: center;
+  gap: 1.6rem;
+}
+
+.sa-actions .hub-btn.primary {
+  min-width: 33rem;
+}
+
+.sa-short {
+  margin-top: 3.6rem;
+  max-width: 104.8rem;
+  font-size: 2.2rem;
+  line-height: 1.45;
+  color: var(--text-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.sa-error {
+  margin-top: 2.4rem;
+  font-size: 2rem;
+  color: var(--text-3);
+}
+
+.sa-loading {
+  height: 20rem;
+  display: grid;
+  place-items: center;
+}
+
+.sa-loading i {
+  width: 4rem;
+  height: 4rem;
+  border-radius: 50%;
+  border: 0.4rem solid rgba(255, 255, 255, 0.2);
+  border-top-color: #fff;
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+.sa-section {
+  position: relative;
+  margin-top: 4.8rem;
+}
+
+.sa-section .st-track {
+  align-items: flex-start;
+}
+
+/* Screenshots, 4 across; the PS5's lightbox opens them. */
+.sa-shot {
+  position: relative;
+  flex: none;
+  width: 36rem;
+  aspect-ratio: 16 / 9;
+  border-radius: 0.6rem;
+  background: rgba(255, 255, 255, 0.06);
+  --fx-r: 0.6rem;
+  --fx-gap: 0.5rem;
+  transition: transform 0.35s var(--ease-out);
+}
+
+/* The corners on the picture, not the button: its focus line sits outside it. */
+.sa-shot img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+}
+
+.sa-shot.focused {
+  transform: scale(1.02);
+}
+
+/* Editions: 50.4rem on black at 50%, the art 28.35rem high. */
+.sa-edition {
+  flex: none;
+  width: 50.4rem;
+  border-radius: 1.2rem;
+  background: rgba(0, 0, 0, 0.5);
+  text-align: left;
+  padding-bottom: 2.4rem;
+  --fx-r: 1.2rem;
+  --fx-gap: 0.5rem;
+}
+
+.se-art {
+  position: relative;
+  height: 28.35rem;
+  border-radius: 1.2rem 1.2rem 0 0;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.se-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.se-name {
+  margin: 2rem 2.4rem 0;
+  font-size: 2.4rem;
+  line-height: 1.3;
+  min-height: 6.2rem;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.se-price {
+  margin: 1.2rem 2.4rem 0;
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  font-size: 2.4rem;
+}
+
+.se-cta {
+  margin: 1.6rem 2.4rem 0;
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  font-size: 1.8rem;
+  color: var(--text-3);
+}
+
+.se-cta svg {
+  width: 2rem;
+  height: 2rem;
+}
+
+/* Details: cards that open the whole text. */
+.sa-card {
+  flex: none;
+  width: 50.4rem;
+  height: 36rem;
+  padding: 2.8rem 3rem;
+  border-radius: 1.2rem;
+  background: rgb(var(--accent) / 0.059);
+  text-align: left;
+  /* From the top (a button centres its content). */
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  --fx-r: 1.2rem;
+  --fx-gap: 0.5rem;
+}
+
+.sa-card.focused {
+  background: rgb(var(--accent) / 0.1);
+}
+
+.sc-title {
+  font-size: 2.4rem;
+  margin-bottom: 1.6rem;
+}
+
+.sc-body {
+  font-size: 1.8rem;
+  line-height: 1.45;
+  color: var(--text-2);
+  max-height: 26rem;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(180deg, #000 70%, transparent);
+  mask-image: linear-gradient(180deg, #000 70%, transparent);
+}
+
+.sc-body p,
+.sa-about p {
+  margin: 0 0 0.6em;
+}
+
+.sc-body h3,
+.sa-about h3 {
+  margin: 0.8em 0 0.4em;
+  font-size: 1.1em;
+  font-weight: 500;
+  color: #fff;
+}
+
+.sa-fact {
+  display: flex;
+  justify-content: space-between;
+  gap: 2rem;
+  padding: 0.5rem 0;
+}
+
+.sa-fact span {
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.sa-fact b {
+  font-weight: 400;
+  color: #fff;
+  text-align: right;
+}
+
+.sa-fact.wide {
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.sa-fact.wide b {
+  text-align: left;
+}
+
+.sa-legal {
+  margin-top: 1.6rem;
+  font-size: 0.9em;
+  color: var(--text-3);
+}
+
+body.reduce-motion .st-page,
+body.reduce-motion .st-track,
+body.reduce-motion .st-grid-wrap,
+body.reduce-motion .sa-scroller {
+  transition: none;
+}

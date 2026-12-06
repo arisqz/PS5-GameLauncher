@@ -3,7 +3,7 @@
 
 import { h, escapeHtml, fmtPlaytime, timeAgo, fmtDate, fmtBytes } from '../util.js';
 import { icon } from '../icons.js';
-import { api, artUrl, state, on, playtimeOf, lastActive, sourceLabel, sourceName, gamesIn, sortGames, findGame, downloadFor, isInstalled } from '../state.js';
+import { api, artUrl, state, on, playtimeOf, lastActive, sourceName, gamesIn, sortGames, findGame, downloadFor, isInstalled } from '../state.js';
 import { FocusList } from './overlay.js';
 import { mouseActive } from '../input.js';
 import { launchGame, gameOptions, isRunning } from './gameactions.js';
@@ -162,6 +162,7 @@ export class HubPanel {
     }
     if (item.type === 'game') this.buildGame(item.game);
     else if (item.type === 'library') this.buildLibrary();
+    else if (item.type === 'store') this.buildStore();
     else if (item.type === 'explore') this.buildExplore(animate);
     else if (item.type === 'media-empty') this.buildMediaEmpty();
     else if (item.type === 'nowplaying') this.buildNowPlaying();
@@ -193,15 +194,15 @@ export class HubPanel {
         { class: 'hub-stats' },
         running ? h('div', { class: 'pill running', html: `<i class="dot"></i>Running` }) : null,
         isInstalled(g) ? null : h('div', { class: 'pill', html: `${icon('download')}<span>${escapeHtml(t('Not installed'))}</span>` }),
-        h('div', { class: 'pill', html: `${icon('tag')}<span>${escapeHtml(sourceLabel(g))}</span>` }),
-        pt ? h('div', { class: 'pill', html: `${icon('clock')}<span>${fmtPlaytime(pt)}</span>` }) : null
+        pt ? h('div', { class: 'pill hub-pt', html: `${icon('clock')}<span>${fmtPlaytime(pt)}</span>` }) : null
       )
     );
-    // Its Steam achievements: the PS5's trophy box beside the buttons.
+    // Its Steam achievements: the PS5's trophy box. A game with trophies shows
+    // that, one without its play time: one or the other.
     const trophies = hasAchievements(g) ? cachedAchievements(g) : null;
     const box = h('button', { class: 'hub-trophy', tabindex: -1, onclick: () => openAchievements(findGame(g.id) || g) });
-    if (trophies && trophies.total) box.innerHTML = trophyBoxHtml(trophies);
-    else box.classList.add('none');
+    // Not read yet: keep the play time back until we know, so it doesn't flash.
+    this.fillStatBox(box, trophies, hasAchievements(g) && !trophies);
     if (hasAchievements(g)) this.main.querySelector('.hub-stats').append(box);
     // A Steam update waiting: "Update" instead of "Play" (like the PS5).
     // While it downloads, the button opens Downloads and the strip below shows how far it is.
@@ -288,10 +289,7 @@ export class HubPanel {
       if (!cur || cur.id !== g.id) return;
       const has = !!(d && d.total);
       const box = this.main.querySelector('.hub-trophy');
-      if (box) {
-        if (has) box.innerHTML = trophyBoxHtml(d);
-        box.classList.toggle('none', !has);
-      }
+      if (box) this.fillStatBox(box, d);
       const at = this.cardDefs.findIndex((c) => c.cls === 'card-trophies');
       if (has && at >= 0) {
         this.cardDefs[at] = this.trophyCard(g, d);
@@ -311,10 +309,29 @@ export class HubPanel {
     });
   }
 
+  /** The trophy box when the game has trophies (and then no play time pill), else the play time pill. */
+  fillStatBox(box, d, pending = false) {
+    const has = !!(d && d.total);
+    if (has) box.innerHTML = trophyBoxHtml(d);
+    box.classList.toggle('none', !has);
+    const pill = this.main.querySelector('.hub-pt');
+    if (pill) pill.style.display = has || pending ? 'none' : '';
+  }
+
   /** The Game Library tile: nothing here; Home shows the library's covers instead (PS5). */
   buildLibrary() {
     this.actionDefs = [];
     this.cardDefs = [];
+  }
+
+  /** The Steam Store tile: what it is; ✕ or Down opens it (views/store.js). */
+  buildStore() {
+    this.actionDefs = [];
+    this.cardDefs = [];
+    this.main.append(
+      h('div', { class: 'hub-logo-wrap' }, h('div', { class: 'hub-title big', text: t('Steam Store') })),
+      h('div', { class: 'hub-desc', text: t('Find new games and deals on Steam. Buying happens in Steam; games you own and free games download from here.') })
+    );
   }
 
   /** Explore: no buttons or cards, its widgets instead (ui/explore.js). */

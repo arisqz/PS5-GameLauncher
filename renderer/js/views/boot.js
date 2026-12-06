@@ -3,13 +3,15 @@
 // the scene and the home screen assembles itself (HomeView.playBootIntro).
 
 import { h, sleep } from '../util.js';
-import { api, on, emit } from '../state.js';
+import { api, on, emit, state } from '../state.js';
 import { sfx, unlockAudio } from '../sound.js';
 import { avatarHtml, AVATARS } from '../ui/avatar.js';
 import { glyph } from '../ui/glyphs.js';
-import { icon } from '../icons.js';
-import { mouseActive } from '../input.js';
+import { icon, hasPs5Icons, ps5Icon } from '../icons.js';
+import { mouseActive, getPromptStyle } from '../input.js';
 import { BootStage } from '../ui/bootstage.js';
+import { COLD_START } from '../ui/coldboot.js';
+import { WhatsNew } from '../ui/whatsnew.js';
 import { optionsMenu, confirmDialog, textDialog } from '../ui/dialogs.js';
 import { profiles, activeProfileId, useProfile, addProfile, updateProfile, removeProfile, pickProfileImage } from '../profiles.js';
 import { t } from '../i18n.js';
@@ -23,36 +25,176 @@ const STEP = 35.2; // rem between avatar centres
  *   can take input. setup: the first-time setup, run over the stage (which
  *   then shows the Settings light rays) before the home screen comes in.
  *   quiet: no start-up sound (the window was only reloaded).
+ *   coldBoot: the PS5's cold boot first (Windows started the launcher, or
+ *   the first start of a new install or after an update: app.js), ending at
+ *   "Press the PS button"; then the setup when there is one.
+ *   whatsNew: { notes, version, seen } after an update (patchnotes.js): the
+ *   version's notes full screen before the user select; seen() once read.
+ *   music: starts the menu music (the PS5's onboarding track with its own
+ *   music pack, and always after a cold boot when this PC has it). As on the
+ *   PS5 it comes in 6.05 s after the cold boot's chime,
+ *   as the light comes up, or with the user select, and plays on through it;
+ *   without either screen, Home starts it.
+ *   picked: the boot screens are done (a user was picked, or the cold boot's
+ *   button pressed with no user select after it): their music fades out at
+ *   once; Home's comes with its first tile.
  */
-export async function runBoot({ welcome, setHandler, intro, setup = null, quiet = false }) {
+export async function runBoot({ welcome, setHandler, intro, setup = null, quiet = false, coldBoot = false, whatsNew = null, music = () => {}, picked = () => {} }) {
   // The PS5's background light (ui/ps5light.js) behind the welcome screen too,
   // not the spotlight (the user's choice, 2026-11-29). The particles: the PS5's
   // login preset, or its setup one before a first-time setup.
-  const stage = new BootStage({ rays: true, particles: setup ? 'spread' : 'bottom' }).mount();
-  // The PS5's start-up sounds: its first boot's (with the setup), else its cold boot's.
-  if (!quiet) setup ? sfx.initialBoot() : sfx.boot();
+  // (A new install's first start: the cold boot, then the setup from its
+  // language step, as a new PS5's first boot. Its particles are the setup's.)
+  const stage = new BootStage({ rays: true, particles: setup ? 'spread' : 'bottom', coldBoot }).mount();
+  // The PS5's start-up sounds: its cold boot's (the PS5's own, whatever the
+  // sound theme), else its first boot's (with the setup) or the theme's. The
+  // cold boot's comes 1.45 s in (the user, by ear against the PS5,
+  // 2026-12-05); its music is timed from it.
+  const chimeDelay = coldBoot ? 1.45 : 0;
+  const chimeAt = performance.now() + chimeDelay * 1000;
+  if (!quiet) coldBoot ? sfx.coldBoot(chimeDelay) : setup ? sfx.initialBoot() : sfx.boot();
   setHandler(() => {});
+  if (coldBoot) await new ColdBoot(stage, setHandler, music, chimeAt).run();
   if (setup) {
     await setup(stage);
+    // (The intro's music, if it still plays, goes as Home comes in.)
+    picked();
     stage.dimParticles();
     await sleep(500);
     await intro(stage);
     return;
   }
+  // The first start after an update: what's new in it, over the same stage
+  // (ui/whatsnew.js), the boot screens' music playing on.
+  if (whatsNew) {
+    music();
+    await new WhatsNew(stage, setHandler, whatsNew.notes, whatsNew.version).run();
+    whatsNew.seen();
+  }
   if (!welcome) {
+    picked();
     stage.dimParticles();
     await sleep(700);
     await intro(stage);
     return;
   }
-  await new Welcome(stage, setHandler).run();
+  music();
+  await new Welcome(stage, setHandler, picked).run();
   await intro(stage);
 }
 
-class Welcome {
-  constructor(stage, setHandler) {
+/**
+ * The PS5's cold boot over the stage's particles (ui/coldboot.js): its
+ * photosensitivity warning while they gather, then, with the light up and the
+ * login particles in, "Press the PS button on your controller." with the PS5's
+ * own button animation (media/ps5boot, scripts/ps5-boot.js) until it's pressed.
+ * The moments are the PS5's (a recording of its cold boot, lined up with the
+ * preset by the flakes' burst and the light coming up): the warning goes at
+ * 4.82 s of the preset, the line fades in from 9.5 s and the button comes at
+ * 9.62 s. Its sound, from a second recording (with sound, no picture): the
+ * chime (sfx_coldboot; 1.45 s in, by the user's ear), the menu music
+ * (bgm_onboarding, from its first note) 6.05 s after it, playing on through
+ * the press (enter) into the user select.
+ */
+class ColdBoot {
+  constructor(stage, setHandler, music, chimeAt = performance.now()) {
     this.stage = stage;
     this.setHandler = setHandler;
+    this.music = music;
+    this.chimeAt = chimeAt;
+  }
+
+  async run() {
+    const cold = this.stage.cold;
+    const t0 = performance.now();
+    // Without the GPU light there is no timeline: the same moments by the clock.
+    const at = (s) => (cold ? cold.at(s) : sleep(Math.max(0, (s - COLD_START) * 1000 - (performance.now() - t0))));
+    this.el = h(
+      'div',
+      { class: 'cold-boot' },
+      h('div', { class: 'cb-warning', text: t('Photosensitive epilepsy: if you have a history of epilepsy or seizures, consult a doctor before playing. Certain patterns may trigger seizures with no prior history.') }),
+      (this.prompt = h('div', { class: 'cb-prompt' })),
+      (this.button = h('div', { class: 'cb-button' }))
+    );
+    this.stage.el.append(this.el);
+    const movie = this.loadMovie();
+    // (By the clock from the chime: that's what the recording measures.)
+    sleep(Math.max(0, this.chimeAt + 6050 - performance.now())).then(() => this.music());
+    requestAnimationFrame(() => this.el.classList.add('warn'));
+    await at(4.82);
+    this.el.classList.remove('warn');
+
+    await at(9.5);
+    this.text();
+    this.offDevice = on('device', () => this.text());
+    this.el.classList.add('ask');
+    const pressed = new Promise((resolve) => {
+      this.setHandler((action) => {
+        if (action === 'guide' || action === 'confirm') resolve();
+      });
+      this.el.addEventListener('click', resolve, { once: true });
+    });
+    await Promise.race([at(9.62), pressed]);
+    this.showButton(await Promise.race([movie, sleep(0).then(() => null)]));
+    await pressed;
+    unlockAudio();
+    // The PS5 answers the press with its accept sound (enter).
+    sfx.select();
+    this.setHandler(() => {});
+    this.offDevice();
+    // The line and the button fade, then a moment of the light alone.
+    this.el.classList.add('out');
+    await sleep(300);
+    if (this.video) this.video.pause();
+    await sleep(500);
+    this.el.remove();
+    if (this.video) this.video.removeAttribute('src');
+  }
+
+  /** The PS button line; an Xbox controller's own button when that's what's in use. */
+  text() {
+    const xbox = getPromptStyle(state.settings.prompts) === 'xbox';
+    this.prompt.textContent = t(xbox ? 'Press the Xbox button on your controller.' : 'Press the PS button on your controller.');
+  }
+
+  /** The PS5's button animation, ready to play (null without it). */
+  async loadMovie() {
+    try {
+      const m = await fetch('media/ps5boot/manifest.json').then((r) => (r.ok ? r.json() : null));
+      if (!m || !m.psButton) return null;
+      const v = h('video', { class: 'cb-movie', muted: true, loop: true, playsInline: true, preload: 'auto' });
+      v.muted = true;
+      v.src = `media/ps5boot/${m.psButton}`;
+      await new Promise((ok, fail) => {
+        v.addEventListener('canplaythrough', ok, { once: true });
+        v.addEventListener('error', fail, { once: true });
+      });
+      return v;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The animation from its start, or a button of our own (looping its pulse) without it. */
+  showButton(video) {
+    if (video) {
+      this.video = video;
+      this.button.append(video);
+      video.currentTime = 0;
+      video.play().catch(() => {});
+    } else {
+      this.button.classList.add('own');
+      this.button.innerHTML = `<div class="cb-ring"></div><div class="cb-disc">${hasPs5Icons ? ps5Icon('psButton') : '<span>PS</span>'}</div>`;
+    }
+    this.el.classList.add('button');
+  }
+}
+
+class Welcome {
+  constructor(stage, setHandler, picked = () => {}) {
+    this.stage = stage;
+    this.setHandler = setHandler;
+    this.picked = picked;
     this.zone = 'row'; // 'row' | 'power'
     this.busy = false;
   }
@@ -202,6 +344,7 @@ class Welcome {
     this.busy = true;
     this.leaving = true;
     sfx.select();
+    this.picked();
     if (it.profile.id !== activeProfileId()) await useProfile(it.profile.id);
     this.offSettings();
     await this.leave();

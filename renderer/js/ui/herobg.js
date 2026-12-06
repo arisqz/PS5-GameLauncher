@@ -3,6 +3,7 @@
 import { background } from '../background.js';
 import { preparePicture } from './pictures.js';
 import { Ps5Particles } from './ps5particles.js';
+import { drawCover } from './ripple.js';
 
 const root = document.getElementById('hero-bg');
 const layers = [...root.querySelectorAll('.hero-layer')];
@@ -380,6 +381,61 @@ export const heroBg = {
       if (my !== token) return;
     }
     show(pic, url, my, { blur, still, dir });
+  },
+  /**
+   * The background as it is on screen now (its pictures and scrim), drawn
+   * into ctx (w x h: the screen at that scale) for the launch ripple
+   * (ui/ripple.js) to take away. False when it can't be drawn as it looks:
+   * no picture, the stage, a wipe, Deep's frosted glass.
+   */
+  snapshot(ctx, w, h) {
+    if (!root.classList.contains('has-image') || root.classList.contains('deep') || wipeRun || stageOn) return false;
+    const box = root.getBoundingClientRect();
+    if (!box.width || !box.height) return false;
+    const k = w / box.width;
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 10;
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, w, h);
+    let drawn = false;
+    for (const l of layers) {
+      const pic = l.firstElementChild;
+      const op = parseFloat(getComputedStyle(l).opacity);
+      if (!pic || !(op > 0.001)) continue;
+      if (pic instanceof HTMLVideoElement && pic.readyState < 2) return false;
+      // Its box as drawn (the drift's scale included).
+      const r = pic.getBoundingClientRect();
+      const blur = l.classList.contains('blur-art');
+      ctx.save();
+      ctx.globalAlpha = op;
+      if (blur) ctx.filter = `blur(${(5 * rem * k).toFixed(1)}px) saturate(1.6) brightness(0.62)`;
+      drawCover(ctx, pic, { x: (r.left - box.left) * k, y: (r.top - box.top) * k, w: r.width * k, h: r.height * k }, 0.5, blur || l.classList.contains('still') ? 0.5 : 0.3);
+      ctx.restore();
+      drawn = true;
+    }
+    if (!drawn) return false;
+    // .hero-scrim, with the picture's tint.
+    const scrim = root.querySelector('.hero-scrim');
+    const tint = getComputedStyle(appEl).getPropertyValue('--tint').trim() || '20, 30, 60';
+    ctx.save();
+    ctx.globalAlpha = scrim ? parseFloat(getComputedStyle(scrim).opacity) || 0 : 1;
+    // (CSS paints the first of its backgrounds on top: the sideways one goes first here.)
+    const s = ctx.createLinearGradient(0, 0, w, 0);
+    s.addColorStop(0, 'rgba(0, 0, 0, 0.78)');
+    s.addColorStop(0.3, 'rgba(0, 0, 0, 0.55)');
+    s.addColorStop(0.55, 'rgba(0, 0, 0, 0.18)');
+    s.addColorStop(0.72, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = s;
+    ctx.fillRect(0, 0, w, h);
+    const v = ctx.createLinearGradient(0, 0, 0, h);
+    v.addColorStop(0, 'rgba(0, 0, 0, 0.55)');
+    v.addColorStop(0.26, 'rgba(0, 0, 0, 0.05)');
+    v.addColorStop(0.45, `rgba(${tint}, 0)`);
+    v.addColorStop(0.78, `rgba(${tint}, 0.55)`);
+    v.addColorStop(1, 'rgba(0, 0, 0, 0.92)');
+    ctx.fillStyle = v;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+    return true;
   },
   deep(on) {
     root.classList.toggle('deep', !!on);

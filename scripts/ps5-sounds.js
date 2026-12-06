@@ -2,10 +2,11 @@
 //
 // Builds renderer/sounds/ps5/ from a PS5 firmware dump: the system's UI sounds
 // (the snd_* HE-VAG files of Sce.PlayStation.PUI_UI3.rco, exported), the 30th
-// Anniversary PS1-PS4 cursor/accept/back sounds, the home-screen music
-// (bgm_home.at9, downmixed to stereo, kept up to their loop end with the
-// loop points) and the start-up chimes (sfx_*.at9). sound.js offers them as the
-// "PlayStation 5" sound themes and menu music when the folder is there.
+// Anniversary PS1-PS4 cursor/accept/back sounds, the home-screen music and the
+// boot screens' (bgm_home.at9, bgm_onboarding.at9: downmixed to stereo, kept
+// up to their loop end with the loop points) and the start-up chimes
+// (sfx_*.at9). sound.js offers them as the "PlayStation 5" sound themes and
+// menu music when the folder is there.
 //
 // Decoding needs vgmstream-cli (https://github.com/vgmstream/vgmstream): pass
 // --vgmstream, set VGMSTREAM_CLI, or have it on PATH.
@@ -124,8 +125,10 @@ for (const [name, p] of byName) {
 }
 
 // Music: downmixed to stereo, up to the loop end; it loops from loopStart.
+// Home's, and the boot screens' (the PS5's BG layer plays bgm_onboarding from
+// its cold boot into the user select).
 const music = {};
-for (const [key, name] of [['home', 'bgm_home.at9']]) {
+for (const [key, name] of [['home', 'bgm_home.at9'], ['onboarding', 'bgm_onboarding.at9']]) {
   const src = byName.get(name);
   if (!src) continue;
   const m = meta(src);

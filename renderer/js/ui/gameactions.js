@@ -1,7 +1,7 @@
 // Launching games and the per-game options ("…") menu.
 
 import { h, sleep } from '../util.js';
-import { api, on, artUrl, state, findGame, pushNotification, downloadFor, isInstalled } from '../state.js';
+import { api, on, emit, artUrl, state, findGame, pushNotification, downloadFor, isInstalled } from '../state.js';
 import { sfx } from '../sound.js';
 import { optionsMenu, confirmDialog, textDialog, matchDialog, themeTrackDialog } from './dialogs.js';
 import { mountOverlay } from './overlay.js';
@@ -11,17 +11,325 @@ import { deleteGame, offersDelete } from '../views/storage.js';
 import { pickImage, pickAudio, showGameLocation } from './filebrowser.js';
 import { steamGridDBPicker } from './steamgriddb.js';
 import { themeHold, themeChanged, themePause } from '../thememusic.js';
+import { Ripple, DEGREE, rippleSupported, rippleDuration, rippleSpeed, layer, drawCover, loadImage } from './ripple.js';
 
 let launching = false;
 
-/** Bring a running game back to the front. */
-export async function continueGame(game) {
+const reduced = () => document.body.classList.contains('reduce-motion');
+
+/** The launch screen's art: the game's background (unless the ripple draws it), a shade, its logo (or name). */
+function launchArt(game, status, { bg = true } = {}) {
+  const hero = artUrl(game, 'hero');
+  const logo = artUrl(game, 'logo');
+  return [
+    bg ? h('div', { class: 'launch-bg', style: hero ? { backgroundImage: `url("${hero}")` } : {} }) : null,
+    h('div', { class: 'launch-shade' }),
+    h(
+      'div',
+      { class: 'launch-center' },
+      logo ? h('img', { class: 'launch-logo', src: logo, alt: '' }) : h('div', { class: 'launch-title', text: game.name }),
+      status || null
+    ),
+  ];
+}
+
+/** Where a wave starts: the middle of `from` (else of the screen). */
+function wavePoint(el, from) {
+  const r = from instanceof Element && from.isConnected ? from.getBoundingClientRect() : null;
+  el.style.setProperty('--lx', `${r && r.width ? r.left + r.width / 2 : window.innerWidth / 2}px`);
+  el.style.setProperty('--ly', `${r && r.height ? r.top + r.height / 2 : window.innerHeight / 2}px`);
+}
+
+/* The PS5's background ripple (ui/ripple.js) ------------------------------
+ * Its BG layer under the UI: a game's launch (LaunchingGame) ripples the
+ * game's picture in over Home's background while the page's buttons and text
+ * fade out above it, then the picture slowly zooms (the game splash). Going
+ * back to Home, the game's picture ripples away (CustomImageRipple; RippleBack
+ * is the same ripple natively) out of what was pressed. Degree Normal (see
+ * docs/ps5-parity.md › Ripple). Without WebGL2 the CSS waves stay. */
+
+/** The middle of `el` as fractions of `box` (a rect), else of the box's middle. */
+function rippleOrigin(el, box) {
+  const r = el instanceof Element && el.isConnected ? el.getBoundingClientRect() : null;
+  if (!r || !r.width || !box.width || !box.height) return [0.5, 0.5];
+  return [(r.left + r.width / 2 - box.left) / box.width, (r.top + r.height / 2 - box.top) / box.height];
+}
+
+/**
+ * A ripple canvas in the launcher's window. under: between the page's
+ * background and its views (the views fade above it, as the PS5's UI does
+ * above its BG layer); else over everything. pictures(w, h): [old, new] at
+ * its size (null: transparent there, what's behind shows). Null without WebGL2.
+ */
+async function bgRipple(pictures, { under = true } = {}) {
+  if (!rippleSupported()) return null;
+  const canvas = h('canvas', { class: `bg-ripple${under ? '' : ' over'}`, 'aria-hidden': 'true' });
+  if (under) document.getElementById('app').insertBefore(canvas, document.getElementById('views'));
+  else document.getElementById('overlays').append(canvas);
+  let r = null;
+  try {
+    r = new Ripple(canvas);
+  } catch {}
+  if (!r || !r.ok) {
+    canvas.remove();
+    return null;
+  }
+  try {
+    const [a, b] = await pictures(canvas.width, canvas.height);
+    r.set(0, a);
+    r.set(1, b);
+    return r;
+  } catch {
+    r.destroy();
+    canvas.remove();
+    return null;
+  }
+}
+
+/** Fade the ripple's canvas out (ms), then it's gone. */
+function rippleOut(r, ms = 0) {
+  if (!r) return;
+  r.hurry();
+  const c = r.canvas;
+  const end = () => {
+    r.destroy();
+    c.remove();
+  };
+  if (!ms) return end();
+  c.style.transition = `opacity ${ms}ms ease`;
+  c.style.opacity = '0';
+  setTimeout(end, ms);
+}
+
+/**
+ * Home's background as it is behind the page now; null if it can't be drawn
+ * (then the live page shows). (herobg.js only in the launcher's window: the
+ * in-game menu's page has no background, and this module is in it too.)
+ */
+async function homePicture(w, hh) {
+  if (!document.getElementById('hero-bg')) return null;
+  const { heroBg } = await import('./herobg.js');
+  let ok = false;
+  const c = layer(w, hh, (ctx) => (ok = heroBg.snapshot(ctx, w, hh)));
+  return ok ? c : null;
+}
+
+/** A game's launch background framed as .launch-bg is (the screen and 1 % more, cover, 30 % down); black without one. */
+async function artPicture(game, w, hh) {
+  const img = await loadImage(artUrl(game, 'hero'));
+  return layer(w, hh, (ctx) => {
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, w, hh);
+    if (img) drawCover(ctx, img, { x: -0.01 * w, y: -0.01 * hh, w: 1.02 * w, h: 1.02 * hh }, 0.5, 0.3);
+  });
+}
+
+/** The game's captured screen, full screen (cover). */
+async function framePicture(src, w, hh) {
+  const img = await loadImage(src);
+  if (!img) return null;
+  return layer(w, hh, (ctx) => {
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, w, hh);
+    drawCover(ctx, img, { x: 0, y: 0, w, h: hh });
+  });
+}
+
+/** The launch screen as it ends (.arrive-overlay: the art dimmed, the shade, the logo or name), at w x hh. */
+async function launchEndPicture(game, w, hh) {
+  const [img, logo] = await Promise.all([loadImage(artUrl(game, 'hero')), loadImage(artUrl(game, 'logo'))]);
+  const rem = (parseFloat(getComputedStyle(document.documentElement).fontSize) || 10) * (w / window.innerWidth);
+  return layer(w, hh, (ctx) => {
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, w, hh);
+    if (img) {
+      ctx.save();
+      ctx.filter = 'brightness(0.55)';
+      const bw = 1.02 * 1.012 * w;
+      const bh = 1.02 * 1.012 * hh;
+      drawCover(ctx, img, { x: (w - bw) / 2, y: (hh - bh) / 2, w: bw, h: bh }, 0.5, 0.3);
+      ctx.restore();
+    }
+    // .launch-shade: radial-gradient(80% 80% at 50% 50%, rgba(0, 0, 0, 0.1), rgba(0, 0, 0, 0.85)).
+    ctx.save();
+    ctx.translate(w / 2, hh / 2);
+    ctx.scale(0.8 * w, 0.8 * hh);
+    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+    g.addColorStop(0, 'rgba(0, 0, 0, 0.1)');
+    g.addColorStop(1, 'rgba(0, 0, 0, 0.85)');
+    ctx.fillStyle = g;
+    ctx.fillRect(-1, -1, 2, 2);
+    ctx.restore();
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.6)';
+    ctx.shadowOffsetY = rem;
+    ctx.shadowBlur = 3 * rem;
+    if (logo) {
+      // .launch-logo: its own size, no more than 70 x 30 rem.
+      const k = Math.min(w / window.innerWidth, (70 * rem) / logo.naturalWidth, (30 * rem) / logo.naturalHeight);
+      const lw = logo.naturalWidth * k;
+      const lh = logo.naturalHeight * k;
+      ctx.drawImage(logo, (w - lw) / 2, (hh - lh) / 2, lw, lh);
+    } else {
+      ctx.shadowColor = 'transparent';
+      ctx.fillStyle = '#fff';
+      ctx.font = `600 ${7 * rem}px ${getComputedStyle(document.body).fontFamily}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(game.name, w / 2, hh / 2, 120 * rem);
+    }
+    ctx.restore();
+  });
+}
+
+/**
+ * Bring a running game back to the front. from: what was pressed (Continue):
+ * the launch wave spreads out of it first, as starting a game does, and
+ * stays until the launcher is behind the game.
+ */
+export async function continueGame(game, { from = null } = {}) {
   if (!game) return;
   sfx.select();
+  let wave = null;
+  let rip = null;
+  const app = document.getElementById('app');
+  if (from && !reduced()) {
+    // The game's own screen as it is now (its window, captured) is what waves
+    // in, as on a PS5; its launch art if there's no picture of it.
+    const frame = api.gameFrame ? await Promise.race([api.gameFrame(game.id).catch(() => null), sleep(800).then(() => null)]) : null;
+    // The PS5's ripple: Home's background giving way to the game's screen.
+    rip = await bgRipple(async (w, hh) => {
+      const old = homePicture(w, hh);
+      return [await old, (frame && (await framePicture(frame, w, hh))) || (await artPicture(game, w, hh))];
+    });
+    if (rip) {
+      const el = h('div', { class: 'overlay launch-overlay resume ripple' }, ...(frame ? [] : launchArt(game, null, { bg: false })));
+      app.classList.add('launching');
+      wave = mountOverlay(el, () => true, { closeDelay: 700 });
+      rip.play({ origin: rippleOrigin(from, rip.canvas.getBoundingClientRect()), degree: DEGREE.normal, kind: 'game' });
+      // The game comes in front once the ripple has all but landed (98 % of
+      // the way, 70 % of its time): it looks the same, so the change can't be seen.
+      await sleep(0.7 * rippleDuration(DEGREE.normal, 'game') * rippleSpeed());
+    } else {
+      if (frame) {
+        const img = new Image();
+        img.src = frame;
+        await img.decode().catch(() => {});
+      }
+      const art = frame ? [h('div', { class: 'launch-frame', style: { backgroundImage: `url("${frame}")` } })] : launchArt(game);
+      const el = h('div', { class: 'overlay launch-overlay resume' }, ...art);
+      wavePoint(el, from);
+      app.classList.add('launching');
+      wave = mountOverlay(el, () => true, { closeDelay: 700 });
+      // With the game's picture the wave plays out (0.667 s) before the game
+      // comes in front: it looks the same, so the change can't be seen.
+      await sleep(frame ? 700 : 450);
+    }
+  }
+  let ok = false;
   try {
     const r = await api.continueGame(game.id);
-    if (!r || !r.continued) pushNotification({ error: true, title: game.name, body: "Can't switch to the game window.", icon: 'info', kind: 'game', gameId: game.id });
+    ok = !!(r && r.continued);
   } catch {}
+  if (!ok) pushNotification({ error: true, title: game.name, body: "Can't switch to the game window.", icon: 'info', kind: 'game', gameId: game.id });
+  if (wave) {
+    // Gone once the game is in front (the launcher minimizes 0.3 s after).
+    await sleep(ok ? 900 : 0);
+    app.classList.remove('launching');
+    wave.close();
+    rippleOut(rip, 700);
+  }
+}
+
+/**
+ * Back on Home from a game. From its quick menu's Home (the game still
+ * running, `from` = where that button is): the game's picture (`frame`, else
+ * its art) over everything, and a wave out of the button brings Home through
+ * it. Otherwise, with the game running: its art draws back into its tile
+ * (`to`), the launch wave run backwards (the PS5's RippleBack). The game
+ * closed: the screen comes up out of black (the PS5's FadeToBlack, reversed).
+ * With WebGL2 the game's picture goes in the PS5's ripple (CustomImageRipple,
+ * Normal: 633 ms; RippleBack is the same ripple natively), out of the button
+ * or the tile; the CSS overlay is then only its cover until it's ready.
+ */
+export function arriveFromGame(game, { closed = false, to = null, from = null, frame = null, wait = null, under = false } = {}) {
+  if (reduced()) return;
+  const app = document.getElementById('app');
+  if (under) return arriveUnder(app, wait);
+  const gone = closed || !game;
+  const out = !gone && !!from;
+  const ripple = !gone && rippleSupported();
+  // From the in-game menu: the game's own picture (its window, captured as
+  // the menu went), else its launch art.
+  const art = gone ? [] : frame ? [h('div', { class: 'arrive-frame', style: { backgroundImage: `url("${frame}")` } })] : launchArt(game);
+  const el = h('div', { class: `arrive-overlay${gone ? ' closed' : ''}${out ? ' out' : ''}${wait || ripple ? ' hold' : ''}`, 'aria-hidden': 'true' }, ...art);
+  if (out) {
+    // A wave out of the button pressed in the in-game menu (`from`: fractions of the screen).
+    el.style.setProperty('--lx', `${from.x * window.innerWidth}px`);
+    el.style.setProperty('--ly', `${from.y * window.innerHeight}px`);
+  } else wavePoint(el, to);
+  document.getElementById('overlays').append(el);
+  app.classList.remove('arriving');
+  void app.offsetWidth;
+  app.classList.add('arriving');
+  app.classList.toggle('arrive-hold', !!wait || ripple);
+  const done = () => {
+    el.remove();
+    if (!document.querySelector('.arrive-overlay, .bg-ripple.over')) app.classList.remove('arriving', 'arrive-hold');
+  };
+  el.addEventListener('animationend', (e) => e.target === el && done());
+  // Held still until `wait` (the in-game menu is still over us), then off.
+  const go = () => {
+    el.classList.remove('hold');
+    app.classList.remove('arrive-hold');
+    // (Never stuck, should the animation not run in a hidden window.)
+    setTimeout(done, 2000);
+  };
+  if (!ripple) {
+    if (wait) Promise.resolve(wait).then(go, go);
+    else go();
+    return;
+  }
+  // The ripple: the game's picture (as the cover shows it) over everything,
+  // transparent where it has gone (the page behind).
+  const made = bgRipple(async (w, hh) => [(frame && (await framePicture(frame, w, hh))) || (await launchEndPicture(game, w, hh)), null], { under: false });
+  const ready = Promise.resolve(wait).catch(() => {});
+  made.then(async (r) => {
+    await ready;
+    if (!r) return go();
+    // Drawn as the cover is, then the cover goes (in the same frame).
+    r.draw(0);
+    el.remove();
+    app.classList.remove('arrive-hold');
+    let over = false;
+    const end = () => {
+      if (over) return;
+      over = true;
+      clearTimeout(safety);
+      rippleOut(r);
+      done();
+    };
+    // (Never stuck, should frames not come in a hidden window.)
+    const safety = setTimeout(end, 2500);
+    r.play({ origin: out ? [from.x, from.y] : rippleOrigin(to, r.canvas.getBoundingClientRect()), degree: DEGREE.normal, kind: 'image' }).then(end);
+  });
+}
+
+/**
+ * The in-game menu's window plays the wave itself (a hole out of its picture
+ * of the game): the page only comes in behind it as it would under ours.
+ */
+function arriveUnder(app, wait) {
+  app.classList.remove('arriving');
+  void app.offsetWidth;
+  app.classList.add('arriving', 'arrive-hold');
+  const go = () => {
+    app.classList.remove('arrive-hold');
+    setTimeout(() => {
+      if (!document.querySelector('.arrive-overlay')) app.classList.remove('arriving');
+    }, 700);
+  };
+  Promise.resolve(wait).then(go, go);
 }
 
 /** Close a running game (asks first). Resolves true once it has closed. */
@@ -62,7 +370,7 @@ export async function launchGame(game, { from = null } = {}) {
   if (!game || launching) return;
   // Owned on Steam but not on this PC: download it instead.
   if (!isInstalled(game)) return startInstall(game);
-  if (state.running.has(game.id)) return continueGame(game);
+  if (state.running.has(game.id)) return continueGame(game, { from });
   // Only one game at a time: offer to close the one that is running.
   const other = [...state.running].map((id) => findGame(id)).find(Boolean);
   if (other) {
@@ -85,27 +393,36 @@ ${t('You’ll lose any unsaved progress.')}`,
   launching = true;
   sfx.launch();
   themeHold(true);
-  const hero = artUrl(game, 'hero');
-  const logo = artUrl(game, 'logo');
-  const el = h(
-    'div',
-    { class: 'overlay launch-overlay' },
-    h('div', { class: 'launch-bg', style: hero ? { backgroundImage: `url("${hero}")` } : {} }),
-    h('div', { class: 'launch-shade' }),
-    h(
-      'div',
-      { class: 'launch-center' },
-      logo ? h('img', { class: 'launch-logo', src: logo, alt: '' }) : h('div', { class: 'launch-title', text: game.name }),
-      h('div', { class: 'launch-status' }, h('div', { class: 'spinner' }), h('span', { text: t('Starting…') }))
-    )
-  );
-  // Where it comes from: the middle of what was pressed (else the screen's).
-  const r = from instanceof Element && from.isConnected ? from.getBoundingClientRect() : null;
-  const ox = r && r.width ? r.left + r.width / 2 : window.innerWidth / 2;
-  const oy = r && r.height ? r.top + r.height / 2 : window.innerHeight / 2;
-  el.style.setProperty('--lx', `${ox}px`);
-  el.style.setProperty('--ly', `${oy}px`);
   const app = document.getElementById('app');
+  // The PS5's ripple draws the game's picture (under the page, which fades
+  // above it), then its slow zoom; this overlay only adds the shade, the logo
+  // and "Starting…". Without WebGL2, the CSS wave and art.
+  const ripple = !reduced() && rippleSupported();
+  const status = h('div', { class: 'launch-status' }, h('div', { class: 'spinner' }), h('span', { text: t('Starting…') }));
+  const el = h('div', { class: `overlay launch-overlay${ripple ? ' ripple' : ''}` }, ...launchArt(game, status, { bg: !ripple }));
+  // Where it comes from: the middle of what was pressed (else the screen's).
+  wavePoint(el, from);
+  let rip = null;
+  let ended = false;
+  if (ripple) {
+    const origin = rippleOrigin(from, app.getBoundingClientRect());
+    bgRipple(async (w, hh) => {
+      // (Home's picture taken as it is now, while the game's loads.)
+      const old = homePicture(w, hh);
+      return [await old, await artPicture(game, w, hh)];
+    }).then((r) => {
+      if (!r) {
+        // (No WebGL after all: the CSS wave, from here.)
+        el.prepend(launchArt(game, null)[0]);
+        el.classList.remove('ripple');
+        return;
+      }
+      if (ended) return rippleOut(r);
+      rip = r;
+      r.canvas.classList.add('launch');
+      r.play({ origin, degree: DEGREE.normal, kind: 'game', splash: true });
+    });
+  }
   app.classList.add('launching');
   // The launch screen stays up until the game's window is on screen (the
   // launcher then minimizes behind it). Back dismisses it early.
@@ -132,6 +449,9 @@ ${t('You’ll lose any unsaved progress.')}`,
     shown.cancel();
     app.classList.remove('launching');
     ctl.close();
+    // (A ripple still running ends at twice the speed as it fades: EndTransition.)
+    ended = true;
+    rippleOut(rip, 700);
     launching = false;
     themeHold(false);
   }
@@ -324,7 +644,7 @@ async function gameOptionsMenu(game, anchor, { extra = [] } = {}) {
   return optionsMenu({ title: game.name, anchor, wide: true, items: items.filter(Boolean) });
 }
 
-/** A Steam game that isn't on this PC: download it, or tidy up its library entry. */
+/** A Steam or Epic game that isn't on this PC: download it, or tidy up its library entry. */
 function notInstalledOptions(game, anchor, dl) {
   const id = game.id;
   return optionsMenu({
@@ -338,7 +658,9 @@ function notInstalledOptions(game, anchor, dl) {
         run: () => api.updateGame(id, { favorite: !game.favorite }),
       },
       { label: 'Change Artwork', icon: 'image', submenu: true, run: () => changeArtwork(game, anchor) },
-      { label: 'View in Steam Store', icon: 'steam', run: () => api.openExternal(`steam://store/${game.steamAppId}`) },
+      // Steam's: the launcher's own Steam Store page; Epic's: its store in the Epic Games Launcher.
+      game.source === 'steam' && game.steamAppId ? { label: 'View in Steam Store', icon: 'bag', run: () => emit('open-store', { appid: String(game.steamAppId) }) } : null,
+      game.source === 'epic' && game.epicSlug ? { label: 'View in Epic Games Store', icon: 'external', run: () => api.openExternal(`com.epicgames.launcher://store/p/${encodeURIComponent(game.epicSlug)}`) } : null,
       { section: true },
       { label: 'Manage', icon: 'sliders', submenu: true, run: () => manageGame(game, anchor) },
     ].filter(Boolean),

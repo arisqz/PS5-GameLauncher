@@ -411,6 +411,8 @@ function epicGame({ appName, namespace, itemId, name, dir, launchExe, launchComm
     // would pass, minus the sign-in. Fine for games that run offline.
     direct: exe ? { target: exe, args: `${(launchCommand || '').trim()} -epicapp=${appName} -epicenv=Prod -EpicPortal`.trim(), cwd: path.dirname(exe) } : null,
     directSafe: !!offline,
+    // (Says so, so one that was listed as owned before turns installed.)
+    installed: true,
   };
 }
 
@@ -471,7 +473,97 @@ async function scanEpicV2() {
   return games;
 }
 
-async function scanEpic() {
+/** Epic's own link that opens its install dialog for a game (where to, then the download, in the Epic Games Launcher). */
+function epicInstallUri(namespace, itemId, appName) {
+  return `com.epicgames.launcher://apps/${encodeURIComponent(namespace)}%3A${encodeURIComponent(itemId)}%3A${encodeURIComponent(appName)}?action=install`;
+}
+
+/**
+ * Games the Epic account owns that aren't installed, from the new launcher's
+ * own caches (no sign-in; its auth folder isn't read): the library it keeps per
+ * account (cache\prod\account\<account>\library-cache.json, the newest one when
+ * several accounts were used here) and its catalog cache to tell games from
+ * add-ons, apps and tools. installed: the installed games' app names.
+ */
+async function epicOwnedV2(installed) {
+  const base = path.join(process.env.LOCALAPPDATA || '', 'com.epicgames.eglv2', 'cache', 'prod');
+  let newest = null;
+  try {
+    for (const d of await fsp.readdir(path.join(base, 'account'))) {
+      const f = path.join(base, 'account', d, 'library-cache.json');
+      try {
+        const m = (await fsp.stat(f)).mtimeMs;
+        if (!newest || m > newest.m) newest = { m, f };
+      } catch {}
+    }
+  } catch {}
+  const lib = newest && (await readJson(newest.f));
+  if (!lib || !Array.isArray(lib.items)) return [];
+  const catalog = ((await readJson(path.join(base, 'catalog-cache.json'))) || {}).items || {};
+  const slugs = ((await readJson(path.join(base, 'product-mapping-cache.json'))) || {}).mapping || {};
+  const games = [];
+  const seen = new Set();
+  for (const it of lib.items) {
+    if (!it || it.owned !== true || it.recordType !== 'APPLICATION') continue;
+    const a = it.appId || {};
+    const ns = a.namespaceId || '';
+    const itemId = a.itemId || '';
+    const appName = a.appName || '';
+    if (!ns || !itemId || !appName || installed.has(appName) || seen.has(appName)) continue;
+    seen.add(appName);
+    // Only what the catalog calls a game (not an add-on, app or engine tool).
+    const c = (catalog[itemId] || {}).item;
+    if (!c || c.mainGameItem) continue;
+    if (!Array.isArray(c.categories) || !c.categories.some((x) => x && x.path === 'games')) continue;
+    if (Array.isArray(c.releaseInfo) && c.releaseInfo.length && !c.releaseInfo.some((r) => Array.isArray(r.platform) && r.platform.includes('Windows'))) continue;
+    games.push({
+      id: `epic-${appName}`,
+      name: tidyName(it.title || c.title || appName),
+      source: 'epic',
+      installDir: '',
+      sizeOnDisk: 0,
+      launch: { type: 'uri', target: `com.epicgames.launcher://apps/${encodeURIComponent(ns)}%3A${encodeURIComponent(itemId)}%3A${encodeURIComponent(appName)}?action=launch&silent=true` },
+      epicInstall: epicInstallUri(ns, itemId, appName),
+      epicSlug: typeof slugs[ns] === 'string' ? slugs[ns] : null,
+      installed: false,
+    });
+  }
+  return games;
+}
+
+/**
+ * After a game went to Epic's install dialog: watch Epic's list of installs
+ * and rescan when it changes (the download is Epic's; the game joins as
+ * installed once Epic has written it), for up to 12 hours.
+ */
+let epicWatch = null;
+function watchEpicInstalls(rescan) {
+  const file = path.join(process.env.LOCALAPPDATA || '', 'com.epicgames.eglv2', 'installations.jsonl');
+  const stamp = () => {
+    try {
+      return fs.statSync(file).mtimeMs;
+    } catch {
+      return 0;
+    }
+  };
+  if (epicWatch) clearInterval(epicWatch.timer);
+  const w = { last: stamp(), until: Date.now() + 12 * 3600e3, timer: null };
+  w.timer = setInterval(() => {
+    const m = stamp();
+    if (m !== w.last) {
+      w.last = m;
+      rescan();
+    }
+    if (Date.now() > w.until) {
+      clearInterval(w.timer);
+      if (epicWatch === w) epicWatch = null;
+    }
+  }, 10000);
+  epicWatch = w;
+}
+
+/** owned: also the games the account owns that aren't installed (ready to install). */
+async function scanEpic({ owned = true } = {}) {
   const v2 = await scanEpicV2();
   let dir = 'C:\\ProgramData\\Epic\\EpicGamesLauncher\\Data\\Manifests';
   const reg = await regQuery('HKLM\\SOFTWARE\\WOW6432Node\\Epic Games\\EpicGamesLauncher', 'AppDataPath');
@@ -516,6 +608,7 @@ async function scanEpic() {
       })
     );
   }
+  if (owned) games.push(...(await epicOwnedV2(new Set(games.map((g) => g.id.replace(/^epic-/, ''))))));
   return { found: true, games };
 }
 
@@ -662,4 +755,4 @@ async function scanXbox() {
   return { found: true, games };
 }
 
-module.exports = { scanFolder, scanSteam, scanEpic, scanUbisoft, scanXbox, findBestExe, describeFile, readSteamUser, findSteamPath, tidyName, hashId, similarity, EXE_SKIP, STEAM_EXCLUDED_IDS, STEAM_EXCLUDED_NAMES };
+module.exports = { scanFolder, scanSteam, scanEpic, watchEpicInstalls, scanUbisoft, scanXbox, findBestExe, describeFile, readSteamUser, findSteamPath, tidyName, hashId, similarity, EXE_SKIP, STEAM_EXCLUDED_IDS, STEAM_EXCLUDED_NAMES };

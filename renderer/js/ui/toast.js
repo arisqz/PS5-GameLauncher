@@ -196,8 +196,28 @@ export function padStatus() {
 }
 
 let progressSlot = null;
+// "Updating library" waits for Home: never over the boot screens or its
+// build-in; it comes with the controller's battery pop-up (releaseProgress).
+let progressHeld = true;
+
+/** Hide "Updating library" until releaseProgress (Switch User's boot screens). */
+export function holdProgress() {
+  progressHeld = true;
+  if (progressSlot) {
+    // (At once: not sliding out over the user select.)
+    progressSlot.remove();
+    progressSlot = null;
+  }
+}
+
+/** Home is up: "Updating library" may show (now, if the library is still being scanned). */
+export function releaseProgress() {
+  progressHeld = false;
+  if (state.scan && state.scan.active) renderProgress(state.scan);
+}
 
 function renderProgress(p) {
+  if (progressHeld) return;
   if (!p || !p.active) {
     if (progressSlot) {
       unmount(progressSlot);

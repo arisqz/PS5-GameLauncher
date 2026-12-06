@@ -585,7 +585,9 @@ class SteamDownloads {
   }
 
   publicState() {
-    return { available: !!this.steamPath, steamRunning: this.steamRunning(), items: this.items() };
+    // Epic installs and updates show in the same list (main/epicdownloads.js, set by main.js).
+    const epic = this.epic ? this.epic.items() : [];
+    return { available: !!this.steamPath || !!(this.epic && this.epic.available()), steamRunning: this.steamRunning(), items: [...this.items(), ...epic] };
   }
 
   publish(now = false) {

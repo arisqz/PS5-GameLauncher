@@ -5,8 +5,17 @@
 //   node scripts/build-rust.js            setup + zip
 //   node scripts/build-rust.js --no-zip   setup only
 //
-// Needs Rust (cargo) and NSIS's makensis: the copy Tauri's CLI or
-// electron-builder downloaded, one on PATH, or MAKENSIS=<path to makensis.exe>.
+// Needs Rust (cargo). The setup needs NSIS's makensis: an installed NSIS
+// (Program Files, found through the registry too), one on PATH, the copy
+// Tauri's CLI or electron-builder downloaded, or MAKENSIS=<path to
+// makensis.exe>. Without it the zip is still made.
+//
+// The PS5 files this PC has made (main/localassets.json: the SST font, the
+// PS5's icons, sounds and pictures) go into the release, in a ps5assets
+// folder next to the exe; never into git or the exe itself. The release's
+// copy leaves out the Explore tab's videos and has the large sounds as Ogg
+// Opus (scripts/release-assets.js; the encoder runs in Electron, so npm
+// install first).
 
 const { execFileSync } = require('child_process');
 const crypto = require('crypto');
@@ -40,20 +49,40 @@ function syncVersion() {
   }
 }
 
+/** NSIS's install folder from the registry (its setup writes it there), or null. */
+function nsisFromRegistry() {
+  for (const key of ['HKLM\\SOFTWARE\\WOW6432Node\\NSIS', 'HKLM\\SOFTWARE\\NSIS', 'HKCU\\SOFTWARE\\NSIS']) {
+    try {
+      const out = execFileSync('reg', ['query', key, '/ve'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+      const m = /REG_SZ\s+(.+)/.exec(out);
+      if (m) return m[1].trim();
+    } catch {}
+  }
+  return null;
+}
+
+/** makensis.exe, or null when NSIS isn't on this PC. */
 function findMakensis() {
   const local = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
-  const tries = [process.env.MAKENSIS, path.join(local, 'tauri', 'NSIS', 'makensis.exe')];
+  const dirs = [
+    nsisFromRegistry(),
+    path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'NSIS'),
+    path.join(process.env.ProgramFiles || 'C:\\Program Files', 'NSIS'),
+    path.join(os.homedir(), 'scoop', 'apps', 'nsis', 'current'),
+    path.join(local, 'tauri', 'NSIS'),
+  ];
+  const tries = [process.env.MAKENSIS];
+  for (const d of dirs) if (d) tries.push(path.join(d, 'makensis.exe'), path.join(d, 'Bin', 'makensis.exe'));
   const ebCache = path.join(local, 'electron-builder', 'Cache', 'nsis');
   if (fs.existsSync(ebCache)) {
     for (const d of fs.readdirSync(ebCache).sort().reverse()) tries.push(path.join(ebCache, d, 'Bin', 'makensis.exe'), path.join(ebCache, d, 'makensis.exe'));
   }
   for (const t of tries) if (t && fs.existsSync(t)) return t;
   for (const dir of (process.env.PATH || '').split(path.delimiter)) {
-    const t = path.join(dir, 'makensis.exe');
-    if (fs.existsSync(t)) return t;
+    const t = dir && path.join(dir, 'makensis.exe');
+    if (t && fs.existsSync(t)) return t;
   }
-  console.error('makensis.exe not found. Install NSIS, or set MAKENSIS to its makensis.exe.');
-  process.exit(1);
+  return null;
 }
 
 function sha512(file) {
@@ -66,8 +95,8 @@ syncVersion();
 for (const s of ['fetch-concentus.js', 'build-native.js', 'fetch-libviiper.js']) run(process.execPath, [path.join(__dirname, s)]);
 
 // The interface to build in: renderer/ without Sony's files (main/localassets.json:
-// the SST font, the PS5's icons, sounds and pictures). They stay on the PC
-// they were made on; an installed launcher finds them in <data>/ps5assets/.
+// the SST font, the PS5's icons, sounds and pictures). They go next to the
+// exe instead (ps5assets/, below), where the launcher looks for them first.
 const ui = path.join(out, 'ui');
 const localOnly = require(path.join(root, 'main', 'localassets.json')).paths;
 const isLocalOnly = (rel) => localOnly.some((p) => (p.endsWith('/') ? rel.startsWith(p) || `${rel}/` === p : rel === p));
@@ -123,42 +152,61 @@ for (const [f, dir] of [['syshelper.exe', ''], ['libVIIPER.dll', ''], ['Concentu
 fs.mkdirSync(path.join(stage, 'icons'));
 fs.copyFileSync(path.join(tauri, 'icons', 'icon.ico'), path.join(stage, 'icons', 'icon.ico'));
 
-const setupName = `PS5-Game-Launcher-Setup-${version}.exe`;
-const setup = path.join(out, setupName);
-console.log(`\nMaking ${setupName} ...`);
-run(findMakensis(), ['-V2', `-DVERSION=${version}`, `-DSTAGE=${stage}`, `-DOUT=${setup}`, path.join(tauri, 'installer', 'installer.nsi')]);
+// The PS5 files this PC has made, in ps5assets/ next to the exe (protocol.rs
+// serves them from there; the setup and the zip carry the folder). They come
+// from renderer/, where the scripts/ps5-*.js generators put them, and are
+// gitignored there. scripts/release-assets.js makes the release's copy: no
+// Explore videos, the large sounds as Ogg Opus.
+{
+  const r = require('./release-assets.js').prepare(path.join(stage, 'ps5assets'));
+  console.log(`\nPS5 files in ps5assets/: ${r.made} of ${r.of} (${(r.bytes / 1048576).toFixed(0)} MB)`);
+  for (const l of r.log) console.log(l);
+  if (r.missing.length) console.warn(`  Not made on this PC, so not in the release: ${r.missing.join(', ')}`);
+}
 
 // Portable: the same files without the setup. A portable copy updates itself
-// from this zip (src-tauri/src/updater.rs).
+// from this zip (src-tauri/src/updater.rs). Made first, so a PC without NSIS
+// still gets something to run.
 const zipName = `PS5-Game-Launcher-${version}-win-x64.zip`;
 const zip = path.join(out, zipName);
 fs.rmSync(zip, { force: true });
 if (!process.argv.includes('--no-zip')) {
+  console.log(`\nMaking ${zipName} ...`);
   // Windows' own tar (Compress-Archive in Windows PowerShell 5 writes folders
   // with backslashes, which other unzip tools take as part of the file name).
   const tar = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe');
   run(tar, ['-a', '-c', '-f', zip, '-C', stage, ...fs.readdirSync(stage)]);
 }
 
-// latest.yml, as electron-builder wrote it (the updaters read the sha512):
-// the setup first and at the top level (what the Electron version's updater
-// reads), then the zip.
-const entry = (file) => `  - url: ${path.basename(file)}\n    sha512: ${sha512(file)}\n    size: ${fs.statSync(file).size}\n`;
-const hash = sha512(setup);
-fs.writeFileSync(
-  path.join(out, 'latest.yml'),
-  `version: ${version}\nfiles:\n${entry(setup)}${fs.existsSync(zip) ? entry(zip) : ''}path: ${setupName}\nsha512: ${hash}\nreleaseDate: '${new Date().toISOString()}'\n`
-);
+const setupName = `PS5-Game-Launcher-Setup-${version}.exe`;
+const setup = path.join(out, setupName);
+fs.rmSync(setup, { force: true });
+fs.rmSync(path.join(out, 'latest.yml'), { force: true });
+const makensis = findMakensis();
+if (makensis) {
+  console.log(`\nMaking ${setupName} (${makensis}) ...`);
+  run(makensis, ['-V2', `-DVERSION=${version}`, `-DSTAGE=${stage}`, `-DOUT=${setup}`, path.join(tauri, 'installer', 'installer.nsi')]);
+
+  // latest.yml, as electron-builder wrote it (the updaters read the sha512):
+  // the setup first and at the top level (what the Electron version's updater
+  // reads), then the zip.
+  const entry = (file) => `  - url: ${path.basename(file)}\n    sha512: ${sha512(file)}\n    size: ${fs.statSync(file).size}\n`;
+  const hash = sha512(setup);
+  fs.writeFileSync(
+    path.join(out, 'latest.yml'),
+    `version: ${version}\nfiles:\n${entry(setup)}${fs.existsSync(zip) ? entry(zip) : ''}path: ${setupName}\nsha512: ${hash}\nreleaseDate: '${new Date().toISOString()}'\n`
+  );
+} else {
+  console.error(
+    "\nNo setup: NSIS's makensis.exe isn't on this PC (looked in Program Files, the registry, PATH and the build caches)." +
+      '\nInstall NSIS from https://nsis.sourceforge.io (its default folder is fine), or set MAKENSIS to a makensis.exe, then build again.' +
+      "\nThere's no latest.yml either: a release needs the setup and latest.yml for the in-app updater."
+  );
+  process.exitCode = 1;
+}
 
 console.log(`\nDone: ${out}`);
 for (const f of fs.readdirSync(out)) {
   const p = path.join(out, f);
   if (fs.statSync(p).isFile()) console.log(`  ${f}  ${(fs.statSync(p).size / 1048576).toFixed(1)} MB`);
 }
-
-// Sony's files this PC has made (the SST font, the PS5's icons, its sounds and
-// haptics…) aren't in the build: an installed launcher reads them from its
-// data folder's ps5assets/. Refresh this PC's copy there, so the build
-// installed here has them (and the newest of them). Never part of a release.
-console.log("\nThis PC's own PS5 files (not in the build):");
-run(process.execPath, [path.join(__dirname, 'ps5-local-assets.js')]);

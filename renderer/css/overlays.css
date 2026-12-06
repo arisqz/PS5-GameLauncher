@@ -698,7 +698,10 @@ html.font-sst .info-body {
    a second, while the page's buttons and text fade out and its background
    stays (#app.launching in base.css). Like a wave in water, the art is still
    magnified where the edge passes and settles behind it. Only then do the
-   shade, the logo and "Starting…" come in over it. */
+   shade, the logo and "Starting…" come in over it. This CSS mask is the
+   fallback (no WebGL2, see .launch-overlay.ripple): the PS5's ripple bends
+   and stirs both pictures with a noise, which a mask can't do. Timing: the
+   BG layer's degree × 366.67 ms + 300, here Subtle (667 ms). */
 @property --drop {
   syntax: '<length>';
   inherits: false;
@@ -714,7 +717,7 @@ html.font-sst .info-body {
 }
 
 .launch-overlay.open {
-  animation: launchDrop 0.55s cubic-bezier(0.15, 0.55, 0.35, 1) both;
+  animation: launchDrop calc(0.667s * var(--spd)) cubic-bezier(0.3333, 0.6667, 0.6667, 1) both;
 }
 
 .launch-overlay.closing {
@@ -734,6 +737,146 @@ body.reduce-motion .launch-overlay {
   mask-image: none;
 }
 
+/* With WebGL2 the wave is the PS5's own ripple (ui/ripple.js: its ripple_p
+   and game_splash_p shaders, ported), drawn on a canvas between the page's
+   background and its views (gameactions.js bgRipple), as the PS5's BG layer
+   is under its UI. This overlay then only brings the shade, the logo and
+   "Starting…" over it. */
+.launch-overlay.ripple,
+.launch-overlay.ripple.open {
+  background: none;
+  -webkit-mask-image: none;
+  mask-image: none;
+  animation: none;
+}
+
+.bg-ripple {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+
+/* Going back to Home: the game's picture over everything, rippling away. */
+.bg-ripple.over {
+  position: fixed;
+  z-index: 950;
+}
+
+/* A launch: the game's picture darkens a little as the logo comes (.launch-bg's). */
+.bg-ripple.launch {
+  animation: launchDim 2.6s var(--ease) 0.7s both;
+}
+
+/* Back on Home from a game (gameactions.js arriveFromGame). From its quick
+   menu: the launch screen as it ends (the art dimmed, the logo) draws back
+   into the game's tile, the launch wave run backwards (the PS5's RippleBack).
+   After the game closed: the screen comes up out of black (FadeToBlack,
+   reversed). The BG layer's own timing (ShellUIBackgroundLayer, decoded):
+   degree Subtle, 366.67 ms × 1 + 300 for a ripple, 166.67 ms × 1 + 300 for
+   a fade, progress 1 - (1 - t)^2 (the bezier below is exactly that). The page
+   fades in under it. With WebGL2 the game's picture goes in the PS5's own
+   ripple instead (.bg-ripple.over); this overlay is then only its cover, held
+   still until the ripple's canvas is ready. */
+.arrive-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 950;
+  overflow: hidden;
+  pointer-events: none;
+  background: #000;
+  -webkit-mask-image: radial-gradient(circle at var(--lx, 50%) var(--ly, 50%), #000 calc(var(--drop) - 55vmax), transparent var(--drop));
+  mask-image: radial-gradient(circle at var(--lx, 50%) var(--ly, 50%), #000 calc(var(--drop) - 55vmax), transparent var(--drop));
+  animation: arriveDrop calc(0.667s * var(--spd)) cubic-bezier(0.3333, 0.6667, 0.6667, 1) both;
+}
+
+.arrive-overlay .launch-bg {
+  animation: none;
+  transform: scale(1.012);
+  filter: brightness(0.55);
+}
+
+.arrive-overlay .launch-shade,
+.arrive-overlay .launch-logo,
+.arrive-overlay .launch-title {
+  animation: none;
+}
+
+@keyframes arriveDrop {
+  from { --drop: 175vmax; }
+  to { --drop: 0px; }
+}
+
+/* From the in-game menu's Home: a wave out of the Home button pressed there,
+   Home coming through the game's picture behind its edge. The launch wave's
+   mask the other way round (same band, timing and curve), the hole growing. */
+.arrive-overlay.out {
+  -webkit-mask-image: radial-gradient(circle at var(--lx, 50%) var(--ly, 50%), transparent calc(var(--drop) - 55vmax), #000 var(--drop));
+  mask-image: radial-gradient(circle at var(--lx, 50%) var(--ly, 50%), transparent calc(var(--drop) - 55vmax), #000 var(--drop));
+  animation-name: arriveOut;
+}
+
+/* The in-game menu's window, going to Home: the game's picture (under the
+   closing menu), then a wave out of the Home button through all of it, the
+   launcher's Home behind. With WebGL2 it's a canvas playing the PS5's ripple
+   (overlay.js), what's left of the menu masked as it passes; else an <img>
+   and the CSS mask below. */
+.ov-cover {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  z-index: -1;
+  pointer-events: none;
+}
+
+body.ov-reveal {
+  -webkit-mask-image: radial-gradient(circle at var(--lx, 50%) var(--ly, 50%), transparent calc(var(--drop) - 55vmax), #000 var(--drop));
+  mask-image: radial-gradient(circle at var(--lx, 50%) var(--ly, 50%), transparent calc(var(--drop) - 55vmax), #000 var(--drop));
+  animation: arriveOut calc(0.667s * var(--spd)) cubic-bezier(0.3333, 0.6667, 0.6667, 1) both;
+}
+
+/* 175vmax: the band (55vmax) has passed the far corner from any point. */
+@keyframes arriveOut {
+  from { --drop: 0px; }
+  to { --drop: 175vmax; }
+}
+
+/* From the in-game menu: the game's own last frame (its window, captured by
+   the helper as the menu went) is what draws back into the tile, as on a
+   PS5, where the game's screen ripples away. Undimmed, so it takes over
+   from the game without a jump. */
+.arrive-overlay .arrive-frame {
+  position: absolute;
+  inset: 0;
+  background: #000 center / cover no-repeat;
+}
+
+.arrive-overlay.closed {
+  -webkit-mask-image: none;
+  mask-image: none;
+  animation: arriveFade calc(0.467s * var(--spd)) cubic-bezier(0.3333, 0.6667, 0.6667, 1) both;
+}
+
+@keyframes arriveFade {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+#app.arriving #views {
+  animation: fadeIn calc(0.4s * var(--spd)) var(--ease) calc(0.15s * var(--spd)) both;
+}
+
+/* Still, while the in-game menu's window is over the launcher (after the
+   animation shorthands above, which would set it running again). */
+.arrive-overlay.hold,
+#app.arrive-hold #views {
+  animation-play-state: paused;
+}
+
 /* Framed as the home screen's background (.hero-layer), so it lands where that
    one is: magnified from the pressed point at first, settled in 0.6 s, then
    drifting in by about 1% (as on the PS5). It stays bright until the logo
@@ -745,6 +888,23 @@ body.reduce-motion .launch-overlay {
   background-position: center 30%;
   transform-origin: var(--lx, 50%) var(--ly, 50%);
   animation: launchSettle 3.2s both, launchDim 2.6s var(--ease) 0.7s both;
+}
+
+/* Continue: the game's own screen (its window, captured as Continue is
+   pressed) instead of the launch art. Framed as the game is (full screen,
+   undimmed), only magnified at the wave's front like the art, settled by the
+   time the game takes over. */
+.launch-frame {
+  position: absolute;
+  inset: 0;
+  background: #000 center / cover no-repeat;
+  transform-origin: var(--lx, 50%) var(--ly, 50%);
+  animation: launchFrameSettle 0.6s cubic-bezier(0.2, 0.7, 0.3, 1) both;
+}
+
+@keyframes launchFrameSettle {
+  from { transform: scale(1.12); }
+  to { transform: none; }
 }
 
 @keyframes launchSettle {

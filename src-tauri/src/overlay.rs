@@ -31,10 +31,19 @@ pub struct OverlayState {
     ready: AtomicBool,
     /// Bumped on every show / hide: a pending freeze checks it.
     sleep_gen: AtomicU64,
+    /// Something chosen in the menu opens in the launcher: the window stays up
+    /// until the launcher has drawn (the page's own close doesn't hide it).
+    leaving: AtomicBool,
+    /// The page shows the game's picture (overlay:cover answered).
+    covered: AtomicBool,
 }
 
 fn state(app: &AppHandle) -> &OverlayState {
     &launcher(app).inner().overlay
+}
+
+fn mode_now(app: &AppHandle) -> String {
+    state(app).mode.lock().unwrap().clone()
 }
 
 pub fn visible(app: &AppHandle) -> bool {
@@ -94,6 +103,10 @@ pub fn create(app: &AppHandle) -> Option<WebviewWindow> {
         }
     };
     crate::webview2::tune(&win, false);
+    // At the main screen's size from the start, so its page is laid out at
+    // the size it will be shown at (it builds the menu once unseen: the first
+    // open over a game had to lay everything out anew, a stutter).
+    winapi::place_hidden(games::hwnd_of(&win), winapi::monitor_rect(0, 0, 1, 1));
     crate::protocol::map_folders_and_load(app, &win, "overlay.html");
     awake_window(&win, false);
     Some(win)
@@ -236,6 +249,8 @@ pub async fn show(app: &AppHandle, info: Value) {
     o.toast_gen.fetch_add(1, Ordering::SeqCst);
     o.toast_shown.store(false, Ordering::SeqCst);
     let _ = win.set_ignore_cursor_events(false);
+    o.leaving.store(false, Ordering::SeqCst);
+    o.covered.store(false, Ordering::SeqCst);
     o.visible.store(true, Ordering::SeqCst);
     let (rect, prev) = target_rect(app).await;
     *o.prev_foreground.lock().unwrap() = prev;
@@ -248,6 +263,16 @@ pub async fn show(app: &AppHandle, info: Value) {
         tauri::async_runtime::spawn(async move { sys.set_pad_forward(true).await });
     }
     on_visibility(app, true).await;
+    // Ready to take the game's picture (Home's wave starts from it): the
+    // capture device is made once, here, rather than when Home is pressed.
+    // (A moment later: not while the menu's opening frames are drawn.)
+    if mode_now(app) != "capture" {
+        let sys = l.system.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(800)).await;
+            let _ = sys.request("captureWarm", serde_json::json!({}), 5000).await;
+        });
+    }
     // Take focus so the game stops reacting to input while the menu is open
     // (games read the controller only while they are the foreground window).
     // Fullscreen games sometimes take it straight back, so keep claiming it.
@@ -276,6 +301,78 @@ pub async fn show(app: &AppHandle, info: Value) {
     });
 }
 
+/// The window that was in front when the menu opened: the game's.
+pub fn game_window(app: &AppHandle) -> Option<i64> {
+    state(app).prev_foreground.lock().unwrap().filter(|h| *h != 0)
+}
+
+/// Opening something in the launcher from the menu (overlay:navigate): the
+/// launcher comes up under the menu, which goes once the launcher has drawn
+/// (launcher:drawn), or after `ms` at most. Until then the page's own close
+/// doesn't hide it: the game must never be in front in between (it would
+/// take the ✕ that chose Home, and the virtual controller would unmute).
+pub fn leave(app: &AppHandle, ms: u64) {
+    let o = state(app);
+    o.leaving.store(true, Ordering::SeqCst);
+    release_focus(app);
+    let gen = o.hide_gen.load(Ordering::SeqCst);
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(ms)).await;
+        if state(&app).hide_gen.load(Ordering::SeqCst) == gen {
+            hide_now(&app, false).await;
+        }
+    });
+}
+
+/// The launcher has drawn Home behind us. With the game's picture up, this
+/// window plays the wave itself (a hole out of the Home button, Home behind
+/// it) and goes when it's done (overlay:left): it's on screen throughout, so
+/// nothing of the launcher's can show before its time. Without one it goes
+/// at once (the launcher plays the wave then).
+pub async fn left(app: &AppHandle) {
+    if !leaving(app) {
+        return;
+    }
+    if state(app).covered.load(Ordering::SeqCst) {
+        send_to(app, LABEL, "overlay:reveal", Value::Null);
+    } else {
+        hide_now(app, false).await;
+    }
+}
+
+/// The page's wave is over.
+pub async fn done(app: &AppHandle) {
+    if leaving(app) {
+        hide_now(app, false).await;
+    }
+}
+
+/// Before the launcher comes up behind it: the page puts the game's picture
+/// under its closing menu, so what shows through it is the game (frozen, as
+/// it is) and never the launcher. `from`: where the Home button is (the
+/// wave's start). Waits (0.3 s at most) for the page to say it's up.
+pub async fn cover(app: &AppHandle, frame: &str, from: &Value) -> bool {
+    let o = state(app);
+    o.covered.store(false, Ordering::SeqCst);
+    send_to(app, LABEL, "overlay:cover", serde_json::json!({ "frame": frame, "from": from }));
+    for _ in 0..30 {
+        if o.covered.load(Ordering::SeqCst) {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    false
+}
+
+pub fn set_covered(app: &AppHandle) {
+    state(app).covered.store(true, Ordering::SeqCst);
+}
+
+pub fn leaving(app: &AppHandle) -> bool {
+    visible(app) && state(app).leaving.load(Ordering::SeqCst)
+}
+
 /// Stop taking the focus back (show's loop): the launcher is coming up in
 /// front of the game and keeps it.
 pub fn release_focus(app: &AppHandle) {
@@ -302,6 +399,8 @@ pub async fn hide_now(app: &AppHandle, restore_focus: bool) {
     let l = launcher(app);
     let o = state(app);
     o.hide_gen.fetch_add(1, Ordering::SeqCst);
+    o.leaving.store(false, Ordering::SeqCst);
+    o.covered.store(false, Ordering::SeqCst);
     let Some(win) = app.get_webview_window(LABEL) else { return };
     if !o.visible.swap(false, Ordering::SeqCst) {
         return;

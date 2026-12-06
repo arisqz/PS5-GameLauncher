@@ -203,6 +203,7 @@ uniform float uTime;
 uniform float uDt;
 uniform uint uFrame;
 uniform int uRespawn;
+uniform int uNoRespawn;  // groups (bits) that stay dead now
 uniform vec3 uSpawnMin[8];
 uniform vec3 uSpawnMax[8];
 uniform vec4 uLife[8];   // min, max, blur boundary power, clear edge
@@ -244,7 +245,7 @@ void main() {
   else life -= uDt;
 
   if (life <= 0.0) {
-    if (uRespawn == 0) {
+    if (uRespawn == 0 || ((uNoRespawn >> g) & 1) != 0) {
       oPos = vec4(100000.0, 100000.0, 100000.0, edge);
       oVel = vec4(0.0);
       oFore = vec4(fore, 0.0);
@@ -347,6 +348,7 @@ layout(location = 4) in ivec4 aInfo;
 
 uniform vec4 uBlur; // begin, end (full), again start, again end
 uniform vec3 uBlurW;
+uniform vec3 uBlurC; // the blur's centre (blendBlur.center)
 uniform vec3 uSize; // sharp min, sharp max, blurred
 uniform float uCamZ;
 uniform vec2 uProj;
@@ -367,7 +369,7 @@ void main() {
   vec2 uv = CORNERS[gl_VertexID];
   vec3 p = aPos.xyz;
   vec3 view = vec3(-p.x, p.y, uCamZ - p.z);
-  float d = dot(uBlurW, view);
+  float d = dot(uBlurW, view - uBlurC);
   float blur = ss(clamp((d - uBlur.x) / (uBlur.y - uBlur.x), 0.0, 1.0)) + ss(clamp((d - uBlur.w) / (uBlur.z - uBlur.w), 0.0, 1.0));
   float sharpStep = ss(clamp((d - uBlur.x) / (0.01 * (uBlur.y - uBlur.x)), 0.0, 1.0)) + ss(clamp((d - uBlur.w) / (0.01 * (uBlur.z - uBlur.w)), 0.0, 1.0));
   uint r = (uint(aInfo.w) * 16807u) % 2147483647u;
@@ -517,6 +519,9 @@ function layout() {
 
 const STRIDE = 64; // 16 floats of state per particle
 
+// For the cold boot's own particles (ui/coldboot.js), drawn in with these.
+export { SIM_VS, SIM_FS, DRAW_VS, DRAW_FS, program, STRIDE, FOV_Y };
+
 export class Ps5Particles {
   /**
    * @param {HTMLCanvasElement} canvas
@@ -531,6 +536,10 @@ export class Ps5Particles {
     this.fadeAt = Infinity;
     this.alpha = 1; // the particles' strength in the light
     this.alphaFade = null;
+    // The cold boot (ui/coldboot.js): its particles drawn in with these, and
+    // the light's strength; these wait (held) until it lets them start.
+    this.layer = null;
+    this.held = false;
     this.ok = false;
     this.light = null;
     const gl = canvas.getContext('webgl2', { alpha: !light, premultipliedAlpha: true, antialias: false, depth: false, stencil: false, powerPreference: 'low-power' });
@@ -610,6 +619,26 @@ export class Ps5Particles {
     gl.vertexAttribIPointer(4, 4, gl.INT, 16, first * 16);
     gl.vertexAttribDivisor(4, divisor);
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
+  }
+
+  /**
+   * Another set of particles drawn in with these (the cold boot's): each
+   * frame layer.update(dt), then layer.draw(W, H) into the same picture, and
+   * the light at layer.lightLevel (0-1). Dropped once layer.done.
+   */
+  setLayer(layer) {
+    this.layer = layer;
+  }
+
+  /** Hold this preset's particles back (none drawn) until release(), which starts their intro then. */
+  hold() {
+    this.held = true;
+  }
+
+  release() {
+    if (!this.held) return;
+    this.held = false;
+    this.time = 0;
   }
 
   /** The simulation's settings. Particles keep going; new ones follow the new preset. */
@@ -728,8 +757,18 @@ export class Ps5Particles {
   step(dt) {
     const gl = this.gl;
     if (gl.isContextLost()) return;
-    this.time += dt;
+    const layer = this.layer;
+    if (layer) {
+      layer.update(dt);
+      if (layer.done) {
+        layer.destroy();
+        this.layer = null;
+      }
+    }
+    if (!this.held) this.time += dt;
     const t = this.time;
+    const held = this.held;
+    const lightLevel = this.layer ? this.layer.lightLevel : 1;
     if (t >= this.fadeAt) this.respawn = false;
     if (this.alphaFade) {
       const f = Math.min(1, (t - this.alphaFade.at) / this.alphaFade.s);
@@ -739,11 +778,31 @@ export class Ps5Particles {
     const W = this.canvas.width;
     const H = this.canvas.height;
     // Faded out of the light: only the light is left to draw.
-    if (this.light && this.alpha <= 0) return this.drawLight(dt, W, H, null);
+    if (this.light && this.alpha <= 0) return this.drawLight(dt, W, H, null, lightLevel);
     const k = Math.min(1, t / RAMP);
-    const drawn = DRAW.map((d, i) => Math.min(this.ranges[i].count, d.ramp ? Math.trunc(1 + k * (d.num - 1)) : d.num));
+    const drawn = DRAW.map((d, i) => (held ? 0 : Math.min(this.ranges[i].count, d.ramp ? Math.trunc(1 + k * (d.num - 1)) : d.num)));
+    if (!held) this.simulate(t, dt, drawn);
 
-    // Simulate: state[cur] -> state[1 - cur].
+    // Draw: onto the canvas, or with the light into their own picture.
+    const target = this.light ? this.particleTarget(W, H) : null;
+    if (target) gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
+    gl.viewport(0, 0, W, H);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    if (!held) this.drawParticles(t, W, H, drawn);
+    if (this.layer) this.layer.draw(W, H);
+    gl.disable(gl.BLEND);
+    if (target) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      this.drawLight(dt, W, H, target, lightLevel);
+    }
+  }
+
+  /** Simulate: state[cur] -> state[1 - cur]. */
+  simulate(t, dt, drawn) {
+    const gl = this.gl;
     const src = this.cur;
     const dst = 1 - src;
     gl.useProgram(this.sim);
@@ -761,15 +820,11 @@ export class Ps5Particles {
     gl.disable(gl.RASTERIZER_DISCARD);
     gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null);
     this.cur = dst;
+  }
 
-    // Draw: onto the canvas, or with the light into their own picture.
-    const target = this.light ? this.particleTarget(W, H) : null;
-    if (target) gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
-    gl.viewport(0, 0, W, H);
-    gl.clearColor(0, 0, 0, 0);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.ONE, gl.ONE);
+  /** This preset's particles, added into the bound picture. */
+  drawParticles(t, W, H, drawn) {
+    const gl = this.gl;
     const p = this.draw;
     gl.useProgram(p);
     gl.uniform1f(p.u('uCamZ'), this.camera(t));
@@ -795,19 +850,14 @@ export class Ps5Particles {
       gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, count);
     });
     gl.bindVertexArray(null);
-    gl.disable(gl.BLEND);
-    if (target) {
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      this.drawLight(dt, W, H, target);
-    }
   }
 
   /** The light pass onto the canvas, adding the particles' picture if given. */
-  drawLight(dt, W, H, particles) {
+  drawLight(dt, W, H, particles, intensity = 1) {
     const gl = this.gl;
     this.light.update(dt);
     gl.viewport(0, 0, W, H);
-    this.light.draw(W, H, { particles, particleAlpha: this.alpha });
+    this.light.draw(W, H, { particles, particleAlpha: this.alpha, intensity });
   }
 
   stop() {
@@ -821,6 +871,8 @@ export class Ps5Particles {
     this.stop();
     const gl = this.gl;
     if (!gl) return;
+    if (this.layer) this.layer.destroy();
+    this.layer = null;
     if (this.light) this.light.destroy();
     this.light = null;
     const lose = gl.getExtension('WEBGL_lose_context');

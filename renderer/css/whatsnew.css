@@ -1,0 +1,366 @@
+/* ------------------------------------------------------------------ */
+/* What's New (ui/whatsnew.js): a version's notes over the boot stage's  */
+/* particles and light, after an update's cold boot. 192 × 108rem.        */
+/* The sections as Settings' rows, the changes as cards on the PS5's      */
+/* light panel; motion on the PS5's curves (--ease-out = Blast).          */
+/* ------------------------------------------------------------------ */
+.whats-new {
+  position: absolute;
+  inset: 0;
+  color: #fff;
+  z-index: 2;
+}
+
+/* A little shade for the text, the light still showing through. */
+.whats-new::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, rgba(0, 0, 0, 0.42) 0, rgba(0, 0, 0, 0.18) 34%, rgba(0, 0, 0, 0.3) 100%);
+  opacity: 0;
+  transition: opacity calc(0.6s * var(--spd)) var(--ease);
+  pointer-events: none;
+}
+
+.whats-new.in::before {
+  opacity: 1;
+}
+
+.wn-head {
+  position: absolute;
+  left: 9.6rem;
+  top: 6.4rem;
+  right: 70rem;
+  opacity: 0;
+}
+
+.wn-kicker {
+  font-size: 2.2rem;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--text-2);
+}
+
+.wn-title {
+  margin: 0.8rem 0 0;
+  font-size: 5.6rem;
+  font-weight: 300;
+  letter-spacing: 0.005em;
+  line-height: 1.15;
+}
+
+.wn-sub {
+  margin-top: 1.2rem;
+  font-size: 2.6rem;
+  font-weight: 300;
+  color: var(--text-2);
+}
+
+/* The sections: Settings' category rows, wide enough for the longest name
+   on one line in every language (French "Bibliothèque et téléchargements",
+   41rem at this size). */
+.wn-nav {
+  position: absolute;
+  left: 6.8rem;
+  top: 26.6rem;
+  width: 58rem;
+  display: flex;
+  flex-direction: column;
+  padding: 0.4rem;
+}
+
+.wn-nav .set-root-item {
+  height: 7.4rem;
+  padding: 0 2.4rem;
+  opacity: 0;
+}
+
+.wn-nav .sri-icon {
+  width: 3.6rem;
+  height: 3.6rem;
+  margin-right: 2.4rem;
+  font-size: 3.2rem;
+}
+
+.wn-nav .sri-label {
+  min-width: 0;
+  margin-right: 1.6rem;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 2.6rem;
+  font-weight: 300;
+  color: var(--text-2);
+  transition: color 0.2s var(--ease);
+}
+
+.wn-nav .focused .sri-label {
+  color: #fff;
+}
+
+.wn-count {
+  flex: none;
+  margin-left: auto;
+  min-width: 3.4rem;
+  height: 3.4rem;
+  padding: 0 1rem;
+  border-radius: 1.7rem;
+  display: grid;
+  place-items: center;
+  font-size: 1.9rem;
+  font-weight: 500;
+  color: var(--text-2);
+  background: rgba(255, 255, 255, 0.08);
+  transition: background 0.2s var(--ease), color 0.2s var(--ease);
+}
+
+.wn-nav .focused .wn-count {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.18);
+}
+
+/* The changes: cards on the light panel, scrolled by the right stick. */
+.wn-scroll {
+  position: absolute;
+  left: 67rem;
+  right: 7.6rem;
+  top: 25.4rem;
+  bottom: 15.6rem;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: 1.2rem 1.6rem 3rem;
+  opacity: 0;
+  transform-origin: 50% 30%;
+}
+
+.wn-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.wn-scroll.fade-bottom {
+  -webkit-mask-image: linear-gradient(180deg, #000 0, #000 calc(100% - 6rem), transparent 100%);
+  mask-image: linear-gradient(180deg, #000 0, #000 calc(100% - 6rem), transparent 100%);
+}
+
+.wn-scroll.fade-top {
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 6rem, #000 100%);
+  mask-image: linear-gradient(180deg, transparent 0, #000 6rem, #000 100%);
+}
+
+.wn-scroll.fade-top.fade-bottom {
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 6rem, #000 calc(100% - 6rem), transparent 100%);
+  mask-image: linear-gradient(180deg, transparent 0, #000 6rem, #000 calc(100% - 6rem), transparent 100%);
+}
+
+/* The section going: gone in a moment, over the new one coming in. */
+.wn-body.leaving {
+  position: absolute;
+  top: 1.2rem;
+  left: 1.6rem;
+  right: 1.6rem;
+  pointer-events: none;
+  animation: wnFadeOut calc(0.14s * var(--spd)) var(--ease) forwards;
+}
+
+.wn-sec-head {
+  display: flex;
+  align-items: center;
+  gap: 2rem;
+  margin: 0 0 2.8rem 0.4rem;
+  animation: wnCardIn calc(0.45s * var(--spd)) var(--ease-out) both;
+}
+
+.wn-sec-icon {
+  display: grid;
+  place-items: center;
+  width: 5.2rem;
+  height: 5.2rem;
+  font-size: 4.4rem;
+}
+
+.wn-sec-icon svg,
+.wn-sec-icon img {
+  width: 100%;
+  height: 100%;
+}
+
+.wn-sec-title {
+  margin: 0;
+  font-size: 4rem;
+  font-weight: 300;
+  letter-spacing: 0.005em;
+}
+
+.wn-cards {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2.4rem;
+}
+
+.wn-card {
+  position: relative;
+  padding: 3rem 3.4rem 3.4rem;
+  border-radius: 1.6rem;
+  background: var(--light-mat);
+  box-shadow: 0 0.8rem 2.8rem rgba(0, 0, 0, 0.28);
+  animation: wnCardIn calc(0.5s * var(--spd)) var(--ease-out) calc(0.04s + var(--k) * 0.045s * var(--spd)) both;
+}
+
+/* The first section waits for the panel. */
+.whats-new:not(.settled) .wn-card {
+  animation-delay: calc(0.3s + var(--k) * 0.06s * var(--spd));
+}
+
+.whats-new:not(.settled) .wn-sec-head {
+  animation-delay: 0.22s;
+}
+
+.wn-card-title {
+  font-size: 2.7rem;
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.wn-card-text {
+  margin-top: 1.2rem;
+  font-size: 2.2rem;
+  font-weight: 300;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+/* Bottom right: Browse, and Continue (the setup's button, translucent: the
+   button glyphs are drawn for a dark ground). */
+.wn-foot {
+  position: absolute;
+  right: 7.6rem;
+  bottom: 4.4rem;
+  display: flex;
+  align-items: center;
+  gap: 4rem;
+  opacity: 0;
+}
+
+.wn-hint {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  font-size: 2.4rem;
+  font-weight: 500;
+  color: var(--text-2);
+}
+
+.wn-continue {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1.4rem;
+  min-width: 30rem;
+  height: 8rem;
+  padding: 0 4rem;
+  border-radius: 4rem;
+  background: rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+  color: #fff;
+  font-size: 2.8rem;
+  font-weight: 600;
+  transition: transform 0.2s var(--ease-out), background 0.2s var(--ease);
+}
+
+.wn-continue:hover {
+  transform: scale(1.03);
+  background: rgba(255, 255, 255, 0.24);
+}
+
+.wn-continue .glyph {
+  flex: none;
+}
+
+/* (The drawn ones as large as the Browse hint's keys.) */
+.wn-continue .glyph:not(.p5) {
+  min-width: 3.6rem;
+  height: 3.6rem;
+  font-size: 1.8rem;
+}
+
+.wn-continue .glyph.round {
+  width: 3.6rem;
+}
+
+.wn-continue .glyph.round svg {
+  width: 2.2rem;
+  height: 2.2rem;
+}
+
+/* In: the title rises, the rows come in one after another, the panel grows
+   out of 0.97 (the PS5's page zoom), then the footer. Once in (.settled),
+   plain values, so going out can fade from them. */
+.whats-new.in:not(.settled) .wn-head {
+  animation: wnRise calc(0.55s * var(--spd)) var(--ease-out) both;
+}
+
+.whats-new.in:not(.settled) .wn-nav .set-root-item {
+  animation: wnRowIn calc(0.5s * var(--spd)) var(--ease-out) calc((0.1s + var(--i) * 0.035s) * var(--spd)) both;
+}
+
+.whats-new.in:not(.settled) .wn-scroll {
+  animation: wnPanelIn calc(0.5s * var(--spd)) var(--ease-out) calc(0.16s * var(--spd)) both;
+}
+
+.whats-new.in:not(.settled) .wn-foot {
+  animation: wnFadeIn calc(0.4s * var(--spd)) var(--ease) calc(0.45s * var(--spd)) both;
+}
+
+.whats-new.settled .wn-head,
+.whats-new.settled .wn-nav .set-root-item,
+.whats-new.settled .wn-scroll,
+.whats-new.settled .wn-foot {
+  opacity: 1;
+}
+
+/* Out: all of it fades, the panel shrinking back to 0.97. */
+.whats-new.out .wn-head,
+.whats-new.out .wn-nav,
+.whats-new.out .wn-scroll,
+.whats-new.out .wn-foot {
+  opacity: 0;
+  transition: opacity calc(0.4s * var(--spd)) var(--ease), transform calc(0.4s * var(--spd)) var(--ease);
+}
+
+.whats-new.out::before {
+  opacity: 0;
+}
+
+.whats-new.out .wn-scroll {
+  transform: scale(0.97);
+}
+
+@keyframes wnRise {
+  from { opacity: 0; transform: translateY(2.4rem); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes wnRowIn {
+  from { opacity: 0; transform: translateX(-2.4rem); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes wnPanelIn {
+  from { opacity: 0; transform: scale(0.97); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes wnCardIn {
+  from { opacity: 0; transform: translateY(calc(var(--dir, 1) * 2.4rem)) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes wnFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes wnFadeOut {
+  to { opacity: 0; }
+}

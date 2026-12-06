@@ -331,6 +331,11 @@ html[data-appearance="ps2"] .qm.has-art .qm-hints {
   bottom: auto;
 }
 
+/* Built once unseen by the hidden in-game window (QuickMenu.prewarm). */
+.qm.prewarm {
+  visibility: hidden !important;
+}
+
 /* Panels ---------------------------------------------------------------- */
 .qm-panel-host {
   position: absolute;
@@ -1020,11 +1025,22 @@ html[data-appearance="ps2"] .qm.has-art .qm-hints {
   max-height: min(81rem, calc(100% - 26rem));
   padding: 0 0.3rem 1.7rem;
   border-radius: 1.2rem;
-  background: linear-gradient(30deg, rgb(41, 43, 47), rgb(23, 24, 28) 70%);
+  /* The PS5's light mat, from its shader (base.css). */
+  background: var(--light-mat);
 }
 
 .qm-panel.wide:not(.gamebase) {
   width: 78.4rem;
+}
+
+/* Screen: a card that holds still (no descriptions, no scrolling): it may use
+   the room up to 26rem from the top rather than stop at 81rem. */
+.qm-panel.static:not(.gamebase) {
+  max-height: calc(100% - 26rem);
+}
+
+.qm-panel:not(.gamebase) .qp-row.qp-gap {
+  margin-top: 1.6rem;
 }
 
 .qm-panel:not(.gamebase) .qp-head {
@@ -2331,11 +2347,9 @@ html.font-sst .qm-panel:not(.gamebase) .qp-section {
 }
 
 
-/* The quick menu's cards, as on the PS5 (measured from a PS5 screenshot of
-   its Sound card): a smooth fade from a light slate grey at the bottom-left
-   corner, rgb(41,43,47), through a bluer grey, to rgb(25,26,31) a little past
-   the middle of the card, which stays that colour to the top-right. Sized to
-   the card, so every card fades the same way. Moving a slider (.adjust-on,
+/* The quick menu's cards: the PS5's light mat (base.css, decoded from its
+   solid_fill_light_mat shader and LightMatParam), lightest at the
+   bottom-left corner. Sized to the card, so every card fades the same way. Moving a slider (.adjust-on,
    quickmenu.js) flattens it to rgb(18,20,26) and dims everything but that row
    to 47% in 0.15 s (from a PS5 video). */
 .qm-panel {

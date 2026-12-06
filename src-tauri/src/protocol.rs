@@ -13,8 +13,9 @@
 //! won't serve a file).
 //!
 //! Sony's files (main/localassets.json: the SST font, the PS5's icons, sounds
-//! and pictures, made from the user's own firmware dump) are never built in:
-//! a release build finds them in <data folder>/ps5assets/ when they are there.
+//! and pictures) are never built into the exe or kept in git: a release
+//! carries them in ps5assets\ next to the exe (scripts/build-rust.js), and
+//! a copy in <data folder>/ps5assets/ still works.
 
 use crate::Launcher;
 use std::{
@@ -170,6 +171,12 @@ fn local_only(rel: &str) -> bool {
     paths.iter().any(|p| if p.ends_with('/') { rel.starts_with(p.as_str()) } else { rel == p })
 }
 
+/// The release's PS5 files: ps5assets\ next to the exe (scripts/build-rust.js puts them there).
+fn ps5assets_dir() -> Option<&'static PathBuf> {
+    static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.join("ps5assets"))).filter(|d| d.is_dir())).as_ref()
+}
+
 fn root_dir(app: &AppHandle, root: &str) -> Option<PathBuf> {
     let l = app.state::<Launcher>();
     Some(match root {
@@ -203,7 +210,9 @@ pub fn handle(app: &AppHandle, req: &Request<Vec<u8>>) -> Res {
     // built-in files, a missing one would come back as index.html: Tauri falls
     // back to it for any name it doesn't have.)
     if root == "ui" && !cfg!(debug_assertions) && local_only(rel) {
-        let file = app.state::<Launcher>().dirs.data.join("ps5assets").join(rel.replace('/', "\\"));
+        let name = rel.replace('/', "\\");
+        // The release's own (ps5assets\ next to the exe), else a copy in the data folder.
+        let file = ps5assets_dir().map(|d| d.join(&name)).filter(|f| f.is_file()).unwrap_or_else(|| app.state::<Launcher>().dirs.data.join("ps5assets").join(&name));
         return serve_file(&file, rel, "no-cache", req.headers().get(header::RANGE).and_then(|v| v.to_str().ok()));
     }
     if root == "ui" && !cfg!(debug_assertions) {

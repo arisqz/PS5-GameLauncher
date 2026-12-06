@@ -147,6 +147,9 @@ export function specialArt(kind) {
   if (kind === 'explore') {
     return h('div', { class: 'tile-art special explore-art', html: icon('explore') });
   }
+  if (kind === 'store') {
+    return h('div', { class: 'tile-art special store-art', html: icon('bag') });
+  }
   if (kind === 'media') {
     return h('div', { class: 'tile-art special media-art', html: icon('music') });
   }

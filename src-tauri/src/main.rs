@@ -7,6 +7,7 @@ mod data;
 mod debug;
 mod discord;
 mod emulators;
+mod epicdownloads;
 mod encoders;
 mod files;
 mod games;
@@ -28,6 +29,7 @@ mod startup;
 mod steamdownloads;
 mod steamfriends;
 mod steamowned;
+mod steamstore;
 mod storage;
 mod store;
 mod system;
@@ -245,6 +247,9 @@ fn main() {
         settings.data["themeMusic"] = json!(ytdlp.installed());
         save_settings = true;
     }
+    if settings.data["launchAtStartup"] == true {
+        startup::refresh();
+    }
     let settings = settings.shared();
     if save_settings {
         let _ = settings.lock().unwrap().save();
@@ -325,6 +330,7 @@ fn main() {
                 tauri::async_runtime::spawn(async move {
                     tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
                     steamdownloads::start(&h).await;
+                    epicdownloads::start(&h);
                 });
             }
             controller::apply_hotkey(&handle);
@@ -363,6 +369,7 @@ fn main() {
                 // window-all-closed in main.js.
                 let l = launcher(app);
                 steamdownloads::stop(app);
+                epicdownloads::stop();
                 steamfriends::stop(app);
                 achievements::stop(app);
                 tauri::async_runtime::block_on(discord::close(app));

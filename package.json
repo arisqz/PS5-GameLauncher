@@ -1,7 +1,7 @@
 {
   "name": "ps5-game-launcher",
   "productName": "PS5 Game Launcher",
-  "version": "1.3.0",
+  "version": "2.0.0",
   "description": "A controller-first game launcher for Windows with a PS5-style interface",
   "main": "main/main.js",
   "private": true,
@@ -11,10 +11,12 @@
     "start": "node scripts/fetch-concentus.js && node scripts/build-native.js && node scripts/fetch-libviiper.js && electron .",
     "dev": "node scripts/fetch-concentus.js && node scripts/build-native.js && node scripts/fetch-libviiper.js && electron . --dev",
     "build:native": "node scripts/build-native.js --force",
-    "dist": "node scripts/fetch-concentus.js && node scripts/build-native.js && node scripts/fetch-libviiper.js && electron-builder --win && node scripts/ps5-local-assets.js",
-    "dist:dir": "node scripts/fetch-concentus.js && node scripts/build-native.js && node scripts/fetch-libviiper.js && electron-builder --win dir",
+    "dist": "node scripts/fetch-concentus.js && node scripts/build-native.js && node scripts/fetch-libviiper.js && node scripts/release-assets.js && electron-builder --win",
+    "dist:dir": "node scripts/fetch-concentus.js && node scripts/build-native.js && node scripts/fetch-libviiper.js && node scripts/release-assets.js && electron-builder --win dir",
     "rust": "node scripts/fetch-concentus.js && node scripts/build-native.js && node scripts/fetch-libviiper.js && cargo run --manifest-path src-tauri/Cargo.toml",
-    "dist:rust": "node scripts/build-rust.js"
+    "dist:rust": "node scripts/build-rust.js",
+    "sim:update": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/simulate.ps1 -Mode update",
+    "sim:first": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/simulate.ps1 -Mode first-start"
   },
   "build": {
     "appId": "com.ps5gamelauncher.app",
@@ -35,10 +37,17 @@
       "!renderer/media/ps5light/**",
       "!renderer/media/ps5theme/**",
       "!renderer/media/ps5focus/**",
+      "!renderer/media/ps5boot/**",
       "package.json"
     ],
     "asarUnpack": [
       "main/native/**"
+    ],
+    "extraFiles": [
+      {
+        "from": "dist/ps5assets",
+        "to": "ps5assets"
+      }
     ],
     "win": {
       "target": [

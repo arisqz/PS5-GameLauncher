@@ -41,6 +41,9 @@ export function t(text, vars) {
     const hit = table[out];
     if (hit) out = hit;
   }
+  // "context|Text": the same English in another sense, translated apart
+  // ("price|Free" is a price, "Free" is free space); English shows just the text.
+  if (out === text && /^[a-z]+\|./.test(out)) out = out.slice(out.indexOf('|') + 1);
   if (vars) out = out.replace(/\{(\w+)\}/g, (m, k) => (vars[k] != null ? String(vars[k]) : m));
   return out;
 }

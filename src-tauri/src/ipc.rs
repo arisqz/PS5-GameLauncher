@@ -119,6 +119,8 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
                 ("webview", json!(tauri::webview_version().unwrap_or_default())),
                 ("platform", json!(format!("win32 {}", winapi::os_version()))),
                 ("dataDir", json!(l.dirs.data.to_string_lossy())),
+                // Started by Windows at sign-in (Settings › System › Startup).
+                ("autostart", json!(crate::startup::launched_by_windows())),
             ] {
                 i[k] = v;
             }
@@ -189,7 +191,7 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
                     eprintln!("[startup] {e}");
                 }
             }
-            if ["scanSteam", "scanEpic", "scanXbox", "scanUbisoft", "steamOwned"].iter().any(|k| patch.get(*k).is_some_and(|v| Some(v) != prev.get(*k))) {
+            if ["scanSteam", "scanEpic", "scanXbox", "scanUbisoft", "steamOwned", "epicOwned"].iter().any(|k| patch.get(*k).is_some_and(|v| Some(v) != prev.get(*k))) {
                 let a = app.clone();
                 tauri::async_runtime::spawn(async move {
                     library::scan(&a, true).await;
@@ -474,16 +476,52 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
         }
         "games:running" => Ok(l.monitor.list()),
         "game:continue" => Ok(games::continue_game(&app, &arg_str(&args, 0)).await),
+        "game:frame" => Ok(games::frame(&app, &arg_str(&args, 0)).await),
         "game:close" => Ok(json!(games::close(&app, &arg_str(&args, 0), from == "overlay").await)),
 
         /* ---------------- In-game overlay ---------------- */
         "overlay:closed" => {
-            overlay::hide_now(&app, true).await;
+            // (Its menu closed because something opens in the launcher: that hides it.)
+            if !overlay::leaving(&app) {
+                overlay::hide_now(&app, true).await;
+            }
             Ok(Value::Null)
         }
         "overlay:navigate" => {
-            overlay::hide_now(&app, false).await;
-            games::show_launcher(&app, Some(arg(&args, 0))).await;
+            let mut nav = arg(&args, 0);
+            let game = overlay::game_window(&app);
+            overlay::leave(&app, 1800);
+            // The game's own picture, without the menu over it (Windows.Graphics.Capture):
+            // the wave back to Home starts from it. Our window shows it and plays
+            // the wave over the launcher (overlay::left); should it not answer,
+            // the launcher gets the picture and plays the wave itself.
+            let frame = games::menu_frame(&app, game).await;
+            let covered = match &frame {
+                Some(f) => overlay::cover(&app, f, &nav["from"]).await,
+                None => false,
+            };
+            if let Some(m) = nav.as_object_mut() {
+                m.insert("fromOverlay".into(), json!(true));
+                if covered {
+                    m.insert("covered".into(), json!(true));
+                } else if let Some(f) = frame {
+                    m.insert("frame".into(), json!(f));
+                }
+            }
+            games::show_launcher(&app, Some(nav)).await;
+            Ok(Value::Null)
+        }
+        "overlay:left" => {
+            overlay::done(&app).await;
+            Ok(Value::Null)
+        }
+        "overlay:covered" => {
+            overlay::set_covered(&app);
+            Ok(Value::Null)
+        }
+        // The launcher has drawn what came from the menu: the menu can go.
+        "launcher:drawn" => {
+            overlay::left(&app).await;
             Ok(Value::Null)
         }
         "overlay:toggle" => {
@@ -730,6 +768,17 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
         // Install a Steam game the account owns. library: the Steam library folder
         // picked in the launcher (no Steam dialog); without it Steam's own dialog opens.
         "downloads:install" => {
+            // An Epic game the account owns: Epic's own install dialog (where to,
+            // then its download); the library picks it up once Epic has it.
+            if let Some(g) = library::find(&app, &s_or_empty(&arg(&args, 0))).filter(|g| g["source"] == "epic") {
+                let uri = s_or_empty(&g["epicInstall"]);
+                if !uri.starts_with("com.epicgames.launcher://apps/") {
+                    return Err("This game can't be installed from here.".into());
+                }
+                winapi::open_external(&uri);
+                crate::scanner::watch_epic_installs(app.clone());
+                return Ok(json!({ "handedOff": "epic" }));
+            }
             let g = steam_game(&app, &arg(&args, 0))?;
             let appid = crate::util::js_str(&g["steamAppId"]);
             let name = g["name"].as_str().unwrap_or("").to_string();
@@ -748,6 +797,14 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             winapi::open_external("steam://open/downloads");
             Ok(Value::Null)
         }
+        // The Epic Games Launcher's window (it comes forward if it's running).
+        "downloads:openEpic" => {
+            let exe = crate::util::join(&[&std::env::var("LOCALAPPDATA").unwrap_or_default(), "Epic Games", "Launcher", "EpicGamesLauncher.exe"]);
+            if crate::util::exists(&exe) {
+                winapi::open_external(&exe);
+            }
+            Ok(Value::Null)
+        }
         "storage:info" => Ok(storage::info(&app).await),
         "storage:delete" => {
             let ids = match arg(&args, 0) {
@@ -757,11 +814,22 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             storage::remove(&app, ids).await
         }
         "steam:search" => Ok(json!(metadata::search_steam(&s_or_empty(&arg(&args, 0))).await.unwrap_or_default())),
+        // The Steam Store screen (steamstore.rs): lists, items, search, a game's page.
+        // The last argument is Steam's name for the language (english, german…).
+        "store:query" => crate::steamstore::query(&arg(&args, 0), &s_or_empty(&arg(&args, 1))).await,
+        "store:items" => {
+            let ids: Vec<String> = arg(&args, 0).as_array().map(|a| a.iter().map(crate::util::js_str).collect()).unwrap_or_default();
+            crate::steamstore::items(&ids, &s_or_empty(&arg(&args, 1))).await
+        }
+        "store:featured" => crate::steamstore::featured(&s_or_empty(&arg(&args, 0))).await,
+        "store:search" => crate::steamstore::search(&s_or_empty(&arg(&args, 0)), &s_or_empty(&arg(&args, 1))).await,
+        "store:tags" => crate::steamstore::tags(&s_or_empty(&arg(&args, 0))).await,
+        "store:app" => crate::steamstore::app(&crate::util::js_str(&arg(&args, 0)), &s_or_empty(&arg(&args, 1))).await,
         "cache:size" => Ok(json!(library::cache_size(&app).await)),
         "app:dataDir" => Ok(json!(l.dirs.data.to_string_lossy())),
         "app:openExternal" => {
             static ALLOWED: LazyLock<Regex> = LazyLock::new(|| {
-                Regex::new(r"^(steam://|discord://|https://(store\.steampowered\.com|www\.steamgriddb\.com|discord\.com/developers|steamcommunity\.com/dev/apikey|github\.com/nefarius/HidHide|github\.com/Alia5/VIIPER|obsproject\.com)/?)").unwrap()
+                Regex::new(r"^(steam://|discord://|com\.epicgames\.launcher://(store|apps)/|https://(store\.steampowered\.com|store\.epicgames\.com|www\.steamgriddb\.com|discord\.com/developers|steamcommunity\.com/dev/apikey|github\.com/nefarius/HidHide|github\.com/Alia5/VIIPER|obsproject\.com)/?)").unwrap()
             });
             let url = s_or_empty(&arg(&args, 0));
             if ALLOWED.is_match(&url) {

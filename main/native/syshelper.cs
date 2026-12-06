@@ -184,6 +184,13 @@ namespace PS5GameLauncher
                 case "closeWindows": return Procs.CloseWindows(Int(req, "pid", 0));
                 case "fgGet": return Fg.Get();
                 case "fgSet": return Fg.Set(Long(req, "hwnd"));
+                case "captureWindow": return WindowShot.Capture(Long(req, "hwnd"), Int(req, "width", 1920));
+                case "captureWarm": return WindowShot.Warm();
+                case "captureProc":
+                    {
+                        var w = GameWin.MainWindow(Int(req, "pid", 0));
+                        return w == IntPtr.Zero ? null : WindowShot.Capture(w.ToInt64(), Int(req, "width", 1920));
+                    }
                 case "dirWindows": return Fg.DirWindows(req.ContainsKey("dirs") ? ((System.Collections.ArrayList)req["dirs"]).Cast<object>().Select(o => Convert.ToString(o)).ToList() : new List<string>());
                 case "padForward": Pad.Forward = Bool(req, "value"); return true;
                 case "padInfo": return Pad.Info();
@@ -238,6 +245,17 @@ namespace PS5GameLauncher
                 if (op.Status == AsyncStatus.Error) throw new Exception(op.ErrorCode.Message, op.ErrorCode);
                 if (op.Status == AsyncStatus.Canceled) throw new OperationCanceledException();
                 return op.GetResults();
+            }
+        }
+
+        public static void Run(IAsyncAction op, int timeoutMs)
+        {
+            using (var done = new ManualResetEvent(false))
+            {
+                op.Completed = (info, status) => done.Set();
+                if (op.Status == AsyncStatus.Started && !done.WaitOne(timeoutMs)) throw new TimeoutException("request timed out");
+                if (op.Status == AsyncStatus.Error) throw new Exception(op.ErrorCode.Message, op.ErrorCode);
+                if (op.Status == AsyncStatus.Canceled) throw new OperationCanceledException();
             }
         }
     }
@@ -1870,6 +1888,11 @@ namespace PS5GameLauncher
             public Lib.X360State XLast; // its last state
             public uint XPacket;     // XInput packet number of that state
             public bool XMuted;
+            // Unmuted with something held (the ✕ that chose Home or Continue in a
+            // menu): the game keeps it released until it's let go. Frame-layout
+            // button bits, or XInput's for an Xbox pad.
+            public uint HoldButtons;
+            public bool HoldDpad, HoldL2, HoldR2;
             // Handed to libVIIPER: kept with the device so they live as long as it.
             public Lib.OutputCallback OnOutput;
             public Lib.PcmCallback OnHaptics, OnAudio;
@@ -2308,6 +2331,11 @@ namespace PS5GameLauncher
                     var raw = v.Raw;
                     if (raw == null) return;
                     if (Muted) raw = NeutralRaw(raw);
+                    else if (Holding(v))
+                    {
+                        LetGo(v, v.Last);
+                        if (Holding(v)) raw = HeldRaw(v, raw);
+                    }
                     Lib.SetDualSenseDeviceState(v.Dev, DsStateOf(raw));
                     // The battery games see (state reports leave it out).
                     if (raw[53] != v.Battery)
@@ -2317,10 +2345,10 @@ namespace PS5GameLauncher
                         Lib.SetDualSenseMetaState(v.Dev, ref meta);
                     }
                 }
-                else if (v.XSlot >= 0) Lib.SetXbox360DeviceState(v.Dev, Muted ? new Lib.X360State() : v.XLast);
+                else if (v.XSlot >= 0) Lib.SetXbox360DeviceState(v.Dev, Muted ? new Lib.X360State() : HeldX(v, v.XLast));
                 else
                 {
-                    var f = Muted ? Neutral(v.Last) : v.Last;
+                    var f = Muted ? Neutral(v.Last) : Held(v, v.Last);
                     if (v.Kind == "dualshock4") Lib.SetDS4DeviceState(v.Dev, Ds4State(ToDs4(f)));
                     else Lib.SetXbox360DeviceState(v.Dev, X360State(ToX360(f)));
                 }
@@ -3479,15 +3507,97 @@ namespace PS5GameLauncher
 
         public static object SetMuted(bool m)
         {
-            Muted = m;
             List<Virtual> all;
             lock (Gate) all = Pads.Values.Concat(XboxPads.Values).ToList();
+            // Before the pads go live again: what's held now stays released for
+            // the game until let go.
+            foreach (var v in all)
+            {
+                if (!m && Muted) Hold(v);
+                else if (m) v.HoldButtons = 0;
+                if (m) v.HoldDpad = v.HoldL2 = v.HoldR2 = false;
+            }
+            Muted = m;
             foreach (var v in all)
             {
                 if (v.XSlot >= 0) v.XMuted = m;
                 Push(v);
             }
             return true;
+        }
+
+        /* ---- Held through an unmute ---- */
+
+        const int TriggerHeld = 24; // of 255: a trigger counts as held above this
+
+        static bool Holding(Virtual v) { return v.HoldButtons != 0 || v.HoldDpad || v.HoldL2 || v.HoldR2; }
+
+        static void Hold(Virtual v)
+        {
+            if (v.XSlot >= 0)
+            {
+                var s = v.XLast;
+                v.HoldButtons = s.Buttons;
+                v.HoldDpad = false; // its own bits in XInput's buttons
+                v.HoldL2 = s.LT > TriggerHeld;
+                v.HoldR2 = s.RT > TriggerHeld;
+                return;
+            }
+            var f = v.Last;
+            v.HoldButtons = BitConverter.ToUInt32(f, 4);
+            v.HoldDpad = f[8] != 0;
+            v.HoldL2 = f[9] > TriggerHeld;
+            v.HoldR2 = f[10] > TriggerHeld;
+        }
+
+        /// <summary>Whatever has been let go since is the game's again (frame layout).</summary>
+        static void LetGo(Virtual v, byte[] f)
+        {
+            v.HoldButtons &= BitConverter.ToUInt32(f, 4);
+            if (f[8] == 0) v.HoldDpad = false;
+            if (f[9] <= TriggerHeld) v.HoldL2 = false;
+            if (f[10] <= TriggerHeld) v.HoldR2 = false;
+        }
+
+        /// <summary>The frame with what's still held from before the unmute released.</summary>
+        static byte[] Held(Virtual v, byte[] f)
+        {
+            if (!Holding(v)) return f;
+            LetGo(v, f);
+            if (!Holding(v)) return f;
+            var r = (byte[])f.Clone();
+            uint b = BitConverter.ToUInt32(f, 4) & ~v.HoldButtons;
+            r[4] = (byte)b; r[5] = (byte)(b >> 8); r[6] = (byte)(b >> 16); r[7] = (byte)(b >> 24);
+            if (v.HoldDpad) r[8] = 0;
+            if (v.HoldL2) r[9] = 0;
+            if (v.HoldR2) r[10] = 0;
+            return r;
+        }
+
+        /// <summary>The same for a DualSense's raw report (USB layout: triggers 5-6, buttons 8-10).</summary>
+        static byte[] HeldRaw(Virtual v, byte[] raw)
+        {
+            var r = (byte[])raw.Clone();
+            uint m = v.HoldButtons;
+            r[8] = (byte)(r[8] & ~(int)(m & 0xF0));
+            if (v.HoldDpad) r[8] = (byte)((r[8] & 0xF0) | 0x08); // d-pad released
+            r[9] = (byte)(r[9] & ~(int)((m >> 8) & 0xFF));
+            r[10] = (byte)(r[10] & ~(int)((m >> 16) & 0xFF));
+            if (v.HoldL2) r[5] = 0;
+            if (v.HoldR2) r[6] = 0;
+            return r;
+        }
+
+        static Lib.X360State HeldX(Virtual v, Lib.X360State s)
+        {
+            if (!Holding(v)) return s;
+            v.HoldButtons &= s.Buttons;
+            if (s.LT <= TriggerHeld) v.HoldL2 = false;
+            if (s.RT <= TriggerHeld) v.HoldR2 = false;
+            s.Buttons &= ~v.HoldButtons;
+            if (v.HoldL2) s.LT = 0;
+            if (v.HoldR2) s.RT = 0;
+            return s;
         }
     }
 
@@ -4341,6 +4451,14 @@ namespace PS5GameLauncher
         {
             new Thread(XInputLoop) { IsBackground = true, Name = "xinput" }.Start();
             new Thread(HidScanLoop) { IsBackground = true, Name = "hidscan" }.Start();
+            try { XboxPads.Start(); } catch { XboxPads.State = "unavailable"; }
+        }
+
+        /// <summary>An Xbox controller's Share button (XboxPads): the capture menu, as a DualSense's Create button.</summary>
+        public static void XboxShare()
+        {
+            lastKind = "xbox";
+            Emit("share", null, false);
         }
 
         /// <summary>True when no button on any controller is held.</summary>
@@ -4370,7 +4488,7 @@ namespace PS5GameLauncher
         {
             lock (Gate)
             {
-                return new Dictionary<string, object> { { "xinput", xinputState }, { "hidOpen", HidOpen.ToList() }, { "hidSeen", HidSeen.ToList() }, { "forward", Forward } };
+                return new Dictionary<string, object> { { "xinput", xinputState }, { "gameinput", XboxPads.State }, { "hidOpen", HidOpen.ToList() }, { "hidSeen", HidSeen.ToList() }, { "forward", Forward } };
             }
         }
 
@@ -4407,6 +4525,61 @@ namespace PS5GameLauncher
         delegate uint XInputGetCapabilitiesExFn(uint one, uint user, uint flags, out XINPUT_CAPABILITIES_EX caps);
 
         static XInputSetStateFn xinputSet;
+
+        // XInputGetBatteryInformation: what XInput knows of a pad's battery
+        // (type 1 wired / 2 alkaline / 3 NiMH / 0xFF unknown; level 0-3).
+        [StructLayout(LayoutKind.Sequential)]
+        struct XINPUT_BATTERY_INFORMATION { public byte Type, Level; }
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        delegate uint XInputGetBatteryInformationFn(uint user, byte devType, out XINPUT_BATTERY_INFORMATION info);
+        static XInputGetBatteryInformationFn xinputBattery;
+
+        /// <summary>A real controller in an XInput slot (not one of our virtual pads).</summary>
+        public class XSlot { public int Slot, Vid = -1, Pid = -1, Type = -1, Level = -1; public long Read; }
+        static readonly Dictionary<int, XSlot> XSlots = new Dictionary<int, XSlot>();
+
+        /// <summary>The real controllers XInput reads, with what it says of their battery (Settings, the quick menu).</summary>
+        public static List<XSlot> XInputPads()
+        {
+            lock (XSlots) return XSlots.Values.OrderBy(x => x.Slot).Select(x => new XSlot { Slot = x.Slot, Vid = x.Vid, Pid = x.Pid, Type = x.Type, Level = x.Level }).ToList();
+        }
+
+        /// <summary>Note a real XInput pad (its ids and battery, read again every 10 s). True when something changed.</summary>
+        static bool NoteXSlot(int slot)
+        {
+            XSlot x;
+            bool fresh;
+            lock (XSlots)
+            {
+                if (XSlots.TryGetValue(slot, out x) && Now() - x.Read < 10000) return false;
+                fresh = x == null;
+                if (fresh) XSlots[slot] = x = new XSlot { Slot = slot };
+                x.Read = Now();
+            }
+            var changed = false;
+            if (x.Vid < 0 && xinputCaps != null)
+            {
+                try
+                {
+                    XINPUT_CAPABILITIES_EX c;
+                    if (xinputCaps(1, (uint)slot, 0, out c) == 0) { x.Vid = c.VendorId; x.Pid = c.ProductId; changed = true; }
+                }
+                catch { }
+            }
+            if (xinputBattery != null)
+            {
+                try
+                {
+                    XINPUT_BATTERY_INFORMATION b;
+                    if (xinputBattery((uint)slot, 0, out b) == 0 && (b.Type != x.Type || b.Level != x.Level))
+                    {
+                        x.Type = b.Type; x.Level = b.Level; changed = true;
+                    }
+                }
+                catch { }
+            }
+            return changed || fresh;
+        }
         static XInputGetCapabilitiesExFn xinputCaps;
 
         /// <summary>Rumble on a real XInput controller (a game's rumble for its virtual pad).</summary>
@@ -4532,6 +4705,8 @@ namespace PS5GameLauncher
                         xinputState = "no guide";
                     }
                     if (p != IntPtr.Zero) get = (XInputGetStateFn)Marshal.GetDelegateForFunctionPointer(p, typeof(XInputGetStateFn));
+                    var bat = GetProcAddress(lib, "XInputGetBatteryInformation");
+                    if (bat != IntPtr.Zero) xinputBattery = (XInputGetBatteryInformationFn)Marshal.GetDelegateForFunctionPointer(bat, typeof(XInputGetBatteryInformationFn));
                     var set = GetProcAddress(lib, "XInputSetState");
                     if (set != IntPtr.Zero) xinputSet = (XInputSetStateFn)Marshal.GetDelegateForFunctionPointer(set, typeof(XInputSetStateFn));
                     var caps = GetProcAddressOrdinal(lib, (IntPtr)108);
@@ -4544,6 +4719,7 @@ namespace PS5GameLauncher
             var lastProbe = new long[4];
             while (true)
             {
+                var padsChanged = false;
                 if (get != null)
                 {
                     for (uint i = 0; i < 4; i++)
@@ -4559,6 +4735,7 @@ namespace PS5GameLauncher
                             {
                                 Update("x" + i, 0);
                                 Passthrough.XInputSlotGone((int)i);
+                                lock (XSlots) padsChanged |= XSlots.Remove((int)i);
                             }
                             connected[i] = false;
                             lastProbe[i] = Now();
@@ -4568,6 +4745,7 @@ namespace PS5GameLauncher
                         connected[i] = true;
                         // Our own virtual Xbox pads aren't menu input.
                         if (Passthrough.IsVirtualSlot((int)i)) continue;
+                        padsChanged |= NoteXSlot((int)i);
                         // Controller passthrough: games get it through a virtual pad.
                         var gp = st.Gamepad;
                         Passthrough.OnXInput((int)i, st.dwPacketNumber, gp.wButtons, gp.bLeftTrigger, gp.bRightTrigger, gp.sThumbLX, gp.sThumbLY, gp.sThumbRX, gp.sThumbRY);
@@ -4595,6 +4773,7 @@ namespace PS5GameLauncher
                     }
                 }
                 Repeats();
+                if (padsChanged) PadInfo.Changed();
                 // No XInput pad to read and no menu open: empty slots are only probed every 2 s anyway.
                 var busy = connected[0] || connected[1] || connected[2] || connected[3] || Forward || Passthrough.ExpectingVirtual;
                 // A real Xbox controller fed to a game through its virtual pad: every 4 ms (games poll ~every frame).
@@ -5092,12 +5271,269 @@ namespace PS5GameLauncher
                     d["usbPower"] = (p.Status & 0x10) != 0;
                 }
                 return d;
-            }).ToArray();
+            }).Concat(XboxPads.List()).ToArray();
         }
+
+        /// <summary>Something changed outside the DualSense reports (an Xbox controller's battery).</summary>
+        public static void Changed() { Emit(); }
 
         static void Emit()
         {
             Program.Emit(new Dictionary<string, object> { { "event", "dualsense" }, { "pads", List(false) } });
+        }
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* Xbox controllers through GameInput (battery, Share button)          */
+    /* ------------------------------------------------------------------ */
+
+    /// <summary>
+    /// What XInput can't tell about an Xbox controller, from GameInput (the v0
+    /// API of Windows' own GameInput.dll; vtables and offsets as in the Windows
+    /// SDK's um/GameInput.h): its battery (IGameInputDevice::GetBatteryState:
+    /// controllers on the Xbox Wireless protocol, also licensed ones such as a
+    /// GameSir in Xbox mode; a pad on a cable or in Xbox 360 mode has none) and
+    /// its Share button (a system-button callback, as SDL reads it; GameInput's
+    /// default focus policy delivers it in the background, so in game too).
+    /// Only read: nothing is ever sent to a controller.
+    /// </summary>
+    static class XboxPads
+    {
+        [DllImport("GameInput.dll")] static extern int GameInputCreate(out IntPtr gameInput);
+
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        delegate void StatusCallback(ulong token, IntPtr context, IntPtr device, ulong timestamp, uint current, uint previous);
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        delegate int RegisterDeviceCallbackFn(IntPtr self, IntPtr device, uint kind, uint statusFilter, int enumeration, IntPtr context, StatusCallback cb, out ulong token);
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        delegate int RegisterSystemButtonCallbackFn(IntPtr self, IntPtr device, uint filter, IntPtr context, StatusCallback cb, out ulong token);
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        delegate IntPtr GetDeviceInfoFn(IntPtr self);
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        delegate uint GetDeviceStatusFn(IntPtr self);
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        delegate void GetBatteryStateFn(IntPtr self, out BatteryState state);
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        delegate uint RefFn(IntPtr self);
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct BatteryState { public float ChargeRate, MaxChargeRate, RemainingCapacity, FullChargeCapacity; public int Status; }
+
+        // IGameInput: 9 RegisterDeviceCallback, 10 RegisterSystemButtonCallback.
+        // IGameInputDevice: 1 AddRef, 2 Release, 3 GetDeviceInfo, 4 GetDeviceStatus, 5 GetBatteryState.
+        const uint KindGamepad = 0x00040000, StatusConnected = 0x1, StatusWireless = 0x80, SystemShare = 0x2;
+        // GameInputDeviceInfo (x64): vendorId at 4, productId at 6, displayName at 296.
+        const int InfoVendor = 4, InfoProduct = 6, InfoDisplayName = 296;
+
+        class Dev
+        {
+            public IntPtr Ptr;
+            public int Vid, Pid, Index;
+            public string Name;
+            public int Battery = -2; // -2: not read yet, -1: unknown
+            public string Power;
+            public bool Wireless, HasBattery;
+        }
+
+        static readonly object Gate = new object();
+        static readonly Dictionary<IntPtr, Dev> Devs = new Dictionary<IntPtr, Dev>();
+        static IntPtr input;
+        static StatusCallback onDevice, onButton; // kept: GameInput calls them from its threads
+        static int nextIndex;
+        static long lastShare;
+        public static string State = "not started";
+
+        static T Slot<T>(IntPtr obj, int slot) where T : class
+        {
+            var vt = Marshal.ReadIntPtr(obj);
+            return (T)(object)Marshal.GetDelegateForFunctionPointer(Marshal.ReadIntPtr(vt, slot * IntPtr.Size), typeof(T));
+        }
+
+        public static void Start()
+        {
+            new Thread(() =>
+            {
+                try
+                {
+                    if (GameInputCreate(out input) != 0 || input == IntPtr.Zero) { State = "unavailable"; return; }
+                    onDevice = OnDevice;
+                    onButton = OnButton;
+                    ulong t1, t2;
+                    var r1 = Slot<RegisterDeviceCallbackFn>(input, 9)(input, IntPtr.Zero, KindGamepad, StatusConnected, 1, IntPtr.Zero, onDevice, out t1);
+                    var r2 = Slot<RegisterSystemButtonCallbackFn>(input, 10)(input, IntPtr.Zero, SystemShare, IntPtr.Zero, onButton, out t2);
+                    State = "devices " + r1.ToString("x") + ", share " + r2.ToString("x");
+                }
+                catch (Exception e) { State = "error: " + e.Message; return; }
+                // The battery changes slowly: every 10 s (a new pad is read at once, OnDevice).
+                while (true)
+                {
+                    Thread.Sleep(10000);
+                    Poll();
+                }
+            }) { IsBackground = true, Name = "gameinput" }.Start();
+        }
+
+        static void OnDevice(ulong token, IntPtr context, IntPtr device, ulong timestamp, uint current, uint previous)
+        {
+            try
+            {
+                var connected = (current & StatusConnected) != 0;
+                lock (Gate)
+                {
+                    Dev d;
+                    if (Devs.TryGetValue(device, out d) && !connected)
+                    {
+                        Devs.Remove(device);
+                        Slot<RefFn>(device, 2)(device);
+                    }
+                    else if (d == null && connected)
+                    {
+                        var info = Slot<GetDeviceInfoFn>(device, 3)(device);
+                        if (info == IntPtr.Zero) return;
+                        var vid = (ushort)Marshal.ReadInt16(info, InfoVendor);
+                        // PlayStation pads are read over HID (PadInfo).
+                        if (vid == 0x054C) return;
+                        Slot<RefFn>(device, 1)(device);
+                        Devs[device] = new Dev { Ptr = device, Vid = vid, Pid = (ushort)Marshal.ReadInt16(info, InfoProduct), Index = nextIndex++, Name = DisplayName(info) };
+                    }
+                    else return;
+                }
+                ThreadPool.QueueUserWorkItem(_ => { Thread.Sleep(800); Poll(); });
+            }
+            catch { }
+        }
+
+        static string DisplayName(IntPtr info)
+        {
+            try
+            {
+                if ((uint)Marshal.ReadInt32(info) < InfoDisplayName + 8) return null;
+                var s = Marshal.ReadIntPtr(info, InfoDisplayName);
+                if (s == IntPtr.Zero) return null;
+                var size = Marshal.ReadInt32(s);
+                var data = Marshal.ReadIntPtr(s, 8);
+                if (data == IntPtr.Zero || size <= 0 || size > 512) return null;
+                var b = new byte[size];
+                Marshal.Copy(data, b, 0, size);
+                return Encoding.UTF8.GetString(b).TrimEnd('\0').Trim();
+            }
+            catch { return null; }
+        }
+
+        static void OnButton(ulong token, IntPtr context, IntPtr device, ulong timestamp, uint current, uint previous)
+        {
+            if ((current & SystemShare) == 0 || (previous & SystemShare) != 0) return;
+            try
+            {
+                if (device != IntPtr.Zero)
+                {
+                    var info = Slot<GetDeviceInfoFn>(device, 3)(device);
+                    if (info != IntPtr.Zero && (ushort)Marshal.ReadInt16(info, InfoVendor) == 0x054C) return;
+                }
+            }
+            catch { }
+            // (One press, once.)
+            var now = Environment.TickCount;
+            if (now - Interlocked.Read(ref lastShare) < 300) return;
+            Interlocked.Exchange(ref lastShare, now);
+            Pad.XboxShare();
+        }
+
+        static void Poll()
+        {
+            var changed = false;
+            lock (Gate)
+            {
+                foreach (var d in Devs.Values)
+                {
+                    try
+                    {
+                        BatteryState b;
+                        Slot<GetBatteryStateFn>(d.Ptr, 5)(d.Ptr, out b);
+                        var status = Slot<GetDeviceStatusFn>(d.Ptr, 4)(d.Ptr);
+                        // NotPresent (0): on a cable, or a pad without a battery (our virtual ones too).
+                        var has = b.Status != 0;
+                        var level = has && b.FullChargeCapacity > 0 ? (int)Math.Round(Math.Max(0, Math.Min(1, b.RemainingCapacity / b.FullChargeCapacity)) * 100) : -1;
+                        var power = b.Status == 1 ? "discharging" : b.Status == 3 ? "charging" : b.Status == 2 ? (level >= 95 || level < 0 ? "full" : "discharging") : "unknown";
+                        var wireless = (status & StatusWireless) != 0;
+                        if (has != d.HasBattery || level != d.Battery || power != d.Power || wireless != d.Wireless) changed = true;
+                        d.HasBattery = has; d.Battery = level; d.Power = power; d.Wireless = wireless;
+                    }
+                    catch { }
+                }
+            }
+            if (changed) PadInfo.Changed();
+        }
+
+        /// <summary>A name for a pad that calls itself "Xbox 360 Controller for Windows" (as GameSir's dongle does): its maker's.</summary>
+        static string VendorName(int vid, int pid)
+        {
+            switch (vid)
+            {
+                case 0x045E: return pid == 0x028E ? "Xbox 360 Controller" : "Xbox Wireless Controller";
+                case 0x3537: return "GameSir Controller";
+                case 0x2DC8: return "8BitDo Controller";
+                case 0x0E6F: return "PDP Controller";
+                case 0x24C6: case 0x20D6: return "PowerA Controller";
+                case 0x0F0D: return "HORI Controller";
+                case 0x1532: return "Razer Controller";
+                case 0x046D: return "Logitech Controller";
+                case 0x0738: return "Mad Catz Controller";
+                case 0x146B: case 0x3285: return "Nacon Controller";
+                default: return "Controller";
+            }
+        }
+
+        /// <summary>
+        /// The Xbox / XInput controllers, as PadInfo lists DualSense controllers:
+        /// those GameInput reads a battery from (exact), then every other real
+        /// XInput pad with what XInput says (a level in 4 steps, or none: a
+        /// pad on a cable, or a dongle in Xbox 360 mode, reports itself wired).
+        /// </summary>
+        public static List<Dictionary<string, object>> List()
+        {
+            var list = GameInputList();
+            foreach (var x in Pad.XInputPads())
+            {
+                // Already there with its exact battery.
+                if (x.Vid >= 0 && list.Any(d => (int)d["vid"] == x.Vid && (int)d["pid"] == x.Pid && !d.ContainsKey("slot"))) continue;
+                var battery = x.Type == 2 || x.Type == 3 || x.Type == 0xFF;
+                var m = new Dictionary<string, object>
+                {
+                    { "path", "xinput:" + x.Slot },
+                    { "slot", x.Slot },
+                    { "model", "xbox" },
+                    { "name", VendorName(x.Vid, x.Pid) },
+                    { "vid", x.Vid }, { "pid", x.Pid },
+                    { "connection", battery ? "wireless" : "xinput" },
+                    { "power", battery ? (x.Level >= 0 ? "discharging" : "unknown") : "notReported" },
+                };
+                m["battery"] = battery && x.Level >= 0 ? (object)(x.Level == 0 ? 5 : x.Level == 1 ? 30 : x.Level == 2 ? 60 : 100) : null;
+                if (battery) m["approx"] = true;
+                list.Add(m);
+            }
+            return list;
+        }
+
+        static List<Dictionary<string, object>> GameInputList()
+        {
+            lock (Gate)
+            {
+                return Devs.Values.Where(d => d.HasBattery).OrderBy(d => d.Index).Select(d =>
+                {
+                    var m = new Dictionary<string, object>
+                    {
+                        { "path", string.Format("gameinput:{0:x4}:{1:x4}:{2}", d.Vid, d.Pid, d.Index) },
+                        { "model", "xbox" },
+                        { "name", string.IsNullOrEmpty(d.Name) ? (d.Vid == 0x045E ? "Xbox Wireless Controller" : null) : d.Name },
+                        { "vid", d.Vid }, { "pid", d.Pid },
+                        { "connection", d.Wireless ? "wireless" : "usb" },
+                        { "power", d.Power },
+                    };
+                    m["battery"] = d.Battery >= 0 ? (object)d.Battery : null;
+                    return m;
+                }).ToList();
+            }
         }
     }
 
@@ -5348,6 +5784,205 @@ namespace PS5GameLauncher
     }
 
     /* ------------------------------------------------------------------ */
+    /* One frame of a window (Windows.Graphics.Capture)                    */
+    /* ------------------------------------------------------------------ */
+
+    // The game's own picture, without the in-game menu over it: going Home
+    // from the menu, the wave starts from it. Windows.Graphics.Capture reads
+    // the window's last frame from the compositor (like OBS's window
+    // capture); nothing goes into the game.
+    static class WindowShot
+    {
+        [ComImport, Guid("3628E81B-3CAC-4C60-B7F4-23CE0E0C3356"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IGraphicsCaptureItemInterop
+        {
+            IntPtr CreateForWindow([In] IntPtr window, [In] ref Guid iid);
+            IntPtr CreateForMonitor([In] IntPtr monitor, [In] ref Guid iid);
+        }
+
+        [StructLayout(LayoutKind.Sequential)] struct RECT { public int L, T, R, B; }
+        [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
+
+        [DllImport("d3d11.dll")]
+        static extern int D3D11CreateDevice(IntPtr adapter, int driverType, IntPtr software, uint flags, IntPtr levels, uint nLevels, uint sdk, out IntPtr device, out int level, out IntPtr context);
+        [DllImport("d3d11.dll")]
+        static extern int CreateDirect3D11DeviceFromDXGIDevice(IntPtr dxgiDevice, out IntPtr inspectable);
+        [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out RECT r, int size);
+        [DllImport("user32")] static extern bool GetClientRect(IntPtr h, out RECT r);
+        [DllImport("user32")] static extern bool ClientToScreen(IntPtr h, ref POINT p);
+        [DllImport("user32")] static extern bool IsWindow(IntPtr h);
+        [DllImport("user32")] static extern bool IsIconic(IntPtr h);
+        [DllImport("user32")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr ctx);
+
+        static readonly Guid ItemIid = new Guid("79C3F95B-31F7-4EC2-A464-632EF5D30760");     // IGraphicsCaptureItem
+        static readonly Guid DxgiDeviceIid = new Guid("54EC77FA-1377-44E6-8C32-88FD5F44C84C"); // IDXGIDevice
+        static readonly object Gate = new object();
+        static Windows.Graphics.DirectX.Direct3D11.IDirect3DDevice device;
+        static bool askedBorderless;
+
+        static Windows.Graphics.DirectX.Direct3D11.IDirect3DDevice Device()
+        {
+            if (device != null) return device;
+            IntPtr d3d, ctx, dxgi, insp;
+            int level;
+            // A hardware device with BGRA support (the frames' format).
+            int hr = D3D11CreateDevice(IntPtr.Zero, 1, IntPtr.Zero, 0x20, IntPtr.Zero, 0, 7, out d3d, out level, out ctx);
+            if (hr < 0) throw new Exception("no Direct3D device: 0x" + hr.ToString("X8"));
+            try
+            {
+                var iid = DxgiDeviceIid;
+                Marshal.ThrowExceptionForHR(Marshal.QueryInterface(d3d, ref iid, out dxgi));
+                try
+                {
+                    Marshal.ThrowExceptionForHR(CreateDirect3D11DeviceFromDXGIDevice(dxgi, out insp));
+                    try { device = (Windows.Graphics.DirectX.Direct3D11.IDirect3DDevice)Marshal.GetObjectForIUnknown(insp); }
+                    finally { Marshal.Release(insp); }
+                }
+                finally { Marshal.Release(dxgi); }
+            }
+            finally
+            {
+                if (ctx != IntPtr.Zero) Marshal.Release(ctx);
+                Marshal.Release(d3d);
+            }
+            return device;
+        }
+
+        /// <summary>The device made (and the border asked about) ahead of the first capture: ~0.1 s saved then.</summary>
+        public static object Warm()
+        {
+            lock (Gate)
+            {
+                try { Ready(); }
+                catch { device = null; }
+            }
+            return true;
+        }
+
+        static Windows.Graphics.DirectX.Direct3D11.IDirect3DDevice Ready()
+        {
+            var dev = Device();
+            if (!askedBorderless)
+            {
+                // No yellow capture border around the game (Windows 11; allowed for desktop apps).
+                askedBorderless = true;
+                try { Async.Await(Windows.Graphics.Capture.GraphicsCaptureAccess.RequestAccessAsync(Windows.Graphics.Capture.GraphicsCaptureAccessKind.Borderless), 3000); } catch { }
+            }
+            return dev;
+        }
+
+        /// <summary>The window's client area as a JPEG (base64), at most maxWidth wide; null if it has no frame.</summary>
+        public static object Capture(long hwnd, int maxWidth)
+        {
+            var h = new IntPtr(hwnd);
+            if (h == IntPtr.Zero || !IsWindow(h) || IsIconic(h)) return null;
+            lock (Gate)
+            {
+                try
+                {
+                    var dev = Ready();
+                    var interop = (IGraphicsCaptureItemInterop)System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeMarshal.GetActivationFactory(typeof(Windows.Graphics.Capture.GraphicsCaptureItem));
+                    var iid = ItemIid;
+                    var p = interop.CreateForWindow(h, ref iid);
+                    Windows.Graphics.Capture.GraphicsCaptureItem item;
+                    try { item = (Windows.Graphics.Capture.GraphicsCaptureItem)Marshal.GetObjectForIUnknown(p); }
+                    finally { Marshal.Release(p); }
+                    var size = item.Size;
+                    if (size.Width < 64 || size.Height < 64) return null;
+                    using (var pool = Windows.Graphics.Capture.Direct3D11CaptureFramePool.CreateFreeThreaded(dev, Windows.Graphics.DirectX.DirectXPixelFormat.B8G8R8A8UIntNormalized, 1, size))
+                    using (var session = pool.CreateCaptureSession(item))
+                    {
+                        try { session.IsCursorCaptureEnabled = false; } catch { }
+                        try { session.IsBorderRequired = false; } catch { }
+                        session.StartCapture();
+                        Windows.Graphics.Capture.Direct3D11CaptureFrame frame;
+                        var until = Environment.TickCount + 700;
+                        while ((frame = pool.TryGetNextFrame()) == null && Environment.TickCount < until) Thread.Sleep(4);
+                        if (frame == null) return null;
+                        using (frame)
+                        {
+                            var bmp = Async.Await(Windows.Graphics.Imaging.SoftwareBitmap.CreateCopyFromSurfaceAsync(frame.Surface, Windows.Graphics.Imaging.BitmapAlphaMode.Ignore), 2000);
+                            using (bmp)
+                            {
+                                int w = Math.Min(frame.ContentSize.Width, bmp.PixelWidth), hh = Math.Min(frame.ContentSize.Height, bmp.PixelHeight);
+                                var crop = ClientArea(h, w, hh);
+                                return new Dictionary<string, object>
+                                {
+                                    { "data", Encode(bmp, crop, maxWidth) },
+                                    { "width", crop.R - crop.L },
+                                    { "height", crop.B - crop.T },
+                                };
+                            }
+                        }
+                    }
+                }
+                catch
+                {
+                    device = null; // a lost device (driver reset) is made again next time
+                    throw;
+                }
+            }
+        }
+
+        /// <summary>The client area (no title bar or borders) within the captured frame, in pixels.</summary>
+        static RECT ClientArea(IntPtr h, int w, int hh)
+        {
+            var full = new RECT { L = 0, T = 0, R = w, B = hh };
+            var old = SetThreadDpiAwarenessContext(new IntPtr(-4)); // per-monitor v2: real pixels, like the frame
+            try
+            {
+                RECT frame, client;
+                if (DwmGetWindowAttribute(h, 9, out frame, Marshal.SizeOf(typeof(RECT))) != 0 || !GetClientRect(h, out client)) return full;
+                var o = new POINT();
+                if (!ClientToScreen(h, ref o)) return full;
+                int l = Math.Max(0, o.X - frame.L), t = Math.Max(0, o.Y - frame.T);
+                int r = Math.Min(w, l + client.R), b = Math.Min(hh, t + client.B);
+                return r - l >= 64 && b - t >= 64 ? new RECT { L = l, T = t, R = r, B = b } : full;
+            }
+            finally
+            {
+                if (old != IntPtr.Zero) SetThreadDpiAwarenessContext(old);
+            }
+        }
+
+        static string Encode(Windows.Graphics.Imaging.SoftwareBitmap bmp, RECT crop, int maxWidth)
+        {
+            int cw = crop.R - crop.L, ch = crop.B - crop.T;
+            double s = maxWidth > 0 && cw > maxWidth ? (double)maxWidth / cw : 1;
+            using (var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream())
+            {
+                var props = new Windows.Graphics.Imaging.BitmapPropertySet();
+                props.Add("ImageQuality", new Windows.Graphics.Imaging.BitmapTypedValue(0.85f, PropertyType.Single));
+                var enc = Async.Await(Windows.Graphics.Imaging.BitmapEncoder.CreateAsync(Windows.Graphics.Imaging.BitmapEncoder.JpegEncoderId, stream, props), 3000);
+                enc.SetSoftwareBitmap(bmp);
+                var t = enc.BitmapTransform;
+                t.InterpolationMode = Windows.Graphics.Imaging.BitmapInterpolationMode.Fant;
+                uint sw = (uint)Math.Max(1, Math.Round(bmp.PixelWidth * s)), sh = (uint)Math.Max(1, Math.Round(bmp.PixelHeight * s));
+                t.ScaledWidth = sw;
+                t.ScaledHeight = sh;
+                // Bounds are in the scaled picture.
+                uint x = (uint)Math.Floor(crop.L * s), y = (uint)Math.Floor(crop.T * s);
+                t.Bounds = new Windows.Graphics.Imaging.BitmapBounds
+                {
+                    X = x,
+                    Y = y,
+                    Width = Math.Min(sw - x, (uint)Math.Max(1, Math.Round(cw * s))),
+                    Height = Math.Min(sh - y, (uint)Math.Max(1, Math.Round(ch * s))),
+                };
+                Async.Run(enc.FlushAsync(), 3000);
+                var n = (uint)stream.Size;
+                using (var reader = new Windows.Storage.Streams.DataReader(stream.GetInputStreamAt(0)))
+                {
+                    Async.Await(reader.LoadAsync(n), 3000);
+                    var bytes = new byte[n];
+                    reader.ReadBytes(bytes);
+                    return Convert.ToBase64String(bytes);
+                }
+            }
+        }
+    }
+
+    /* ------------------------------------------------------------------ */
     /* Foreground window                                                   */
     /* ------------------------------------------------------------------ */
 
@@ -5547,6 +6182,13 @@ namespace PS5GameLauncher
         /// <summary>Bring the biggest window of a process to the front.</summary>
         public static bool Focus(int pid)
         {
+            var best = MainWindow(pid);
+            return best != IntPtr.Zero && Fg.Set(best.ToInt64());
+        }
+
+        /// <summary>The biggest visible window of a process (its game window).</summary>
+        public static IntPtr MainWindow(int pid)
+        {
             IntPtr best = IntPtr.Zero;
             long bestArea = -1;
             foreach (var h in Windows(pid))
@@ -5560,7 +6202,7 @@ namespace PS5GameLauncher
                     best = h;
                 }
             }
-            return best != IntPtr.Zero && Fg.Set(best.ToInt64());
+            return best;
         }
 
         /// <summary>

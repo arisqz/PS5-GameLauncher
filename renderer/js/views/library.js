@@ -193,7 +193,7 @@ export class LibraryView {
           g.favorite ? h('div', { class: 'lt-fav', html: icon('starFill') }) : null,
           isInstalled(g) ? null : h('div', { class: 'lt-cloud', title: t('Not installed'), html: icon('download') }),
           isRunning(g) ? h('div', { class: 'tile-running' }) : null,
-          g.steamAppId ? tileDownload(g) : null
+          g.steamAppId || g.source === 'epic' ? tileDownload(g) : null
         )
       )
     );

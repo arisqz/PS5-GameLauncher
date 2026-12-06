@@ -1,23 +1,26 @@
-import { $, h } from './util.js';
-import { state, on, emit, loadState, api, pushNotification } from './state.js';
+import { $, h, sleep } from './util.js';
+import { state, on, emit, loadState, api, pushNotification, setSetting } from './state.js';
 import { setHandler, externalAction, externalStick, setGamepadPolling, setGamepadProbe, useGamepadApi } from './input.js';
-import { sfx, configureSound, setAmbient, unlockAudio, resetAudio, setSoundPacks, withBuiltinPacks } from './sound.js';
+import { sfx, configureSound, setAmbient, setMusicScene, ps5BootMusic, ps5ChimeReady, fadeOutMusic, unlockAudio, resetAudio, setSoundPacks, withBuiltinPacks } from './sound.js';
 import { themeActive, setThemeConditions } from './thememusic.js';
 import { background } from './background.js';
 import { heroBg } from './ui/herobg.js';
 import { prepareBackgroundLight } from './ui/ps5light.js';
 import { applyAppearance } from './appearance.js';
 import { topOverlay, initFocusWave } from './ui/overlay.js';
-import { initToasts, padStatus } from './ui/toast.js';
+import { arriveFromGame } from './ui/gameactions.js';
+import { initToasts, padStatus, holdProgress, releaseProgress } from './ui/toast.js';
 import { watchFocusRings, pressRing } from './ui/focusfx.js';
 import { HomeView } from './views/home.js';
 import { LibraryView } from './views/library.js';
 import { SettingsView } from './views/settings.js';
 import { HubView } from './views/hub.js';
 import { DownloadsView } from './views/downloads.js';
+import { notesFor } from './patchnotes.js';
 import { QuickMenu } from './views/quickmenu.js';
 import { openSearch } from './views/search.js';
 import { GalleryView } from './views/gallery.js';
+import { StoreView, StoreAppView } from './views/store.js';
 import { runBoot } from './views/boot.js';
 import { watchWake } from './power.js';
 import { runSetup, setupResume } from './views/setup.js';
@@ -102,22 +105,69 @@ function transition(from, to, params, dir) {
 
 let appliedLanguage = null;
 let packsKey = null;
-// Menu music waits until the user has picked their profile.
+let packsLoading = null; // the sound and music packs, while they load
+let soundsLoading = null; // the sound theme alone (the start-up chime is its own)
+// Home is up (a game's theme music may play from then on).
 let ambientReady = false;
+// The menu music starts before that, as on the PS5: during the cold boot, or as
+// the user select comes in (runBoot's music()). The PS5's own music pack plays
+// the boot screens' track there (bgm_onboarding), then Home's.
+let bootMusic = false;
+// The start's boot screens (the cold boot, the user select) play the PS5's own
+// music, and the cold boot its chime, whatever the sound theme and menu music
+// settings (the user's choice, 2026-12-05): on a PS5 nobody is signed in yet.
+// Home follows the settings.
+let bootOwn = false;
+// A user was picked: the boot screens' music is done (a late start of it stays away).
+let bootEnded = false;
+// The cold boot's version: an install that hasn't seen this one plays it once
+// on its next start (settings.introSeen). 2: the PS5's cold boot, new in 2.0.0.
+const INTRO = 2;
 
 // Another app is playing media (Spotify, a video…): the menu and theme music wait.
 let otherMedia = false;
 let mediaTimer = null;
 
+async function startBootMusic(scene = 'boot') {
+  // The chosen track from its first note, not the stand-in pad while it loads.
+  if (packsLoading) await packsLoading;
+  if (bootEnded) return;
+  await setMusicScene(scene, { own: scene === 'boot' && bootOwn });
+  if (bootEnded) return;
+  bootMusic = true;
+  updateAmbient();
+}
+
+/**
+ * A user was picked (runBoot's picked()): the boot screens' music fades out at
+ * once, and Home's starts from its beginning with Home's first tile.
+ */
+function endBootMusic() {
+  bootEnded = true;
+  bootMusic = false;
+  fadeOutMusic();
+  updateAmbient();
+}
+
+/** Home's first tile shows: its music, with open_home (playBootIntro's shown()). */
+function homeMusic() {
+  if (ambientReady) return;
+  ambientReady = true;
+  setMusicScene('home');
+  updateAmbient();
+}
+
 function updateAmbient() {
   const s = state.settings;
-  const focused = ambientReady && state.window.focused !== false;
-  const want = focused && !!s.ambient;
-  // A game's theme music plays instead of the menu music (see thememusic.js).
+  const focused = (ambientReady || bootMusic) && state.window.focused !== false;
+  // (The cold boot's own music plays even with the menu music off.)
+  const own = bootMusic && !ambientReady && ps5BootMusic();
+  const want = focused && (!!s.ambient || own);
+  // A game's theme music plays instead of the menu music (see thememusic.js), on Home only.
   setAmbient(want && !otherMedia && !themeActive(), (s.ambientVolume ?? 35) / 100);
   setThemeConditions({ ready: ambientReady, otherMedia });
   // Watch Windows media sessions only while either music would play.
-  const watch = focused && (!!s.ambient || s.themeMusic === true);
+  const watch = focused && (!!s.ambient || own || s.themeMusic === true);
   if (watch && !mediaTimer) {
     mediaTimer = setInterval(checkOtherMedia, 2000);
     checkOtherMedia();
@@ -143,9 +193,17 @@ async function applySoundPacks(force = false) {
   const key = `${s.soundPack || ''}|${s.musicPack || ''}`;
   if (!force && key === packsKey) return;
   packsKey = key;
-  try {
-    await setSoundPacks(await withBuiltinPacks(await api.soundPacks()), s.soundPack, s.musicPack);
-  } catch {}
+  let soundsIn;
+  soundsLoading = new Promise((resolve) => (soundsIn = resolve));
+  const job = (async () => {
+    try {
+      await setSoundPacks(await withBuiltinPacks(await api.soundPacks()), s.soundPack, s.musicPack, soundsIn);
+    } catch {}
+    soundsIn();
+  })();
+  packsLoading = job;
+  await job;
+  if (packsLoading === job) packsLoading = null;
   // The menu music switches to the newly loaded track by itself.
   updateAmbient();
 }
@@ -262,6 +320,10 @@ async function main() {
   router.register(new HubView(router));
   router.register(new DownloadsView(router));
   router.register(new GalleryView(router));
+  router.register(new StoreView(router));
+  router.register(new StoreAppView(router));
+  // A Steam game's page in the store (Options › View in Steam Store).
+  on('open-store', (p) => p && p.appid && router.open('storeapp', { appid: String(p.appid) }));
   quick = new QuickMenu(router);
   router.quick = quick;
 
@@ -302,7 +364,8 @@ async function main() {
   api.on('pad:action', (a) => {
     const action = typeof a === 'string' ? a : a && a.action;
     if (action === 'guide') {
-      if (!booting) externalAction('guide');
+      // (While booting it goes to the boot screens: the cold boot asks for it.)
+      externalAction('guide');
     } else if (action && ((state.passthrough && state.passthrough.enabled) || padFallback || passthroughStarting)) externalAction(action, { repeat: !!(a && a.repeat), kind: a && a.kind });
   });
   api.on('pad:stick', (s) => s && externalStick(s.x, s.y));
@@ -350,9 +413,17 @@ async function main() {
   api.on('passthrough:state', applyPassthrough);
   api.passthroughStatus().then(applyPassthrough).catch(() => {});
   initDualsense();
-  // Requests from the in-game overlay ("Home", "Game Library", closing a game…).
+  // Requests from the in-game overlay ("Home", "Game Library", closing a game…),
+  // and Home put back up when a game closes. Coming from a game, the page
+  // comes in with a transition (arriveFromGame).
+  let lastExit = null;
+  on('game-exited', (e) => (lastExit = { id: e.id, at: Date.now() }));
   api.on('navigate', (nav) => {
     if (!nav || booting) return;
+    const exited = lastExit && Date.now() - lastExit.at < 6000 ? lastExit.id : null;
+    const playing = [...state.running].find((id) => id !== exited) || null;
+    const gameId = exited || playing;
+    if (exited) lastExit = null;
     while (topOverlay()) topOverlay().close();
     if (nav.view === 'home') router.home(nav.params || {});
     else if (nav.view === 'search') {
@@ -362,6 +433,24 @@ async function main() {
       // Views opened from a game (Media Gallery, Downloads…): Back leads home.
       if ((nav.view === 'gallery' || nav.view === 'downloads') && router.current && router.current.name !== nav.view) router.home();
       router.open(nav.view, nav.params || {});
+    }
+    // From the in-game menu: it stays over us until this is drawn, then goes
+    // (and the wave starts once it has).
+    const revealed = nav.fromOverlay && api.launcherDrawn
+      ? new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))).then(() =>
+          // (Its window is gone within a few ms of being told; the call itself
+          // returns later, after the game's resumed.)
+          Promise.race([api.launcherDrawn().catch(() => {}), new Promise((r) => setTimeout(r, 40))])
+        )
+      : null;
+    if (gameId) {
+      const game = state.games.find((g) => g.id === gameId);
+      const tile = nav.view === 'home' ? document.querySelector('.home-view .tile.sel .tile-inner') : null;
+      // From the in-game menu, the wave starts at the button pressed there (Home).
+      // (With its picture up there, the in-game menu's window plays it: `covered`.)
+      const from = nav.fromOverlay && !exited ? nav.from || { x: 0.5, y: 0.5 } : null;
+      const under = !!nav.covered && !exited;
+      arriveFromGame(game, { closed: !!exited, to: tile, from, frame: exited ? null : nav.frame || null, wait: revealed, under });
     }
   });
 
@@ -389,29 +478,76 @@ async function main() {
   const resumeSetup = reopen && typeof reopen.setup === 'number' ? reopen.setup : null;
   const needSetup = resumeSetup !== null || !state.settings.setupDone;
   const welcome = state.settings.welcomeScreen !== false && !reopen && !needSetup;
+  // The PS5's cold boot: when Windows started the launcher (the Run key's
+  // --autostart), not when it's opened by hand; and once when this intro is
+  // new to the install (INTRO): a new install's first start, where it leads
+  // into the setup's language step as a new PS5's first boot does, or the
+  // first start after updating from an older version. Once per window.
+  const introDue = (Number(state.settings.introSeen) || 0) < INTRO;
+  const coldBoot = (!!state.info.autostart || introDue) && state.settings.coldBoot !== false && !reopen && !sessionStorage.getItem('coldBooted');
+  if (coldBoot) {
+    sessionStorage.setItem('coldBooted', '1');
+    if (introDue) setSetting('introSeen', INTRO);
+  }
+  // What's new in this version (patchnotes.js), full screen after the cold
+  // boot, for someone who updated: once per version, marked seen when they go
+  // on from it. A new install has nothing to catch up on.
+  const version = state.info.version;
+  const notes = notesFor(version);
+  const whatsNew = notes && !needSetup && !reopen && state.settings.notesSeen !== version ? { notes, version, seen: () => setSetting('notesSeen', version) } : null;
+  if (notes && needSetup && !reopen && state.settings.notesSeen !== version) setSetting('notesSeen', version);
+  // The boot screens' track loads while they come in.
+  bootOwn = coldBoot || welcome;
+  if (bootOwn) setMusicScene('boot', { own: true });
+  // A new install's intro: its music carries into the language step and fades
+  // as the setup moves on (its later steps are the launcher's own, the sound
+  // step's music choice among them).
+  // (Also when it hasn't started yet: a late start stays away.)
+  const offSetupStep = on('setup-step', (id) => {
+    if (id === 'language' || !coldBoot) return;
+    endBootMusic();
+    offSetupStep();
+  });
+  // The start-up chime (the theme's, or the PS5's own for the cold boot) is
+  // ready first: the cold boot's music is timed from it. The screen stays
+  // blank meanwhile (a moment, 2 s at most).
+  if (resumeSetup === null) await Promise.race([Promise.all([soundsLoading, coldBoot && ps5ChimeReady()]), sleep(2000)]);
   // The home screen is drawn behind the stage before its intro, so the intro
   // doesn't wait for it (css/boot.css): once the welcome screen has come in,
   // or at once when the intro follows in a moment.
   setTimeout(() => document.body.classList.add('views-ready'), welcome ? 1500 : 0);
+  // Home is up: the controller's battery pops up under the clock, and only
+  // then "Updating library" if the library is still being scanned. As on the
+  // PS5, where Home's build-in lets notifications through as its hub comes
+  // in (playBootIntro's settled; 1.5 s after the intro at most).
+  let homeUp = false;
+  const notifyHomeUp = () => {
+    if (homeUp) return;
+    homeUp = true;
+    if (!needSetup && !reopen) padStatus();
+    releaseProgress();
+  };
   await runBoot({
     welcome,
+    coldBoot,
+    whatsNew,
     quiet: resumeSetup !== null,
     setup: needSetup ? (stage) => runSetup({ stage, start: resumeSetup || 0 }) : null,
     setHandler: (fn) => {
       bootHandler = fn;
     },
-    intro: (stage) => home.playBootIntro(stage, { quiet: !!reopen }),
+    music: startBootMusic,
+    picked: endBootMusic,
+    intro: (stage) => home.playBootIntro(stage, { quiet: !!reopen, shown: homeMusic, settled: notifyHomeUp }),
   });
   booting = false;
   // Back from the PC's sleep: the PS5's sound for waking from rest mode.
   watchWake(() => !booting && sfx.warmBoot());
   bootHandler = null;
-  // Home is up: the controller's battery pops up under the clock (PS5).
-  if (!needSetup && !reopen) setTimeout(padStatus, 400);
+  setTimeout(notifyHomeUp, 1500);
   // Settings' background light: its textures (or the CPU light, worked out in idle moments).
   setTimeout(prepareBackgroundLight, 3000);
-  ambientReady = true;
-  updateAmbient();
+  homeMusic();
 
   // Switch User (the player menu): back to the welcome screen to pick a
   // user, then the home screen builds in again, as on the PS5. The home
@@ -422,9 +558,21 @@ async function main() {
     for (let n = 0; o && n < 8; n++, o = topOverlay()) o.close();
     router.home();
     booting = true;
+    holdProgress();
+    // A game's theme music stops; the menu music carries on into the user
+    // select, fades out as a user is picked and starts again with Home.
     ambientReady = false;
+    bootEnded = false;
+    bootMusic = true;
     updateAmbient();
     document.body.classList.add('booting', 'views-ready');
+    let up = false;
+    const notify = () => {
+      if (up) return;
+      up = true;
+      padStatus();
+      releaseProgress();
+    };
     try {
       await runBoot({
         welcome: true,
@@ -432,16 +580,18 @@ async function main() {
         setHandler: (fn) => {
           bootHandler = fn;
         },
-        intro: (stage) => home.playBootIntro(stage),
+        // (Home's track carries on: the boot screens' one is the start-up's.)
+        music: () => startBootMusic('home'),
+        picked: endBootMusic,
+        intro: (stage) => home.playBootIntro(stage, { shown: homeMusic, settled: notify }),
       });
     } finally {
       document.body.classList.remove('booting');
       booting = false;
       bootHandler = null;
-      ambientReady = true;
-      updateAmbient();
+      homeMusic();
+      setTimeout(notify, 1500);
     }
-    setTimeout(padStatus, 400);
   });
   if (reopen && reopen.category) router.open('settings', reopen);
 }

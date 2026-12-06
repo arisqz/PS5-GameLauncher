@@ -484,7 +484,110 @@ fn epic_game(e: EpicItem) -> Value {
         "launch": { "type": "uri", "target": uri },
         "direct": direct,
         "directSafe": e.offline,
+        // (Says so, so one that was listed as owned before turns installed.)
+        "installed": true,
     })
+}
+
+/// Epic's own link that opens its install dialog for a game (where to, then
+/// the download, in the Epic Games Launcher).
+pub fn epic_install_uri(namespace: &str, item_id: &str, app_name: &str) -> String {
+    format!(
+        "com.epicgames.launcher://apps/{}%3A{}%3A{}?action=install",
+        encode_uri_component(namespace),
+        encode_uri_component(item_id),
+        encode_uri_component(app_name)
+    )
+}
+
+/// After a game went to Epic's install dialog: watch Epic's list of installs
+/// and rescan when it changes (the download is Epic's; the game joins as
+/// installed once Epic has written it), for up to 12 hours. A new hand-off
+/// starts the watch over.
+pub fn watch_epic_installs(app: tauri::AppHandle) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static GEN: AtomicU64 = AtomicU64::new(0);
+    let gen = GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    let file = join(&[&std::env::var("LOCALAPPDATA").unwrap_or_default(), "com.epicgames.eglv2", "installations.jsonl"]);
+    let stamp = move || fs::metadata(&file).and_then(|m| m.modified()).ok();
+    tauri::async_runtime::spawn(async move {
+        let mut last = stamp();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(12 * 3600);
+        while GEN.load(Ordering::SeqCst) == gen && std::time::Instant::now() < until {
+            tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+            let now = stamp();
+            if now != last {
+                last = now;
+                crate::library::scan(&app, true).await;
+            }
+        }
+    });
+}
+
+/// Games the Epic account owns that aren't installed, from the new launcher's
+/// own caches (no sign-in; its auth folder isn't read): the library it keeps
+/// per account (cache\prod\account\<account>\library-cache.json, the newest
+/// one when several accounts were used here) and its catalog cache to tell
+/// games from add-ons, apps and tools. installed: the installed games' app names.
+fn epic_owned_v2(installed: &std::collections::HashSet<String>) -> Vec<Value> {
+    let base = join(&[&std::env::var("LOCALAPPDATA").unwrap_or_default(), "com.epicgames.eglv2", "cache", "prod"]);
+    let newest = fs::read_dir(join(&[&base, "account"]))
+        .ok()
+        .into_iter()
+        .flat_map(|rd| rd.flatten())
+        .filter_map(|e| {
+            let f = e.path().join("library-cache.json");
+            let m = fs::metadata(&f).ok()?.modified().ok()?;
+            Some((m, f.to_string_lossy().into_owned()))
+        })
+        .max_by_key(|(m, _)| *m);
+    let Some(lib) = newest.and_then(|(_, f)| read_json(&f)) else { return Vec::new() };
+    let catalog = read_json(&join(&[&base, "catalog-cache.json"])).and_then(|c| c.get("items").cloned()).unwrap_or(json!({}));
+    let slugs = read_json(&join(&[&base, "product-mapping-cache.json"])).and_then(|c| c.get("mapping").cloned()).unwrap_or(json!({}));
+    let mut games = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for it in lib["items"].as_array().into_iter().flatten() {
+        if it["owned"] != true || it["recordType"] != "APPLICATION" {
+            continue;
+        }
+        let a = &it["appId"];
+        let (ns, item_id, app_name) = (a["namespaceId"].as_str().unwrap_or(""), a["itemId"].as_str().unwrap_or(""), a["appName"].as_str().unwrap_or(""));
+        if ns.is_empty() || item_id.is_empty() || app_name.is_empty() || installed.contains(app_name) || !seen.insert(app_name.to_string()) {
+            continue;
+        }
+        // Only what the catalog calls a game (not an add-on, app or engine tool).
+        let Some(c) = catalog.get(item_id).and_then(|c| c.get("item")) else { continue };
+        if crate::util::truthy(&c["mainGameItem"]) {
+            continue;
+        }
+        if !c["categories"].as_array().is_some_and(|cats| cats.iter().any(|x| x["path"] == "games")) {
+            continue;
+        }
+        if let Some(rel) = c["releaseInfo"].as_array().filter(|r| !r.is_empty()) {
+            if !rel.iter().any(|r| r["platform"].as_array().is_some_and(|p| p.iter().any(|x| x == "Windows"))) {
+                continue;
+            }
+        }
+        let name = it["title"].as_str().or(c["title"].as_str()).filter(|t| !t.is_empty()).unwrap_or(app_name);
+        let launch = format!(
+            "com.epicgames.launcher://apps/{}%3A{}%3A{}?action=launch&silent=true",
+            encode_uri_component(ns),
+            encode_uri_component(item_id),
+            encode_uri_component(app_name)
+        );
+        games.push(json!({
+            "id": format!("epic-{app_name}"),
+            "name": tidy_name(name),
+            "source": "epic",
+            "installDir": "",
+            "sizeOnDisk": 0,
+            "launch": { "type": "uri", "target": launch },
+            "epicInstall": epic_install_uri(ns, item_id, app_name),
+            "epicSlug": slugs.get(ns).and_then(|s| s.as_str()),
+            "installed": false,
+        }));
+    }
+    games
 }
 
 fn read_json(file: &str) -> Option<Value> {
@@ -571,7 +674,8 @@ fn scan_epic_v2() -> Option<Vec<Value>> {
     Some(games)
 }
 
-pub fn scan_epic() -> Option<Vec<Value>> {
+/// owned: also the games the account owns that aren't installed (ready to install).
+pub fn scan_epic(owned: bool) -> Option<Vec<Value>> {
     let v2 = scan_epic_v2();
     let mut dir = r"C:\ProgramData\Epic\EpicGamesLauncher\Data\Manifests".to_string();
     if let Some(reg) = reg_value(HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Epic Games\EpicGamesLauncher", "AppDataPath") {
@@ -618,6 +722,10 @@ pub fn scan_epic() -> Option<Vec<Value>> {
             launch_command: &s("LaunchCommand"),
             offline: crate::util::truthy(&j["bCanRunOffline"]) && js_string(&j["OwnershipToken"]) != "true",
         }));
+    }
+    if owned {
+        let installed: std::collections::HashSet<String> = games.iter().filter_map(|g| g["id"].as_str().and_then(|i| i.strip_prefix("epic-")).map(str::to_string)).collect();
+        games.extend(epic_owned_v2(&installed));
     }
     Some(games)
 }

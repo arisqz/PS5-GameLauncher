@@ -1,4 +1,4 @@
-// Downloads: Steam updates under way, queued and failed, laid out like the
+// Downloads: Steam updates and Epic downloads under way, queued and failed, laid out like the
 // PS5's Downloads/Uploads screen (sections on the left, one row per game with
 // its cover, sizes, time left and a progress bar on the right).
 
@@ -120,7 +120,7 @@ export class DownloadsView {
       frag.push(
         h('div', {
           class: 'dl-empty',
-          text: t(this.section === 'errors' ? 'No errors.' : 'Nothing is downloading. Steam updates show here while they download.'),
+          text: t(this.section === 'errors' ? 'No errors.' : 'Nothing is downloading. Steam updates and Epic Games downloads show here while they download.'),
         })
       );
     }
@@ -142,7 +142,7 @@ export class DownloadsView {
       const active = d.status === 'downloading' || d.status === 'installing';
       row.querySelector('.dl-state').textContent = statusText(d);
       row.querySelector('.dl-size').textContent = d.status === 'error' ? '' : sizeLine(d);
-      row.querySelector('.dl-sub').textContent = d.status === 'downloading' && d.speed ? t('Download speed') : d.status === 'installing' ? t('Installing the update') : '';
+      row.querySelector('.dl-sub').textContent = d.status === 'downloading' && d.speed ? t('Download speed') : d.status === 'installing' && !d.install ? t('Installing the update') : '';
       row.querySelector('.dl-speed').textContent = d.status === 'downloading' ? fmtSpeed(d.speed) : '';
       row.querySelector('.dl-bar').style.visibility = d.status === 'error' ? 'hidden' : '';
       row.querySelector('.dl-bar i').style.width = `${Math.max(active ? 1 : 0, progressOf(d) * 100)}%`;
@@ -194,7 +194,9 @@ export class DownloadsView {
       items: [
         d.status === 'paused' || d.status === 'error' ? { label: d.status === 'error' ? 'Try Again' : 'Resume', icon: 'download', run: () => g && startUpdate(g) } : null,
         g ? { label: 'Go to Game', icon: 'gamepad', run: () => this.router.open('hub', { id: g.id }) } : null,
-        { label: 'Open Steam Downloads', icon: 'steam', run: () => api.downloadsOpenSteam() },
+        d.source === 'epic'
+          ? { label: 'Open Epic Games Launcher', icon: 'external', run: () => api.downloadsOpenEpic() }
+          : { label: 'Open Steam Downloads', icon: 'steam', run: () => api.downloadsOpenSteam() },
       ].filter(Boolean),
     });
   }

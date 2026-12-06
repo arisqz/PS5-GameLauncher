@@ -38,10 +38,20 @@ export function steamAppOf(g) {
   return id && /^\d+$/.test(String(id)) ? String(id) : null;
 }
 
+/**
+ * A game that isn't from Steam (imported from a folder, Epic, Xbox…) is tied
+ * to a Steam app only for its artwork. Steam's achievements go with it only
+ * when Steam has your progress for that app (you own it and played it
+ * there): otherwise nothing would ever unlock.
+ */
+function forGame(g, d) {
+  return d && (g.source === 'steam' || d.known) ? d : null;
+}
+
 /** What's known already (no waiting): null until loaded once. */
 export function cachedAchievements(g) {
   const id = steamAppOf(g);
-  return id ? cache.get(id) || null : null;
+  return id ? forGame(g, cache.get(id) || null) : null;
 }
 
 /** The game's achievements (null for games that aren't Steam's, or when Steam can't say). */
@@ -50,7 +60,7 @@ export function achievementsFor(g, { refresh = false, rarity = false } = {}) {
   const id = steamAppOf(g);
   if (!id || !api.achievements) return Promise.resolve(null);
   const k = `${id}|${refresh ? 1 : 0}|${rarity ? 1 : 0}`;
-  if (pending.has(k)) return pending.get(k);
+  if (pending.has(k)) return pending.get(k).then((d) => forGame(g, d));
   const p = api
     .achievements(id, { lang: language(), refresh, rarity })
     .then((d) => {
@@ -60,7 +70,7 @@ export function achievementsFor(g, { refresh = false, rarity = false } = {}) {
     .catch(() => cache.get(id) || null)
     .finally(() => pending.delete(k));
   pending.set(k, p);
-  return p;
+  return p.then((d) => forGame(g, d));
 }
 
 /*
@@ -287,5 +297,9 @@ export function openAchievements(g) {
 
 /** Whether the game can have Steam achievements to show (a Steam game, on a launcher that reads them). */
 export function hasAchievements(g) {
-  return !!steamAppOf(g) && !!api.achievements && state.settings.steamAchievements !== false;
+  const id = steamAppOf(g);
+  if (!id || !api.achievements || state.settings.steamAchievements === false) return false;
+  // Not from Steam, and Steam had no progress of yours for it when asked.
+  const c = g.source !== 'steam' && cache.get(id);
+  return !(c && !c.known);
 }

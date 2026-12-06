@@ -2829,7 +2829,7 @@ dependencies = [
 
 [[package]]
 name = "ps5-game-launcher"
-version = "1.3.0"
+version = "2.0.0"
 dependencies = [
  "aes-gcm",
  "base64 0.23.1",
