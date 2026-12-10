@@ -421,6 +421,10 @@ pub async fn remove(app: &AppHandle, ids: Vec<Value>) -> Result<Value, String> {
                 if g["source"] == "manual" {
                     library::forget(app, g["id"].as_str().unwrap_or(""));
                 }
+                // Installed through Legendary: it forgets the install too.
+                if g["launch"]["type"] == "legendary" {
+                    crate::legendary::forget_install(app, g["launch"]["app"].as_str().unwrap_or("")).await;
+                }
                 s.sizes.lock().unwrap().remove(&lower(&root));
                 deleted.push(g["id"].clone());
             }

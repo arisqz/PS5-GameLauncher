@@ -366,7 +366,7 @@ async function main() {
     if (action === 'guide') {
       // (While booting it goes to the boot screens: the cold boot asks for it.)
       externalAction('guide');
-    } else if (action && ((state.passthrough && state.passthrough.enabled) || padFallback || passthroughStarting)) externalAction(action, { repeat: !!(a && a.repeat), kind: a && a.kind });
+    } else if (action && ((state.passthrough && state.passthrough.enabled) || padFallback || passthroughStarting)) externalAction(action, { repeat: !!(a && a.repeat), kind: a && a.kind, hd: a && a.hd });
   });
   api.on('pad:stick', (s) => s && externalStick(s.x, s.y));
   // Passthrough is being switched on (at startup): the controller's presses

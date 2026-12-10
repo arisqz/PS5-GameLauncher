@@ -309,6 +309,11 @@ impl SystemBridge {
         self.coalesce("volume", "setVolume", json!({ "value": crate::util::js_round(v) }), 8000).await
     }
 
+    /// The media app's own volume (the Music card), only that app's.
+    pub async fn set_app_volume(self: &Arc<Self>, app: &str, v: f64) -> Value {
+        self.coalesce("appVolume", "setAppVolume", json!({ "app": app, "value": crate::util::js_round(v) }), 8000).await
+    }
+
     pub async fn set_brightness(self: &Arc<Self>, v: f64, index: i64) -> Value {
         self.coalesce(&format!("brightness:{index}"), "setBrightness", json!({ "value": crate::util::js_round(v), "index": index }), 15000).await
     }
@@ -334,6 +339,16 @@ impl SystemBridge {
             return false;
         }
         self.request("fgSet", json!({ "hwnd": hwnd }), 3000).await.ok().is_some_and(|v| crate::util::truthy(&v))
+    }
+
+    /// focus_window for a game that was in exclusive fullscreen on the monitor
+    /// `onto` (x, y, w, h): if it is minimized it goes back there before it
+    /// comes to the front, so it goes fullscreen on that monitor again.
+    pub async fn focus_window_onto(self: &Arc<Self>, hwnd: isize, (x, y, w, h): (i32, i32, i32, i32)) -> bool {
+        if hwnd == 0 {
+            return false;
+        }
+        self.request("fgSet", json!({ "hwnd": hwnd, "x": x, "y": y, "w": w, "h": h }), 3000).await.ok().is_some_and(|v| crate::util::truthy(&v))
     }
 
     /// Closing stdin makes the helper resume any paused game and exit by itself.

@@ -8,16 +8,25 @@
 // goes to the helper once; it keeps them.
 
 import { api } from './state.js';
-import { getDevice, getPromptStyle } from './input.js';
+import { padHasHaptics } from './input.js';
 
 let on = true;
+let gain = 1; // Vibration Intensity: the PS5's Strong / Medium / Weak
 let names = null; // Promise<Set>: the waveforms this copy has
 const sent = new Set(); // waveforms the helper has
 const loading = new Map(); // name -> Promise<base64 PCM>
 const lastAt = new Map(); // name -> performance.now() of its last start
 
-export function configureHaptics({ vibration }) {
+const GAINS = { strong: 1, medium: 0.6, weak: 0.3 };
+
+export function configureHaptics({ vibration, vibrationIntensity }) {
   on = vibration !== false;
+  gain = GAINS[vibrationIntensity] ?? 1;
+}
+
+/** How strong the launcher's own vibration is (0 when it's off). */
+export function vibrationGain() {
+  return on ? gain : 0;
 }
 
 function available() {
@@ -30,9 +39,12 @@ function available() {
   return names;
 }
 
-/** Whether menu haptics replace rumble for the controller in use (a PlayStation one, with this copy's waveforms). */
+/**
+ * Whether menu haptics replace rumble for the controller in use: a DualSense
+ * (a DualShock 4 has no voice coils and gets rumble), with this copy's waveforms.
+ */
 export function hapticsInUse() {
-  return on && getDevice() === 'gamepad' && getPromptStyle('auto') === 'ps' && !!api.padHaptic;
+  return on && padHasHaptics() && !!api.padHaptic;
 }
 
 /** A waveform as base64 16-bit stereo 48 kHz PCM, its silent tail cut. */
@@ -77,11 +89,11 @@ export async function feel(name) {
   try {
     if (!(await available()).has(name)) return;
     if (sent.has(name)) {
-      const res = await api.padHaptic({ name });
+      const res = await api.padHaptic({ name, gain });
       if (!res || !res.need) return;
       sent.delete(name); // the helper started over
     }
-    await api.padHaptic({ name, pcm: await pcmOf(name) });
+    await api.padHaptic({ name, pcm: await pcmOf(name), gain });
     sent.add(name);
   } catch {}
 }

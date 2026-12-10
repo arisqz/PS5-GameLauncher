@@ -68,6 +68,14 @@ function describeHitch(h, natives) {
     const top = (sample.top || []).map((p) => `${p.name} ${s1(p.cpu)}%`).join(', ');
     const gtop = sample.gpu && sample.gpu.top.length ? `; GPU also used by ${sample.gpu.top.map((p) => `${p.name} ${s1(p.pct)}%`).join(', ')}` : '';
     out.push(`    that second: CPU launcher ${s1(sample.cpu.launcher)}%, whole PC ${s1(sample.cpu.system)}%${top ? ` (others: ${top})` : ''}; GPU 3D ${sample.gpu ? `${s1(sample.gpu.launcher)}% launcher, ${s1(sample.gpu.total3d)}% all` : '-'}${gtop}`);
+    // Page faults (logs from 2026-12-08 on): memory coming back in after being paged out.
+    // (WebView2's processes: the launcher's own sampler faults ~1500/s by itself.)
+    const pf = (sample.procs || []).filter((p) => p.faults >= 500 && p.kind !== 'launcher' && p.kind !== 'syshelper.exe').map((p) => `${p.kind} ${p.faults}/s`);
+    if (pf.length) out.push(`    page faults: ${pf.join(', ')}`);
+    // Priority classes (logs from 2026-12-09 on): WebView2 runs its GPU process
+    // above normal; the sleep lowers it and the wake should give it back.
+    const pr = (sample.procs || []).filter((p) => p.prio && /^(gpu-process|renderer)/.test(p.kind)).map((p) => `${p.kind.split(' ')[0]} ${p.prio}`);
+    if (pr.length) out.push(`    priority: ${pr.join(', ')}`);
   }
   return out.join('\n');
 }
@@ -101,7 +109,7 @@ function summarizeRecords(L, label) {
     console.log(`CPU: launcher median ${s1(samples.map((s) => s.cpu.launcher).sort((a, b) => a - b)[samples.length >> 1])}%; seconds with the whole PC over 60%: ${busy.length}`);
   }
   const other = natives.filter((n) => !['sample', 'ipc', 'emit', 'mainStall', 'start'].includes(n.type));
-  if (other.length) console.log(`events: ${other.map((n) => `${clock(n.t)} ${n.type}${n.shown !== undefined ? (n.shown ? ' shown' : ' hidden') : ''}${n.focused !== undefined ? (n.focused ? ' focus' : ' blur') : ''}${n.asleep !== undefined ? (n.asleep ? ' asleep' : ' awake') : ''}`).join(', ')}`);
+  if (other.length) console.log(`events: ${other.map((n) => `${clock(n.t)} ${n.type}${n.shown !== undefined ? (n.shown ? ' shown' : ' hidden') : ''}${n.focused !== undefined ? (n.focused ? ' focus' : ' blur') : ''}${n.asleep !== undefined ? (n.asleep ? ' asleep' : ' awake') : ''}${n.type === 'gameEco' ? (n.on ? ' on' : ' off') : ''}`).join(', ')}`);
 }
 
 /* ---------------- Chromium trace ---------------- */
@@ -165,6 +173,48 @@ function summarizeTrace(file) {
         agg.set(key, (agg.get(key) || 0) + e.dur);
       }
     console.log(`  +${s1((b - a) / 1000)} ms: ` + [...agg].sort((x, y) => y[1] - x[1]).slice(0, 6).map(([n, d]) => `${s1(d / 1000)} ${n}`).join(' | '));
+  }
+  // The compositor (Viz) drawing frames: after a game, some frames took 11-20 ms
+  // of its CPU with nothing traced inside (2026-12-08). Traces from 2026-12-09
+  // on have gpu.dawn and skia.gpu: what the GPU process did during the slow
+  // draws (new textures, shader compiles...) against during the others.
+  const vizEntry = [...by].find(([k]) => k.startsWith('VizCompositorThread'));
+  if (vizEntry) {
+    const df = vizEntry[1].filter((e) => e.name === 'DirectRenderer::DrawFrame').sort((x, y) => x.ts - y.ts);
+    const long = df.filter((e) => e.dur >= 5000);
+    const cpu = long.reduce((t, e) => t + (e.tdur || 0), 0);
+    console.log(`
+Compositor: ${df.length} frames drawn, ${long.length} took 5 ms or more${long.length ? ` (${s1(long.reduce((t, e) => t + e.dur, 0) / long.length / 1000)} ms each on average, ${s1(cpu / long.length / 1000)} of it CPU)` : ''}`);
+    if (long.length && df.length > long.length) {
+      const pid = df[0].pid;
+      const starts = df.map((e) => e.ts);
+      const inLong = new Map();
+      const inShort = new Map();
+      for (const e of ev) {
+        if (e.pid !== pid || !/dawn|skia/.test(e.cat || '') || (e.ph !== 'X' && e.ph !== 'I' && e.ph !== 'i')) continue;
+        let lo = 0;
+        let hi = starts.length - 1;
+        while (lo < hi) {
+          const mid = (lo + hi + 1) >> 1;
+          if (starts[mid] <= e.ts) lo = mid;
+          else hi = mid - 1;
+        }
+        const f = df[lo];
+        if (!f || e.ts < f.ts || e.ts > f.ts + f.dur) continue;
+        const m = f.dur >= 5000 ? inLong : inShort;
+        const name = names.get(`${e.pid}:${e.tid}`) === 'VizCompositorThread' ? e.name : `${e.name} (${names.get(`${e.pid}:${e.tid}`) || '?'})`;
+        const v = m.get(name) || { n: 0, ms: 0 };
+        v.n++;
+        v.ms += (e.dur || 0) / 1000;
+        m.set(name, v);
+      }
+      const rows = [...inLong].sort((x, y) => y[1].ms - x[1].ms || y[1].n - x[1].n).slice(0, 10);
+      if (!rows.length) console.log('  (no gpu.dawn / skia.gpu events in this trace: recorded before 2026-12-09)');
+      for (const [n, v] of rows) {
+        const o = inShort.get(n);
+        console.log(`  ${(v.n / long.length).toFixed(2)} per slow draw (${s1(v.ms / long.length)} ms), ${o ? (o.n / (df.length - long.length)).toFixed(2) : '0.00'} per other: ${n}`);
+      }
+    }
   }
 }
 

@@ -87,6 +87,16 @@
     themeFetchAll: 'theme:fetchAll',
     themeFetchState: 'theme:fetchState',
     themeStopFetch: 'theme:stopFetch',
+    legendaryState: 'legendary:state',
+    legendaryInstall: 'legendary:install',
+    legendaryLogin: 'legendary:login',
+    legendaryLogout: 'legendary:logout',
+    legendaryRefresh: 'legendary:refresh',
+    xboxState: 'xbox:state',
+    xboxLoginUrl: 'xbox:loginUrl',
+    xboxLogin: 'xbox:login',
+    xboxLogout: 'xbox:logout',
+    xboxRefresh: 'xbox:refresh',
     ytdlpState: 'ytdlp:state',
     ytdlpInstall: 'ytdlp:install',
     ytdlpRemove: 'ytdlp:remove',
@@ -105,6 +115,7 @@
     overlayNavigate: 'overlay:navigate',
     launcherDrawn: 'launcher:drawn',
     overlayCovered: 'overlay:covered',
+    overlayBackdrop: 'overlay:backdrop',
     overlayLeft: 'overlay:left',
     gameFrame: 'game:frame',
     overlayToggle: 'overlay:toggle',
@@ -119,6 +130,8 @@
     downloadsInstallInfo: 'downloads:installInfo',
     downloadsOpenSteam: 'downloads:openSteam',
     downloadsOpenEpic: 'downloads:openEpic',
+    downloadsOpenXbox: 'downloads:openXbox',
+    downloadsControl: 'downloads:control',
     captureState: 'capture:state',
     captureEncoders: 'capture:encoders',
     captureList: 'capture:list',
@@ -174,6 +187,8 @@
     getVolume: 'sys:volume',
     setVolume: 'sys:setVolume',
     setMute: 'sys:setMute',
+    setAppVolume: 'sys:setAppVolume',
+    setAppMute: 'sys:setAppMute',
     audioOutputs: 'sys:audioOutputs',
     setAudioOutput: 'sys:setAudioOutput',
     audioInputs: 'sys:audioInputs',
@@ -216,7 +231,7 @@
     debugOpenFolder: 'debug:openFolder',
   };
 
-  const EVENTS = ['library:changed', 'scan:progress', 'notify', 'game:exited', 'game:running', 'window:state', 'settings:changed', 'discord:state', 'steamfriends:state', 'achievements:changed', 'update:state', 'ytdlp:state', 'theme:fetch', 'navigate', 'pad:action', 'pad:stick', 'overlay:open', 'overlay:close', 'overlay:hidden', 'overlay:cover', 'overlay:reveal', 'overlay:toast', 'game:started', 'discord:message', 'discord:chat', 'passthrough:state', 'dualsense:state', 'storage:changed', 'capture:state', 'capture:saved', 'app:sleep', 'downloads:state', 'debug:sample'];
+  const EVENTS = ['library:changed', 'scan:progress', 'notify', 'game:exited', 'game:running', 'window:state', 'settings:changed', 'discord:state', 'steamfriends:state', 'achievements:changed', 'update:state', 'ytdlp:state', 'legendary:state', 'xbox:state', 'theme:fetch', 'navigate', 'pad:action', 'pad:stick', 'overlay:open', 'overlay:close', 'overlay:hidden', 'overlay:cover', 'overlay:reveal', 'overlay:toast', 'game:started', 'discord:message', 'discord:chat', 'passthrough:state', 'dualsense:state', 'storage:changed', 'capture:state', 'capture:saved', 'app:sleep', 'downloads:state', 'debug:sample'];
 
   // Answers that are raw bytes (theme music audio): an ArrayBuffer, or null.
   const BINARY = new Set(['theme:audio', 'theme:trackAudio']);
@@ -513,8 +528,12 @@
       const dpr = window.devicePixelRatio || 1;
       const box = el.parentElement;
       const radius = parseFloat(getComputedStyle(box).borderTopLeftRadius) || 0;
-      // Covered by the launcher: its loading veil, or a dialog over the setup.
-      const covered = box.classList.contains('loading') || !!document.querySelector('#overlays > .overlay:not(.setup)');
+      // Covered by the launcher: its loading veil, or a dialog over the setup
+      // (or over the overlay the page is in: a sign-in page, ui/weblogin.js).
+      const host = el.closest('#overlays > .overlay');
+      const covered =
+        box.classList.contains('loading') ||
+        [...document.querySelectorAll('#overlays > .overlay:not(.setup)')].some((o) => o !== host && !(host && host.compareDocumentPosition(o) & Node.DOCUMENT_POSITION_PRECEDING));
       const visible = r.width > 0 && r.height > 0 && opacityOf(el) > 0.999;
       const live = visible && !covered;
       const rect = [r.left * dpr, r.top * dpr, r.width * dpr, r.height * dpr].map(Math.round);

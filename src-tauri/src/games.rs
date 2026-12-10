@@ -21,6 +21,8 @@ use tauri::{AppHandle, Manager, WebviewWindow, WindowEvent};
 pub struct GamesState {
     /// The game process suspended while a menu is in front, and the one being closed.
     paused_pid: Mutex<Option<u32>>,
+    /// The game process in efficiency mode while the launcher is in front of it.
+    eco_pid: Mutex<Option<u32>>,
     closing_pid: Mutex<Option<u32>>,
     pause_gen: AtomicU64,
     pause_lock: tokio::sync::Mutex<()>,
@@ -379,6 +381,7 @@ pub async fn update_pause(app: &AppHandle) {
     let cur = l.monitor.current();
     let launcher_front = launcher_in_front(app);
     let mut want: Option<u32> = None;
+    let mut want_eco: Option<u32> = None;
     if let Some((id, r)) = &cur {
         let age = now_ms() - r.since;
         let settled = age > 15000; // never pause a game that is still starting
@@ -407,7 +410,19 @@ pub async fn update_pause(app: &AppHandle) {
                 }
             }
         }
+        // Not paused (online, say) but behind the home screen: efficiency mode
+        // and a lower priority for the game, so the launcher's drawing gets the
+        // fast cores. Brawlhalla kept ~3 threads busy behind Home and WebView2's
+        // compositor thread then ran 15-50x slower in bursts (Home, Explore and
+        // the Library hitched), while HFW, idle in the background, was smooth
+        // (debug mode, 2026-12-09). Never behind the quick menu: a match going
+        // on behind it must keep its pace. Same rules as pausing otherwise.
+        let mode = g.as_ref().and_then(|g| g["pauseMode"].as_str()).unwrap_or("auto");
+        if want != Some(r.pid) && launcher_front && settled && closing != Some(r.pid) && setting(app, "pauseGames") != false && mode != "never" && !l.monitor.has_anti_cheat(id) {
+            want_eco = Some(r.pid);
+        }
     }
+    set_game_eco(app, want_eco).await;
     // wait: the helper first waits for all controller buttons to be released,
     // so the game never wakes up with a button stuck down.
     let paused = *l.games.paused_pid.lock().unwrap();
@@ -424,12 +439,33 @@ pub async fn update_pause(app: &AppHandle) {
     }
 }
 
+/// Efficiency mode for the game behind the launcher (None: no game in it).
+/// Off gives the game back its own priority, and Windows decides its mode again.
+async fn set_game_eco(app: &AppHandle, want: Option<u32>) {
+    let l = launcher(app);
+    let cur = *l.games.eco_pid.lock().unwrap();
+    if cur == want {
+        return;
+    }
+    if let Some(p) = cur {
+        let _ = l.system.request("procQos", json!({ "pids": [p], "eco": false, "lower": false, "game": true }), 3000).await;
+        crate::debug::note("gameEco", json!({ "pid": p, "on": false }));
+    }
+    if let Some(p) = want {
+        let _ = l.system.request("procQos", json!({ "pids": [p], "eco": true, "lower": true, "game": true }), 3000).await;
+        crate::debug::note("gameEco", json!({ "pid": p, "on": true }));
+    }
+    *l.games.eco_pid.lock().unwrap() = want;
+}
+
 pub async fn resume_now(app: &AppHandle) {
     let l = launcher(app);
     l.games.pause_gen.fetch_add(1, Ordering::SeqCst);
     // A pause still being applied (the helper first waits for the buttons to
     // be released) must finish before we look, or the game stays frozen.
     let _one_at_a_time = l.games.pause_lock.lock().await;
+    // The game comes back at full speed.
+    set_game_eco(app, None).await;
     let paused = l.games.paused_pid.lock().unwrap().take();
     if let Some(p) = paused {
         let _ = l.system.request("resume", json!({ "pid": p, "wait": true }), 5000).await;
@@ -511,9 +547,17 @@ pub fn on_ended(app: &AppHandle, id: &str, minutes: i64) {
 pub async fn frame(app: &AppHandle, id: &str) -> Value {
     let l = launcher(app);
     let Some(r) = l.monitor.get(id) else { return Value::Null };
+    // A game that was in exclusive fullscreen is minimized now (nothing to
+    // capture): the picture taken as its menu opened, as the menu showed it.
+    let kept = overlay::picture_of(app, r.pid);
+    if let (Some(p), Some((h, _))) = (&kept, overlay::fullscreen_window_of(app, r.pid)) {
+        if winapi::is_iconic(h) {
+            return json!(p);
+        }
+    }
     match l.system.request("captureProc", json!({ "pid": r.pid, "width": 1920 }), 900).await {
-        Ok(v) => v["data"].as_str().map_or(Value::Null, |d| json!(format!("data:image/jpeg;base64,{d}"))),
-        Err(_) => Value::Null,
+        Ok(v) => v["data"].as_str().map(|d| json!(format!("data:image/jpeg;base64,{d}"))).or(kept.map(|p| json!(p))).unwrap_or(Value::Null),
+        Err(_) => kept.map_or(Value::Null, |p| json!(p)),
     }
 }
 
@@ -542,7 +586,11 @@ pub async fn continue_game(app: &AppHandle, id: &str) -> Value {
     if overlay::visible(app) {
         overlay::hide_now(app, false).await;
     }
-    let ok = l.system.request("focusProc", json!({ "pid": r.pid }), 4000).await.is_ok_and(|v| truthy(&v));
+    // A game that was in exclusive fullscreen goes back onto its own monitor first.
+    let ok = match overlay::fullscreen_window_of(app, r.pid) {
+        Some((h, rect)) => l.system.focus_window_onto(h, rect).await,
+        None => l.system.request("focusProc", json!({ "pid": r.pid }), 4000).await.is_ok_and(|v| truthy(&v)),
+    };
     if ok && setting(app, "onLaunch") == "minimize" {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
@@ -842,6 +890,13 @@ pub fn quit(app: &AppHandle) {
         let sys = l.system.clone();
         tauri::async_runtime::spawn(async move {
             let _ = sys.request("resume", json!({ "pid": p }), 8000).await;
+        });
+    }
+    // (The helper also gives games their own mode back when it exits.)
+    if let Some(p) = *l.games.eco_pid.lock().unwrap() {
+        let sys = l.system.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = sys.request("procQos", json!({ "pids": [p], "eco": false, "lower": false, "game": true }), 8000).await;
         });
     }
     if crate::obs::connected(app) {

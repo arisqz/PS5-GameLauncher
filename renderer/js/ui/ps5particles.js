@@ -713,7 +713,8 @@ export class Ps5Particles {
   }
 
   start() {
-    if (!this.ok || this.raf) return;
+    if (!this.ok || this.running) return;
+    this.running = true;
     // The canvas's size, as it changes (not read every frame: that would make
     // the page lay out each frame while the welcome screen animates).
     this.box = null;
@@ -723,11 +724,28 @@ export class Ps5Particles {
     // Started again after stop(): on from where they were (Home's Explore
     // shows and hides them); the first start begins the intro (camera, ramp).
     if (this.time === undefined) this.time = 0;
+    // 60 frames a second, the PS5's own: on a 144 or 360 Hz screen every refresh
+    // was a whole draw (and a frame of the page's own), 360 a second. In between
+    // it waits off the frame loop, so the page isn't woken each refresh for nothing.
+    const FRAME = 1000 / 60;
+    let due = 0;
     const loop = (now) => {
-      this.raf = requestAnimationFrame(loop);
-      const dt = Math.min(0.1, Math.max(0, (now - this.last) / 1000));
-      this.last = now;
-      this.step(dt);
+      this.raf = 0;
+      if (!this.running) return;
+      if (now >= due) {
+        due += FRAME;
+        if (due < now) due = now + FRAME - 3; // (behind, or the first: from now on)
+        const dt = Math.min(0.1, Math.max(0, (now - this.last) / 1000));
+        this.last = now;
+        this.step(dt);
+      }
+      const wait = due - performance.now() - 5;
+      if (wait > 2) {
+        this.timer = setTimeout(() => {
+          this.timer = 0;
+          if (this.running && !this.raf) this.raf = requestAnimationFrame(loop);
+        }, wait);
+      } else this.raf = requestAnimationFrame(loop);
     };
     this.raf = requestAnimationFrame(loop);
   }
@@ -861,8 +879,11 @@ export class Ps5Particles {
   }
 
   stop() {
+    this.running = false;
     cancelAnimationFrame(this.raf);
     this.raf = 0;
+    clearTimeout(this.timer);
+    this.timer = 0;
     if (this.ro) this.ro.disconnect();
     this.ro = null;
   }

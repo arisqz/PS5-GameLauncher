@@ -48,7 +48,8 @@ fn save_settings(app: &AppHandle, f: impl FnOnce(&mut Value)) {
 fn info(app: &AppHandle) -> Value {
     let i = library::info(app);
     json!({
-        "sgdb": sgdb::key_for(setting(app, "sgdbKey").as_str().unwrap_or("")).is_some(),
+        "sgdb": sgdb::access(setting(app, "sgdbKey").as_str().unwrap_or("")).is_some(),
+        "sgdbBuiltin": sgdb::proxy().is_some(),
         "steam": i.steam,
         "epic": i.epic,
         "xbox": i.xbox,
@@ -180,6 +181,9 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             if has("padRateUsb") || has("padRateBt") {
                 controller::apply_rates(&app);
             }
+            if has("vibrationIntensity") {
+                controller::apply_gain(&app);
+            }
             if let Some(fs) = patch.get("fullscreen") {
                 if let Some(w) = app.get_webview_window("main") {
                     let _ = w.set_fullscreen(truthy(fs));
@@ -309,6 +313,35 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
         "theme:fetchState" => Ok(thememusic::fetch_state(&app)),
         "theme:stopFetch" => {
             thememusic::stop_fetch(&app);
+            Ok(Value::Null)
+        }
+        // Epic Games through Legendary (legendary.rs): Settings › Users and Accounts.
+        "legendary:state" => Ok(crate::legendary::state(&app).await),
+        "legendary:install" => {
+            crate::legendary::install_tool(&app).await?;
+            Ok(crate::legendary::state(&app).await)
+        }
+        "legendary:login" => crate::legendary::login(&app, &s_or_empty(&arg(&args, 0))).await,
+        "legendary:logout" => {
+            crate::legendary::logout(&app).await?;
+            Ok(crate::legendary::state(&app).await)
+        }
+        "legendary:refresh" => {
+            let a = app.clone();
+            tauri::async_runtime::spawn(async move { crate::legendary::refresh_library(&a).await });
+            Ok(Value::Null)
+        }
+        // The Xbox library through Microsoft sign-in (xboxlive.rs).
+        "xbox:state" => Ok(crate::xboxlive::state(&app).await),
+        "xbox:loginUrl" => crate::xboxlive::login_url(&app),
+        "xbox:login" => crate::xboxlive::login(&app, &s_or_empty(&arg(&args, 0)), &s_or_empty(&arg(&args, 1))).await,
+        "xbox:logout" => {
+            crate::xboxlive::logout(&app).await?;
+            Ok(crate::xboxlive::state(&app).await)
+        }
+        "xbox:refresh" => {
+            let a = app.clone();
+            tauri::async_runtime::spawn(async move { crate::xboxlive::refresh_library(&a).await });
             Ok(Value::Null)
         }
         "ytdlp:state" => Ok(ytdlp::state(&app).await),
@@ -495,7 +528,12 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             // the wave back to Home starts from it. Our window shows it and plays
             // the wave over the launcher (overlay::left); should it not answer,
             // the launcher gets the picture and plays the wave itself.
-            let frame = games::menu_frame(&app, game).await;
+            // (A game in exclusive fullscreen is minimized behind the menu: the
+            // picture taken as the menu opened.)
+            let frame = match games::menu_frame(&app, game).await {
+                Some(f) => Some(f),
+                None => overlay::backdrop(&app),
+            };
             let covered = match &frame {
                 Some(f) => overlay::cover(&app, f, &nav["from"]).await,
                 None => false,
@@ -517,6 +555,10 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
         }
         "overlay:covered" => {
             overlay::set_covered(&app);
+            Ok(Value::Null)
+        }
+        "overlay:backdrop" => {
+            overlay::set_backdrop_up(&app);
             Ok(Value::Null)
         }
         // The launcher has drawn what came from the menu: the menu can go.
@@ -686,6 +728,8 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
         "sys:volume" => l.system.request("volume", json!({}), 8000).await,
         "sys:setVolume" => Ok(l.system.set_volume(crate::util::num(&arg(&args, 0))).await),
         "sys:setMute" => l.system.request("setMute", json!({ "value": truthy(&arg(&args, 0)) }), 8000).await,
+        "sys:setAppVolume" => Ok(l.system.set_app_volume(&s_or_empty(&arg(&args, 0)), crate::util::num(&arg(&args, 1))).await),
+        "sys:setAppMute" => l.system.request("setAppMute", json!({ "app": s_or_empty(&arg(&args, 0)), "value": truthy(&arg(&args, 1)) }), 8000).await,
         "sys:audioOutputs" => l.system.request("audioOutputs", json!({}), 8000).await,
         "sys:setAudioOutput" => l.system.request("setAudioOutput", json!({ "device": s_or_empty(&arg(&args, 0)) }), 8000).await,
         "sys:audioInputs" => l.system.request("audioInputs", json!({}), 8000).await,
@@ -756,6 +800,10 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
         // Update a Steam game now (by library id or Steam app id).
         "downloads:update" => {
             let id = s_or_empty(&arg(&args, 0));
+            // An Epic game installed through Legendary: its update runs here.
+            if let Some(g) = library::find(&app, &id).filter(|g| g["source"] == "epic" && truthy(&g["legendaryApp"])) {
+                return crate::legendary::update(&app, &g).await;
+            }
             let appid = match library::find(&app, &id) {
                 Some(g) => s_or_empty(&g["steamAppId"]),
                 None => id,
@@ -768,9 +816,33 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
         // Install a Steam game the account owns. library: the Steam library folder
         // picked in the launcher (no Steam dialog); without it Steam's own dialog opens.
         "downloads:install" => {
+            // An Xbox game that isn't installed: the Microsoft Store's install service
+            // downloads it in the background (xboxinstalls.rs); if that can't start it,
+            // its page in the Xbox app (where it installs).
+            if let Some(g) = library::find(&app, &s_or_empty(&arg(&args, 0))).filter(|g| g["source"] == "xbox") {
+                match crate::xboxinstalls::install(&app, &g, &s_or_empty(&arg(&args, 1))).await {
+                    Ok(st) => return Ok(st),
+                    Err(e) => eprintln!("[xbox] install {}: {e}", s_or_empty(&g["storeId"])),
+                }
+                let uri = s_or_empty(&g["xboxInstall"]);
+                if !(uri.starts_with("msxbox://game/?productId=") || uri.starts_with("ms-windows-store://pdp/?productid=")) {
+                    return Err("This game can't be installed from here.".into());
+                }
+                winapi::open_external(&uri);
+                crate::xboxlive::watch_install(&app, s_or_empty(&g["id"]));
+                return Ok(json!({ "handedOff": if uri.starts_with("msxbox:") { "xbox" } else { "store" } }));
+            }
             // An Epic game the account owns: Epic's own install dialog (where to,
             // then its download); the library picks it up once Epic has it.
             if let Some(g) = library::find(&app, &s_or_empty(&arg(&args, 0))).filter(|g| g["source"] == "epic") {
+                // Signed in to Epic here: Legendary downloads it to the drive picked in the launcher.
+                if truthy(&g["legendaryApp"]) && crate::legendary::account(&app).is_some() {
+                    let base = s_or_empty(&arg(&args, 1));
+                    if base.is_empty() {
+                        return Err("Choose where to install it.".into());
+                    }
+                    return crate::legendary::install(&app, &g, &base).await;
+                }
                 let uri = s_or_empty(&g["epicInstall"]);
                 if !uri.starts_with("com.epicgames.launcher://apps/") {
                     return Err("This game can't be installed from here.".into());
@@ -790,11 +862,37 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             }
         }
         "downloads:installInfo" => {
+            if let Some(g) = library::find(&app, &s_or_empty(&arg(&args, 0))).filter(|g| g["source"] == "epic" && truthy(&g["legendaryApp"])) {
+                return crate::legendary::install_info(&app, &g).await;
+            }
+            if let Some(g) = library::find(&app, &s_or_empty(&arg(&args, 0))).filter(|g| g["source"] == "xbox") {
+                return crate::xboxinstalls::install_info(&app, &g).await;
+            }
             let g = steam_game(&app, &arg(&args, 0))?;
             steamdownloads::install_info(&app, &crate::util::js_str(&g["steamAppId"])).await
         }
+        // Pause, resume or cancel an Epic download running through Legendary (appid "legendary:<app>"),
+        // or an Xbox game in the Microsoft Store's install queue ("xbox:<Store ID>").
+        "downloads:control" => {
+            let appid = s_or_empty(&arg(&args, 0));
+            if let Some(product) = appid.strip_prefix("xbox:") {
+                crate::xboxinstalls::control(&app, product, &s_or_empty(&arg(&args, 1))).await?;
+                return Ok(steamdownloads::public_state(&app));
+            }
+            let Some(app_name) = appid.strip_prefix("legendary:") else { return Err("That download can't be changed here.".into()) };
+            crate::legendary::control(&app, app_name, &s_or_empty(&arg(&args, 1)))?;
+            Ok(steamdownloads::public_state(&app))
+        }
         "downloads:openSteam" => {
             winapi::open_external("steam://open/downloads");
+            Ok(Value::Null)
+        }
+        // An Xbox game's page in the Xbox app (or in the Microsoft Store without it), by Store ID.
+        "downloads:openXbox" => {
+            let product = s_or_empty(&arg(&args, 0)).trim_start_matches("xbox:").to_uppercase();
+            if product.len() == 12 && product.chars().all(|c| c.is_ascii_alphanumeric()) {
+                winapi::open_external(&crate::xboxlive::install_uri(&product));
+            }
             Ok(Value::Null)
         }
         // The Epic Games Launcher's window (it comes forward if it's running).

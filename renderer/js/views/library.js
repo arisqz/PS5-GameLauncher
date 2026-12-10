@@ -201,15 +201,34 @@ export class LibraryView {
     this.countSort.textContent = t('Sort by: {sort}', { sort: t(this.sortLabel()) });
     this.countEl.style.display = this.games.length ? '' : 'none';
     this.grid.replaceChildren(this.countEl, ...this.tileEls);
-    if (!keep) {
-      this.grid.classList.remove('stagger');
-      void this.grid.offsetWidth;
-      this.grid.classList.add('stagger');
-    }
 
     const n = this.games.length;
     let idx = prevId ? this.games.findIndex((g) => g.id === prevId) : 0;
     if (idx < 0) idx = clamp(this.gridIndex || 0, 0, Math.max(0, n - 1));
+    if (!keep) {
+      // Only the covers on screen come in: the focused one's row (shown second,
+      // see scrollToFocus), the one above and three below. (All of them, 76 in
+      // a big library, restyled every cover each frame for the half second.)
+      // The covers are new elements, so their animation starts as they show.
+      const first = Math.max(0, Math.floor(idx / COLS) - 1) * COLS;
+      const last = first + 5 * COLS;
+      this.tileEls.forEach((el, i) => {
+        if (i >= first && i < last) el.style.setProperty('--i', Math.min(i - first, 20));
+        else el.style.animation = 'none';
+      });
+      this.grid.classList.add('stagger');
+      // Off once they're in (the last starts 20 x 22 ms in and takes 0.55 s):
+      // a finished entrance left on a cover kept its focus zoom, its name and
+      // its colour from running on the compositor ("incompatible animations"),
+      // so each move restyled them on the main thread every frame.
+      clearTimeout(this.staggerTimer);
+      this.staggerTimer = setTimeout(() => this.grid.classList.remove('stagger'), 1100);
+    } else {
+      // Redrawn in place (art arrived, a game installed): the covers stay put,
+      // not all coming in again.
+      clearTimeout(this.staggerTimer);
+      this.grid.classList.remove('stagger');
+    }
     this.gridNav = new FocusList(this.tileEls, { index: idx, onChange: () => this.scrollToFocus() });
     if (!n && this.zone === 'grid') {
       // Nothing to focus in it: the tab row has the focus, but quietly (no ring,

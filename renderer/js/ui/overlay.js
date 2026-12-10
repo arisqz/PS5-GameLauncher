@@ -101,24 +101,28 @@ function settle(host, frame) {
   const start = moving.map((a) => a.currentTime);
   const left = Math.min(600, Math.max(...moving.map((a, i) => a.effect.getComputedTiming().endTime - start[i])));
   if (!(left > 30)) return;
-  // Sample where the host will be over the rest of its motion.
+  // Sample where the host will be over the rest of its motion. Each sample lays
+  // the page out again, so only over the wave's own life (it's gone after
+  // WAVE_MS) and every ~20 ms (the frames in between are interpolated): ~15,
+  // where it was up to 60 (every 10 ms over 600 ms) on each move.
   const at = (t) => {
     moving.forEach((a, i) => (a.currentTime = start[i] + t));
     const r = host.getBoundingClientRect();
     return { x: r.left, y: r.top, s: r.width / w };
   };
+  const span = Math.min(left, WAVE_MS + 20);
+  const n = Math.max(2, Math.round(span / 20));
   const samples = [];
-  for (let t = 0; t < left; t += 10) samples.push([t, at(t)]);
+  for (let i = 0; i < n; i++) samples.push([(span * i) / n, at((span * i) / n)]);
   const end = at(left);
+  const last = span < left ? at(span) : null;
   moving.forEach((a, i) => (a.currentTime = start[i]));
   if (!end.s) return;
   // In the host's own units: where its final place is, at each moment.
-  const frames = samples.map(([t, p]) => ({
-    offset: t / left,
-    transform: `translate(${(end.x - p.x) / p.s}px, ${(end.y - p.y) / p.s}px) scale(${end.s / p.s})`,
-  }));
-  frames.push({ offset: 1, transform: 'none' });
-  frame.animate(frames, { duration: left, fill: 'both' });
+  const place = (p) => `translate(${(end.x - p.x) / p.s}px, ${(end.y - p.y) / p.s}px) scale(${end.s / p.s})`;
+  const frames = samples.map(([t, p]) => ({ offset: t / span, transform: place(p) }));
+  frames.push({ offset: 1, transform: last ? place(last) : 'none' });
+  frame.animate(frames, { duration: span, fill: 'both' });
 }
 
 /** Plays the wave on host (the element that draws the focus ring), travelling at angle (radians, screen axes: 0 = right, PI/2 = down). */

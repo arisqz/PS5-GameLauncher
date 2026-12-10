@@ -1,7 +1,7 @@
 // Settings › User Guide: step-by-step help for the setups that need a few
 // clicks outside the launcher. Rendered by the settings view ('step' items).
 
-import { api } from '../state.js';
+import { api, state } from '../state.js';
 import { addGameFolder } from '../ui/filebrowser.js';
 
 const step = (n, label) => ({ type: 'step', n, label });
@@ -47,7 +47,9 @@ export function guideCategory(router) {
         label: 'Better Artwork',
         items: () => [
           { type: 'header', label: 'SteamGridDB for games that are not on Steam' },
-          { type: 'note', label: 'Most artwork comes from Steam and needs no setup. For Epic exclusives, emulated games and other games that are not on Steam, a free SteamGridDB key gives much better covers, backgrounds and logos.' },
+          state.info?.sgdbBuiltin
+            ? { type: 'note', label: 'SteamGridDB artwork works without a key. Add your own key only if you’d rather use your own SteamGridDB account.' }
+            : { type: 'note', label: 'Most artwork comes from Steam and needs no setup. For Epic exclusives, emulated games and other games that are not on Steam, a free SteamGridDB key gives much better covers, backgrounds and logos.' },
           step(1, 'Open SteamGridDB (button below) and sign in. You can sign in with your Steam account.'),
           step(2, 'Go to your profile Preferences › API and click Generate API Key. Copy the key.'),
           step(3, 'In the launcher, open Settings › Library › Artwork, choose SteamGridDB API Key and paste the key.'),

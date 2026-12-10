@@ -1,0 +1,11 @@
+{
+  "name": "ps5-launcher-sgdb",
+  "private": true,
+  "type": "module",
+  "description": "SteamGridDB pass-through Worker for PS5 Game Launcher",
+  "scripts": {
+    "test": "node test.mjs",
+    "deploy": "npx wrangler deploy",
+    "set-key": "npx wrangler secret put SGDB_KEY"
+  }
+}

@@ -5,6 +5,8 @@ import { fmtBytes, escapeHtml } from '../util.js';
 import { confirmDialog, optionsMenu, infoDialog } from '../ui/dialogs.js';
 import { update, loadUpdate, checkUpdate, downloadUpdate, installUpdate, updateStatus } from '../updates.js';
 import { ytdlp, loadYtdlp } from '../thememusic.js';
+import { epicItems, loadEpic } from '../epic.js';
+import { xboxItems, loadXbox } from '../xbox.js';
 import { AVATARS } from '../ui/avatar.js';
 import { guideCategory } from './guide.js';
 import { openSoundStore } from './soundstore.js';
@@ -941,6 +943,10 @@ export function buildSchema(router) {
                 { value: 'sgdb', label: 'SteamGridDB' },
               ],
             },
+            // This build reaches SteamGridDB by itself; a key of the user's own is optional.
+            ...(state.info?.sgdbBuiltin && !state.settings.sgdbKey?.trim()
+              ? [{ type: 'note', label: 'SteamGridDB artwork works without a key. Add your own key only if you’d rather use your own SteamGridDB account.' }]
+              : []),
             {
               type: 'text',
               key: 'sgdbKey',
@@ -1183,6 +1189,17 @@ export function buildSchema(router) {
                 ],
               },
               onOff('vibration', 'Vibration', 'Get feedback through vibrations on your controller while navigating the launcher.'),
+              {
+                type: 'choice',
+                key: 'vibrationIntensity',
+                label: 'Vibration Intensity',
+                options: [
+                  { value: 'strong', label: 'Strong' },
+                  { value: 'medium', label: 'Medium' },
+                  { value: 'weak', label: 'Weak' },
+                ],
+                desc: 'How strong the vibration and the DualSense’s haptic feedback are in the launcher. With Block Controller in Games on, games get the same.',
+              },
             ];
           },
         },
@@ -1363,10 +1380,8 @@ export function buildSchema(router) {
         },
         {
           label: 'Linked Platforms',
-          items: () => [
-            { type: 'info', label: 'Steam', value: state.info.steam ? state.info.steam.persona || 'Signed in' : 'Not detected' },
-            { type: 'info', label: 'Epic Games', value: state.info.epic ? 'Installed' : 'Not detected' },
-          ],
+          items: () => [{ type: 'info', label: 'Steam', value: state.info.steam ? state.info.steam.persona || 'Signed in' : 'Not detected' }, ...epicItems(), ...xboxItems()],
+          onEnter: () => (loadEpic(), loadXbox()),
         },
       ],
     },

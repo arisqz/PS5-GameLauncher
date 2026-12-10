@@ -114,6 +114,19 @@ pub async fn launch_game(app: &AppHandle, sys: &Arc<SystemBridge>, g: &Value, pr
             crate::winapi::open_path(&target);
             Ok(json!({ "tracked": false }))
         }
+        // Installed through Legendary (legendary.rs): it gives the game's exe and
+        // Epic's sign-in arguments, and the game starts like any other exe.
+        "legendary" => {
+            let app_name = l["app"].as_str().unwrap_or("");
+            let (exe, args, cwd) = crate::legendary::launch_params(app, app_name, launch_args).await?;
+            if helper {
+                let pid = helper_launch(sys, &exe, &args, &cwd).await?;
+                return Ok(json!({ "tracked": false, "pid": pid }));
+            }
+            use std::os::windows::process::CommandExt;
+            std::process::Command::new(&exe).raw_arg(&args).current_dir(&cwd).spawn().map_err(|e| e.to_string())?;
+            Ok(json!({ "tracked": false }))
+        }
         "uri" => {
             crate::winapi::open_external(&target);
             Ok(json!({ "tracked": false }))

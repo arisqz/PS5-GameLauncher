@@ -546,7 +546,9 @@ html.font-sst .lib-count {
   white-space: nowrap;
 }
 
-.dl-line2:has(span:empty + span:empty) {
+/* (Both its texts empty: a class from views/downloads.js. As :has(span:empty
+   + span:empty) every span added anywhere in the page was checked against it.) */
+.dl-line2.empty {
   display: none;
 }
 

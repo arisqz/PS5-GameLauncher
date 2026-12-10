@@ -8,7 +8,7 @@ import { state, on, api, artUrl, findGame } from '../state.js';
 import { sfx } from '../sound.js';
 import { mouseActive } from '../input.js';
 import { FocusList } from '../ui/overlay.js';
-import { optionsMenu } from '../ui/dialogs.js';
+import { optionsMenu, confirmDialog } from '../ui/dialogs.js';
 import { renderHints } from '../ui/glyphs.js';
 import { tileArt } from '../ui/tiles.js';
 import { ACTIVE, statusText, progressOf, sizeLine, fmtSpeed, startUpdate, pulsing } from '../ui/downloads.js';
@@ -108,7 +108,7 @@ export class DownloadsView {
           { class: 'dl-info' },
           h('div', { class: 'dl-name', text: d.name }),
           h('div', { class: 'dl-line' }, h('span', { class: 'dl-state' }), h('span', { class: 'dl-size' })),
-          h('div', { class: 'dl-line dl-line2' }, h('span', { class: 'dl-sub' }), h('span', { class: 'dl-speed' })),
+          h('div', { class: 'dl-line dl-line2 empty' }, h('span', { class: 'dl-sub' }), h('span', { class: 'dl-speed' })),
           h('div', { class: 'dl-bar' }, h('i'))
         )
       );
@@ -142,8 +142,11 @@ export class DownloadsView {
       const active = d.status === 'downloading' || d.status === 'installing';
       row.querySelector('.dl-state').textContent = statusText(d);
       row.querySelector('.dl-size').textContent = d.status === 'error' ? '' : sizeLine(d);
-      row.querySelector('.dl-sub').textContent = d.status === 'downloading' && d.speed ? t('Download speed') : d.status === 'installing' && !d.install ? t('Installing the update') : '';
-      row.querySelector('.dl-speed').textContent = d.status === 'downloading' ? fmtSpeed(d.speed) : '';
+      const sub = d.status === 'downloading' && d.speed ? t('Download speed') : d.status === 'installing' && !d.install ? t('Installing the update') : '';
+      const speed = d.status === 'downloading' ? fmtSpeed(d.speed) : '';
+      row.querySelector('.dl-sub').textContent = sub;
+      row.querySelector('.dl-speed').textContent = speed;
+      row.querySelector('.dl-line2').classList.toggle('empty', !sub && !speed);
       row.querySelector('.dl-bar').style.visibility = d.status === 'error' ? 'hidden' : '';
       row.querySelector('.dl-bar i').style.width = `${Math.max(active ? 1 : 0, progressOf(d) * 100)}%`;
       row.querySelector('.dl-bar').classList.toggle('pulse', pulsing(d));
@@ -193,10 +196,27 @@ export class DownloadsView {
       anchor,
       items: [
         d.status === 'paused' || d.status === 'error' ? { label: d.status === 'error' ? 'Try Again' : 'Resume', icon: 'download', run: () => g && startUpdate(g) } : null,
+        // Running through Legendary (src-tauri/src/legendary.rs) or the Microsoft Store's
+        // install service (xboxinstalls.rs): the launcher's own to pause or cancel.
+        (d.legendary || d.xbox) && (d.status === 'downloading' || d.status === 'queued') ? { label: 'Pause', icon: 'pause', run: () => api.downloadsControl(d.appid, 'pause') } : null,
+        (d.legendary || d.xbox) && d.status !== 'available'
+          ? {
+              label: d.install ? 'Cancel Download' : 'Cancel Update',
+              icon: 'close',
+              run: async () => {
+                if (d.install && !(await confirmDialog({ title: t('Cancel the download of {name}?', { name: d.name }), message: 'What has been downloaded so far is deleted.', confirmLabel: 'Cancel Download', cancelLabel: 'Keep Downloading', danger: true }))) return;
+                api.downloadsControl(d.appid, 'cancel');
+              },
+            }
+          : null,
         g ? { label: 'Go to Game', icon: 'gamepad', run: () => this.router.open('hub', { id: g.id }) } : null,
-        d.source === 'epic'
-          ? { label: 'Open Epic Games Launcher', icon: 'external', run: () => api.downloadsOpenEpic() }
-          : { label: 'Open Steam Downloads', icon: 'steam', run: () => api.downloadsOpenSteam() },
+        d.xbox
+          ? { label: 'Open in the Xbox App', icon: 'external', run: () => api.downloadsOpenXbox(d.appid) }
+          : d.legendary
+          ? null
+          : d.source === 'epic'
+            ? { label: 'Open Epic Games Launcher', icon: 'external', run: () => api.downloadsOpenEpic() }
+            : { label: 'Open Steam Downloads', icon: 'steam', run: () => api.downloadsOpenSteam() },
       ].filter(Boolean),
     });
   }

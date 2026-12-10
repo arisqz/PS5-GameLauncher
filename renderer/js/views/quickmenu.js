@@ -32,6 +32,8 @@ import {
   loadVolume,
   setVolume,
   setMute,
+  mediaVolume,
+  setMediaVolume,
   loadOutputs,
   currentOutput,
   outputLabel,
@@ -980,14 +982,16 @@ export class QuickMenu {
       el._row = r;
       if (r.bi === undefined) r.bi = r.defaultButton || 0;
       this.renderRow(el);
-      // The Music card's track position, dragged; its volume, once its button made it a slider.
+      // The Music card's track position, dragged; its volume (the playing
+      // app's own, not the system's), once its button made it a slider.
       if (r.type === 'seek') dragSlider(el, (p) => this.seekTo(p));
       if (r.volume) {
         dragSlider(el, (p) => {
-          if (this.adjusting !== el) return;
+          const mv = mediaVolume();
+          if (this.adjusting !== el || !mv) return;
           const v = Math.round(p / 4) * 4;
-          if (v !== sys.volume) {
-            setVolume(v);
+          if (v !== mv.volume) {
+            setMediaVolume(v);
             this.renderRow(el);
           }
         });
@@ -1206,8 +1210,10 @@ export class QuickMenu {
       return;
     }
     if (r.type === 'buttons' && r.volume && this.adjusting === el) {
-      // Its volume button made the row a slider (the PS5's volume slider there, 25 steps).
-      put(`<span class="qp-vol"><span class="qp-ic">${icon(solid(sys.muted || !sys.volume ? 'mute' : 'volume'))}</span>${sliderHtml(sys.volume ?? 0)}</span>`);
+      // Its volume button made the row a slider (the PS5's volume slider there,
+      // 25 steps): the playing app's volume only.
+      const mv = mediaVolume();
+      put(`<span class="qp-vol"><span class="qp-ic">${icon(solid(!mv || mv.muted || !mv.volume ? 'mute' : 'volume'))}</span>${sliderHtml(mv ? mv.volume : 0)}</span>`);
       return;
     }
     if (r.type === 'buttons') {
@@ -1348,12 +1354,13 @@ export class QuickMenu {
     if (!r) return false;
     if (r.type === 'range' && this.adjusting !== el) return false;
     if (r.volume && this.adjusting === el) {
-      const v = clamp(Math.round(((sys.volume ?? 0) + delta * 4) / 4) * 4, 0, 100);
-      if (v === sys.volume) {
+      const mv = mediaVolume();
+      const v = mv ? clamp(Math.round((mv.volume + delta * 4) / 4) * 4, 0, 100) : 0;
+      if (!mv || v === mv.volume) {
         sfx.bump();
         return true;
       }
-      setVolume(v);
+      setMediaVolume(v);
       sfx.slider(delta > 0);
       this.renderRow(el);
       return true;
@@ -1455,7 +1462,8 @@ export class QuickMenu {
         buttons: () => {
           const on = !!m().active;
           return [
-            { icon: sys.muted || !sys.volume ? 'mute' : 'soundSpeaking', label: 'Volume', disabled: sys.volume === null, adjust: true },
+            // The playing app's own volume (Windows' Volume Mixer level), never the system's.
+            { icon: !mediaVolume() || mediaVolume().muted || !mediaVolume().volume ? 'mute' : 'soundSpeaking', label: 'Volume', disabled: !mediaVolume(), adjust: true },
             { icon: 'skipPrev', label: 'Previous', key: 'l1', disabled: !on || m().canPrev === false, run: () => mediaCommand('prev') },
             { icon: m().status === 'Playing' ? 'pause' : 'play', label: m().status === 'Playing' ? 'Pause' : 'Play', key: 'x', disabled: !on, run: () => mediaCommand('toggle') },
             { icon: 'skipNext', label: 'Next', key: 'r1', disabled: !on || m().canNext === false, run: () => mediaCommand('next') },

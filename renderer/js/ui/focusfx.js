@@ -267,11 +267,13 @@ function outlineAt(a, b, r, s) {
  * (the conic gradient's, 0 at the top, clockwise).
  */
 function ringPoints(el, st) {
-  const w = el.offsetWidth;
-  const h = el.offsetHeight;
-  if (st.pts && st.w === w && st.h === h) return st.pts;
-  st.w = w;
-  st.h = h;
+  // (Its size comes from the ResizeObserver below: read here each time, it laid
+  // the page out again whenever something before it in the frame had changed it.)
+  if (st.pts) return st.pts;
+  if (!st.w) {
+    st.w = el.offsetWidth;
+    st.h = el.offsetHeight;
+  }
   const box = ringBox(el);
   const a = Math.max(1, (box.W - box.line) / 2);
   const b = Math.max(1, (box.H - box.line) / 2);
@@ -298,7 +300,23 @@ function ringImage(pts, t, th) {
 const active = new Map(); // element -> state (see start)
 let raf = 0;
 let timer = 0;
+let ticking = false;
+let soon = false; // kicked during the tick: its next step comes at the smooth rate
 let seq = 0;
+// The focused elements' sizes, as they change (the ring's points are made for one).
+const sizes = new ResizeObserver((entries) => {
+  for (const e of entries) {
+    const st = active.get(e.target);
+    if (!st) continue;
+    const b = e.borderBoxSize && e.borderBoxSize[0];
+    const w = b ? b.inlineSize : e.target.offsetWidth;
+    const h = b ? b.blockSize : e.target.offsetHeight;
+    if (st.w && Math.abs(w - st.w) < 0.5 && Math.abs(h - st.h) < 0.5) continue;
+    if (st.w) st.pts = null;
+    st.w = w;
+    st.h = h;
+  }
+});
 // The ring's light and the area go to the element's own ::before / ::after
 // through rules of their own: set on the element, they'd restyle all inside it.
 let sheet = null;
@@ -537,12 +555,21 @@ function drawArea(el, st, now, t, th) {
 function stop(el) {
   const st = active.get(el);
   active.delete(el);
+  sizes.unobserve(el);
   if (st) dropRules(el, st.rules);
 }
 
 function tick(now) {
   raf = 0;
-  timer = 0;
+  ticking = true;
+  try {
+    draw(now);
+  } finally {
+    ticking = false;
+  }
+}
+
+function draw(now) {
   const still = document.body.classList.contains('reduce-motion');
   const t = now / 1000;
   const th = themeColor(now);
@@ -586,17 +613,31 @@ function tick(now) {
       else st.flash = null;
     } else if (drawArea(el, st, now, t, th)) fast = true;
   }
+  clearTimeout(timer);
+  timer = 0;
   if ((!active.size && !ghosts.size) || still) return;
   // The flash, the shimmer, the press and the stretch move smoothly; otherwise only the light's steps.
-  const wait = fast ? 1000 / LIVE_FPS : 1000 / RING_FPS;
+  const wait = fast || soon ? 1000 / LIVE_FPS : 1000 / RING_FPS;
+  soon = false;
   timer = setTimeout(() => {
     timer = 0;
-    raf = requestAnimationFrame(tick);
+    if (!raf) raf = requestAnimationFrame(tick);
   }, wait - 6);
 }
 
+/**
+ * Draw on the next frame (something new to show: a focus, a press, a ghost).
+ * Only ever one loop: a kick from inside the tick (a ring coming back with its
+ * screen, a ghost) is the tick's own to schedule, and one while it waits for its
+ * next step brings that step forward. (Kicks from the tick used to start a second
+ * loop each time, and they never ended: 145 ticks a second where 20 were meant.)
+ */
 function kick() {
-  if ((active.size || ghosts.size) && !raf && !timer) raf = requestAnimationFrame(tick);
+  if (ticking) soon = true;
+  if (ticking || raf || (!active.size && !ghosts.size)) return;
+  clearTimeout(timer);
+  timer = 0;
+  raf = requestAnimationFrame(tick);
 }
 
 function start(el) {
@@ -636,6 +677,7 @@ function start(el) {
     if (st.line) st.rules.ring.style.setProperty('opacity', '0', 'important');
   }
   active.set(el, st);
+  sizes.observe(el);
   kick();
 }
 
@@ -662,7 +704,9 @@ export function watchFocusRings() {
     const leaves = new Set();
     for (const r of records) {
       if (r.type === 'attributes') {
-        if (r.target === document.body) kick(); // Reduce Motion turned off: moving again
+        // Reduce Motion turned off: moving again. (Not sooner if it's running: the
+        // body's class is set on every mouse move.)
+        if (r.target === document.body && !timer) kick();
         look(r.target, starts, leaves);
         // .focused > .fx: the parent lost its focus
         if (!r.target.classList.contains('focused')) for (const child of r.target.children) if (active.has(child)) leaves.add(child);

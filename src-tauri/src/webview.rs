@@ -36,6 +36,16 @@ fn kind_of(partition: &str) -> Option<Kind> {
             start: Regex::new(r"(?i)^https://(www\.)?steamgriddb\.com/").unwrap(),
             hosts: Regex::new(r"(?i)^(?:www\.)?steamgriddb\.com$|^steamcommunity\.com$|^(?:[a-z0-9-]+\.)*steampowered\.com$").unwrap(),
         }),
+        // Epic's sign-in page (legendary.rs), with the accounts it lets people sign in with.
+        "persist:epic" => Some(Kind {
+            start: Regex::new(r"(?i)^https://www\.epicgames\.com/id/").unwrap(),
+            hosts: Regex::new(r"(?i)^(?:[a-z0-9-]+\.)*(?:epicgames\.com|epicgames\.dev|unrealengine\.com|google\.com|youtube\.com|apple\.com|live\.com|microsoftonline\.com|microsoft\.com|xbox\.com|steamcommunity\.com|steampowered\.com|facebook\.com|nintendo\.com|nintendo\.net|twitch\.tv|playstation\.com|sony\.com|lego\.com|hcaptcha\.com|arkoselabs\.com)$").unwrap(),
+        }),
+        // Microsoft's sign-in for the Xbox library (xboxlive.rs).
+        "persist:xbox" => Some(Kind {
+            start: Regex::new(r"(?i)^https://login\.microsoftonline\.com/consumers/oauth2/v2\.0/authorize\?").unwrap(),
+            hosts: Regex::new(r"(?i)^(?:[a-z0-9-]+\.)*(?:microsoftonline\.com|microsoftonline-p\.com|live\.com|microsoft\.com|msauth\.net|msftauth\.net|xbox\.com|passport\.net|outlook\.com|github\.com)$").unwrap(),
+        }),
         "persist:discord" => Some(Kind { start: Regex::new(r"(?i)^https://discord\.com/developers/").unwrap(), hosts: Regex::new(r"(?i)^(?:www\.)?discord\.com$").unwrap() }),
         _ => None,
     }

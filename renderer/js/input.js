@@ -3,7 +3,7 @@
 //   up down left right confirm back options guide x y l1 r1 l2 r2 select
 
 import { emit, state } from './state.js';
-import { hapticsInUse } from './haptics.js';
+import { hapticsInUse, vibrationGain } from './haptics.js';
 
 const KEYS = {
   ArrowUp: 'up',
@@ -54,6 +54,8 @@ const FIRST_DELAY = 360;
 let handler = () => false;
 let device = 'keyboard';
 let padKind = 'xbox';
+// The controller in use has HD haptics (a DualSense; a DualShock 4 has none).
+let padHd = false;
 let lastPad = null;
 const held = new Map(); // action -> { next, count }
 let cursorTimer = null;
@@ -129,10 +131,16 @@ export function getPromptStyle(pref = 'auto') {
   return 'keyboard';
 }
 
-function setDevice(d, kind) {
+/** Whether the controller in use is a DualSense (HD haptics), not a DualShock 4 or an Xbox pad. */
+export function padHasHaptics() {
+  return device === 'gamepad' && padKind === 'ps' && padHd;
+}
+
+function setDevice(d, kind, hd) {
   const changed = d !== device || (kind && kind !== padKind);
   device = d;
   if (kind) padKind = kind;
+  if (hd !== undefined) padHd = !!hd;
   document.body.dataset.input = d;
   if (d !== 'mouse') {
     document.body.classList.add('hide-cursor');
@@ -253,6 +261,11 @@ function kindOf(pad) {
   return 'xbox';
 }
 
+/** A DualSense or DualSense Edge (054C:0CE6 / 0DF2). */
+function hdOf(pad) {
+  return /0ce6|0df2|dualsense/.test((pad.id || '').toLowerCase());
+}
+
 const prevButtons = new Map(); // pad index -> Set(actions)
 
 let pollPads = true;
@@ -272,8 +285,8 @@ export function setGamepadProbe(fn) {
 }
 
 /** Input that arrives from the main process (native controller reading). */
-export function externalAction(action, { repeat = false, kind = null } = {}) {
-  setDevice('gamepad', kind === 'ps' || kind === 'xbox' ? kind : undefined);
+export function externalAction(action, { repeat = false, kind = null, hd } = {}) {
+  setDevice('gamepad', kind === 'ps' || kind === 'xbox' ? kind : undefined, kind === 'ps' || kind === 'xbox' ? hd : undefined);
   if (repeat) {
     // The helper repeats a held square or cross too; only where it's asked for.
     if (!REPEATABLE.has(action) && !repeats(action)) return;
@@ -412,7 +425,7 @@ function poll(now) {
     for (const a of pressed) {
       if (!prev.has(a)) {
         lastPad = pad.index;
-        setDevice('gamepad', kindOf(pad));
+        setDevice('gamepad', kindOf(pad), hdOf(pad));
         if (REPEATABLE.has(a)) {
           // Only one direction auto-repeats at a time.
           for (const k of [...held.keys()]) if (REPEATABLE.has(k)) held.delete(k);
@@ -473,8 +486,11 @@ export function connectedPads() {
 export function rumble(strength = 0.25, duration = 40, { ui = false } = {}) {
   if (!gamepadApi || device !== 'gamepad' || lastPad === null) return;
   if (ui && hapticsInUse()) return;
+  // Vibration off, or its intensity (Settings › Accessories › Controllers).
+  const gain = vibrationGain();
+  if (!gain) return;
   const pad = navigator.getGamepads()[lastPad];
   const act = pad && pad.vibrationActuator;
   if (!act || !act.playEffect) return;
-  act.playEffect('dual-rumble', { duration, strongMagnitude: strength * 0.4, weakMagnitude: strength }).catch(() => {});
+  act.playEffect('dual-rumble', { duration, strongMagnitude: strength * 0.4 * gain, weakMagnitude: strength * gain }).catch(() => {});
 }

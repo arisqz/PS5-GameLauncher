@@ -88,7 +88,9 @@ export class WebPointer {
     const { x, y } = rightStick();
     const mag = Math.hypot(x, y);
     // Not while the on-screen keyboard (or anything else) is up over the page.
-    const covered = this.typing || !!document.querySelector('#overlays > .overlay:not(.setup):not(.closing)');
+    // (The overlay the page itself is in doesn't count: a sign-in page, ui/weblogin.js.)
+    const host = this.box.closest('#overlays > .overlay');
+    const covered = this.typing || [...document.querySelectorAll('#overlays > .overlay:not(.setup):not(.closing)')].some((o) => o !== host && !(host && host.compareDocumentPosition(o) & Node.DOCUMENT_POSITION_PRECEDING));
     if (mag > DEAD && !covered) {
       if (!this.on) this.onWake();
       if (this.on) {

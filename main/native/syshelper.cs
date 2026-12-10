@@ -53,8 +53,8 @@ namespace PS5GameLauncher
         [MTAThread]
         static void Main()
         {
-            AppDomain.CurrentDomain.UnhandledException += (s, e) => GameWin.ResumeAll();
-            AppDomain.CurrentDomain.ProcessExit += (s, e) => { GameWin.ResumeAll(); Passthrough.ShutDown(); };
+            AppDomain.CurrentDomain.UnhandledException += (s, e) => { GameWin.ResumeAll(); Qos.ReleaseGames(); };
+            AppDomain.CurrentDomain.ProcessExit += (s, e) => { GameWin.ResumeAll(); Qos.ReleaseGames(); Passthrough.ShutDown(); };
             stdout = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
             var stdin = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
             stdout.WriteLine("{\"ready\":true}");
@@ -69,6 +69,7 @@ namespace PS5GameLauncher
             BtScan.Stop();
             Passthrough.ShutDown();
             GameWin.ResumeAll();
+            Qos.ReleaseGames();
         }
 
         /// <summary>Unsolicited event line (no id), e.g. a controller button.</summary>
@@ -160,6 +161,9 @@ namespace PS5GameLauncher
                 case "volume": return new Dictionary<string, object> { { "volume", Audio.GetVolume() }, { "muted", Audio.GetMute() } };
                 case "setVolume": Audio.SetVolume(Int(req, "value", 50)); return true;
                 case "setMute": Audio.SetMute(Bool(req, "value")); return true;
+                case "appVolume": return AppVolume.Get(Str(req, "app"));
+                case "setAppVolume": return AppVolume.Set(Str(req, "app"), Int(req, "value", 50));
+                case "setAppMute": return AppVolume.SetMute(Str(req, "app"), Bool(req, "value"));
                 case "audioOutputs": return Audio.Outputs();
                 case "setAudioOutput": return Audio.SetOutput(Str(req, "device"));
                 case "audioInputs": return Audio.Outputs(1);
@@ -183,7 +187,7 @@ namespace PS5GameLauncher
                 case "procPath": return Procs.ImagePath(Int(req, "pid", 0));
                 case "closeWindows": return Procs.CloseWindows(Int(req, "pid", 0));
                 case "fgGet": return Fg.Get();
-                case "fgSet": return Fg.Set(Long(req, "hwnd"));
+                case "fgSet": return Fg.Set(Long(req, "hwnd"), Int(req, "w", 0) > 0 ? new[] { Int(req, "x", 0), Int(req, "y", 0), Int(req, "w", 0), Int(req, "h", 0) } : null);
                 case "captureWindow": return WindowShot.Capture(Long(req, "hwnd"), Int(req, "width", 1920));
                 case "captureWarm": return WindowShot.Warm();
                 case "captureProc":
@@ -197,10 +201,12 @@ namespace PS5GameLauncher
                 case "passthroughRate": return Passthrough.SetRate(Int(req, "usb", 0), Int(req, "bt", 0));
                 case "passthrough":
                     if (req.ContainsKey("rateUsb")) Passthrough.SetRate(Int(req, "rateUsb", 0), Int(req, "rateBt", 0));
+                    if (req.ContainsKey("gain")) Passthrough.SetGain(Dbl(req, "gain", 1));
                     if (req.ContainsKey("mode")) Passthrough.Configure(Str(req, "mode"));
                     return Passthrough.Enable(Bool(req, "value"));
                 case "passthroughConfig": return Passthrough.Configure(Str(req, "mode"));
                 case "passthroughMute": return Passthrough.SetMuted(Bool(req, "value"));
+                case "padGain": return Passthrough.SetGain(Dbl(req, "value", 1));
                 case "passthroughStatus": return Passthrough.Status();
                 case "dualsenseInfo": return PadInfo.List(Bool(req, "refresh"));
                 case "gamepads": return Pad.Gamepads();
@@ -226,9 +232,13 @@ namespace PS5GameLauncher
                 case "procIo": return Procs.Io(Str(req, "name"));
                 case "appWindows": return Procs.Windows(Str(req, "name"), Str(req, "title"));
                 case "windowCmd": return Procs.WindowCmd(Long(req, "hwnd"), Str(req, "action"));
+                case "storeInstall": return StoreInstalls.Start(Str(req, "productId"), Str(req, "drive"));
+                case "storeVolumes": return StoreInstalls.Volumes();
+                case "storeQueue": return StoreInstalls.Queue();
+                case "storeControl": return StoreInstalls.Control(Str(req, "productId"), Str(req, "action"));
                 case "procQos":
                     var pids = req.ContainsKey("pids") && req["pids"] is System.Collections.ArrayList ? ((System.Collections.ArrayList)req["pids"]).Cast<object>().Select(o => Convert.ToInt32(o)) : Enumerable.Empty<int>();
-                    return Qos.Apply(pids, Bool(req, "eco"), Bool(req, "lower"), Bool(req, "trim"));
+                    return Qos.Apply(pids, Bool(req, "eco"), Bool(req, "lower"), Bool(req, "trim"), Bool(req, "game"));
                 default: throw new ArgumentException("unknown command");
             }
         }
@@ -257,6 +267,144 @@ namespace PS5GameLauncher
                 if (op.Status == AsyncStatus.Error) throw new Exception(op.ErrorCode.Message, op.ErrorCode);
                 if (op.Status == AsyncStatus.Canceled) throw new OperationCanceledException();
             }
+        }
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* Microsoft Store installs                                            */
+    /* ------------------------------------------------------------------ */
+
+    // Xbox PC games (and other Store apps) installed through the Store's own
+    // install service, the one the Xbox app and the Store use: it downloads in
+    // the background with no window, to the Xbox app's install folder. The
+    // launcher starts installs and lists, pauses, resumes and cancels what is
+    // in the service's queue (src-tauri/src/xboxinstalls.rs).
+    static class StoreInstalls
+    {
+        static readonly object Gate = new object();
+        static Windows.ApplicationModel.Store.Preview.InstallControl.AppInstallManager mgr;
+
+        static Windows.ApplicationModel.Store.Preview.InstallControl.AppInstallManager Mgr()
+        {
+            lock (Gate)
+            {
+                if (mgr == null) mgr = new Windows.ApplicationModel.Store.Preview.InstallControl.AppInstallManager();
+                return mgr;
+            }
+        }
+
+        static bool ValidId(string id)
+        {
+            return id != null && id.Length == 12 && id.All(char.IsLetterOrDigit);
+        }
+
+        static Dictionary<string, object> Item(Windows.ApplicationModel.Store.Preview.InstallControl.AppInstallItem it)
+        {
+            var s = it.GetCurrentStatus();
+            string error = null;
+            long hr = 0;
+            try
+            {
+                if (s.ErrorCode != null)
+                {
+                    hr = s.ErrorCode.HResult & 0xFFFFFFFFL;
+                    error = s.ErrorCode.Message;
+                }
+            }
+            catch { }
+            return new Dictionary<string, object>
+            {
+                { "productId", it.ProductId },
+                { "pfn", it.PackageFamilyName },
+                { "type", it.InstallType.ToString() },
+                { "user", it.IsUserInitiated },
+                { "state", s.InstallState.ToString() },
+                { "pct", s.PercentComplete },
+                { "done", (double)s.BytesDownloaded },
+                { "total", (double)s.DownloadSizeInBytes },
+                { "error", error },
+                { "hresult", hr },
+            };
+        }
+
+        /// The drives the Store can install to: the app volumes Windows has
+        /// (the system drive, and those set up for games in the Xbox app).
+        public static object Volumes()
+        {
+            var pm = new Windows.Management.Deployment.PackageManager();
+            string def = null;
+            try { def = pm.GetDefaultPackageVolume().Name; } catch { }
+            var list = new List<object>();
+            foreach (var v in pm.FindPackageVolumes())
+            {
+                list.Add(new Dictionary<string, object>
+                {
+                    { "name", v.Name },
+                    { "path", v.PackageStorePath },
+                    { "offline", v.IsOffline },
+                    { "system", v.IsSystemVolume },
+                    { "default", v.Name == def },
+                });
+            }
+            return list;
+        }
+
+        /// The online app volume on a drive ("G:"), or null.
+        static Windows.Management.Deployment.PackageVolume VolumeOn(string drive)
+        {
+            if (string.IsNullOrEmpty(drive) || drive.Length < 2 || drive[1] != ':') return null;
+            var pm = new Windows.Management.Deployment.PackageManager();
+            return pm.FindPackageVolumes().FirstOrDefault(v => !v.IsOffline && v.PackageStorePath != null && v.PackageStorePath.StartsWith(drive.Substring(0, 2), StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// Install a product (its Store ID), on a drive ("G:", or the Store's
+        /// default when empty): what the service queued, or { error, hresult }.
+        public static object Start(string productId, string drive)
+        {
+            if (!ValidId(productId)) throw new ArgumentException("not a Store product ID");
+            var opts = new Windows.ApplicationModel.Store.Preview.InstallControl.AppInstallOptions();
+            // The launcher shows its own progress and notifications.
+            opts.InstallInProgressToastNotificationMode = Windows.ApplicationModel.Store.Preview.InstallControl.AppInstallationToastNotificationMode.NoToast;
+            opts.CompletedInstallToastNotificationMode = Windows.ApplicationModel.Store.Preview.InstallControl.AppInstallationToastNotificationMode.NoToast;
+            if (!string.IsNullOrEmpty(drive))
+            {
+                var volume = VolumeOn(drive);
+                if (volume == null) return new Dictionary<string, object> { { "error", "no app volume on " + drive }, { "hresult", 0L } };
+                opts.TargetVolume = volume;
+            }
+            try
+            {
+                var items = Async.Await(Mgr().StartProductInstallAsync(productId, "", "PS5GameLauncher", "", opts), 120000);
+                return new Dictionary<string, object> { { "items", items.Select(i => (object)Item(i)).ToList() } };
+            }
+            catch (Exception e)
+            {
+                var inner = e.InnerException ?? e;
+                return new Dictionary<string, object> { { "error", inner.Message }, { "hresult", inner.HResult & 0xFFFFFFFFL } };
+            }
+        }
+
+        /// Everything in the service's queue: installs and updates, the Store's own included.
+        public static object Queue()
+        {
+            return Mgr().AppInstallItems.Select(i => (object)Item(i)).ToList();
+        }
+
+        public static object Control(string productId, string action)
+        {
+            foreach (var it in Mgr().AppInstallItems)
+            {
+                if (!string.Equals(it.ProductId, productId, StringComparison.OrdinalIgnoreCase)) continue;
+                switch (action)
+                {
+                    case "pause": it.Pause(); break;
+                    case "resume": it.Restart(); break;
+                    case "cancel": it.Cancel(); break;
+                    default: throw new ArgumentException("unknown action");
+                }
+                return true;
+            }
+            return false;
         }
     }
 
@@ -343,6 +491,8 @@ namespace PS5GameLauncher
             var tl = s.GetTimelineProperties();
             d["active"] = true;
             d["app"] = s.SourceAppUserModelId;
+            // The app's own volume (the Music card's volume button changes only that app).
+            try { var av = AppVolume.Get(s.SourceAppUserModelId); if (av != null) d["appVolume"] = av; } catch { }
             d["title"] = p.Title;
             d["artist"] = string.IsNullOrEmpty(p.Artist) ? p.AlbumArtist : p.Artist;
             d["album"] = p.AlbumTitle;
@@ -650,6 +800,205 @@ namespace PS5GameLauncher
             var pc = (IPolicyConfig)new PolicyConfigClient();
             for (int role = 0; role < 3; role++) Marshal.ThrowExceptionForHR(pc.SetDefaultEndpoint(id, role));
             return true;
+        }
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* The playing app's own volume (the Volume Mixer's per-app level)     */
+    /* ------------------------------------------------------------------ */
+
+    [ComImport, Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAudioSessionManager2
+    {
+        [PreserveSig] int GetAudioSessionControl(IntPtr sessionGuid, uint flags, out IntPtr control);
+        [PreserveSig] int GetSimpleAudioVolume(IntPtr sessionGuid, uint flags, out IntPtr volume);
+        [PreserveSig] int GetSessionEnumerator(out IAudioSessionEnumerator sessions);
+    }
+
+    [ComImport, Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAudioSessionEnumerator
+    {
+        [PreserveSig] int GetCount(out int count);
+        [PreserveSig] int GetSession(int index, out IAudioSessionControl2 session);
+    }
+
+    [ComImport, Guid("BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAudioSessionControl2
+    {
+        // IAudioSessionControl
+        [PreserveSig] int GetState(out int state);
+        [PreserveSig] int GetDisplayName(out IntPtr name);
+        [PreserveSig] int SetDisplayName(IntPtr name, IntPtr ctx);
+        [PreserveSig] int GetIconPath(out IntPtr path);
+        [PreserveSig] int SetIconPath(IntPtr path, IntPtr ctx);
+        [PreserveSig] int GetGroupingParam(out Guid param);
+        [PreserveSig] int SetGroupingParam(IntPtr param, IntPtr ctx);
+        [PreserveSig] int RegisterAudioSessionNotification(IntPtr client);
+        [PreserveSig] int UnregisterAudioSessionNotification(IntPtr client);
+        // IAudioSessionControl2
+        [PreserveSig] int GetSessionIdentifier(out IntPtr id);
+        [PreserveSig] int GetSessionInstanceIdentifier(out IntPtr id);
+        [PreserveSig] int GetProcessId(out uint pid);
+        [PreserveSig] int IsSystemSoundsSession();
+        [PreserveSig] int SetDuckingPreference(bool optOut);
+    }
+
+    [ComImport, Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface ISimpleAudioVolume
+    {
+        [PreserveSig] int SetMasterVolume(float level, ref Guid ctx);
+        [PreserveSig] int GetMasterVolume(out float level);
+        [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool mute, ref Guid ctx);
+        [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool mute);
+    }
+
+    /// <summary>
+    /// The volume of the app the Music card plays from, and only that app (the
+    /// Volume Mixer's per-app level; the system volume stays as it is). The app
+    /// is the media session's AppUserModelID: a packaged app ("Family!App")
+    /// matches the audio sessions of processes in that package; a desktop app
+    /// ("Spotify.exe", "Chrome", "MSEdge", "Brave", Firefox's hash) those of
+    /// processes with that program name, child processes included (a browser
+    /// plays from its audio process).
+    /// </summary>
+    static class AppVolume
+    {
+        [DllImport("kernel32", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+        [DllImport("kernel32")] static extern bool CloseHandle(IntPtr h);
+        [DllImport("kernel32", CharSet = CharSet.Unicode)] static extern int GetPackageFamilyName(IntPtr h, ref uint len, StringBuilder name);
+
+        static readonly object Gate = new object();
+
+        static string Family(int pid)
+        {
+            var h = OpenProcess(0x1000 /* QUERY_LIMITED_INFORMATION */, false, pid);
+            if (h == IntPtr.Zero) return null;
+            try
+            {
+                uint len = 256;
+                var sb = new StringBuilder((int)len);
+                return GetPackageFamilyName(h, ref len, sb) == 0 ? sb.ToString() : null;
+            }
+            finally
+            {
+                CloseHandle(h);
+            }
+        }
+
+        static bool Matches(string app, int pid, Dictionary<int, string> names)
+        {
+            var a = app.Trim().ToLowerInvariant();
+            if (a.Length == 0) return false;
+            var bang = a.IndexOf('!');
+            if (bang > 0)
+            {
+                var fam = Family(pid);
+                return fam != null && string.Equals(fam, a.Substring(0, bang), StringComparison.OrdinalIgnoreCase);
+            }
+            string exe;
+            if (!names.TryGetValue(pid, out exe))
+            {
+                try { exe = Path.GetFileNameWithoutExtension(Procs.ImagePath(pid) ?? "").ToLowerInvariant(); } catch { exe = ""; }
+                names[pid] = exe;
+            }
+            if (exe.Length == 0) return false;
+            var id = a;
+            var slash = id.LastIndexOfAny(new[] { '\\', '/' });
+            if (slash >= 0) id = id.Substring(slash + 1);
+            if (id.EndsWith(".exe")) id = id.Substring(0, id.Length - 4);
+            if (id == exe || id.StartsWith(exe + ".")) return true;
+            // Firefox names its media session after a hash of its install folder.
+            return exe == "firefox" && System.Text.RegularExpressions.Regex.IsMatch(a, "^[0-9a-f]{16}$");
+        }
+
+        /// <summary>The app's audio sessions on every active playback device.</summary>
+        static List<ISimpleAudioVolume> Find(string app)
+        {
+            var list = new List<ISimpleAudioVolume>();
+            if (string.IsNullOrEmpty(app)) return list;
+            var names = new Dictionary<int, string>();
+            var en = (IMMDeviceEnumerator)new MMDeviceEnumerator();
+            IMMDeviceCollection col;
+            if (en.EnumAudioEndpoints(0 /* render */, 1 /* active */, out col) != 0) return list;
+            uint count;
+            col.GetCount(out count);
+            for (uint i = 0; i < count; i++)
+            {
+                try
+                {
+                    IMMDevice dev;
+                    if (col.Item(i, out dev) != 0) continue;
+                    var iid = typeof(IAudioSessionManager2).GUID;
+                    object o;
+                    if (dev.Activate(ref iid, 23, IntPtr.Zero, out o) != 0) continue;
+                    IAudioSessionEnumerator sessions;
+                    if (((IAudioSessionManager2)o).GetSessionEnumerator(out sessions) != 0) continue;
+                    int n;
+                    sessions.GetCount(out n);
+                    for (int k = 0; k < n; k++)
+                    {
+                        try
+                        {
+                            IAudioSessionControl2 s;
+                            if (sessions.GetSession(k, out s) != 0 || s == null) continue;
+                            if (s.IsSystemSoundsSession() == 0) continue; // S_OK: system sounds
+                            uint pid;
+                            if (s.GetProcessId(out pid) != 0 || pid == 0) continue;
+                            if (Matches(app, (int)pid, names)) list.Add((ISimpleAudioVolume)s);
+                        }
+                        catch { }
+                    }
+                }
+                catch { }
+            }
+            return list;
+        }
+
+        /// <summary>{ volume 0..100, muted } of the app, or null when it has no audio session.</summary>
+        public static object Get(string app)
+        {
+            lock (Gate)
+            {
+                var found = Find(app);
+                if (found.Count == 0) return null;
+                float best = 0;
+                bool muted = true;
+                foreach (var v in found)
+                {
+                    float l;
+                    bool m;
+                    if (v.GetMasterVolume(out l) == 0) best = Math.Max(best, l);
+                    if (v.GetMute(out m) == 0 && !m) muted = false;
+                }
+                return new Dictionary<string, object> { { "volume", (int)Math.Round(best * 100) }, { "muted", muted } };
+            }
+        }
+
+        public static bool Set(string app, int percent)
+        {
+            lock (Gate)
+            {
+                var found = Find(app);
+                var g = Guid.Empty;
+                var level = Math.Max(0, Math.Min(100, percent)) / 100f;
+                foreach (var v in found)
+                {
+                    v.SetMasterVolume(level, ref g);
+                    if (percent > 0) v.SetMute(false, ref g);
+                }
+                return found.Count > 0;
+            }
+        }
+
+        public static bool SetMute(string app, bool mute)
+        {
+            lock (Gate)
+            {
+                var found = Find(app);
+                var g = Guid.Empty;
+                foreach (var v in found) v.SetMute(mute, ref g);
+                return found.Count > 0;
+            }
         }
     }
 
@@ -1398,6 +1747,17 @@ namespace PS5GameLauncher
         static volatile bool shuttingDown;
         static readonly Dictionary<string, Virtual> Pads = new Dictionary<string, Virtual>();
         static readonly HashSet<string> Hidden = new HashSet<string>();
+        /// <summary>Vibration Intensity (Settings): games' haptics and rumble on the real pad are scaled by it (0-1).</summary>
+        public static double Gain = 1;
+
+        public static object SetGain(double g)
+        {
+            Gain = double.IsNaN(g) ? 1 : Math.Max(0, Math.Min(1, g));
+            return true;
+        }
+
+        static byte Scaled(byte v) { return (byte)Math.Round(v * Gain); }
+
         static string hidhide = "unknown"; // ok | missing | denied | error
         static string viiper = "unknown"; // ok | missing | error
         static string lastError = null;
@@ -1574,6 +1934,7 @@ namespace PS5GameLauncher
         /// <summary>Take back what we added (also the leftovers of a run that crashed).</summary>
         public static void RemoveRecorded()
         {
+            PutBackLeftOver();
             var rec = Recorded();
             if (rec.Count == 0 || !OpenHidHide()) return;
             try
@@ -1612,12 +1973,14 @@ namespace PS5GameLauncher
 
         static void UnhideAll()
         {
-            List<string> was;
+            List<string> was, swapped;
             lock (Gate)
             {
                 was = Hidden.ToList();
+                swapped = XboxSwapped.ToList();
                 Hidden.Clear();
                 XboxHidden.Clear();
+                XboxSwapped.Clear();
             }
             if (control == null) return;
             if (!sessionUnsupported) try { Put(CLR_SESSION, null); } catch { }
@@ -1627,6 +1990,13 @@ namespace PS5GameLauncher
             {
                 var i = inst;
                 new Thread(() => RestartDevice(i)) { IsBackground = true, Name = "pad-restart" }.Start();
+            }
+            // Xbox 360-type pads that gave their slot to a virtual pad: restarted
+            // once that one is gone, they're player 1 again.
+            foreach (var inst in swapped)
+            {
+                var i = inst;
+                new Thread(() => { Thread.Sleep(700); RestartDevice(i); }) { IsBackground = true, Name = "pad-restart" }.Start();
             }
             if (restoreInactive)
             {
@@ -1885,6 +2255,7 @@ namespace PS5GameLauncher
             public int LastFullAsk;
             public int GameOutputs;  // output reports the game sent (status, for diagnostics)
             public int XSlot = -1;   // for a real Xbox controller: its XInput slot (helper's view)
+            public string XInst;     // that controller's xusb22 device, when it gave its slot to this pad
             public Lib.X360State XLast; // its last state
             public uint XPacket;     // XInput packet number of that state
             public bool XMuted;
@@ -2421,10 +2792,13 @@ namespace PS5GameLauncher
                 ours = VirtualSlots.Remove(slot);
                 foreach (var k in SlotOfDev.Where(p => p.Value == slot).Select(p => p.Key).ToList()) SlotOfDev.Remove(k);
             }
-            if (!ours) XboxGone(slot);
+            if (!ours && !GivingAway(slot)) XboxGone(slot);
         }
 
         /* ---------------- Xbox controllers ----------------
+           (Turned off for a few hours on 2026-12-08 and back on: without it games
+           like Brawlhalla keep reading the Xbox pad while a menu is open. Why it
+           didn't work in games was its XInput slot, fixed below.)
            A real Xbox controller is handed over like the DualSense, through XInput:
            HidHide hides its XInput device from games (the "XINPUT compatible HID
            device" of an Xbox One/Series controller, the XUSB device of an Xbox 360
@@ -2437,10 +2811,114 @@ namespace PS5GameLauncher
            These devices are never restarted: restarting an Xbox One/Series
            controller took its XInput device away until Windows restarted. */
 
+        static readonly bool XboxPassthrough = true;
         static readonly Dictionary<int, Virtual> XboxPads = new Dictionary<int, Virtual>(); // real XInput slot -> its virtual pad
         static readonly HashSet<int> XboxCreating = new HashSet<int>();
         static readonly HashSet<string> XboxHidden = new HashSet<string>();
         static readonly Guid XusbInterface = new Guid("EC87F1E3-C13B-4100-B5F7-8B84D54260CB");
+
+        /* ---- Player 1 stays player 1 ----
+           An XInput slot belongs to the device (its player light), not to what a
+           game can see: a hidden real pad kept slot 0 and its virtual pad got
+           slot 1, so games that only listen to player 1 got nothing from it
+           (2026-12-08: the user's GameSir did nothing in games, and Steam had the
+           virtual pad in slot 1). So an Xbox 360-type controller (xusb22: Xbox
+           360 pads and receivers, third-party pads in Xbox 360 mode) is taken off
+           while its virtual pad is added, which then gets its slot, and put back
+           (hidden from games, in the next free slot). Taking it off also closes
+           the handles games that were already running had on it. Xbox One/Series
+           controllers are never taken off (see above): their virtual pad stays
+           player 2. Turned off, the real pad is restarted to get the first free
+           slot again (UnhideAll). */
+
+        static readonly HashSet<string> XboxSwapped = new HashSet<string>(StringComparer.OrdinalIgnoreCase); // real pads that gave their slot away
+        static int swapFrom = -1;  // the slot a real pad is giving away
+        static long swapUntil;
+        static Virtual swapPad;    // its virtual pad, while the real one is on its way back
+
+        [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)] static extern int CM_Locate_DevNode(out uint node, string id, int flags);
+        [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)] static extern int CM_Query_And_Remove_SubTree(uint node, out int vetoType, StringBuilder vetoName, int nameLen, int flags);
+        [DllImport("cfgmgr32.dll")] static extern int CM_Setup_DevNode(uint node, int flags);
+        [DllImport("cfgmgr32.dll")] static extern int CM_Get_Parent(out uint parent, uint node, int flags);
+        [DllImport("cfgmgr32.dll")] static extern int CM_Reenumerate_DevNode(uint node, int flags);
+
+        /// <summary>The xusb22 device of the real controller in an XInput slot, when exactly one fits.</summary>
+        static string XusbDeviceOf(int slot)
+        {
+            int vid = Pad.XInputVendor(slot), pid = Pad.XInputProduct(slot);
+            if (vid <= 0 || pid <= 0) return null;
+            var want = string.Format("USB\\VID_{0:X4}&PID_{1:X4}", vid, pid);
+            var hits = Pad.InterfacePaths(XusbInterface).Where(p => !Pad.IsVirtual(p)).Select(Pad.InstancePath)
+                .Where(i => i.StartsWith(want + "\\", StringComparison.OrdinalIgnoreCase) || i.StartsWith(want + "&", StringComparison.OrdinalIgnoreCase))
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            return hits.Count == 1 && ServiceOf(hits[0]) == "xusb22" ? hits[0] : null;
+        }
+
+        static string ServiceOf(string inst)
+        {
+            try
+            {
+                using (var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey("SYSTEM\\CurrentControlSet\\Enum\\" + inst))
+                    return k == null ? null : ((k.GetValue("Service") as string) ?? "").ToLowerInvariant();
+            }
+            catch { return null; }
+        }
+
+        /// <summary>A pad taken off and not yet put back (a run that ended in between leaves it here).</summary>
+        static string TakenOffFile
+        {
+            get { return Path.Combine(Path.GetDirectoryName(RecordFile), "xbox-taken-off.txt"); }
+        }
+
+        /// <summary>Take a device off, like unplugging it, until it's put back (or replugged).</summary>
+        static bool TakeOff(string inst)
+        {
+            uint node;
+            if (CM_Locate_DevNode(out node, inst, 0) != 0) return false;
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(TakenOffFile));
+                File.WriteAllText(TakenOffFile, inst);
+            }
+            catch { }
+            int veto;
+            var name = new StringBuilder(512);
+            if (CM_Query_And_Remove_SubTree(node, out veto, name, name.Capacity, 1 /* CM_REMOVE_UI_NOT_OK */) == 0) return true;
+            try { File.Delete(TakenOffFile); } catch { }
+            return false;
+        }
+
+        static void PutBack(string inst)
+        {
+            uint node;
+            if (CM_Locate_DevNode(out node, inst, 1 /* CM_LOCATE_DEVNODE_PHANTOM */) == 0 && CM_Setup_DevNode(node, 0 /* CM_SETUP_DEVNODE_READY */) != 0)
+            {
+                uint parent;
+                if (CM_Get_Parent(out parent, node, 0) == 0) CM_Reenumerate_DevNode(parent, 1 /* CM_REENUMERATE_SYNCHRONOUS */);
+            }
+            try { File.Delete(TakenOffFile); } catch { }
+        }
+
+        /// <summary>A pad the last run took off and didn't put back: back it goes.</summary>
+        static void PutBackLeftOver()
+        {
+            try
+            {
+                if (File.Exists(TakenOffFile)) PutBack(File.ReadAllText(TakenOffFile).Trim());
+            }
+            catch { }
+        }
+
+        /// <summary>The real pad in this slot is giving it to its virtual pad (it may vanish from it for a moment).</summary>
+        static bool GivingAway(int slot)
+        {
+            lock (Gate) return swapFrom == slot && Environment.TickCount - swapUntil < 0;
+        }
+
+        static bool OnItsWayBack(Virtual v)
+        {
+            lock (Gate) return v != null && swapPad == v && Environment.TickCount - swapUntil < 0;
+        }
 
         /// <summary>A virtual pad for a real Xbox controller is live (the XInput reader polls faster then).</summary>
         public static bool XboxActive
@@ -2451,7 +2929,7 @@ namespace PS5GameLauncher
         /// <summary>Hide every real XInput device from games (called again as controllers connect).</summary>
         public static void HideXboxDevices()
         {
-            if (!Enabled || hidhide != "ok") return;
+            if (!XboxPassthrough || !Enabled || hidhide != "ok") return;
             foreach (var path in Pad.InterfacePaths(XusbInterface))
             {
                 if (Pad.IsVirtual(path)) continue;
@@ -2475,11 +2953,24 @@ namespace PS5GameLauncher
         /// <summary>The XInput reader's state of a real controller: its virtual pad gets it (made on first sight).</summary>
         public static void OnXInput(int slot, uint packet, ushort buttons, byte lt, byte rt, short lx, short ly, short rx, short ry)
         {
-            if (!Enabled || busId < 0 || server == UIntPtr.Zero) return;
+            if (!XboxPassthrough || !Enabled || busId < 0 || server == UIntPtr.Zero) return;
             Virtual v;
             lock (Gate)
             {
-                if (!XboxPads.TryGetValue(slot, out v))
+                if (XboxPads.TryGetValue(slot, out v))
+                {
+                    if (v == swapPad) swapPad = null; // back in its own slot after all
+                }
+                else if (swapPad != null && Environment.TickCount - swapUntil < 0 && XboxPads.TryGetValue(swapFrom, out v) && v == swapPad)
+                {
+                    // The real pad that gave its slot to its virtual pad, back in the next free one.
+                    XboxPads.Remove(swapFrom);
+                    XboxPads[slot] = v;
+                    v.XSlot = slot;
+                    v.Path = "xinput:" + slot;
+                    swapPad = null;
+                }
+                else
                 {
                     // One at a time: the XInput slot a new virtual pad gets is told apart by order.
                     if (XboxCreating.Count > 0) return;
@@ -2499,13 +2990,26 @@ namespace PS5GameLauncher
 
         static void CreateXbox(int slot)
         {
+            string off = null;
             try
             {
                 HideXboxDevices();
+                // An Xbox 360-type pad gives its slot to its virtual pad (above).
+                var inst = hidhide == "ok" ? XusbDeviceOf(slot) : null;
+                if (inst != null)
+                {
+                    lock (Gate)
+                    {
+                        swapFrom = slot;
+                        swapUntil = Environment.TickCount + 15000;
+                    }
+                    if (TakeOff(inst)) off = inst;
+                }
+                Virtual made;
                 lock (Change)
                 {
                     if (!Enabled || busId < 0) return;
-                    var v = new Virtual { Path = "xinput:" + slot, Kind = "xbox360", XSlot = slot };
+                    var v = new Virtual { Path = "xinput:" + slot, Kind = "xbox360", XSlot = slot, XInst = off };
                     XInputExpectVirtual();
                     UIntPtr dev;
                     if (!Lib.CreateXbox360Device(server, out dev, (uint)busId, true, 0, 0, 0))
@@ -2516,13 +3020,39 @@ namespace PS5GameLauncher
                     }
                     v.Dev = dev;
                     v.DevId = dev.ToString();
-                    v.OnRumble = (h, left, right) => Pad.XInputRumble(slot, left, right);
+                    // Its slot can change (above): the rumble goes to wherever the real pad is now.
+                    v.OnRumble = (h, left, right) => Pad.XInputRumble(v.XSlot, left, right);
                     Lib.SetXbox360RumbleCallback(dev, v.OnRumble);
-                    lock (Gate) XboxPads[slot] = v;
+                    lock (Gate)
+                    {
+                        XboxPads[slot] = v;
+                        if (off != null)
+                        {
+                            swapPad = v;
+                            XboxSwapped.Add(off);
+                        }
+                    }
+                    made = v;
                 }
                 Notify();
-                // Its XInput slot shows up shortly: the next pad waits for it.
+                // Its XInput slot shows up shortly: the next pad waits for it, and
+                // the real one for its old slot to be taken.
                 for (int i = 0; i < 40 && ExpectingVirtual; i++) Thread.Sleep(100);
+                if (off != null)
+                {
+                    lock (Gate) swapUntil = Environment.TickCount + 10000;
+                    PutBack(off);
+                    off = null;
+                    // OnXInput hands the virtual pad over to the slot it comes back in.
+                    for (int i = 0; i < 80 && OnItsWayBack(made); i++) Thread.Sleep(100);
+                    if (OnItsWayBack(made))
+                    {
+                        lock (Gate) swapPad = null;
+                        lastError = "Your Xbox controller didn't come back after handing its slot over. Reconnect it once.";
+                        XboxGone(slot);
+                        Notify();
+                    }
+                }
             }
             catch (Exception e)
             {
@@ -2530,7 +3060,12 @@ namespace PS5GameLauncher
             }
             finally
             {
-                lock (Gate) XboxCreating.Remove(slot);
+                if (off != null) PutBack(off);
+                lock (Gate)
+                {
+                    XboxCreating.Remove(slot);
+                    if (swapFrom == slot) swapFrom = -1;
+                }
             }
         }
 
@@ -2542,6 +3077,8 @@ namespace PS5GameLauncher
             {
                 if (!XboxPads.TryGetValue(slot, out v)) return;
                 XboxPads.Remove(slot);
+                // Gone (or off): it comes back in the first free slot by itself.
+                if (v.XInst != null) XboxSwapped.Remove(v.XInst);
             }
             ThreadPool.QueueUserWorkItem(_ =>
             {
@@ -2662,8 +3199,8 @@ namespace PS5GameLauncher
             var p = new byte[47];
             p[0] = 0x01 | 0x02; // rumble (compatible vibration)
             p[1] = (byte)(lights ? 0x04 | 0x10 : 0); // lightbar + player lights (left alone for Xbox / DS4 without a colour)
-            p[2] = small;
-            p[3] = large;
+            p[2] = Scaled(small);
+            p[3] = Scaled(large);
             p[43] = players;
             p[44] = r;
             p[45] = g;
@@ -2689,6 +3226,8 @@ namespace PS5GameLauncher
                 p[0] |= 0x02; // rumble, not haptics
                 if (v.VibrationV2) p[38] |= 0x04;
                 else p[0] |= 0x01;
+                p[2] = Scaled(p[2]);
+                p[3] = Scaled(p[3]);
             }
             v.Out.Post(p);
         }
@@ -2907,8 +3446,8 @@ namespace PS5GameLauncher
                         sumLeft += (short)(pcm[i] | pcm[i + 1] << 8);
                         sumRight += (short)(pcm[i + 2] | pcm[i + 3] << 8);
                         if (++n < Factor) continue;
-                        frames[filled++] = (byte)(sbyte)(sumLeft / Factor >> 8);
-                        frames[filled++] = (byte)(sbyte)(sumRight / Factor >> 8);
+                        frames[filled++] = (byte)(sbyte)((int)(sumLeft / Factor * Gain) >> 8);
+                        frames[filled++] = (byte)(sbyte)((int)(sumRight / Factor * Gain) >> 8);
                         sumLeft = sumRight = n = 0;
                         if (filled < frames.Length) continue;
                         filled = 0;
@@ -3167,8 +3706,8 @@ namespace PS5GameLauncher
                         l += frames[f * 4 + 2];
                         r += frames[f * 4 + 3];
                     }
-                    b.Haptics[i * 2] = (byte)(sbyte)(l / 16 >> 8);
-                    b.Haptics[i * 2 + 1] = (byte)(sbyte)(r / 16 >> 8);
+                    b.Haptics[i * 2] = (byte)(sbyte)((int)(l / 16 * Passthrough.Gain) >> 8);
+                    b.Haptics[i * 2 + 1] = (byte)(sbyte)((int)(r / 16 * Passthrough.Gain) >> 8);
                 }
                 return b;
             }
@@ -3405,7 +3944,7 @@ namespace PS5GameLauncher
                     { "muted", Muted },
                     { "hidhide", hidhide },
                     { "viiper", viiper },
-                    { "devices", Pads.Count + XboxPads.Count },
+                    { "devices", Pads.Count + XboxPads.Count }, { "gain", Gain },
                     { "xbox", XboxPads.Count },
                     { "emulation", emulation },
                     { "allowed", allowed.ToArray() },
@@ -3819,6 +4358,14 @@ namespace PS5GameLauncher
             {
                 if (pcm.Length < count) pcm = new byte[count];
                 Marshal.Copy(data, pcm, 0, count);
+                // Channels 3-4 are the haptics (Vibration Intensity); 1-2 the headset's sound.
+                var g = Passthrough.Gain;
+                if (g < 0.999)
+                    for (int i = 0; i + FrameBytes <= count; i += FrameBytes)
+                    {
+                        Scale(pcm, i + 4, g);
+                        Scale(pcm, i + 6, g);
+                    }
                 for (int i = 0; i < count; i++)
                 {
                     ring[(head + fill) % ring.Length] = pcm[i];
@@ -3832,6 +4379,13 @@ namespace PS5GameLauncher
                     fill -= drop;
                 }
             }
+        }
+
+        static void Scale(byte[] b, int o, double g)
+        {
+            var v = (short)Math.Round((short)(b[o] | b[o + 1] << 8) * g);
+            b[o] = (byte)v;
+            b[o + 1] = (byte)(v >> 8);
         }
 
         int Take(byte[] dst, int max)
@@ -3945,9 +4499,18 @@ namespace PS5GameLauncher
         static volatile bool lastBluetooth;
         static int played;
 
-        /// <summary>A button or stick of a PlayStation pad moved (the HID reader): haptics go to it.</summary>
-        public static void Pressed(string path, bool bluetooth)
+        /// <summary>
+        /// A button or stick of a PlayStation pad moved (the HID reader): haptics go to
+        /// it if it has voice coils (hd: a DualSense). A DualShock 4 has none, and over
+        /// USB its audio device is its headset jack: they'd be heard there.
+        /// </summary>
+        public static void Pressed(string path, bool bluetooth, bool hd)
         {
+            if (!hd)
+            {
+                lastPad = null;
+                return;
+            }
             lastBluetooth = bluetooth;
             lastPad = path;
         }
@@ -4352,10 +4915,13 @@ namespace PS5GameLauncher
 
         // The kind of controller pressed last ("ps" for PlayStation pads read over HID), for button prompts.
         static string lastKind = "xbox";
+        // Whether it has HD haptics (a DualSense; a DualShock 4 doesn't): the menus rumble the others.
+        static bool lastHd;
+        static readonly HashSet<string> HdSources = new HashSet<string>();
 
         static void Emit(string evt, string action, bool repeat)
         {
-            var d = new Dictionary<string, object> { { "event", evt }, { "kind", lastKind } };
+            var d = new Dictionary<string, object> { { "event", evt }, { "kind", lastKind }, { "hd", lastHd } };
             if (action != null) d["action"] = action;
             if (repeat) d["repeat"] = true;
             Program.Emit(d);
@@ -4370,7 +4936,11 @@ namespace PS5GameLauncher
                 if (Prev.TryGetValue(src, out prev) && prev == mask) return;
                 Prev[src] = mask;
                 var pressed = mask & ~prev;
-                if (pressed != 0) lastKind = src.StartsWith("h") ? "ps" : "xbox";
+                if (pressed != 0)
+                {
+                    lastKind = src.StartsWith("h") ? "ps" : "xbox";
+                    lastHd = HdSources.Contains(src);
+                }
                 for (var i = 0; i < Bits.Length; i++)
                 {
                     var bit = Bits[i];
@@ -4653,6 +5223,18 @@ namespace PS5GameLauncher
                 }
             }
             return list;
+        }
+
+        /// <summary>USB vendor id of the controller in an XInput slot (-1: unknown).</summary>
+        public static int XInputVendor(int slot)
+        {
+            if (xinputCaps == null) return -1;
+            try
+            {
+                XINPUT_CAPABILITIES_EX c;
+                return xinputCaps(1, (uint)slot, 0, out c) == 0 ? c.VendorId : -1;
+            }
+            catch { return -1; }
         }
 
         /// <summary>USB product id of the controller in an XInput slot (-1: unknown).</summary>
@@ -4981,6 +5563,8 @@ namespace PS5GameLauncher
         static void HidReader(string path, string pid)
         {
             var src = "h" + path.GetHashCode();
+            var hd = pid == "0ce6" || pid == "0df2";
+            if (hd) lock (Gate) HdSources.Add(src);
             try
             {
                 using (var h = CreateFile(path, 0x80000000, 0x1 | 0x2, IntPtr.Zero, 3, 0, IntPtr.Zero))
@@ -5009,7 +5593,7 @@ namespace PS5GameLauncher
                         {
                             Update(src, mask);
                             Stick(src, (rx - 128) / 128.0, (ry - 128) / 128.0);
-                            if (mask > 0) UiHaptics.Pressed(path, bt);
+                            if (mask > 0) UiHaptics.Pressed(path, bt, hd);
                         }
                         PadInfo.OnReport(path, buf, read);
                         Passthrough.OnReport(path, pid, buf, read);
@@ -6096,8 +6680,19 @@ namespace PS5GameLauncher
             return list;
         }
 
-        /// <summary>Bring a window to the foreground (the usual AttachThreadInput technique).</summary>
-        public static bool Set(long hwnd)
+        [DllImport("user32")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
+        [DllImport("user32")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr ctx);
+
+        /// <summary>
+        /// Bring a window to the foreground (the usual AttachThreadInput technique).
+        /// onto (x, y, w, h; physical pixels): where the window goes first, for a
+        /// game that was in exclusive fullscreen there. Losing the focus, such a
+        /// game leaves fullscreen and gets the windowed place it had before it
+        /// went fullscreen back (or minimizes, keeping that place); going
+        /// fullscreen again it picks the monitor that window is on, sometimes
+        /// another one (at that monitor's resolution).
+        /// </summary>
+        public static bool Set(long hwnd, int[] onto = null)
         {
             var h = new IntPtr(hwnd);
             if (!IsWindow(h)) return false;
@@ -6109,7 +6704,22 @@ namespace PS5GameLauncher
             var attached = fgThread != 0 && fgThread != me && AttachThreadInput(me, fgThread, true);
             try
             {
-                if (IsIconic(h)) ShowWindow(h, 9);
+                if (onto != null)
+                {
+                    var old = SetThreadDpiAwarenessContext(new IntPtr(-4)); // per-monitor v2: real pixels
+                    try
+                    {
+                        if (IsIconic(h)) ShowWindow(h, 4 /* SW_SHOWNOACTIVATE */);
+                        RECT r;
+                        if (!GetWindowRect(h, out r) || r.L != onto[0] || r.T != onto[1] || r.R - r.L != onto[2] || r.B - r.T != onto[3])
+                            SetWindowPos(h, IntPtr.Zero, onto[0], onto[1], onto[2], onto[3], 0x0010 /* NOACTIVATE */ | 0x0004 /* NOZORDER */);
+                    }
+                    finally
+                    {
+                        if (old != IntPtr.Zero) SetThreadDpiAwarenessContext(old);
+                    }
+                }
+                else if (IsIconic(h)) ShowWindow(h, 9);
                 BringWindowToTop(h);
                 SetForegroundWindow(h);
                 if (GetForegroundWindow() != h)
@@ -6252,10 +6862,16 @@ namespace PS5GameLauncher
     /* The launcher's own processes while a game runs                      */
     /* ------------------------------------------------------------------ */
 
-    // Only ever called with the launcher's own (Electron) process ids. While a
-    // game is in front they get Windows' efficiency mode (EcoQoS: efficient
-    // cores, low clocks, no high-resolution timer requests) and a lower
-    // priority, and their memory is trimmed, so the game gets the machine.
+    // The launcher's own (WebView2) processes: while a game is in front they get
+    // Windows' efficiency mode (EcoQoS: efficient cores, low clocks, no
+    // high-resolution timer requests) and a lower priority, and their memory is
+    // trimmed, so the game gets the machine.
+    // And the other way round (game): while the launcher is in front of a
+    // running game, the game gets efficiency mode and a lower priority, so the
+    // launcher's drawing gets the fast cores. A game that kept ~3 threads busy
+    // behind Home (Brawlhalla) left WebView2's compositor thread running 15-50x
+    // slower in bursts, while the launcher's other threads ran normally
+    // (2026-12-09); a game that idles in the background (HFW) didn't.
     static class Qos
     {
         [StructLayout(LayoutKind.Sequential)]
@@ -6265,35 +6881,102 @@ namespace PS5GameLauncher
         [DllImport("kernel32")] static extern bool CloseHandle(IntPtr h);
         [DllImport("kernel32", SetLastError = true)] static extern bool SetProcessInformation(IntPtr h, int cls, ref PROCESS_POWER_THROTTLING_STATE info, int size);
         [DllImport("kernel32", SetLastError = true)] static extern bool SetPriorityClass(IntPtr h, uint cls);
+        [DllImport("kernel32", SetLastError = true)] static extern uint GetPriorityClass(IntPtr h);
         [DllImport("psapi", SetLastError = true)] static extern bool EmptyWorkingSet(IntPtr h);
+
+        // pid -> its own priority class before it was lowered (put back as it was).
+        static readonly Dictionary<int, uint> saved = new Dictionary<int, uint>();
+        // Games put in efficiency mode (given back if the launcher goes away).
+        static readonly HashSet<int> games = new HashSet<int>();
 
         const uint SET_QUOTA = 0x0100, SET_INFORMATION = 0x0200, QUERY_LIMITED = 0x1000;
         const uint NORMAL_PRIORITY = 0x20, BELOW_NORMAL_PRIORITY = 0x4000;
         const uint EXECUTION_SPEED = 0x1, IGNORE_TIMER_RESOLUTION = 0x4;
 
-        /// <summary>eco: efficiency mode on/off (off = Windows decides again). trim: page out what isn't in use.</summary>
-        public static int Apply(IEnumerable<int> pids, bool eco, bool lower, bool trim)
+        /// <summary>
+        /// eco: efficiency mode on, or explicitly off. (Off used to mean "Windows
+        /// decides", and WebView2's renderer and GPU processes have no windows of
+        /// their own: Windows' heuristics could keep them throttled after a game.)
+        /// lower: below-normal priority; otherwise each process gets back the
+        /// priority it had before (WebView2 runs its GPU process above normal and
+        /// a hidden page's renderer at idle: setting them all to normal after a
+        /// game left the GPU process, which draws every frame, below where
+        /// Chromium wants it for the rest of the session).
+        /// trim: page out what isn't in use.
+        /// game: a game process; efficiency mode off then means "Windows decides",
+        /// as it was before we touched it.
+        /// </summary>
+        public static int Apply(IEnumerable<int> pids, bool eco, bool lower, bool trim, bool game = false)
         {
             var n = 0;
-            foreach (var pid in pids)
+            lock (saved)
             {
-                var h = OpenProcess(SET_QUOTA | SET_INFORMATION | QUERY_LIMITED, false, pid);
-                if (h == IntPtr.Zero) continue;
-                try
+                foreach (var pid in pids)
                 {
-                    var mask = EXECUTION_SPEED | IGNORE_TIMER_RESOLUTION;
-                    var st = new PROCESS_POWER_THROTTLING_STATE { Version = 1, ControlMask = eco ? mask : 0, StateMask = eco ? mask : 0 };
-                    SetProcessInformation(h, 4 /* ProcessPowerThrottling */, ref st, Marshal.SizeOf(typeof(PROCESS_POWER_THROTTLING_STATE)));
-                    SetPriorityClass(h, eco && lower ? BELOW_NORMAL_PRIORITY : NORMAL_PRIORITY);
-                    if (trim) EmptyWorkingSet(h);
-                    n++;
+                    var h = OpenProcess(SET_QUOTA | SET_INFORMATION | QUERY_LIMITED, false, pid);
+                    if (h == IntPtr.Zero) continue;
+                    try
+                    {
+                        var mask = EXECUTION_SPEED | IGNORE_TIMER_RESOLUTION;
+                        var st = new PROCESS_POWER_THROTTLING_STATE { Version = 1, ControlMask = !eco && game ? 0 : mask, StateMask = eco ? mask : 0 };
+                        if (game)
+                        {
+                            if (eco) games.Add(pid);
+                            else games.Remove(pid);
+                        }
+                        SetProcessInformation(h, 4 /* ProcessPowerThrottling */, ref st, Marshal.SizeOf(typeof(PROCESS_POWER_THROTTLING_STATE)));
+                        if (eco && lower)
+                        {
+                            // (Lowered again before being put back: keep the first, its own.)
+                            if (!saved.ContainsKey(pid))
+                            {
+                                var own = GetPriorityClass(h);
+                                if (own != 0) saved[pid] = own;
+                            }
+                            SetPriorityClass(h, BELOW_NORMAL_PRIORITY);
+                        }
+                        else
+                        {
+                            // Only if it's still at ours: Chromium sets a page's
+                            // renderer itself as it shows or hides (the quick menu
+                            // shows as the launcher wakes), and its call wins.
+                            // (Never lowered by us: left as Chromium set it.)
+                            uint own;
+                            if (saved.TryGetValue(pid, out own))
+                            {
+                                if (GetPriorityClass(h) == BELOW_NORMAL_PRIORITY) SetPriorityClass(h, own);
+                                saved.Remove(pid);
+                            }
+                        }
+                        if (trim) EmptyWorkingSet(h);
+                        n++;
+                    }
+                    finally
+                    {
+                        CloseHandle(h);
+                    }
                 }
-                finally
+                // Processes that have gone meanwhile (a pid may be reused later).
+                foreach (var pid in saved.Keys.Concat(games).Distinct().ToList())
                 {
-                    CloseHandle(h);
+                    var h = OpenProcess(QUERY_LIMITED, false, pid);
+                    if (h == IntPtr.Zero)
+                    {
+                        saved.Remove(pid);
+                        games.Remove(pid);
+                    }
+                    else CloseHandle(h);
                 }
             }
             return n;
+        }
+
+        /// <summary>Never leave a game slowed down: give every game back its own mode.</summary>
+        public static void ReleaseGames()
+        {
+            List<int> list;
+            lock (saved) list = games.ToList();
+            if (list.Count > 0) Apply(list, false, false, false, true);
         }
     }
 

@@ -36,6 +36,23 @@ pub struct OverlayState {
     leaving: AtomicBool,
     /// The page shows the game's picture (overlay:cover answered).
     covered: AtomicBool,
+    /// This menu is over a game in exclusive fullscreen, which no window can
+    /// be drawn over: the game's picture is under the menu (it minimizes once
+    /// the menu has the focus), and it goes back onto its monitor after.
+    exclusive: AtomicBool,
+    /// The last game window seen in exclusive fullscreen, and its monitor.
+    fullscreen: Mutex<Option<(i64, (i32, i32, i32, i32))>>,
+    /// That game's picture as the menu opened (a JPEG data URL).
+    backdrop: Mutex<Option<String>>,
+    /// The page has the picture up (overlay:backdrop answered).
+    backdrop_up: AtomicBool,
+    /// When the menu last handed the screen back to that game (hide_now):
+    /// for a few seconds it may still be on its way back into fullscreen.
+    returned_at: AtomicI64,
+    /// That game's last good picture (its window, the data URL): a menu opened
+    /// while it's on its way back, and Continue while it's minimized (neither
+    /// can capture it then), show this one.
+    picture: Mutex<Option<(i64, String)>>,
 }
 
 fn state(app: &AppHandle) -> &OverlayState {
@@ -252,10 +269,74 @@ pub async fn show(app: &AppHandle, info: Value) {
     o.leaving.store(false, Ordering::SeqCst);
     o.covered.store(false, Ordering::SeqCst);
     o.visible.store(true, Ordering::SeqCst);
-    let (rect, prev) = target_rect(app).await;
-    *o.prev_foreground.lock().unwrap() = prev;
-    send_to(app, LABEL, "overlay:open", info);
+    let (mut rect, mut prev) = target_rect(app).await;
     let hwnd = games::hwnd_of(&win);
+    // Opened again while an exclusive-fullscreen game is still on its way
+    // back from the last menu (this window may still be up, and the game not
+    // fullscreen yet): that game is still the one under the menu. (Without
+    // this the menu took itself for the game: no picture, and closing it gave
+    // the focus to itself, leaving the game frozen behind it.)
+    let returning = (*o.fullscreen.lock().unwrap()).filter(|(g, _)| now_ms() - o.returned_at.load(Ordering::SeqCst) < 5000 && winapi::is_window(*g as isize));
+    if let Some((g, _)) = returning {
+        if prev.is_none_or(|h| h == g || h as isize == hwnd || h as isize == games::main_hwnd(app)) {
+            prev = Some(g);
+        }
+    }
+    *o.prev_foreground.lock().unwrap() = prev;
+    // A game in exclusive fullscreen: no window shows over it, and it
+    // minimizes once the menu has the focus (the desktop showed through the
+    // menu). Its picture is taken first and goes under the menu, so the game
+    // looks paused; when the menu closes it goes back onto this monitor.
+    let mut info = info;
+    let game = prev.filter(|h| *h as isize != hwnd && *h as isize != games::main_hwnd(app));
+    let fullscreen_now = game.is_some() && winapi::exclusive_fullscreen();
+    let on_its_way = game.is_some() && returning.is_some_and(|(g, _)| Some(g) == game);
+    let exclusive = fullscreen_now || on_its_way;
+    o.exclusive.store(exclusive, Ordering::SeqCst);
+    o.backdrop_up.store(false, Ordering::SeqCst);
+    *o.backdrop.lock().unwrap() = None;
+    if let Some(g) = game.filter(|_| exclusive) {
+        // On its way back it may still be minimized or on its windowed place:
+        // its own monitor is the one it had.
+        match returning.filter(|_| on_its_way) {
+            Some((_, r)) => rect = r,
+            None => {
+                if let Some(m) = winapi::window_monitor_rect(g as isize) {
+                    rect = m;
+                }
+            }
+        }
+        *o.fullscreen.lock().unwrap() = Some((g, rect));
+        // Not fullscreen yet (or minimized): its window has no good picture
+        // now, so the last one stands in.
+        let fresh = if fullscreen_now && !winapi::is_iconic(g as isize) {
+            l.system
+                .request("captureWindow", serde_json::json!({ "hwnd": g, "width": rect.2.clamp(640, 3840) }), 900)
+                .await
+                .ok()
+                .and_then(|v| v["data"].as_str().map(|d| format!("data:image/jpeg;base64,{d}")))
+        } else {
+            None
+        };
+        if let Some(f) = &fresh {
+            *o.picture.lock().unwrap() = Some((g, f.clone()));
+        }
+        let frame = fresh.or_else(|| o.picture.lock().unwrap().as_ref().filter(|(h, _)| *h == g).map(|(_, p)| p.clone()));
+        // (Without a picture: black rather than the desktop.)
+        info["backdrop"] = frame.clone().map_or(Value::Bool(true), Value::String);
+        *o.backdrop.lock().unwrap() = frame;
+        crate::debug::note("overlay", serde_json::json!({ "exclusive": true, "picture": o.backdrop.lock().unwrap().is_some() }));
+    }
+    send_to(app, LABEL, "overlay:open", info);
+    if exclusive {
+        // Shown once the page has the picture up (0.3 s at most).
+        for _ in 0..30 {
+            if o.backdrop_up.load(Ordering::SeqCst) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
     winapi::show_topmost_at(hwnd, rect);
     winapi::move_top(hwnd);
     {
@@ -281,6 +362,10 @@ pub async fn show(app: &AppHandle, info: Value) {
     }
     page_focus(&win);
     let token = o.focus_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    if exclusive {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move { keep_game_down(&app, token).await });
+    }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         loop {
@@ -299,6 +384,29 @@ pub async fn show(app: &AppHandle, info: Value) {
             }
         }
     });
+}
+
+/// An exclusive-fullscreen game that lost the focus to the menu leaves
+/// fullscreen: some minimize, some go back to the windowed place they had
+/// before (another monitor, even), some keep the screen (and the menu can't be
+/// seen). Minimized, all of them stay out of sight until the menu closes
+/// (hide_now puts them back onto their monitor). Watched for the first second.
+async fn keep_game_down(app: &AppHandle, token: u64) {
+    let Some(g) = state(app).fullscreen.lock().unwrap().map(|(g, _)| g as isize) else { return };
+    let mut noted = false;
+    for _ in 0..20 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        if !visible(app) || state(app).focus_gen.load(Ordering::SeqCst) != token || !winapi::is_window(g) {
+            return;
+        }
+        if winapi::foreground_hwnd() != g && !winapi::is_iconic(g) {
+            if !noted {
+                noted = true;
+                crate::debug::note("overlay", serde_json::json!({ "minimized": true }));
+            }
+            winapi::minimize_quietly(g);
+        }
+    }
 }
 
 /// The window that was in front when the menu opened: the game's.
@@ -369,6 +477,35 @@ pub fn set_covered(app: &AppHandle) {
     state(app).covered.store(true, Ordering::SeqCst);
 }
 
+/// The page has the exclusive-fullscreen game's picture up (overlay:backdrop).
+pub fn set_backdrop_up(app: &AppHandle) {
+    state(app).backdrop_up.store(true, Ordering::SeqCst);
+}
+
+/// The exclusive-fullscreen game's picture taken as this menu opened (the
+/// game is minimized behind it, so it can't be captured now).
+pub fn backdrop(app: &AppHandle) -> Option<String> {
+    if !visible(app) {
+        return None;
+    }
+    state(app).backdrop.lock().unwrap().clone()
+}
+
+/// The last good picture of `pid`'s exclusive-fullscreen window, taken as a
+/// menu opened over it: Continue's wave shows it while the game is minimized.
+pub fn picture_of(app: &AppHandle, pid: u32) -> Option<String> {
+    let (h, _) = fullscreen_window_of(app, pid)?;
+    state(app).picture.lock().unwrap().as_ref().filter(|(g, _)| *g as isize == h).map(|(_, p)| p.clone())
+}
+
+/// The window of `pid` last seen in exclusive fullscreen, and its monitor:
+/// Continue brings it back onto that monitor (see focus_window_onto).
+pub fn fullscreen_window_of(app: &AppHandle, pid: u32) -> Option<(isize, (i32, i32, i32, i32))> {
+    let (h, rect) = (*state(app).fullscreen.lock().unwrap())?;
+    let h = h as isize;
+    (winapi::is_window(h) && winapi::window_pid(h) == pid).then_some((h, rect))
+}
+
 pub fn leaving(app: &AppHandle) -> bool {
     visible(app) && state(app).leaving.load(Ordering::SeqCst)
 }
@@ -398,7 +535,7 @@ pub fn request_close(app: &AppHandle) {
 pub async fn hide_now(app: &AppHandle, restore_focus: bool) {
     let l = launcher(app);
     let o = state(app);
-    o.hide_gen.fetch_add(1, Ordering::SeqCst);
+    let gen = o.hide_gen.fetch_add(1, Ordering::SeqCst) + 1;
     o.leaving.store(false, Ordering::SeqCst);
     o.covered.store(false, Ordering::SeqCst);
     let Some(win) = app.get_webview_window(LABEL) else { return };
@@ -409,6 +546,40 @@ pub async fn hide_now(app: &AppHandle, restore_focus: bool) {
     {
         let sys = l.system.clone();
         tauri::async_runtime::spawn(async move { sys.set_pad_forward(false).await });
+    }
+    // Back to a game that was in exclusive fullscreen: the game first, onto
+    // its own monitor, while this window still shows its picture (the
+    // desktop never shows in between); this window goes once it's back.
+    let exclusive = o.exclusive.swap(false, Ordering::SeqCst);
+    let fullscreen = *o.fullscreen.lock().unwrap();
+    let prev = *o.prev_foreground.lock().unwrap();
+    if let Some((g, rect)) = fullscreen.filter(|(g, _)| exclusive && restore_focus && prev == Some(*g) && winapi::is_window(*g as isize)) {
+        o.prev_foreground.lock().unwrap().take();
+        o.returned_at.store(now_ms(), Ordering::SeqCst);
+        // Resume a paused game before it gets focus back.
+        on_visibility(app, false).await;
+        l.system.focus_window_onto(g as isize, rect).await;
+        for _ in 0..30 {
+            if winapi::foreground_hwnd() == g as isize && !winapi::is_iconic(g as isize) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        // (Its first fullscreen frames.)
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        if o.hide_gen.load(Ordering::SeqCst) != gen {
+            return; // a new menu opened meanwhile
+        }
+        send_to(app, LABEL, "overlay:hidden", Value::Null);
+        if o.toast_until.load(Ordering::SeqCst) > now_ms() {
+            let _ = win.set_ignore_cursor_events(true);
+            o.toast_shown.store(true, Ordering::SeqCst);
+            hold_for_toasts(app);
+        } else {
+            winapi::hide_window(games::hwnd_of(&win));
+            awake(app, false);
+        }
+        return;
     }
     // Whatever is still open in the page goes too (it opened the launcher, or
     // the game ended), so it never shows up again with the next menu or toast.
@@ -426,7 +597,7 @@ pub async fn hide_now(app: &AppHandle, restore_focus: bool) {
     }
     // Resume a paused game before it gets focus back.
     on_visibility(app, false).await;
-    let prev = o.prev_foreground.lock().unwrap().take();
+    let prev = o.prev_foreground.lock().unwrap().take().filter(|h| *h as isize != games::hwnd_of(&win));
     if restore_focus {
         if let Some(h) = prev {
             l.system.focus_window(h as isize).await;

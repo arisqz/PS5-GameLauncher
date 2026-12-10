@@ -56,7 +56,7 @@ pub fn on_helper_event(app: &AppHandle, event: &str, msg: Value) {
         }
         "pad" => {
             let Some(action) = msg.get("action").filter(|a| truthy(a)) else { return };
-            let payload = json!({ "action": action, "repeat": truthy(&msg["repeat"]), "kind": msg["kind"] });
+            let payload = json!({ "action": action, "repeat": truthy(&msg["repeat"]), "kind": msg["kind"], "hd": truthy(&msg["hd"]) });
             // (Its window going, playing the wave back to Home: the launcher's.)
             if overlay::visible(app) && !overlay::leaving(app) {
                 send_to(app, "overlay", "pad:action", payload);
@@ -270,7 +270,7 @@ pub async fn apply_passthrough(app: &AppHandle, force: bool) -> Value {
         *prev = Some(want);
     }
     let rate = |k: &str| crate::util::num(&setting(app, k)) as i64;
-    let args = json!({ "value": want, "mode": emulation_for(app), "rateUsb": rate("padRateUsb"), "rateBt": rate("padRateBt") });
+    let args = json!({ "value": want, "mode": emulation_for(app), "rateUsb": rate("padRateUsb"), "rateBt": rate("padRateBt"), "gain": vibration_gain(app) });
     *l.controller.applied_emulation.lock().unwrap() = args["mode"].as_str().map(str::to_string);
     *l.system.passthrough_args.lock().unwrap() = want.then(|| args.clone());
     let mut st = l.system.request("passthrough", args, 15000).await.unwrap_or_else(|e| json!({ "enabled": false, "error": e }));
@@ -308,6 +308,37 @@ pub fn update_passthrough_mute(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         let _ = sys.request("passthroughMute", json!({ "value": muted }), 8000).await;
     });
+}
+
+/// Settings › Accessories › Controllers › Vibration Intensity, as a gain (the
+/// PS5's Strong / Medium / Weak). The launcher's menus scale their own
+/// haptics and rumble by it; with controller passthrough the helper scales
+/// the games' haptics and rumble on the real pad too.
+pub fn vibration_gain(app: &AppHandle) -> f64 {
+    match setting(app, "vibrationIntensity").as_str() {
+        Some("weak") => 0.3,
+        Some("medium") => 0.6,
+        _ => 1.0,
+    }
+}
+
+pub fn apply_gain(app: &AppHandle) {
+    let l = launcher(app);
+    let gain = vibration_gain(app);
+    if let Some(a) = l.system.passthrough_args.lock().unwrap().as_mut() {
+        a["gain"] = json!(gain);
+    }
+    let sys = l.system.clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = sys.request("padGain", json!({ "value": gain }), 8000).await;
+    });
+}
+
+/// HidHide and VIIPER's driver (usbip-win2) are both installed: what Block
+/// Controller in Games needs.
+pub fn blocking_drivers_installed() -> bool {
+    let hklm = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE);
+    ["HidHide", "usbip2_ude"].iter().all(|s| hklm.open_subkey(format!(r"SYSTEM\CurrentControlSet\Services\{s}")).is_ok())
 }
 
 /// Pad rates changed in Settings.

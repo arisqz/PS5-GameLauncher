@@ -7,6 +7,7 @@ const ctx = canvas.getContext('2d', { alpha: false });
 let mode = 'animated';
 let visible = true;
 let raf = 0;
+let timer = 0;
 let last = 0;
 let t0 = performance.now();
 let W = 0;
@@ -111,20 +112,24 @@ function step(now) {
   raf = 0;
   if (!visible || mode !== 'animated') return;
   const dt = Math.min(0.1, (now - last) / 1000);
-  if (now - last >= 32) {
-    for (const p of particles) {
-      p.y -= p.vy * dt;
-      p.x += p.vx * dt;
-      if (p.y < -10 || p.x < -10 || p.x > W + 10) Object.assign(p, spawn(false));
-    }
-    drawFrame(now);
-    last = now;
+  for (const p of particles) {
+    p.y -= p.vy * dt;
+    p.x += p.vx * dt;
+    if (p.y < -10 || p.x < -10 || p.x > W + 10) Object.assign(p, spawn(false));
   }
-  raf = requestAnimationFrame(step);
+  drawFrame(now);
+  last = now;
+  // ~30 frames a second, waiting off the frame loop in between: asking for
+  // every frame (360 a second on a 360 Hz screen) ran the page's own frame each
+  // time, for a draw every twelfth.
+  timer = setTimeout(() => {
+    timer = 0;
+    if (!raf) raf = requestAnimationFrame(step);
+  }, 1000 / 30 - 6);
 }
 
 function kick() {
-  if (!raf && visible && mode === 'animated') {
+  if (!raf && !timer && visible && mode === 'animated') {
     last = performance.now();
     raf = requestAnimationFrame(step);
   }

@@ -1,8 +1,8 @@
 // First-time setup, like a new PS5's: a full-screen flow over the Settings
 // light rays and the welcome screen's particles, the first thing a new user
 // sees. Choosing the language comes first and can't be skipped; the rest
-// (the design, better artwork, Discord, game folders, sounds, game theme
-// music) can.
+// (the design, Discord, game folders, sounds, game theme music) can.
+// (Artwork needs no step: SteamGridDB comes built in, see src-tauri/src/sgdb.rs.)
 // Progress shows bottom left, one bar per part, as on the PS5.
 //
 // Shown by app.js at start-up while setupDone isn't set (over the boot stage,
@@ -24,17 +24,14 @@ import { LANGUAGES, t } from '../i18n.js';
 import { party, loadDiscord, discordSetup } from '../discord.js';
 import { loadYtdlp } from '../thememusic.js';
 import { discordItems, themeMusicItems, packChoiceItems, loadPacks } from './settingsSchema.js';
-import { checkSgdbKey, sgdbKeyAdded } from '../ui/sgdbkey.js';
 import { WebPointer } from '../ui/webpointer.js';
 import { APPEARANCES, appearance, designPreview } from '../appearance.js';
 
-const SGDB_API = 'https://www.steamgriddb.com/profile/preferences/api';
 const DISCORD_APPS = 'https://discord.com/developers/applications';
 
 // The web pages a step can show on the right: where each starts and the
 // session it keeps (main/main.js lets each stay on its own sites only).
 const WEB = {
-  sgdb: { home: SGDB_API, partition: 'persist:sgdb' },
   discord: { home: DISCORD_APPS, partition: 'persist:discord' },
 };
 
@@ -94,35 +91,6 @@ const STEPS = [
         get: () => appearance() === a.value,
         set: () => setSetting('appearance', a.value),
       })),
-  },
-  {
-    id: 'artwork',
-    section: 2,
-    title: 'Get Better Artwork',
-    sub: 'Steam has artwork for Steam games. For everything else, a free SteamGridDB API key gets you covers, backgrounds and logos.',
-    // SteamGridDB itself on the right (signing in with Steam, then its API
-    // page); the key it shows is picked up by itself (Setup.watchSgdb).
-    web: 'sgdb',
-    done: () => !!state.settings.sgdbKey,
-    desc: () =>
-      state.settings.sgdbKey
-        ? 'Your SteamGridDB API key is in the launcher. Covers, backgrounds and logos now come from SteamGridDB too.'
-        : 'Signing in happens on SteamGridDB’s own page, and the key is stored on this PC only. It’s also in Settings › Library › Artwork.',
-    rows: () => [
-      { type: 'step', n: 1, label: 'Sign in on the right with your Steam account. It’s free.' },
-      { type: 'step', n: 2, label: 'Select Generate API Key on the page if there isn’t a key yet.', run: () => current && current.generateSgdbKey() },
-      { type: 'step', n: 3, label: state.settings.sgdbKey ? 'Your key has been added to the launcher.' : 'The key is added to the launcher by itself.' },
-      {
-        type: 'text',
-        key: 'sgdbKey',
-        label: 'SteamGridDB API Key',
-        icon: 'image',
-        secret: true,
-        placeholder: 'Paste or type your key',
-        after: async (v) => v && current && (await current.checkSgdbKey()) && sgdbKeyAdded(),
-      },
-      { type: 'action', icon: 'refresh', label: 'Back to the API Page', run: () => current && current.reloadSgdb() },
-    ],
   },
   {
     id: 'discord',
@@ -312,7 +280,7 @@ class Setup {
     this.busy = true;
     // (app.js: the intro's music plays through the language step only.)
     emit('setup-step', st.id);
-    // The SteamGridDB page (if it was up) goes with its step, and its pointer.
+    // The step's web page (if it was up) goes with it, and its pointer.
     clearInterval(this.webTimer);
     this.web = null;
     if (this.pointer) this.pointer.destroy();
@@ -412,20 +380,18 @@ class Setup {
   }
 
   /* ---------------------------------------------------------------- */
-  /* Web pages in the setup (SteamGridDB, the Discord Developer Portal) */
+  /* Web pages in the setup (the Discord Developer Portal)             */
   /* ---------------------------------------------------------------- */
 
   /**
-   * A site's own pages where the picture would be: SteamGridDB's API page
-   * (which asks to sign in with Steam first), or Discord's applications.
+   * A site's own pages where the picture would be: Discord's applications.
    * main/main.js keeps each view on its own sites, in a session of its own.
    */
   buildWeb(kind) {
     this.webKind = kind;
     this.webBox = h('div', { class: 'su-web loading' }, h('div', { class: 'su-web-load', html: '<span class="spinner"></span>' }));
     this.mountWeb(WEB[kind].home);
-    if (kind === 'sgdb') this.watchSgdb();
-    else this.watchDiscord();
+    this.watchDiscord();
     // The right stick moves a pointer over the page (cross clicks, a text field gets the keyboard).
     this.pointer = new WebPointer(this.webBox, { getWeb: () => this.web, onWake: () => this.setZone('web', true) });
     return this.webBox;
@@ -437,10 +403,8 @@ class Setup {
   }
 
   /**
-   * A (new) view of the page. Also after signing in: SteamGridDB's page Steam
-   * returns to says "Success! You may close this window" and closes itself (it
-   * expects to be a pop-up), which ends the view; the next one opens on the
-   * API page, now signed in.
+   * A (new) view of the page. Also after a page closes itself (a sign-in page
+   * that expects to be a pop-up): the next view opens on the step's page.
    */
   mountWeb(url) {
     if (this.web) this.web.remove();
@@ -459,7 +423,7 @@ class Setup {
       if (this.web === web) setTimeout(() => this.web === web && this.mountWeb(home), 300);
     });
     // The spinner follows the page itself, not what it keeps loading in frames
-    // (SteamGridDB's front page never stops: the spinner stayed up for good).
+    // (some sites' pages never stop: the spinner stayed up for good).
     const busy = (on) => {
       clearTimeout(this.webBusyTimer);
       this.webBox.classList.toggle('loading', on);
@@ -478,117 +442,6 @@ class Setup {
         web.setZoomFactor(Math.max(0.6, Math.min(1.6, w / 900)));
       } catch {}
     });
-  }
-
-  /**
-   * Once a second while the page is up, from where it is (not from navigation
-   * events: the page's frames send plenty of their own):
-   *  - signed in on another SteamGridDB page (where it lands after signing in,
-   *    its front page): on to the API page;
-   *  - still on the page Steam sends back to after 3 s: on to the API page too;
-   *  - on the API page: the key it shows goes into the launcher.
-   */
-  watchSgdb() {
-    clearInterval(this.webTimer);
-    this.webTimer = setInterval(async () => {
-      if (!this.web || !this.web.isConnected) return clearInterval(this.webTimer);
-      let url = '';
-      try {
-        url = this.web.getURL();
-      } catch {
-        // The page behind the view is gone (it closed itself): a new view, on
-        // the API page. (A view still starting up can't answer yet either.)
-        if (this.web._ready && !this.webGone) {
-          this.webGone = true;
-          this.mountWeb(SGDB_API);
-          setTimeout(() => (this.webGone = false), 3000);
-        }
-        return;
-      }
-      this.webUrl = url;
-      const onSgdb = /^https:\/\/(www\.)?steamgriddb\.com\//i.test(url);
-      const onApi = onSgdb && /\/profile\/preferences\/api/i.test(url);
-      if (!onApi) {
-        // Been through Steam's sign-in: the next SteamGridDB page it lands on means signed in.
-        if (/^https:\/\/([a-z0-9-]+\.)*(steamcommunity|steampowered)\.com\//i.test(url) || /\/login\/steam/i.test(url)) this.webSawSteam = true;
-        this.webBackSince = onSgdb && /\/login\/steam/i.test(url) ? this.webBackSince || Date.now() : 0;
-        if (!onSgdb || state.settings.sgdbKey || (/\/login(\/|$|\?)/i.test(url) && !this.webBackSince)) return;
-        let signedIn = false;
-        if (this.webBackSince) signedIn = Date.now() - this.webBackSince > 3000;
-        else if (this.webSawSteam) signedIn = true;
-        else {
-          try {
-            // Signed out, SteamGridDB shows a "Login" link to Steam's sign-in at the top of
-            // every page. (Not document.readyState: its front page never finishes loading.)
-            signedIn = await this.web.executeJavaScript(
-              `!!document.body && ![...document.querySelectorAll('a[href*="steamcommunity.com/openid"]')].some((a) => a.offsetParent !== null)`
-            );
-          } catch {}
-        }
-        if (signedIn) {
-          this.webBackSince = 0;
-          this.webSawSteam = false;
-          this.web.loadURL(SGDB_API).catch(() => {});
-        }
-        return;
-      }
-      let key = null;
-      try {
-        // The key as the page shows it: a visible field or a short line of text
-        // that is nothing but 32 hex digits (never hidden form tokens).
-        key = await this.web.executeJavaScript(`(() => {
-          const re = /^[0-9a-f]{32}$/i;
-          const shown = (el) => el.offsetParent !== null && getComputedStyle(el).visibility !== 'hidden';
-          for (const el of document.querySelectorAll('input:not([type=hidden]), textarea')) if (re.test((el.value || '').trim()) && shown(el)) return el.value.trim();
-          for (const el of document.querySelectorAll('code, pre, kbd, span, div, p, td, strong, b')) {
-            if (el.children.length) continue;
-            const v = (el.textContent || '').trim();
-            if (re.test(v) && shown(el)) return v;
-          }
-          return null;
-        })()`);
-      } catch {}
-      if (!key || key.toLowerCase() === state.settings.sgdbKey || key.toLowerCase() === this.sgdbRejected) return;
-      const before = state.settings.sgdbKey || '';
-      await setSetting('sgdbKey', key.toLowerCase());
-      if (await this.checkSgdbKey()) await sgdbKeyAdded();
-      else {
-        // Not a key SteamGridDB knows: the one before stays.
-        this.sgdbRejected = key.toLowerCase();
-        await setSetting('sgdbKey', before);
-      }
-      this.renderRows(true);
-    }, 1000);
-  }
-
-  /** The key picked up: does SteamGridDB take it? */
-  async checkSgdbKey() {
-    const { ok, error } = await checkSgdbKey();
-    this.sgdbError = error;
-    this.onRowFocus();
-    // Only a key SteamGridDB turns down is wrong (not a moment without a connection).
-    return ok !== false;
-  }
-
-  /** "Generate API Key" on the page, for a controller (only when it shows no key yet). */
-  async generateSgdbKey() {
-    if (!this.web) return;
-    if (!/\/profile\/preferences\/api/i.test(this.webUrl || '')) {
-      this.reloadSgdb();
-      return;
-    }
-    try {
-      await this.web.executeJavaScript(`(() => {
-        if (/\\b[0-9a-f]{32}\\b/i.test(document.body.innerText)) return false;
-        const b = [...document.querySelectorAll('button, a, [role=button]')].find((x) => /generate/i.test(x.textContent) && !/re-?generate/i.test(x.textContent));
-        if (b) b.click();
-        return !!b;
-      })()`);
-    } catch {}
-  }
-
-  reloadSgdb() {
-    this.reloadWeb();
   }
 
   /**
@@ -760,7 +613,7 @@ class Setup {
     const el = this.listNav && this.zone === 'list' ? this.listNav.current : null;
     const d = el && el._def;
     const st = this.step;
-    const text = (st.id === 'artwork' && this.sgdbError) || (d && d.desc) || (st.desc && st.desc()) || (this.notes && this.notes[0]) || '';
+    const text = (d && d.desc) || (st.desc && st.desc()) || (this.notes && this.notes[0]) || '';
     if (st.preview) this.showPreview((d && d.design) || appearance());
     if (this.descEl && this.descEl.textContent !== t(text)) {
       this.descEl.textContent = t(text);

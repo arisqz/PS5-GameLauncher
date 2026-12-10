@@ -4,7 +4,7 @@
 
 import { h, fmtBytes, escapeHtml } from '../util.js';
 import { icon } from '../icons.js';
-import { api, state, findGame, downloadFor, pushNotification } from '../state.js';
+import { api, state, findGame, downloadFor, pushNotification, isInstalled } from '../state.js';
 import { sfx } from '../sound.js';
 import { mouseActive } from '../input.js';
 import { mountOverlay, FocusList } from './overlay.js';
@@ -49,6 +49,7 @@ export function statusText(d) {
       if (d.waitingSteam) return t('Starting Steam…');
       return d.phase === 'confirm' ? t('Confirm the install in Steam') : t('Starting…');
     case 'paused':
+      if (d.legendary || d.xbox) return t('Paused');
       if (d.source === 'epic') return d.launcherRunning ? t('Paused') : t('Waiting for the Epic Games Launcher');
       return d.steamRunning ? t('Paused') : t('Waiting for Steam');
     case 'error':
@@ -84,6 +85,30 @@ export function sizeLine(d) {
 export async function startUpdate(game) {
   if (!game) return;
   sfx.select();
+  // An Xbox game in the Microsoft Store's install queue (src-tauri/src/xboxinstalls.rs):
+  // the paused or failed download carries on.
+  if (game.source === 'xbox') {
+    const d = downloadFor(game);
+    if (!d || !d.xbox) return isInstalled(game) ? undefined : startInstall(game);
+    try {
+      await api.downloadsControl(d.appid, 'resume');
+    } catch (err) {
+      sfx.error();
+      pushNotification({ error: true, title: t("Can't download {name}", { name: game.name }), body: String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), icon: 'info', kind: 'downloads', gameId: game.id });
+    }
+    return;
+  }
+  // Installed through Legendary (signed in to Epic here): the update, or the
+  // download that stopped, carries on in the background.
+  if (game.source === 'epic' && game.legendaryApp && (!isInstalled(game) || (game.launch && game.launch.type === 'legendary'))) {
+    try {
+      await api.downloadsUpdate(game.id);
+    } catch (err) {
+      sfx.error();
+      pushNotification({ error: true, title: t("Can't update {name}", { name: game.name }), body: String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), icon: 'info', kind: 'downloads', gameId: game.id });
+    }
+    return;
+  }
   if (game.source === 'epic') {
     api.downloadsOpenEpic();
     pushNotification({ title: 'Resume the download in the Epic Games Launcher', body: game.name, icon: 'download', kind: 'downloads', gameId: game.id, silent: true });
@@ -102,6 +127,50 @@ export async function startUpdate(game) {
 export async function startInstall(game) {
   if (!game) return;
   sfx.select();
+  // An Xbox game (signed in to Xbox here): the Microsoft Store's install
+  // service downloads it in the background, into Downloads; when it can't,
+  // the game's page in the Xbox app, where it installs. The library has it as
+  // installed once Windows does.
+  if (game.source === 'xbox') {
+    // Where to: the drives Windows can install Store games to.
+    let info = null;
+    try {
+      info = await api.downloadsInstallInfo(game.id);
+    } catch {}
+    let target = '';
+    if (info && info.libraries.length) {
+      target = await installDialog(game, info);
+      if (!target) return;
+    }
+    try {
+      const r = await api.downloadsInstall(game.id, target);
+      if (r && r.handedOff) pushNotification({ title: r.handedOff === 'store' ? 'Install it in the Microsoft Store' : 'Install it in the Xbox app', body: game.name, icon: 'download', kind: 'downloads', gameId: game.id, silent: true });
+    } catch (err) {
+      sfx.error();
+      pushNotification({ error: true, title: t("Can't download {name}", { name: game.name }), body: String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), icon: 'info', kind: 'downloads', gameId: game.id });
+    }
+    return;
+  }
+  // Signed in to Epic here: where to (the launcher's own dialog), then
+  // Legendary downloads it in the background.
+  if (game.source === 'epic' && game.legendaryApp) {
+    let info = null;
+    try {
+      info = await api.downloadsInstallInfo(game.id);
+    } catch {}
+    if (info && info.libraries.length) {
+      const base = await installDialog(game, info);
+      if (!base) return;
+      try {
+        await api.downloadsInstall(game.id, base);
+      } catch (err) {
+        sfx.error();
+        pushNotification({ error: true, title: t("Can't download {name}", { name: game.name }), body: String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), icon: 'info', kind: 'downloads', gameId: game.id });
+      }
+      return;
+    }
+    // (Signed out since: the Epic Games Launcher's dialog, below.)
+  }
   // An Epic game: Epic's own install dialog (where to, then its download); the
   // library has it as installed once Epic is done.
   if (game.source === 'epic') {
@@ -163,7 +232,9 @@ function installDialog(game, info) {
       ? t('Close the game first: Steam restarts in the background to start the download.')
       : info.steamRunning
         ? t('Steam restarts in the background to start the download.')
-        : '';
+        : info.note
+          ? t(info.note)
+          : '';
     const hints = h('div', { class: 'dlg-hints' });
     renderHints(hints, [
       ['confirm', 'Select'],

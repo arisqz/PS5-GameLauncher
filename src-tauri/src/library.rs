@@ -206,7 +206,9 @@ async fn scan_inner(app: &AppHandle, silent: bool) -> Value {
     progress(app, json!({ "active": true, "label": "Scanning for games…", "current": 0, "total": 0 }));
 
     let scan_steam = truthy(&settings["scanSteam"]);
-    let scan_epic = truthy(&settings["scanEpic"]);
+    // Signed in to Epic here (legendary.rs): its games come in even with the Epic scan off.
+    let scan_epic = truthy(&settings["scanEpic"]) || crate::legendary::account(app).is_some();
+    let data_dir = launcher(app).dirs.data.clone();
     let (scan_xbox, scan_ubi) = (settings["scanXbox"] != false, settings["scanUbisoft"] != false);
     let owned = settings["steamOwned"] != false;
     let epic_owned = settings["epicOwned"] != false;
@@ -230,12 +232,13 @@ async fn scan_inner(app: &AppHandle, silent: bool) -> Value {
         if scan_epic {
             let r = scanner::scan_epic(epic_owned);
             epic = Some(r.is_some());
-            found.extend(r.unwrap_or_default());
+            found.extend(crate::legendary::scan(&data_dir, r.unwrap_or_default(), epic_owned));
         }
         if scan_xbox {
             let (ok, games) = scanner::scan_xbox();
             xbox = Some(ok && !games.is_empty());
-            found.extend(games);
+            // With the Xbox sign-in (xboxlive.rs): also played games that aren't installed.
+            found.extend(crate::xboxlive::scan(&data_dir, games));
         }
         if scan_ubi {
             let (ok, games) = scanner::scan_ubisoft();
@@ -352,7 +355,7 @@ fn merge(app: &AppHandle, settings: &Value, found: Vec<Value>) -> Vec<Value> {
         if let Some(&i) = index.get(&id) {
             let g = list[i].as_object_mut().unwrap();
             let own_args = (t(g.get("argsEdited")) && g.get("launch").is_some_and(|l| l["type"] == "exe")).then(|| g["launch"]["args"].clone());
-            for k in ["launch", "direct", "directSafe", "storeId", "altDirs", "path", "folder", "installDir", "exe", "sizeOnDisk", "steamPlaytime", "steamLastPlayed", "installed", "epicInstall", "epicSlug"] {
+            for k in ["launch", "direct", "directSafe", "storeId", "altDirs", "path", "folder", "installDir", "exe", "sizeOnDisk", "steamPlaytime", "steamLastPlayed", "installed", "epicInstall", "epicSlug", "legendaryApp", "xboxInstall"] {
                 if let Some(v) = r.get(k) {
                     g.insert(k.into(), v.clone());
                 }
@@ -398,6 +401,7 @@ fn merge(app: &AppHandle, settings: &Value, found: Vec<Value>) -> Vec<Value> {
     }
 
     let folders: HashSet<&str> = settings["folders"].as_array().map(|a| a.iter().filter_map(|f| f.as_str()).collect()).unwrap_or_default();
+    let epic_signed_in = crate::legendary::account(app).is_some();
     let mut removed = Vec::new();
     list.retain(|g| {
         let id = s(g, "id");
@@ -407,7 +411,7 @@ fn merge(app: &AppHandle, settings: &Value, found: Vec<Value>) -> Vec<Value> {
         }
         let keep = match s(g, "source") {
             "steam" => truthy(&settings["scanSteam"]) && seen.contains(id),
-            "epic" => truthy(&settings["scanEpic"]) && seen.contains(id),
+            "epic" => (truthy(&settings["scanEpic"]) || epic_signed_in) && seen.contains(id),
             "xbox" => settings["scanXbox"] != false && seen.contains(id),
             "ubisoft" => settings["scanUbisoft"] != false && seen.contains(id),
             "folder" => folders.contains(s(g, "folder")) && seen.contains(id),
@@ -607,9 +611,9 @@ async fn fetch_art_for(app: &AppHandle, g: &Value, item: Option<&Value>, force: 
     // A Switch (or Switch 2) game: Nintendo's own name, box art, square and wide images.
     let nin = if matches!(s(g, "platform"), "switch" | "switch2") { emulators::nintendo_lookup(g).await } else { None };
     let nin_art = nin.as_ref().map(emulators::nintendo_candidates);
-    let sg_key = sgdb::key_for(settings["sgdbKey"].as_str().unwrap_or(""));
-    let sg = match &sg_key {
-        Some(key) => metadata::sgdb_candidates(key, (!appid.is_empty()).then_some(appid.as_str()), s(g, "name")).await,
+    let sg_access = sgdb::access(settings["sgdbKey"].as_str().unwrap_or(""));
+    let sg = match &sg_access {
+        Some(access) => metadata::sgdb_candidates(access, (!appid.is_empty()).then_some(appid.as_str()), s(g, "name")).await,
         None => None,
     };
     let prefer_sg = settings["artSource"] == "sgdb";

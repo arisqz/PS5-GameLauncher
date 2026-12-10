@@ -275,8 +275,10 @@
 
 /* On Home, while its top row shows, the PS5 moves its pop-ups 9rem down,
    under the clock, so they don't cover it (NPXS40011's "non-disruptive
-   position": Home active and at its top row; 90 px, 0.36 s Smooth Breeze). */
-body:has(.home-view.active:not(.scrolled):not(.explore-deep)) #toasts {
+   position": Home active and at its top row; 90 px, 0.36 s Smooth Breeze).
+   (body.home-top: set by home.js. As body:has(...) it made Chromium restyle
+   everything any :has() rule styles, on every element added anywhere.) */
+body.home-top #toasts {
   transform: translateY(9rem);
 }
 
@@ -830,6 +832,20 @@ body.reduce-motion .launch-overlay {
   height: 100%;
   object-fit: cover;
   z-index: -1;
+  pointer-events: none;
+}
+
+/* Over a game in exclusive fullscreen: its picture as the menu opened, under
+   the menu (the game itself is minimized behind this window); black when
+   there's none (overlay.js). */
+.ov-backdrop {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  z-index: -1;
+  background: #000;
   pointer-events: none;
 }
 
@@ -2884,4 +2900,43 @@ html.font-sst .pom-profile .pom-item {
 /* The avatar's own ring goes too while its menu is open (PS5). */
 .tb-icon.menu-src {
   box-shadow: none;
+}
+
+/* A service's sign-in page (ui/weblogin.js: Epic, Microsoft): most of the screen, the page in a
+   rounded box as in the setup's web steps. */
+.dialog.web-login {
+  width: 150rem;
+  max-width: 94vw;
+  height: 88vh;
+  max-height: 88vh;
+  padding: 3.6rem 4rem 2.8rem;
+}
+
+.web-login .el-sub {
+  margin-top: 0.8rem;
+  font-size: 2.1rem;
+  color: var(--text-2);
+}
+
+.el-web {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  margin-top: 2.4rem;
+  border-radius: 1.2rem;
+  overflow: hidden;
+  background: #1b1e26;
+  box-shadow: 0 0 0 0.15rem rgba(255, 255, 255, 0.12);
+}
+
+.el-web.pointing .wp-cursor {
+  opacity: 1;
+}
+
+.el-web.loading .su-web-load {
+  opacity: 1;
+}
+
+.web-login .dlg-hints {
+  margin-top: 2rem;
 }

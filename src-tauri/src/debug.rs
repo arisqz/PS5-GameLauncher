@@ -317,31 +317,49 @@ struct ProcTimes {
     last: HashMap<u32, (u64, u64)>,
     /// pid -> what it is (from its command line), for our own processes.
     kinds: HashMap<u32, String>,
+    /// pid -> page faults so far, for our own processes (a storm of them shows
+    /// memory being brought back in: paged out, or unpacked from compression).
+    faults: HashMap<u32, u64>,
 }
 
 fn ft(f: windows::Win32::Foundation::FILETIME) -> u64 {
     ((f.dwHighDateTime as u64) << 32) | f.dwLowDateTime as u64
 }
 
-/// (creation, kernel + user) in 100 ns units; private bytes and working set for `mem`.
-fn proc_times(pid: u32, mem: bool) -> Option<(u64, u64, u64, u64)> {
+/// (creation, kernel + user) in 100 ns units; private bytes, working set, page faults and priority class for `mem`.
+fn proc_times(pid: u32, mem: bool) -> Option<(u64, u64, u64, u64, u64, u32)> {
     use windows::Win32::Foundation::{CloseHandle, FILETIME};
     use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX};
-    use windows::Win32::System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    use windows::Win32::System::Threading::{GetPriorityClass, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
     unsafe {
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let (mut c, mut e, mut k, mut u) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
         let ok = GetProcessTimes(h, &mut c, &mut e, &mut k, &mut u).is_ok();
-        let (mut private, mut ws) = (0, 0);
+        let (mut private, mut ws, mut faults, mut prio) = (0, 0, 0, 0);
         if ok && mem {
             let mut m = PROCESS_MEMORY_COUNTERS_EX { cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32, ..Default::default() };
             if GetProcessMemoryInfo(h, &mut m as *mut _ as *mut PROCESS_MEMORY_COUNTERS, m.cb).is_ok() {
                 private = m.PrivateUsage as u64;
                 ws = m.WorkingSetSize as u64;
+                faults = m.PageFaultCount as u64;
             }
+            prio = GetPriorityClass(h);
         }
         let _ = CloseHandle(h);
-        ok.then(|| (ft(c), ft(k) + ft(u), private, ws))
+        ok.then(|| (ft(c), ft(k) + ft(u), private, ws, faults, prio))
+    }
+}
+
+/// A priority class by name (WebView2 runs its GPU process above normal, hidden pages at idle).
+fn prio_name(p: u32) -> &'static str {
+    match p {
+        0x40 => "idle",
+        0x4000 => "below",
+        0x20 => "normal",
+        0x8000 => "above",
+        0x80 => "high",
+        0x100 => "realtime",
+        _ => "?",
     }
 }
 
@@ -477,7 +495,7 @@ fn start_sampler(app: AppHandle, gen: u64) {
                         continue;
                     }
                     let is_ours = ours.contains(pid);
-                    let Some((created, busy, private, ws)) = proc_times(*pid, is_ours) else { continue };
+                    let Some((created, busy, private, ws, faults, prio)) = proc_times(*pid, is_ours) else { continue };
                     seen.insert(*pid, (created, busy));
                     let cpu = match pt.last.get(pid) {
                         Some((c, b)) if *c == created => (busy.saturating_sub(*b)) as f64 / (secs * 1e7) / cpus * 100.0,
@@ -494,13 +512,16 @@ fn start_sampler(app: AppHandle, gen: u64) {
                                 names.get(pid).copied().unwrap_or("").to_string()
                             }
                         });
-                        mine.push(json!({ "pid": pid, "kind": kind, "cpu": round2(cpu), "privMB": round2(private as f64 / 1048576.0), "wsMB": round2(ws as f64 / 1048576.0) }));
+                        // Page faults a second since the last sample (soft and hard).
+                        let pf = pt.faults.insert(*pid, faults).map(|f| (faults.saturating_sub(f) as f64 / secs).round()).unwrap_or(0.0);
+                        mine.push(json!({ "pid": pid, "kind": kind, "cpu": round2(cpu), "privMB": round2(private as f64 / 1048576.0), "wsMB": round2(ws as f64 / 1048576.0), "faults": pf, "prio": prio_name(prio) }));
                     } else if cpu >= 1.0 {
                         others.push((cpu, *pid));
                     }
                 }
                 pt.last = seen;
                 pt.kinds.retain(|p, _| pt.last.contains_key(p));
+                pt.faults.retain(|p, _| pt.last.contains_key(p));
                 others.sort_by(|a, b| b.0.total_cmp(&a.0));
                 let top: Vec<Value> = others.iter().take(5).map(|(c, p)| json!({ "pid": p, "name": names.get(p).copied().unwrap_or("?"), "cpu": round2(*c) })).collect();
                 let sys_now = system_times();
@@ -596,6 +617,11 @@ const TRACE_CATEGORIES: &[&str] = &[
     "gpu",
     "benchmark",
     "disabled-by-default-v8.gc",
+    // What the GPU process does inside a draw (Skia Graphite on Dawn/D3D11):
+    // new textures, shader compiles, buffer maps. After a game, some draws took
+    // 11-20 ms of the compositor's CPU with nothing else traced (2026-12-08).
+    "gpu.dawn",
+    "skia.gpu",
 ];
 
 /// The trace of the last ~15-30 s, to a file (None when no trace is kept).

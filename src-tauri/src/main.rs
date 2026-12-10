@@ -15,6 +15,7 @@ mod gpu;
 mod ipc;
 mod jsruntime;
 mod launcher;
+mod legendary;
 mod library;
 mod metadata;
 mod monitor;
@@ -40,6 +41,8 @@ mod vdf;
 mod webview;
 mod webview2;
 mod winapi;
+mod xboxinstalls;
+mod xboxlive;
 mod ytdlp;
 
 use serde_json::{json, Value};
@@ -247,6 +250,18 @@ fn main() {
         settings.data["themeMusic"] = json!(ytdlp.installed());
         save_settings = true;
     }
+    // Block Controller in Games turns itself on once HidHide and VIIPER's
+    // driver are both installed (once: turned off after, it stays off; they
+    // go and come back, and it's on again).
+    let drivers = controller::blocking_drivers_installed();
+    if drivers && settings.data["passthroughAutoOn"] != true {
+        settings.data["controllerPassthrough"] = json!(true);
+        settings.data["passthroughAutoOn"] = json!(true);
+        save_settings = true;
+    } else if !drivers && settings.data["passthroughAutoOn"] == true {
+        settings.data["passthroughAutoOn"] = json!(false);
+        save_settings = true;
+    }
     if settings.data["launchAtStartup"] == true {
         startup::refresh();
     }
@@ -331,6 +346,9 @@ fn main() {
                     tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
                     steamdownloads::start(&h).await;
                     epicdownloads::start(&h);
+                    legendary::start(&h);
+                    xboxlive::start(&h);
+                    xboxinstalls::start(&h);
                 });
             }
             controller::apply_hotkey(&handle);
@@ -370,6 +388,9 @@ fn main() {
                 let l = launcher(app);
                 steamdownloads::stop(app);
                 epicdownloads::stop();
+                legendary::stop();
+                xboxlive::stop();
+                xboxinstalls::stop();
                 steamfriends::stop(app);
                 achievements::stop(app);
                 tauri::async_runtime::block_on(discord::close(app));

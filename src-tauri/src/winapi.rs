@@ -192,6 +192,50 @@ fn hwnd(h: isize) -> HWND {
     HWND(h as *mut c_void)
 }
 
+/// Windows' own word that a Direct3D program holds a screen in exclusive
+/// fullscreen (the old "Fullscreen" of games, not borderless). No window can
+/// be drawn over such a game: it minimizes, or keeps the screen to itself,
+/// once something else takes the focus.
+pub fn exclusive_fullscreen() -> bool {
+    use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_RUNNING_D3D_FULL_SCREEN};
+    unsafe { SHQueryUserNotificationState().is_ok_and(|q| q == QUNS_RUNNING_D3D_FULL_SCREEN) }
+}
+
+/// The full rectangle (physical pixels) of the monitor a window is on (for a
+/// minimized one, where it was); None when it is on none.
+pub fn window_monitor_rect(h: isize) -> Option<(i32, i32, i32, i32)> {
+    use windows::Win32::Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONULL};
+    if h == 0 {
+        return None;
+    }
+    unsafe {
+        let mon = MonitorFromWindow(hwnd(h), MONITOR_DEFAULTTONULL);
+        if mon.is_invalid() {
+            return None;
+        }
+        let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        GetMonitorInfoW(mon, &mut info).as_bool().then(|| {
+            let m = info.rcMonitor;
+            (m.left, m.top, m.right - m.left, m.bottom - m.top)
+        })
+    }
+}
+
+/// Minimize another program's window without activating anything (posted:
+/// never waits on that program).
+pub fn minimize_quietly(h: isize) {
+    use windows::Win32::UI::WindowsAndMessaging::{ShowWindowAsync, SW_SHOWMINNOACTIVE};
+    if h != 0 {
+        unsafe {
+            let _ = ShowWindowAsync(hwnd(h), SW_SHOWMINNOACTIVE);
+        }
+    }
+}
+
+pub fn is_window(h: isize) -> bool {
+    h != 0 && unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(hwnd(h))).as_bool() }
+}
+
 /// Show a window over a rectangle, topmost, without activating it.
 pub fn show_topmost_at(h: isize, (x, y, w, ht): (i32, i32, i32, i32)) {
     unsafe {

@@ -69,6 +69,7 @@ export function seekLocal(sec) {
 let watchers = 0;
 let timer = null;
 let polling = false;
+let appVolPending = null; // { app, value, until }: the media app's volume we just set
 
 export async function pollMedia() {
   if (polling) return sys.media;
@@ -77,6 +78,11 @@ export async function pollMedia() {
     const pendingAtStart = pending;
     const st = await api.media(sys.mediaApp, sys.artKey);
     st.receivedAt = Date.now();
+    // The app's volume we just set: a poll that started before can't know it yet.
+    if (appVolPending) {
+      if (Date.now() > appVolPending.until) appVolPending = null;
+      else if (st.active && st.app === appVolPending.app) st.appVolume = appVolPending.value;
+    }
     // Our own play/pause may not have reached the app yet — keep showing it.
     if (pending && st.active && st.app === pending.app) {
       // A poll started before a click cannot acknowledge that newer request.
@@ -247,6 +253,27 @@ export function setVolume(v) {
   if (sys.muted && v > 0) setMute(false);
   emit('volume');
   return api.setVolume(sys.volume).catch(() => {});
+}
+
+/**
+ * The playing app's own volume, { volume, muted } (Windows' per-app level in
+ * the Volume Mixer); null when that app has no audio session right now.
+ */
+export function mediaVolume() {
+  const m = sys.media;
+  return (m && m.active && m.appVolume) || null;
+}
+
+/** Change only the playing app's volume (the Music card); the system volume stays as it is. */
+export function setMediaVolume(v) {
+  const m = sys.media;
+  const cur = mediaVolume();
+  if (!cur) return Promise.resolve(false);
+  const value = Math.max(0, Math.min(100, Math.round(v)));
+  m.appVolume = { volume: value, muted: value > 0 ? false : cur.muted };
+  appVolPending = { app: m.app, value: m.appVolume, until: Date.now() + 1500 };
+  emit('media', m);
+  return api.setAppVolume(m.app, value).catch(() => false);
 }
 
 export function setMute(m) {

@@ -1,5 +1,5 @@
 //! Game artwork and details (port of main/metadata.js): Steam store search
-//! and items, SteamGridDB (optional, needs an API key), image downloads.
+//! and items, SteamGridDB (the user's key or the built-in access), image downloads.
 
 use crate::util::encode_uri_component;
 use regex::Regex;
@@ -8,7 +8,6 @@ use std::{collections::HashMap, path::Path, sync::LazyLock, time::Duration};
 
 const STORE_ASSETS: &str = "https://shared.steamstatic.com/store_item_assets/";
 const STEAM_CDN: &str = "https://cdn.cloudflare.steamstatic.com/steam/apps/";
-const SGDB_API: &str = "https://www.steamgriddb.com/api/v2";
 const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) PS5GameLauncher/1.0";
 
 static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| reqwest::Client::builder().user_agent(UA).build().expect("http client"));
@@ -39,12 +38,8 @@ pub async fn sleep(ms: u64) {
     tokio::time::sleep(Duration::from_millis(ms)).await;
 }
 
-async fn get_json(url: &str, auth: Option<&str>) -> Result<Value, String> {
-    let mut req = CLIENT.get(url).timeout(Duration::from_secs(20));
-    if let Some(key) = auth {
-        req = req.bearer_auth(key);
-    }
-    let res = req.send().await.map_err(|e| e.to_string())?;
+async fn get_json(url: &str) -> Result<Value, String> {
+    let res = CLIENT.get(url).timeout(Duration::from_secs(20)).send().await.map_err(|e| e.to_string())?;
     if !res.status().is_success() {
         return Err(format!("HTTP {} for {url}", res.status().as_u16()));
     }
@@ -137,7 +132,7 @@ pub fn search_term(name: &str) -> String {
 /// Steam store search: [{ appid, name, image }].
 pub async fn search_steam(term: &str) -> Result<Vec<Value>, String> {
     let url = format!("https://store.steampowered.com/api/storesearch/?term={}&l=english&cc=US", encode_uri_component(term));
-    let j = get_json(&url, None).await?;
+    let j = get_json(&url).await?;
     Ok(j["items"]
         .as_array()
         .map(|items| {
@@ -202,7 +197,7 @@ pub async fn fetch_store_items(appids: &[String]) -> HashMap<String, Value> {
             "data_request": { "include_assets": true, "include_basic_info": true, "include_release": true, "include_screenshots": true },
         });
         let url = format!("https://api.steampowered.com/IStoreBrowseService/GetItems/v1?input_json={}", encode_uri_component(&input.to_string()));
-        match get_json(&url, None).await {
+        match get_json(&url).await {
             Ok(j) => {
                 for item in j["response"]["store_items"].as_array().into_iter().flatten() {
                     if let Some(id) = item["appid"].as_i64() {
@@ -290,28 +285,28 @@ pub fn steam_screenshots(item: &Value) -> Value {
 }
 
 /* ------------------------------------------------------------------ */
-/* SteamGridDB (optional, needs an API key)                           */
+/* SteamGridDB (the user's key or the launcher's built-in access)     */
 /* ------------------------------------------------------------------ */
 
-async fn sgdb_get(key: &str, p: &str) -> Result<Value, String> {
-    let j = get_json(&format!("{SGDB_API}{p}"), Some(key)).await?;
-    Ok(if j["success"] == true { j["data"].clone() } else { Value::Null })
+/// Background lookups wait out a busy SteamGridDB (or the Worker's limit) a few times.
+async fn sgdb_get(access: &crate::sgdb::Access, p: &str) -> Result<Value, String> {
+    crate::sgdb::get(access, p, 3).await
 }
 
-pub async fn sgdb_candidates(key: &str, steam_app_id: Option<&str>, name: &str) -> Option<Candidates> {
+pub async fn sgdb_candidates(access: &crate::sgdb::Access, steam_app_id: Option<&str>, name: &str) -> Option<Candidates> {
     let mut game_id = None;
     if let Some(appid) = steam_app_id {
-        game_id = sgdb_get(key, &format!("/games/steam/{appid}")).await.ok().and_then(|d| d["id"].as_i64());
+        game_id = sgdb_get(access, &format!("/games/steam/{appid}")).await.ok().and_then(|d| d["id"].as_i64());
     }
     if game_id.is_none() {
-        game_id = sgdb_get(key, &format!("/search/autocomplete/{}", encode_uri_component(&search_term(name))))
+        game_id = sgdb_get(access, &format!("/search/autocomplete/{}", encode_uri_component(&search_term(name))))
             .await
             .ok()
             .and_then(|d| d[0]["id"].as_i64());
     }
     let id = game_id?;
     let grab = |p: String| async move {
-        sgdb_get(key, &p)
+        sgdb_get(access, &p)
             .await
             .ok()
             .and_then(|d| d.as_array().map(|a| a.iter().filter_map(|x| x["url"].as_str().map(str::to_string)).collect::<Vec<_>>()))

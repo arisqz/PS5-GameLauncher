@@ -87,7 +87,35 @@ async function main() {
     if (o) o.handle(action, meta);
   });
 
+  // A game in exclusive fullscreen: no window shows over it, and it minimizes
+  // once the menu has the focus. Its picture (taken as the menu opened) goes
+  // under the menu instead, so it looks paused rather than showing the
+  // desktop; black when there's none. The window shows once it's up.
+  let backdrop = null;
+  let backdropGen = 0;
+  const dropBackdrop = () => {
+    backdropGen++;
+    if (backdrop) backdrop.remove();
+    backdrop = null;
+  };
+  const showBackdrop = async (src) => {
+    dropBackdrop();
+    const gen = backdropGen;
+    const el = typeof src === 'string' ? new Image() : document.createElement('div');
+    el.className = 'ov-backdrop';
+    if (typeof src === 'string') {
+      el.src = src;
+      await el.decode().catch(() => {});
+      if (gen !== backdropGen) return; // gone meanwhile
+    }
+    backdrop = el;
+    document.body.prepend(el);
+    api.overlayBackdrop().catch(() => {});
+  };
+
   api.on('overlay:open', (info) => {
+    if (info && info.backdrop) showBackdrop(info.backdrop);
+    else dropBackdrop();
     if (info && info.mode === 'capture') {
       if (!capture && !quick.ctl) {
         capture = openCaptureBar({
@@ -176,6 +204,8 @@ async function main() {
       cover = img;
       document.body.prepend(img);
     }
+    // (The same picture: the cover takes over from it.)
+    dropBackdrop();
     requestAnimationFrame(() => requestAnimationFrame(() => api.overlayCovered()));
   });
   api.on('overlay:reveal', () => {
@@ -223,6 +253,7 @@ async function main() {
   // launcher, or the game ended): close what is left, quietly.
   api.on('overlay:hidden', () => {
     uncover();
+    dropBackdrop();
     if (capture) capture.close();
     if (quick.ctl) quick.close({ quiet: true });
   });
@@ -234,7 +265,7 @@ async function main() {
   api.on('pad:action', (a) => {
     if (!a) return;
     if (typeof a === 'string') externalAction(a);
-    else externalAction(a.action, { repeat: !!a.repeat, kind: a.kind });
+    else externalAction(a.action, { repeat: !!a.repeat, kind: a.kind, hd: a.hd });
   });
 
   on('settings', applySettings);

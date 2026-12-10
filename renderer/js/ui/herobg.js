@@ -12,7 +12,9 @@ let current = null;
 let currentBlur = false;
 let token = 0;
 const tintCache = new Map();
-const appEl = document.getElementById('app');
+// The picture's colour, on the scrim that uses it: set on #app (inherited) it
+// restyled the whole page each time a game was selected.
+const scrimEl = root.querySelector('.hero-scrim');
 
 // The colour is read from a 24 × 12 copy made off the main thread: drawing the
 // full picture (3840 × 1240 for a Steam hero) onto a canvas decoded it right
@@ -198,7 +200,7 @@ function show(pic, url, my, { blur, still, dir = 0 }) {
     return;
   }
   const tint = tintCache.get(url);
-  if (tint) appEl.style.setProperty('--tint', tint);
+  if (tint) scrimEl.style.setProperty('--tint', tint);
 
   const next = layers[active ^ 1];
   const prev = layers[active];
@@ -415,7 +417,7 @@ export const heroBg = {
     if (!drawn) return false;
     // .hero-scrim, with the picture's tint.
     const scrim = root.querySelector('.hero-scrim');
-    const tint = getComputedStyle(appEl).getPropertyValue('--tint').trim() || '20, 30, 60';
+    const tint = scrimEl.style.getPropertyValue('--tint').trim() || '20, 30, 60';
     ctx.save();
     ctx.globalAlpha = scrim ? parseFloat(getComputedStyle(scrim).opacity) || 0 : 1;
     // (CSS paints the first of its backgrounds on top: the sideways one goes first here.)

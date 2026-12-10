@@ -563,6 +563,7 @@ export class HomeView {
     this.syncHubDeep(z);
     this.el.classList.toggle('scrolled', z === 'cards');
     this.el.classList.toggle('explore-deep', z === 'widgets');
+    this.syncTop();
     if (z !== 'widgets' && this.hub.explore) this.hub.explore.reset();
     heroBg.deep(z === 'cards');
     this.tabs.forEach((t) => t.classList.toggle('active', t.dataset.tab === this.tab));
@@ -915,6 +916,11 @@ export class HomeView {
     }
   }
 
+  /** Home showing at its top row: the pop-ups move down under the clock (overlays.css body.home-top). */
+  syncTop() {
+    document.body.classList.toggle('home-top', !!this.active && !this.el.classList.contains('scrolled') && !this.el.classList.contains('explore-deep'));
+  }
+
   show(params = {}) {
     // Back from the library by its tabs (library.js exitToHome): it hands over in place.
     if (params.fromLibrary) {
@@ -923,6 +929,7 @@ export class HomeView {
       this.fromLibTimer = setTimeout(() => this.el.classList.remove('from-library', 'anim-back-in'), 500);
     }
     this.active = true;
+    this.syncTop();
     this.syncMediaWatch();
     if (!this.items.length) this.refresh(true);
     if (params.focusGame) this.focusGame(params.focusGame);
@@ -934,6 +941,7 @@ export class HomeView {
 
   hide() {
     this.active = false;
+    this.syncTop();
     this.syncMediaWatch();
     heroBg.deep(false);
     themeFocus(null);

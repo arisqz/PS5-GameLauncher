@@ -797,7 +797,11 @@ pub fn public_state(app: &AppHandle) -> Value {
     // Epic installs and updates show in the same list (epicdownloads.rs).
     let mut list = items(app);
     list.extend(crate::epicdownloads::items(app));
-    json!({ "available": steam_path(app).is_some() || crate::epicdownloads::available(), "steamRunning": steam_running(app), "items": list })
+    // And those running through Legendary (legendary.rs).
+    list.extend(crate::legendary::items(app));
+    // And Xbox games in the Microsoft Store's install queue (xboxinstalls.rs).
+    list.extend(crate::xboxinstalls::items(app));
+    json!({ "available": steam_path(app).is_some() || crate::epicdownloads::available() || crate::legendary::account(app).is_some() || crate::xboxinstalls::any(app), "steamRunning": steam_running(app), "items": list })
 }
 
 fn publish(app: &AppHandle, now: bool) {
