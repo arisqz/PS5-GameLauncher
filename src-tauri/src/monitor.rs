@@ -77,15 +77,31 @@ pub struct Running {
     pub since: i64,
 }
 
-#[derive(Default)]
 struct State {
     index: HashMap<String, Entry>,
+    index_order: Vec<String>,
+    index_ver: u64,
     pid_paths: HashMap<u32, String>,
     pid_seen: HashMap<u32, i64>,
     running: Vec<(String, Running)>,
     launches: HashMap<String, i64>,
     /// Every process name from the last tick (for others asking whether a program runs: Steam downloads).
     proc_names: HashSet<String>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            index: HashMap::new(),
+            index_order: Vec::new(),
+            index_ver: u64::MAX,
+            pid_paths: HashMap::new(),
+            pid_seen: HashMap::new(),
+            running: Vec::new(),
+            launches: HashMap::new(),
+            proc_names: HashSet::new(),
+        }
+    }
 }
 
 type OnChange = Box<dyn Fn(&AppHandle, Value) + Send + Sync>;
@@ -351,69 +367,107 @@ async fn tick_locked(app: &AppHandle) {
     if !sys.available() {
         return;
     }
-    let Ok(procs) = sys.request("procs", json!({}), 8000).await else { return }; // helper not ready yet
-    let procs: Vec<(u32, String)> = procs
-        .as_array()
-        .map(|a| a.iter().filter_map(|p| Some((p["pid"].as_u64()? as u32, p["name"].as_str()?.to_lowercase()))).collect())
-        .unwrap_or_default();
-    let mut by_name: HashMap<&str, Vec<u32>> = HashMap::new();
+    // Enumerate processes directly via Win32 ToolHelp (no handle to any game,
+    // zero IPC / JSON overhead in syshelper every 3 seconds).
+    let procs: Vec<(u32, String)> = tauri::async_runtime::spawn_blocking(|| {
+        crate::winapi::processes()
+            .into_iter()
+            .map(|(pid, _, name)| {
+                let lower = name.to_ascii_lowercase();
+                let stem = lower.strip_suffix(".exe").unwrap_or(&lower).to_string();
+                (pid, stem)
+            })
+            .collect()
+    })
+    .await
+    .unwrap_or_default();
+    if procs.is_empty() {
+        return;
+    }
+    let mut by_name: HashMap<&str, Vec<u32>> = HashMap::with_capacity(procs.len());
+    let mut alive: HashSet<u32> = HashSet::with_capacity(procs.len());
     for (pid, name) in &procs {
+        alive.insert(*pid);
         by_name.entry(name.as_str()).or_default().push(*pid);
     }
-    let alive: HashSet<u32> = procs.iter().map(|(p, _)| *p).collect();
-    let games = library::games(app);
-    let known: HashSet<&str> = games.iter().filter_map(|g| g["id"].as_str()).collect();
 
-    let (mut found, mut taken, cached_index) = {
+    // Only rebuild the folder/exe index when the library has actually changed.
+    let lib_ver = library::version(app);
+    let need_reindex = m.state.lock().unwrap().index_ver != lib_ver;
+    if need_reindex {
+        let to_index: Vec<Value> = library::with_games(app, |list| list.iter().filter(|g| g["category"] != "media").cloned().collect());
+        let cached_index = m.state.lock().unwrap().index.clone();
+        let rebuilt = tauri::async_runtime::spawn_blocking(move || {
+            to_index
+                .iter()
+                .map(|g| {
+                    let id = g["id"].as_str().unwrap_or("").to_string();
+                    let e = index_for(g, cached_index.get(&id));
+                    (id, e)
+                })
+                .collect::<Vec<_>>()
+        })
+        .await
+        .unwrap_or_default();
+        let mut st = m.state.lock().unwrap();
+        let mut next_map = HashMap::with_capacity(rebuilt.len());
+        let mut next_order = Vec::with_capacity(rebuilt.len());
+        for (id, e) in rebuilt {
+            next_order.push(id.clone());
+            next_map.insert(id, e);
+        }
+        st.index = next_map;
+        st.index_order = next_order;
+        st.index_ver = lib_ver;
+    }
+
+    // Match running processes against the cached index in library order.
+    let (mut found, mut taken, hits): (Vec<(String, Running)>, HashSet<u32>, Vec<(String, Entry, Vec<u32>)>) = {
         let mut st = m.state.lock().unwrap();
         st.pid_paths.retain(|p, _| alive.contains(p));
         st.pid_seen.retain(|p, _| alive.contains(p));
         st.proc_names = by_name.keys().map(|k| k.to_string()).collect();
         // Keep following games we already know (one process = one game).
-        let found: Vec<(String, Running)> = st.running.iter().filter(|(id, r)| alive.contains(&r.pid) && known.contains(id.as_str())).cloned().collect();
+        let found: Vec<(String, Running)> = st.running.iter().filter(|(id, r)| alive.contains(&r.pid) && st.index.contains_key(id)).cloned().collect();
         let taken: HashSet<u32> = found.iter().map(|(_, r)| r.pid).collect();
-        (found, taken, st.index.clone())
+        let mut hits = Vec::new();
+        for id in &st.index_order {
+            if found.iter().any(|(f, _)| f == id) {
+                continue;
+            }
+            let Some(entry) = st.index.get(id) else { continue };
+            if entry.names.is_empty() {
+                continue;
+            }
+            let mut pids = Vec::new();
+            for name in &entry.names {
+                if let Some(list) = by_name.get(name.as_str()) {
+                    for &pid in list {
+                        if !taken.contains(&pid) && !pids.contains(&pid) {
+                            pids.push(pid);
+                        }
+                    }
+                }
+            }
+            if !pids.is_empty() {
+                hits.push((id.clone(), entry.clone(), pids));
+            }
+        }
+        (found, taken, hits)
     };
 
-    // Index the library (folder scans run on a blocking thread, cached by signature).
-    let to_index: Vec<Value> = games.iter().filter(|g| g["category"] != "media").cloned().collect();
-    let index = tauri::async_runtime::spawn_blocking(move || {
-        to_index
-            .iter()
-            .map(|g| {
-                let id = g["id"].as_str().unwrap_or("").to_string();
-                let e = index_for(g, cached_index.get(&id));
-                (id, e)
-            })
-            .collect::<Vec<_>>()
-    })
-    .await
-    .unwrap_or_default();
-    {
-        let mut st = m.state.lock().unwrap();
-        for (id, e) in &index {
-            st.index.insert(id.clone(), e.clone());
-        }
-    }
-
-    // Collect candidate games for each new process.
+    // Collect candidate games for each matching process (only touches path_of for actual hits).
     let mut candidates: Vec<(u32, Vec<String>)> = Vec::new();
-    for (id, entry) in &index {
-        if found.iter().any(|(f, _)| f == id) || entry.names.is_empty() {
-            continue;
-        }
-        for name in &entry.names {
-            // Process names come without ".exe", like the index.
-            for pid in by_name.get(name.as_str()).cloned().unwrap_or_default() {
-                if taken.contains(&pid) || !matches(entry, &path_of(app, pid).await) {
-                    continue;
-                }
-                m.state.lock().unwrap().pid_seen.entry(pid).or_insert_with(now_ms);
-                match candidates.iter_mut().find(|(p, _)| *p == pid) {
-                    Some((_, ids)) if !ids.contains(id) => ids.push(id.clone()),
-                    Some(_) => {}
-                    None => candidates.push((pid, vec![id.clone()])),
-                }
+    for (id, entry, pids) in &hits {
+        for &pid in pids {
+            if taken.contains(&pid) || !matches(entry, &path_of(app, pid).await) {
+                continue;
+            }
+            m.state.lock().unwrap().pid_seen.entry(pid).or_insert_with(now_ms);
+            match candidates.iter_mut().find(|(p, _)| *p == pid) {
+                Some((_, ids)) if !ids.contains(id) => ids.push(id.clone()),
+                Some(_) => {}
+                None => candidates.push((pid, vec![id.clone()])),
             }
         }
     }
@@ -479,11 +533,9 @@ async fn close_pid(app: &AppHandle, id: &str, pid: u32) {
     // A paused game can't react to the close request.
     let _ = sys.request("resume", json!({ "pid": pid }), 8000).await;
     let asked = sys.request("closeWindows", json!({ "pid": pid }), 8000).await.ok().and_then(|v| v.as_i64());
-    let gone = || async {
-        sys.request("procs", json!({}), 8000)
+    let gone = || async move {
+        tauri::async_runtime::spawn_blocking(move || !crate::winapi::processes().iter().any(|(p, _, _)| *p == pid))
             .await
-            .ok()
-            .and_then(|v| v.as_array().map(|a| !a.iter().any(|p| p["pid"].as_u64() == Some(pid as u64))))
             .unwrap_or(false)
     };
     let mut closed = false;

@@ -11,27 +11,54 @@ use tauri::{AppHandle, Emitter, EventTarget};
 const MAIN_ONLY: [&str; 5] = ["window:state", "notify", "scan:progress", "navigate", "discord:message"];
 
 /// The counterpart of main.js `send(channel, payload)`.
-pub fn send<S: Serialize + Clone>(app: &AppHandle, channel: &str, payload: S) {
-    let mut v = serde_json::to_value(payload).unwrap_or(Value::Null);
+pub fn send<S: Serialize>(app: &AppHandle, channel: &str, payload: S) {
+    let v = serde_json::to_value(payload).unwrap_or(Value::Null);
+    send_value(app, channel, v);
+}
+
+/// Like `send`, taking an owned `Value` without re-serializing or cloning it.
+pub fn send_value(app: &AppHandle, channel: &str, mut v: Value) {
     web_urls(&mut v);
+    let main_only = MAIN_ONLY.contains(&channel);
     if crate::debug::on() {
-        crate::debug::emit(if MAIN_ONLY.contains(&channel) { "main" } else { "both" }, channel, &v);
+        crate::debug::emit(if main_only { "main" } else { "both" }, channel, &v);
     }
-    let _ = if MAIN_ONLY.contains(&channel) {
-        app.emit_to(EventTarget::webview_window("main"), channel, v)
+    if main_only {
+        let _ = app.emit_to(EventTarget::webview_window("main"), channel, v);
     } else {
-        app.emit_to(EventTarget::webview_window("main"), channel, v.clone()).and_then(|_| app.emit_to(EventTarget::webview_window("overlay"), channel, v))
-    };
+        let _ = app.emit_to(EventTarget::webview_window("main"), channel, v.clone());
+        let _ = app.emit_to(EventTarget::webview_window("overlay"), channel, v);
+    }
 }
 
 /// To one window only ("main" or "overlay"), like webContents.send.
-pub fn send_to<S: Serialize + Clone>(app: &AppHandle, label: &str, channel: &str, payload: S) {
+pub fn send_to<S: Serialize>(app: &AppHandle, label: &str, channel: &str, payload: S) {
     let mut v = serde_json::to_value(payload).unwrap_or(Value::Null);
     web_urls(&mut v);
     if crate::debug::on() && channel != "debug:sample" {
         crate::debug::emit(label, channel, &v);
     }
     let _ = app.emit_to(EventTarget::webview_window(label), channel, v);
+}
+
+/// Write a file atomically via a sibling `.tmp` file + rename so crashes never
+/// leave a truncated/corrupt file on disk.
+pub fn atomic_write(path: &Path, data: impl AsRef<[u8]>) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let tmp = std::path::PathBuf::from(format!("{}.tmp", path.display()));
+    std::fs::write(&tmp, data.as_ref()).map_err(|e| e.to_string())?;
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        // On Windows, rename over an existing file can occasionally fail if an
+        // antivirus/indexer briefly holds a handle; retry once before failing.
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        if std::fs::rename(&tmp, path).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e.to_string());
+        }
+    }
+    Ok(())
 }
 
 /// app://x/y -> the URL the page reaches it at (protocol::web_url) in
@@ -76,7 +103,7 @@ pub fn js_str(v: &Value) -> String {
         Value::String(s) => s.clone(),
         Value::Null => "null".into(),
         Value::Number(n) => match n.as_f64() {
-            Some(f) if f.fract() == 0.0 && f.abs() < 1e21 => format!("{}", f as i64),
+            Some(f) if f.fract() == 0.0 && f.abs() <= 9_007_199_254_740_991.0 => format!("{}", f as i64),
             _ => n.to_string(),
         },
         other => other.to_string(),

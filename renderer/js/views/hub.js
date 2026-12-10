@@ -96,9 +96,11 @@ export class HubView {
           this.hub.activateCard(nav.index);
         }
         return true;
-      case 'options':
-        gameOptions(findGame(this.gameId), this.hub.actions.current);
+      case 'options': {
+        const g = findGame(this.gameId);
+        if (g) gameOptions(g, this.hub.actions.current);
         return true;
+      }
       case 'back':
         if (this.zone === 'cards') {
           sfx.back();

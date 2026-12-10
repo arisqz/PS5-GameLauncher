@@ -80,7 +80,10 @@ export class BootStage {
   }
 
   destroy() {
-    if (this.light) this.light.stop();
+    if (this.light) {
+      if (this.light.destroy) this.light.destroy();
+      else this.light.stop();
+    }
     this.particles.destroy();
     this.el.remove();
     // Let go of the canvas's pictures now (a few full-screen buffers) rather

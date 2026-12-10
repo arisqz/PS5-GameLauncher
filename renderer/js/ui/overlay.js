@@ -44,7 +44,7 @@ export function mountOverlay(el, handle, { onClose, closeDelay = 320, dimApp = f
   root.append(el);
   stack.push(o);
   syncDim();
-  requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('open')));
+  requestAnimationFrame(() => requestAnimationFrame(() => !closed && el.classList.add('open')));
   emit('overlay', stack.length);
   return o;
 }
@@ -98,6 +98,7 @@ function settle(host, frame) {
   }
   if (!moving.length) return;
   const w = host.offsetWidth;
+  if (!w) return;
   const start = moving.map((a) => a.currentTime);
   const left = Math.min(600, Math.max(...moving.map((a, i) => a.effect.getComputedTiming().endTime - start[i])));
   if (!(left > 30)) return;
@@ -117,7 +118,7 @@ function settle(host, frame) {
   const end = at(left);
   const last = span < left ? at(span) : null;
   moving.forEach((a, i) => (a.currentTime = start[i]));
-  if (!end.s) return;
+  if (!end.s || samples.some(([, p]) => !(p.s > 0)) || (last && !(last.s > 0))) return;
   // In the host's own units: where its final place is, at each moment.
   const place = (p) => `translate(${(end.x - p.x) / p.s}px, ${(end.y - p.y) / p.s}px) scale(${end.s / p.s})`;
   const frames = samples.map(([t, p]) => ({ offset: t / span, transform: place(p) }));
@@ -131,6 +132,7 @@ export function playWave(host, angle) {
   const old = host.querySelector(':scope > .fx-wave');
   if (old) old.remove();
   const w = host.offsetWidth;
+  if (!w) return;
   const h = host.offsetHeight;
   if (!w || !h) return;
   // The light is a copy of the item's own box (kept square to it, never
@@ -344,6 +346,7 @@ function previousOf(el, lost) {
   if (best) return best;
   // Otherwise, the last element that gained focus if it still has it (one list
   // keeps its focus mark while another gets focus, e.g. a menu and its page).
+  if (lastFocus && !lastFocus.isConnected) lastFocus = null;
   return lastFocus && lastFocus.classList.contains('focused') && related(lastFocus) ? lastFocus : null;
 }
 
@@ -369,9 +372,13 @@ export function initFocusWave(root = document.body) {
     // wave when a page opens or focus is put somewhere by the app.
     const pressed = gained.length ? lastMoveAngle() : null;
     for (const el of gained) {
+      if (pressed === null || mouseActive()) {
+        lastFocus = el;
+        continue;
+      }
       const prev = previousOf(el, lost);
       lastFocus = el;
-      if (!prev || pressed === null || mouseActive()) continue;
+      if (!prev) continue;
       const ring = ringOf(el);
       if (!ring || ring.closest('.no-wave') || /^(INPUT|TEXTAREA|IMG|SELECT)$/.test(ring.tagName)) continue;
       const a = shown(prev);
@@ -389,13 +396,23 @@ export class FocusList {
     this.index = -1;
     this.onChange = onChange;
     this.wrap = wrap;
-    if (els.length) this.set(Math.min(index, els.length - 1), { silent: true });
+    if (els.length) this.set(this._firstEnabled(Math.max(0, Math.min(index, els.length - 1))), { silent: true });
+  }
+
+  _firstEnabled(from) {
+    const n = this.els.length;
+    if (!n) return -1;
+    for (let step = 0; step < n; step++) {
+      const i = (from + step) % n;
+      if (this.els[i] && !this.els[i].classList.contains('disabled')) return i;
+    }
+    return from;
   }
 
   setItems(els, index = 0) {
     this.els = els;
     this.index = -1;
-    if (els.length) this.set(Math.max(0, Math.min(index, els.length - 1)), { silent: true });
+    if (els.length) this.set(this._firstEnabled(Math.max(0, Math.min(index, els.length - 1))), { silent: true });
   }
 
   get current() {
@@ -414,14 +431,19 @@ export class FocusList {
   }
 
   move(delta) {
-    if (!this.els.length) return false;
+    const n = this.els.length;
+    if (!n || !delta) return false;
+    const step = Math.sign(delta);
     let i = this.index + delta;
-    if (this.wrap) i = (i + this.els.length) % this.els.length;
-    if (i < 0 || i >= this.els.length) return false;
+    if (this.wrap) i = ((i % n) + n) % n;
+    if (i < 0 || i >= n) return false;
     // Skip disabled entries
+    let checked = 0;
     while (this.els[i] && this.els[i].classList.contains('disabled')) {
-      i += Math.sign(delta);
-      if (i < 0 || i >= this.els.length) return false;
+      if (++checked >= n) return false;
+      i += step;
+      if (this.wrap) i = ((i % n) + n) % n;
+      else if (i < 0 || i >= n) return false;
     }
     return this.set(i);
   }

@@ -58,7 +58,7 @@ export class LibraryView {
     this.build();
     on('games', () => this.active && this.render(true));
     on('running', () => this.active && this.render(true));
-    on('downloads', () => updateTileDownloads(this.grid));
+    on('downloads', () => this.active && updateTileDownloads(this.grid));
     on('settings', (k) => (k === 'tileStyle' || k === null) && this.active && this.render(true));
   }
 
@@ -619,10 +619,10 @@ export class LibraryView {
     else if (dir !== 'back' && dir !== 'same') this.entryFrom = null;
     this.active = true;
     const keep = dir === 'back' || !!params.keep;
-    if (params.tab && params.tab !== this.tab) this.tab = params.tab;
-    if (params.sort) this.sort = params.sort;
+    if (params.tab && params.tab !== this.tab && TABS.some((tab) => tab.key === params.tab)) this.tab = params.tab;
+    if (params.sort && SORTS.some((s) => s.value === params.sort)) this.sort = params.sort;
     if (!keep || params.tab) {
-      this.tabNav.set(TABS.findIndex((tab) => tab.key === this.tab), { silent: true });
+      this.tabNav.set(Math.max(0, TABS.findIndex((tab) => tab.key === this.tab)), { silent: true });
     }
     if (!keep) {
       this.zone = 'grid';

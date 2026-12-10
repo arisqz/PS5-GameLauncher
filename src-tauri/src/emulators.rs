@@ -149,7 +149,7 @@ pub fn detect_switch_sync(exe: &str) -> Value {
         return out;
     };
     let ui = ini_section(&text, "UI");
-    let n = ui.get("Paths\\gamedirs\\size").and_then(|v| v.trim().parse::<f64>().ok()).unwrap_or(0.0) as i64;
+    let n = (ui.get("Paths\\gamedirs\\size").and_then(|v| v.trim().parse::<f64>().ok()).unwrap_or(0.0) as i64).clamp(0, 512);
     let mut dirs = Vec::new();
     for i in 1..=n {
         let Some(p) = ui.get(&format!("Paths\\gamedirs\\{i}\\path")).filter(|p| !p.is_empty()) else { continue };
@@ -194,7 +194,7 @@ fn title_id_from_nsp(file: &str) -> Option<String> {
     let size = count * 24 + str_size;
     let mut buf = vec![0u8; size];
     let n = f.read(&mut buf).ok()?;
-    buf.truncate(n.max(0));
+    buf.truncate(n);
     if buf.len() < count * 24 {
         return None;
     }
@@ -204,10 +204,12 @@ fn title_id_from_nsp(file: &str) -> Option<String> {
 }
 
 fn u32le(b: &[u8], at: usize) -> Option<u32> {
-    b.get(at..at + 4).map(|x| u32::from_le_bytes(x.try_into().unwrap()))
+    let end = at.checked_add(4)?;
+    b.get(at..end).map(|x| u32::from_le_bytes(x.try_into().unwrap()))
 }
 fn u64le(b: &[u8], at: usize) -> Option<u64> {
-    b.get(at..at + 8).map(|x| u64::from_le_bytes(x.try_into().unwrap()))
+    let end = at.checked_add(8)?;
+    b.get(at..end).map(|x| u64::from_le_bytes(x.try_into().unwrap()))
 }
 
 /// A Switch 2 package's game: (titleId, base) (base: it holds the game itself,
@@ -249,7 +251,7 @@ fn read_package(file: &str) -> Option<(String, bool)> {
         let snaps = u32le(&cat, 28)? as usize;
         let app_at = u64le(&cat, 48)? as usize;
         let snap_at = u64le(&cat, 64)? as usize;
-        if apps == 0 || app_at + 80 > size {
+        if apps == 0 || app_at.checked_add(80).is_none_or(|e| e > size) {
             return None;
         }
         let id = u64le(&cat, app_at)?;
@@ -258,10 +260,11 @@ fn read_package(file: &str) -> Option<(String, bool)> {
         // 0 the game, 3 a standalone update (needs no base: it boots on its
         // own); 1 updates and 2 add-ons only go with a game.
         let mut base = false;
+        let limit = first.saturating_add(count).min(snaps);
         let mut i = first;
-        while i < first + count && i < snaps {
-            let at = snap_at + i * 120;
-            if at + 5 <= size && matches!(cat.get(at + 4), Some(0) | Some(3)) {
+        while i < limit {
+            let Some(at) = i.checked_mul(120).and_then(|o| snap_at.checked_add(o)) else { break };
+            if at.checked_add(5).is_some_and(|e| e <= size) && matches!(cat.get(at + 4), Some(0) | Some(3)) {
                 base = true;
             }
             i += 1;
@@ -270,17 +273,18 @@ fn read_package(file: &str) -> Option<(String, bool)> {
     }
     if crate::util::extname(file) == ".nup" {
         let toc_at = u64le(&head, 8)?;
-        let toc = read(0x30 + 16 * 0x40, toc_at)?;
-        if u32le(&toc, 0)? != 0x0143_4f54 {
+        let toc_head = read(0x30, toc_at)?;
+        if u32le(&toc_head, 0)? != 0x0143_4f54 {
             return None;
         }
-        let n = u32le(&toc, 4)?.min(16) as usize;
+        let n = u32le(&toc_head, 4)?.min(16) as usize;
+        let entries = read(n * 0x40, toc_at.checked_add(0x30)?)?;
         let mut found: Option<(String, bool)> = None;
         for i in 0..n {
-            let at = 0x30 + i * 0x40;
-            let title = format!("{:016X}", u64le(&toc, at)?);
+            let at = i * 0x40;
+            let title = format!("{:016X}", u64le(&entries, at)?);
             // kind 0 the game; a standalone update (flag 1) boots on its own too.
-            let base = (toc[at + 0x18] == 0 || toc[at + 0x19] & 1 != 0) && title.ends_with("000");
+            let base = (entries[at + 0x18] == 0 || entries[at + 0x19] & 1 != 0) && title.ends_with("000");
             if found.as_ref().is_none_or(|f| base && !f.1) {
                 found = Some((title, base));
             }
@@ -767,5 +771,5 @@ fn write_switch_players_sync(user_dir: &str, players: &Value) -> Result<(), Stri
         at -= 1;
     }
     lines.splice(at..at, added);
-    fs::write(&file, lines.join(nl)).map_err(|e| e.to_string())
+    crate::util::atomic_write(Path::new(&file), lines.join(nl))
 }

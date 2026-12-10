@@ -280,9 +280,13 @@ export class Ps5LightPass {
       passes.add(this);
     }
     const p = gl.createProgram();
-    gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, VS));
-    gl.attachShader(p, compile(gl, gl.FRAGMENT_SHADER, FS));
+    const v = compile(gl, gl.VERTEX_SHADER, VS);
+    const f = compile(gl, gl.FRAGMENT_SHADER, FS);
+    gl.attachShader(p, v);
+    gl.attachShader(p, f);
     gl.linkProgram(p);
+    gl.deleteShader(v);
+    gl.deleteShader(f);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(`ps5light link: ${gl.getProgramInfoLog(p)}`);
     this.prog = p;
     this.loc = {};
@@ -425,14 +429,16 @@ export function ps5LightBackground({ className = 'set-bg', entry = null } = {}) 
     return null;
   }
   let raf = 0;
+  let timer = 0;
   let last = 0;
   let running = false;
+  let paused = false;
   let box = null;
   const ro = new ResizeObserver(([e]) => (box = e.contentRect));
   ro.observe(el);
 
   const draw = (dt, still) => {
-    if (gl.isContextLost()) return;
+    if (gl.isContextLost()) return true;
     if (box) {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const w = Math.max(2, Math.round(box.width * dpr));
@@ -448,15 +454,44 @@ export function ps5LightBackground({ className = 'set-bg', entry = null } = {}) 
     return pass.draw(el.width, el.height, { still });
   };
 
+  const FRAME = 1000 / FPS;
+  let due = 0;
   const frame = (now) => {
     raf = 0;
-    if (!running) return;
-    raf = requestAnimationFrame(frame);
-    if (now - last < 1000 / FPS - 4) return;
-    const dt = last ? Math.min(0.1, (now - last) / 1000) : 0;
-    last = now;
-    draw(dt, false);
+    if (!running || paused) return;
+    if (now >= due) {
+      due += FRAME;
+      if (due < now) due = now + FRAME - 3;
+      const dt = last ? Math.min(0.1, (now - last) / 1000) : 0;
+      last = now;
+      draw(dt, false);
+    }
+    const wait = due - performance.now() - 5;
+    if (wait > 2) {
+      timer = setTimeout(() => {
+        timer = 0;
+        if (running && !paused && !raf) raf = requestAnimationFrame(frame);
+      }, wait);
+    } else raf = requestAnimationFrame(frame);
   };
+
+  const cancel = () => {
+    if (raf) cancelAnimationFrame(raf);
+    raf = 0;
+    clearTimeout(timer);
+    timer = 0;
+  };
+
+  const onVis = () => {
+    paused = document.hidden;
+    if (paused) cancel();
+    else if (running && !raf && !timer) {
+      last = 0;
+      due = 0;
+      raf = requestAnimationFrame(frame);
+    }
+  };
+  document.addEventListener('visibilitychange', onVis);
 
   return {
     el,
@@ -465,28 +500,36 @@ export function ps5LightBackground({ className = 'set-bg', entry = null } = {}) 
     start() {
       const still = document.body.classList.contains('reduce-motion');
       running = !still;
+      paused = document.hidden;
       // A still picture changes theme at once, and is drawn again for it.
       pass.still = still;
       pass.onEntry = still ? () => this.start() : null;
       if (still) {
-        if (raf) cancelAnimationFrame(raf);
-        raf = 0;
+        cancel();
         // Its textures may still be on their way: try again until it draws.
         const once = () => {
-          if (!running && !draw(0, true)) raf = requestAnimationFrame(once);
+          if (!running && !gl.isContextLost() && !draw(0, true)) raf = requestAnimationFrame(once);
           else raf = 0;
         };
         once();
-      } else if (!raf) {
+      } else if (!paused && !raf && !timer) {
         last = 0;
+        due = 0;
         raf = requestAnimationFrame(frame);
       }
     },
     stop() {
       running = false;
       pass.onEntry = null;
-      if (raf) cancelAnimationFrame(raf);
-      raf = 0;
+      cancel();
+    },
+    destroy() {
+      this.stop();
+      document.removeEventListener('visibilitychange', onVis);
+      ro.disconnect();
+      pass.destroy();
+      const lose = gl.getExtension('WEBGL_lose_context');
+      if (lose) lose.loseContext();
     },
   };
 }

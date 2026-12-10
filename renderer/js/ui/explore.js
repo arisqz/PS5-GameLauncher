@@ -63,9 +63,10 @@ export class ExploreHub {
     });
     this.render();
 
+    const visible = () => this.el.isConnected && !state.asleep && !!this.el.closest('.view.active');
     const when = (evt, ids) =>
       on(evt, () => {
-        if (this.el.isConnected) for (const id of ids) this.paint(id);
+        if (visible()) for (const id of ids) this.paint(id);
       });
     when('games', ['activity', 'recent']);
     when('dualsense', ['pad']);
@@ -77,7 +78,7 @@ export class ExploreHub {
     on('settings', (k) => {
       if (k === null || k === 'profileName') this.paintWelcome();
     });
-    on('device', () => this.el.isConnected && this.paint('storage'));
+    on('device', () => visible() && this.paint('storage'));
   }
 
   /** Everything drawn again (and the data that is fetched, fetched again now and then). */
@@ -231,6 +232,7 @@ export class ExploreHub {
     }
     const t0 = performance.now();
     const step = (now) => {
+      if (!el.isConnected || state.asleep) return;
       const p = Math.min(1, (now - t0) / 600);
       const e = 1 - Math.pow(1 - p, 3);
       el.textContent = fmtSize(from + (to - from) * e);
@@ -256,7 +258,8 @@ export class ExploreHub {
 
   buildCaptures() {
     const last = (this.captures || []).slice().sort((a, b) => b.time - a.time)[0];
-    const pic = last && (last.kind === 'image' ? last.url : last.thumbUrl);
+    const raw = last && (last.kind === 'image' ? last.url : last.thumbUrl);
+    const pic = raw && (window.appUrl ? window.appUrl(raw) : raw);
     // A canvas filled from a worker (ui/pictures.js): a screenshot is full
     // size, and decoding it here held a frame each time Home came back.
     return `${pic ? `<canvas class="ex-cap-img" data-pic="${escapeHtml(pic)}"></canvas>` : `<span class="ex-cap-empty">${icon('gallery')}<span>${escapeHtml(t(this.captures ? 'No captures yet' : 'Loading…'))}</span></span>`}

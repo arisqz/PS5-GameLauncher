@@ -96,11 +96,17 @@ fn random(n: usize) -> String {
 
 pub async fn state(app: &AppHandle) -> Value {
     let data = data(app);
-    let games = read_json(&library_file(&data)).and_then(|l| l["games"].as_array().map(|a| a.len())).unwrap_or(0);
+    let configured = client_id(app).is_some();
+    let (games, account) = tauri::async_runtime::spawn_blocking(move || {
+        let games = read_json(&library_file(&data)).and_then(|l| l["games"].as_array().map(|a| a.len())).unwrap_or(0);
+        (games, account_in(&data))
+    })
+    .await
+    .unwrap_or((0, None));
     let s = ST.lock().unwrap();
     json!({
-        "configured": client_id(app).is_some(),
-        "account": account_in(&data),
+        "configured": configured,
+        "account": account,
         "signingIn": s.signing_in,
         "refreshing": s.refreshing,
         "games": games,
@@ -230,7 +236,7 @@ async fn xsts(access: &str) -> Result<Xsts, String> {
 
 fn save_account(app: &AppHandle, client: &str, refresh: &str, x: &Xsts) {
     let v = json!({ "client": client, "refresh": crate::secure::seal(refresh), "gamertag": x.gamertag, "xuid": x.xuid, "at": now_ms() });
-    let _ = std::fs::write(account_file(&data(app)), serde_json::to_vec_pretty(&v).unwrap_or_default());
+    let _ = crate::util::atomic_write(&account_file(&data(app)), serde_json::to_vec_pretty(&v).unwrap_or_default());
 }
 
 /// Finish signing in with the code Microsoft's page ended on.
@@ -251,7 +257,11 @@ pub async fn login(app: &AppHandle, code: &str, state: &str) -> Result<Value, St
         if x.xuid.is_empty() {
             return Err("Xbox Live didn’t accept the sign-in. Try again.".into());
         }
-        save_account(app, &client, t["refresh_token"].as_str().unwrap_or(""), &x);
+        let refresh = t["refresh_token"].as_str().unwrap_or("");
+        if refresh.is_empty() {
+            return Err("Microsoft didn’t return a refresh token. Check the app’s permissions and try again.".into());
+        }
+        save_account(app, &client, refresh, &x);
         Ok(x)
     }
     .await;
@@ -377,7 +387,7 @@ pub async fn refresh_library(app: &AppHandle) {
             let new = json!({ "account": account_in(&data), "at": now_ms(), "games": games });
             let old = read_json(&library_file(&data));
             let changed = old.as_ref().is_none_or(|o| o["games"] != new["games"] || o["account"] != new["account"]);
-            let _ = std::fs::write(library_file(&data), serde_json::to_vec(&new).unwrap_or_default());
+            let _ = crate::util::atomic_write(&library_file(&data), serde_json::to_vec(&new).unwrap_or_default());
             changed
         }
         Err(e) => {
@@ -411,6 +421,7 @@ pub fn scan(data: &Path, installed: Vec<Value>) -> Vec<Value> {
     let Some(lib) = read_json(&library_file(data)).filter(|l| l["account"].as_str().is_some() && l["account"].as_str() == account_in(data).as_deref()) else { return out };
     let ids: HashSet<String> = out.iter().filter_map(|g| g["id"].as_str().map(str::to_string)).collect();
     let stores: HashSet<String> = out.iter().filter_map(|g| g["storeId"].as_str().map(str::to_uppercase)).collect();
+    let has_xbox_app = winreg::RegKey::predef(winreg::enums::HKEY_CLASSES_ROOT).open_subkey("msxbox").is_ok();
     for t in lib["games"].as_array().into_iter().flatten() {
         let pfn = t["pfn"].as_str();
         let product = t["productId"].as_str();
@@ -422,6 +433,11 @@ pub fn scan(data: &Path, installed: Vec<Value>) -> Vec<Value> {
             continue;
         }
         let Some(product) = product else { continue };
+        let uri = if has_xbox_app {
+            format!("msxbox://game/?productId={product}")
+        } else {
+            format!("ms-windows-store://pdp/?productid={product}")
+        };
         out.push(json!({
             "id": id,
             "name": tidy_name(t["name"].as_str().unwrap_or("")),
@@ -430,8 +446,8 @@ pub fn scan(data: &Path, installed: Vec<Value>) -> Vec<Value> {
             "sizeOnDisk": 0,
             "storeId": product,
             "installed": false,
-            "launch": { "type": "uri", "target": install_uri(product) },
-            "xboxInstall": install_uri(product),
+            "launch": { "type": "uri", "target": uri },
+            "xboxInstall": uri,
         }));
     }
     out
@@ -456,6 +472,9 @@ pub fn watch_install(app: &AppHandle, id: String) {
         let until = std::time::Instant::now() + Duration::from_secs(6 * 3600);
         while WATCH.load(Ordering::SeqCst) == gen && std::time::Instant::now() < until && !STOPPED.load(Ordering::SeqCst) {
             tokio::time::sleep(Duration::from_secs(90)).await;
+            if crate::games::asleep(&app) || !crate::launcher(&app).monitor.is_empty() {
+                continue; // don't run full library scan (including PowerShell) during gameplay
+            }
             crate::library::scan(&app, true).await;
             if crate::library::find(&app, &id).is_none_or(|g| g["installed"] != false) {
                 return;
@@ -478,7 +497,7 @@ pub fn start(app: &AppHandle) {
             if GEN.load(Ordering::SeqCst) != gen || STOPPED.load(Ordering::SeqCst) {
                 return;
             }
-            if account(&app).is_some() {
+            if !crate::games::asleep(&app) && crate::launcher(&app).monitor.is_empty() && account(&app).is_some() {
                 refresh_library(&app).await;
             }
             tokio::time::sleep(Duration::from_secs(REFRESH_EVERY)).await;

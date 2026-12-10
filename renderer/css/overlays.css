@@ -620,13 +620,14 @@ html.font-sst .info-body {
 }
 
 .toast-bar.indeterminate i {
+  left: 0;
   width: 35% !important;
   animation: indet 1.2s var(--ease-in-out) infinite;
 }
 
 @keyframes indet {
-  from { left: -35%; }
-  to { left: 100%; }
+  from { transform: translateX(-100%); }
+  to { transform: translateX(285.714%); }
 }
 
 /* Screenshot viewer ------------------------------------------------------ */
@@ -1060,7 +1061,7 @@ body.ov-reveal {
   display: flex;
   flex-direction: column;
   gap: 1.2rem;
-  animation: fadeUp 0.4s var(--ease-out) both;
+  animation: fadeUp 0.4s var(--ease-out) backwards;
 }
 
 .sr-art {
@@ -1241,7 +1242,7 @@ body.ov-reveal {
   background: rgba(24, 26, 33, 0.85);
   transition: transform 0.3s var(--ease-out), background 0.2s;
   --fx-r: 1.6rem;
-  animation: fadeUp 0.45s var(--ease-out) both;
+  animation: fadeUp 0.45s var(--ease-out) backwards;
 }
 
 .ss-card.focused {
@@ -2831,12 +2832,12 @@ html.font-sst .psel-item {
    frame with its contents follows 0.05 s later (the contents start with the
    frame, so they never show before it). Closing, the dim goes with the frame
    (0.3 s, linear). */
-.pom-overlay:has(> .pom-profile) .psel-dim {
+.pom-overlay.is-profile .psel-dim {
   background: rgba(0, 0, 0, 0.32);
   transition: opacity 0.25s var(--ps5-blast);
 }
 
-.pom-overlay.closing:has(> .pom-profile) .psel-dim {
+.pom-overlay.closing.is-profile .psel-dim {
   transition: opacity 0.3s linear;
 }
 

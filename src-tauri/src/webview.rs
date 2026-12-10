@@ -1,11 +1,12 @@
 //! The first-time setup's web pages (Electron's <webview>, see main.js
 //! guardWebviews): SteamGridDB, where the user signs in with Steam and the API
-//! key is read off its API page, and the Discord Developer Portal. Each is a
-//! WebView2 of its own (same browser process as the launcher, a profile per
-//! partition so its sign-ins stay apart), in a child window with the page
-//! box's rounded corners, placed over that box. renderer/js/bridge.js gives
-//! the page a <webview> element with the methods setup.js and webpointer.js
-//! use, and routes them here.
+//! key is read off its API page, the Discord Developer Portal, Epic's sign-in,
+//! and the Azure portal and Microsoft's sign-in for Xbox (also the sign-in
+//! dialogs of ui/weblogin.js). Each is a WebView2 of its own (same browser
+//! process as the launcher, a profile per partition so its sign-ins stay
+//! apart), in a child window with the page box's rounded corners, placed over
+//! that box. renderer/js/bridge.js gives the page a <webview> element with
+//! the methods setup.js and webpointer.js use, and routes them here.
 //!
 //! Each page stays on its own sites: links anywhere else open in the default
 //! browser, pop-ups open in the same view when allowed, permission requests
@@ -41,10 +42,12 @@ fn kind_of(partition: &str) -> Option<Kind> {
             start: Regex::new(r"(?i)^https://www\.epicgames\.com/id/").unwrap(),
             hosts: Regex::new(r"(?i)^(?:[a-z0-9-]+\.)*(?:epicgames\.com|epicgames\.dev|unrealengine\.com|google\.com|youtube\.com|apple\.com|live\.com|microsoftonline\.com|microsoft\.com|xbox\.com|steamcommunity\.com|steampowered\.com|facebook\.com|nintendo\.com|nintendo\.net|twitch\.tv|playstation\.com|sony\.com|lego\.com|hcaptcha\.com|arkoselabs\.com)$").unwrap(),
         }),
-        // Microsoft's sign-in for the Xbox library (xboxlive.rs).
+        // Microsoft's sign-in for the Xbox library (xboxlive.rs), and in the
+        // setup the Azure portal's app registrations before it, where the app
+        // ID it needs is made (signing up for Azure opens in the browser).
         "persist:xbox" => Some(Kind {
-            start: Regex::new(r"(?i)^https://login\.microsoftonline\.com/consumers/oauth2/v2\.0/authorize\?").unwrap(),
-            hosts: Regex::new(r"(?i)^(?:[a-z0-9-]+\.)*(?:microsoftonline\.com|microsoftonline-p\.com|live\.com|microsoft\.com|msauth\.net|msftauth\.net|xbox\.com|passport\.net|outlook\.com|github\.com)$").unwrap(),
+            start: Regex::new(r"(?i)^https://login\.microsoftonline\.com/consumers/oauth2/v2\.0/authorize\?|^https://portal\.azure\.com/").unwrap(),
+            hosts: Regex::new(r"(?i)^(?:[a-z0-9-]+\.)*(?:microsoftonline\.com|microsoftonline-p\.com|live\.com|microsoft\.com|msauth\.net|msftauth\.net|xbox\.com|passport\.net|outlook\.com|github\.com|portal\.azure\.com)$").unwrap(),
         }),
         "persist:discord" => Some(Kind { start: Regex::new(r"(?i)^https://discord\.com/developers/").unwrap(), hosts: Regex::new(r"(?i)^(?:www\.)?discord\.com$").unwrap() }),
         _ => None,
@@ -118,7 +121,9 @@ fn place(g: &Guest) {
         let _ = SetWindowPos(g.container, Some(HWND_TOP), x, y, w.max(1), h.max(1), SWP_NOACTIVATE | if g.visible { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW });
         let r = g.radius * 2;
         let rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, r, r);
-        SetWindowRgn(g.container, Some(rgn), true);
+        if SetWindowRgn(g.container, Some(rgn), true) == 0 {
+            let _ = windows::Win32::Graphics::Gdi::DeleteObject(windows::Win32::Graphics::Gdi::HGDIOBJ(rgn.0));
+        }
         if let Some(c) = &g.controller {
             let _ = c.SetBounds(RECT { left: 0, top: 0, right: w, bottom: h });
             let _ = c.SetIsVisible(g.visible);
@@ -197,9 +202,16 @@ pub async fn create(app: &AppHandle, a: Value) -> Result<Value, String> {
     on_ui(app, move || unsafe {
         let env = env.get();
         let parent = parent.get();
-        let container = CreateWindowExW(WINDOW_EX_STYLE(0), container_class(), PCWSTR::null(), WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, rect.0, rect.1, rect.2.max(1), rect.3.max(1), Some(parent), None, None, None).unwrap_or_default();
+        let Ok(container) = CreateWindowExW(WINDOW_EX_STYLE(0), container_class(), PCWSTR::null(), WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, rect.0, rect.1, rect.2.max(1), rect.3.max(1), Some(parent), None, None, None) else {
+            return;
+        };
         GUESTS.with(|g| {
-            g.borrow_mut().insert(id, Guest { container, controller: None, core: None, url: src.clone(), rect, radius, visible, pending: Vec::new() });
+            if let Some(old) = g.borrow_mut().insert(id, Guest { container, controller: None, core: None, url: src.clone(), rect, radius, visible, pending: Vec::new() }) {
+                if let Some(c) = old.controller {
+                    let _ = c.Close();
+                }
+                let _ = DestroyWindow(old.container);
+            }
         });
         with_guest(id, |g| place(g));
         let hosts = kind.hosts;

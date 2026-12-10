@@ -290,15 +290,31 @@ static MANIFEST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^appmanifes
 
 fn read_all_manifests(app: &AppHandle) {
     let mut seen = HashSet::new();
+    let cached: HashMap<String, (f64, u64)> = {
+        let i = d(app).inner.lock().unwrap();
+        i.apps.iter().map(|a| (a.appid.clone(), (a.mtime, a.size))).collect()
+    };
     for dir in libs(app) {
         let Ok(rd) = fs::read_dir(&dir) else { continue };
-        for f in rd.flatten().filter_map(|e| e.file_name().into_string().ok()) {
+        for e in rd.flatten() {
+            let Ok(f) = e.file_name().into_string() else { continue };
             let Some(m) = MANIFEST.captures(&f) else { continue };
-            seen.insert(m[1].to_string());
+            let appid = m[1].to_string();
+            seen.insert(appid.clone());
+            // Skip reading & VDF-parsing manifests whose mtime and size are unchanged.
+            if let (Some(&(cm, cs)), Ok(meta)) = (cached.get(&appid), e.metadata()) {
+                if mtime_of(&meta) == cm && meta.len() == cs {
+                    continue;
+                }
+            }
             read_manifest(app, &crate::util::join(&[&dir, &f]));
         }
     }
-    d(app).inner.lock().unwrap().apps.retain(|a| seen.contains(&a.appid)); // uninstalled
+    let mut i = d(app).inner.lock().unwrap();
+    i.apps.retain(|a| seen.contains(&a.appid)); // uninstalled
+    i.speed.retain(|k, _| seen.contains(k));
+    i.logs.retain(|k, _| seen.contains(k));
+    i.auto_asked.retain(|k, _| seen.contains(k));
 }
 
 fn mtime_of(m: &fs::Metadata) -> f64 {
@@ -356,31 +372,47 @@ fn read_manifest(app: &AppHandle, file: &str) {
 
 /// Read what was added to content_log.txt since last time (or its recent end, at first).
 fn read_log(app: &AppHandle, first: bool) {
-    let Some(file) = d(app).inner.lock().unwrap().log_file.clone() else { return };
+    let (file, prev_pos) = {
+        let i = d(app).inner.lock().unwrap();
+        let Some(f) = i.log_file.clone() else { return };
+        (f, i.log_pos)
+    };
     let Ok(mut f) = fs::File::open(&file) else { return };
     let size = f.metadata().map(|m| m.len()).unwrap_or(0);
-    let mut i = d(app).inner.lock().unwrap();
-    if size < i.log_pos {
-        i.log_pos = 0; // Steam started a new log
-    }
-    let mut from = if first { size.saturating_sub(LOG_TAIL) } else { i.log_pos };
-    if size - from.min(size) > LOG_TAIL {
+    let base_pos = if size < prev_pos { 0 } else { prev_pos };
+    let mut from = if first { size.saturating_sub(LOG_TAIL) } else { base_pos };
+    if size.saturating_sub(from) > LOG_TAIL {
         from = size - LOG_TAIL;
     }
     if size <= from {
+        let mut i = d(app).inner.lock().unwrap();
         i.log_pos = size;
+        i.first_read = false;
         return;
     }
     let mut buf = vec![0u8; (size - from) as usize];
     if f.seek(SeekFrom::Start(from)).is_err() || f.read_exact(&mut buf).is_err() {
         return;
     }
-    i.log_pos = size;
-    let mut text = String::from_utf8_lossy(&buf).into_owned();
-    if from > 0 {
-        text = text.split_once('\n').map(|(_, r)| r.to_string()).unwrap_or_default(); // a partial first line
-    }
-    for line in text.split('\n') {
+    // Only advance to the last complete newline so partial lines flushed mid-write
+    // are read in full next time rather than lost.
+    let Some(end) = buf.iter().rposition(|&b| b == b'\n') else {
+        if size < prev_pos {
+            d(app).inner.lock().unwrap().log_pos = 0;
+        }
+        return;
+    };
+    let next_pos = from + end as u64 + 1;
+    let skipped_head = from > 0 && (first || from > base_pos);
+    let raw = String::from_utf8_lossy(&buf[..end]);
+    let slice = if skipped_head {
+        raw.split_once('\n').map(|(_, r)| r).unwrap_or("")
+    } else {
+        &raw
+    };
+    let mut i = d(app).inner.lock().unwrap();
+    i.log_pos = next_pos;
+    for line in slice.split('\n') {
         parse_line(&mut i, line.strip_suffix('\r').unwrap_or(line));
     }
     i.first_read = false;
@@ -497,11 +529,18 @@ fn schedule(app: &AppHandle) {
     let busy = items(app).iter().any(|i| matches!(i["status"].as_str(), Some("downloading" | "installing" | "starting")));
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        sleep(if busy { FAST_POLL } else { SLOW_POLL }).await;
+        let wait_ms = if busy {
+            FAST_POLL
+        } else if crate::games::asleep(&app) {
+            60_000
+        } else {
+            SLOW_POLL
+        };
+        sleep(wait_ms).await;
         if d(&app).timer_gen.load(Ordering::SeqCst) != gen {
             return;
         }
-        if !busy {
+        if !busy && !crate::games::asleep(&app) {
             // A library added in Steam, a game installed: look at everything again now and then.
             let a = app.clone();
             let _ = tauri::async_runtime::spawn_blocking(move || {
@@ -510,7 +549,9 @@ fn schedule(app: &AppHandle) {
             })
             .await;
         }
-        refresh(&app).await;
+        if busy || !crate::games::asleep(&app) {
+            refresh(&app).await;
+        }
         if d(&app).timer_gen.load(Ordering::SeqCst) == gen {
             schedule(&app);
         }
@@ -608,23 +649,54 @@ fn steam_running(app: &AppHandle) -> bool {
 /* ---------------------------------------------------------------- */
 
 fn game_for(games: &[Value], appid: &str) -> Option<Value> {
-    let list: Vec<&Value> = games.iter().filter(|g| crate::util::js_str(&g["steamAppId"]) == appid).collect();
-    list.iter().find(|g| g["source"] == "steam").or(list.first()).map(|g| (*g).clone())
+    let mut fallback: Option<&Value> = None;
+    for g in games {
+        if crate::util::js_str(&g["steamAppId"]) == appid {
+            if g["source"] == "steam" {
+                return Some(json!({ "id": g["id"], "name": g["name"], "installed": g["installed"] }));
+            }
+            if fallback.is_none() {
+                fallback = Some(g);
+            }
+        }
+    }
+    fallback.map(|g| json!({ "id": g["id"], "name": g["name"], "installed": g["installed"] }))
 }
 
 /// Every Steam app with an update to do or under way:
 /// status: available | starting | queued | downloading | installing | paused | error
 fn items(app: &AppHandle) -> Vec<Value> {
-    let games = library::games(app);
     let steam_on = steam_running(app);
     let restarting = d(app).restarting_steam.load(Ordering::SeqCst);
     let now = now_ms();
+    // Extract only the lightweight fields needed for apps we track, avoiding cloning all of library.json.
+    let game_lookup: HashMap<String, Value> = {
+        let appids: Vec<String> = {
+            let i = d(app).inner.lock().unwrap();
+            i.apps.iter().map(|a| a.appid.clone()).chain(i.installs.iter().map(|(id, _)| id.clone())).collect()
+        };
+        if appids.is_empty() {
+            HashMap::new()
+        } else {
+            library::with_games(app, |games| {
+                let mut map = HashMap::new();
+                for id in &appids {
+                    if !map.contains_key(id) {
+                        if let Some(g) = game_for(games, id) {
+                            map.insert(id.clone(), g);
+                        }
+                    }
+                }
+                map
+            })
+        }
+    };
     let mut i = d(app).inner.lock().unwrap();
     let mut out: Vec<(i64, Value)> = Vec::new();
     let mut live_taken = false; // the I/O counters go to one game (the first one under way)
     let apps = i.apps.clone();
     for a in &apps {
-        let game = game_for(&games, &a.appid);
+        let game = game_lookup.get(&a.appid).cloned();
         if game.is_none() && (scanner::STEAM_EXCLUDED_IDS.contains(&a.appid.as_str()) || scanner::STEAM_EXCLUDED_NAMES.is_match(&a.name)) {
             continue;
         }
@@ -817,20 +889,26 @@ fn publish(app: &AppHandle, now: bool) {
                 return;
             }
             if dl.publishing.swap(true, Ordering::SeqCst) {
-                return;
+                // Another publisher tick is mid-flight; yield briefly so this newer gen isn't dropped.
+                sleep(50).await;
+                continue;
             }
-            if items(&app).iter().any(|i| busy_status(i["status"].as_str().unwrap_or(""))) {
+            let steam_busy = items(&app).iter().any(|i| busy_status(i["status"].as_str().unwrap_or("")));
+            if steam_busy {
                 sample_io(&app).await;
             }
             dl.publishing.store(false, Ordering::SeqCst);
+            if dl.stopped.load(Ordering::SeqCst) {
+                return;
+            }
             let st = public_state(&app);
             let list = st["items"].as_array().cloned().unwrap_or_default();
-            let busy = list.iter().any(|i| busy_status(i["status"].as_str().unwrap_or("")));
+            let any_busy = list.iter().any(|i| busy_status(i["status"].as_str().unwrap_or("")));
             let sig = Value::Array(
                 list.iter()
                     .map(|i| {
                         let done = crate::util::num(&i["done"]);
-                        json!([i["appid"], i["status"], i["phase"], i["error"], i["total"], if busy { json!(crate::util::js_round(done / 1e5)) } else { i["done"].clone() }])
+                        json!([i["appid"], i["status"], i["phase"], i["error"], i["total"], if any_busy { json!(crate::util::js_round(done / 1e5)) } else { i["done"].clone() }])
                     })
                     .collect(),
             )
@@ -844,10 +922,11 @@ fn publish(app: &AppHandle, now: bool) {
                 c
             };
             if changed {
-                send(&app, "downloads:state", st);
+                crate::util::send_value(&app, "downloads:state", st);
             }
-            // Progress moves on between manifest writes.
-            if !busy {
+            // Only keep Steam's 1s interpolation loop alive while a Steam download is active
+            // (Epic, Legendary, and Xbox publish their own progress).
+            if !steam_busy {
                 return;
             }
             sleep(PUBLISH_MS).await;
@@ -886,7 +965,6 @@ fn notify(app: &AppHandle, mut n: Value) {
 
 fn announce(app: &AppHandle) {
     let list = items(app);
-    let games = library::games(app);
     let current: HashMap<String, String> = list.iter().map(|i| (i["appid"].as_str().unwrap_or("").to_string(), i["status"].as_str().unwrap_or("").to_string())).collect();
     let notified = d(app).inner.lock().unwrap().notified.clone();
     for (appid, was) in &notified {
@@ -901,7 +979,7 @@ fn announce(app: &AppHandle) {
         };
         if let Some(a) = a {
             if a.flags & UPDATE_REQUIRED == 0 && ["downloading", "installing", "queued", "paused", "starting"].contains(&was.as_str()) {
-                let game = game_for(&games, appid);
+                let game = library::with_games(app, |games| game_for(games, appid));
                 let fresh = game.as_ref().is_some_and(|g| g["installed"] == false);
                 notify(
                     app,
@@ -936,7 +1014,7 @@ fn announce(app: &AppHandle) {
             continue; // seen at startup: the hub says so
         }
         if busy_status(&status) && !was.as_deref().is_some_and(busy_status) {
-            let game = game_for(&games, &appid);
+            let game = library::with_games(app, |games| game_for(games, &appid));
             let title = if game.as_ref().is_some_and(|g| g["installed"] == false) { "Downloading" } else { "Downloading update" };
             let name = crate::util::js_str(&it["name"]);
             let total = crate::util::num(&it["total"]);
@@ -1025,7 +1103,7 @@ async fn update_by_restart(app: &AppHandle, appid: &str) -> Result<bool, String>
         if flags != old {
             let whole = m.get(0).unwrap();
             let new_text = format!("{}{}{}{}{}", &text[..whole.start()], &m[1], flags, &m[3], &text[whole.end()..]);
-            fs::write(&a.file, new_text).map_err(|e| e.to_string())?;
+            crate::util::atomic_write(Path::new(&a.file), new_text)?;
         }
         start_steam(app).await?;
         read_manifest(app, &a.file);
@@ -1130,6 +1208,7 @@ pub async fn install_to(app: &AppHandle, appid: &str, library_dir: &str, name: &
     publish(app, true);
     schedule(app);
     let r: Result<(), String> = async {
+        let _one = d(app).restart_queue.lock().await;
         let file = crate::util::join(&[&lib, &format!("appmanifest_{appid}.acf")]);
         if !Path::new(&file).exists() {
             let q = |v: &str| v.replace(['"', '\\'], "");
@@ -1157,7 +1236,7 @@ pub async fn install_to(app: &AppHandle, appid: &str, library_dir: &str, name: &
                 ("", String::new()),
             ];
             let body: Vec<String> = fields.iter().filter(|(k, _)| !k.is_empty()).map(|(k, v)| format!("\t\"{k}\"\t\t\"{v}\"")).collect();
-            fs::write(&file, format!("\"AppState\"\n{{\n{}\n}}\n", body.join("\n"))).map_err(|e| e.to_string())?;
+            crate::util::atomic_write(Path::new(&file), format!("\"AppState\"\n{{\n{}\n}}\n", body.join("\n")))?;
         }
         restart_steam(app).await?;
         d(app).inner.lock().unwrap().installs.retain(|(x, _)| *x != appid);
@@ -1268,6 +1347,7 @@ pub async fn uninstall(app: &AppHandle, appids: Vec<String>) -> Result<Vec<Strin
             targets.push((appid.clone(), lib.clone(), manifest, if inside { dir } else { None }));
         }
     }
+    let _one = d(app).restart_queue.lock().await;
     let was_running = steam_process();
     d(app).restarting_steam.store(true, Ordering::SeqCst);
     publish(app, true);

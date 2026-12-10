@@ -245,10 +245,8 @@ export class QuickMenu {
   /** Open on one of its cards (id, e.g. 'party'), on a tab of it (Social: 'friends'…). */
   openTo(id, tab = null) {
     if (!this.ctl) this.open();
-    const i = this.items.findIndex((it) => it.id === id);
-    if (i < 0) return;
     if (tab) this.gbTab = tab;
-    if (!(this.panel && this.panel.index === i)) this.openPanel(i);
+    if (!this.panelIs(id)) this.openPanelById(id);
   }
 
   close({ quiet = false } = {}) {
@@ -263,7 +261,8 @@ export class QuickMenu {
     }
     this.ctl.close();
     this.ctl = null;
-    if (this.onClosed) setTimeout(this.onClosed, 340);
+    clearTimeout(this.closedTimer);
+    if (this.onClosed) this.closedTimer = setTimeout(this.onClosed, 340);
   }
 
   /* ---------------------------------------------------------------- */
@@ -411,11 +410,19 @@ export class QuickMenu {
   }
 
   panelIs(id) {
-    return !!(this.panel && this.items[this.panel.index] && this.items[this.panel.index].id === id);
+    return !!(this.panel && this.panel.id === id);
   }
 
   barIndex(id) {
     return this.items.findIndex((b) => b.id === id);
+  }
+
+  /** Open a panel by bar item id, even if the user hid that icon from the bar. */
+  openPanelById(id) {
+    const i = this.barIndex(id);
+    if (i >= 0) return this.openPanel(i);
+    const it = this.allItems().find((b) => b.id === id);
+    if (it && it.panel) this.openPanel(-1, { item: it });
   }
 
   cardDefs() {
@@ -431,7 +438,7 @@ export class QuickMenu {
         title: playing.name,
         playing: true,
         panel: true,
-        run: () => this.openPanel(this.barIndex('game')),
+        run: () => this.openPanelById('game'),
       });
     }
     // A clip / screenshot just saved: its card opens the Media Gallery (as on the PS5).
@@ -465,7 +472,7 @@ export class QuickMenu {
         title: d.name,
         sub: ' ',
         panel: true,
-        run: () => this.openPanel(this.barIndex('notifications')),
+        run: () => this.openPanelById('notifications'),
       });
     }
     const m = sys.media;
@@ -476,7 +483,7 @@ export class QuickMenu {
         title: m.title || 'Unknown title',
         sub: m.artist || '',
         panel: true,
-        run: () => this.openPanel(this.barIndex('music')),
+        run: () => this.openPanelById('music'),
       });
     }
     if (inCall()) {
@@ -489,7 +496,7 @@ export class QuickMenu {
         sub: st.channel.guild || (st.channel.dm ? 'Direct call' : ''),
         run: () => {
           this.gbTab = 'party';
-          this.openPanel(this.barIndex('party'));
+          this.openPanelById('party');
         },
       });
     }
@@ -521,7 +528,7 @@ export class QuickMenu {
       cap: n ? `${state.notifications.length} notification${state.notifications.length === 1 ? '' : 's'}` : 'All caught up',
       title: n ? n.title : 'No new notifications',
       panel: true,
-      run: () => this.openPanel(this.barIndex('notifications')),
+      run: () => this.openPanelById('notifications'),
     });
     return cards.slice(0, 4);
   }
@@ -659,6 +666,8 @@ export class QuickMenu {
 
   /** quiet: no sound (prewarm). */
   open({ quiet = false } = {}) {
+    clearTimeout(this.closedTimer);
+    this.closedTimer = 0;
     if (!quiet) sfx.menuIn();
     this.zone = 'bar';
     this.panel = null;
@@ -721,8 +730,23 @@ export class QuickMenu {
         this.ctl = null;
         clearInterval(this.ticker);
         clearInterval(this.friendsTicker);
+        clearTimeout(this.panelOpenTimer);
+        clearTimeout(this.adjustOffTimer);
+        clearTimeout(this.seekTimer);
+        this.adjusting = null;
         if (this.unwatch) this.unwatch();
         this.unwatch = null;
+        this.panel = null;
+        this.el = null;
+        this.cardRow = null;
+        this.barRow = null;
+        this.panelHost = null;
+        this.hints = null;
+        this.barNav = null;
+        this.cardNav = null;
+        this.dcGuilds = null;
+        this.dcDirect = null;
+        this.dcChannels = null;
       },
     });
     this.updateBadge();
@@ -948,17 +972,18 @@ export class QuickMenu {
   /* Panels                                                            */
   /* ---------------------------------------------------------------- */
 
-  openPanel(i, { keepIndex = null } = {}) {
-    const it = this.items[i];
+  openPanel(i, { keepIndex = null, item = null } = {}) {
+    const it = item || this.items[i];
     if (!it || !it.panel) return;
     if (this.adjusting) this.endAdjust(true);
-    const rebuild = keepIndex !== null && this.panel && this.panel.index === i;
-    if (!rebuild && this.panel && this.panel.index === i) {
+    const same = !!(this.panel && this.panel.id === it.id);
+    const rebuild = keepIndex !== null && same;
+    if (!rebuild && same) {
       this.closePanel();
       return;
     }
     if (!rebuild) sfx.select();
-    this.barNav.set(i);
+    if (i >= 0) this.barNav.set(i);
     const def = it.panel();
     const rows = def.rows.map((r, ri) => {
       const el = h('button', {
@@ -1062,14 +1087,15 @@ export class QuickMenu {
       const roomy = it.wide || def.rows.some((r) => r.type === 'range');
       panelEl = h('div', { class: `qm-panel${roomy ? ' wide' : ''}${def.tabs ? ' gamebase' : ''}${def.panelClass ? ` ${def.panelClass}` : ''}` }, ...content);
       this.panelHost.append(panelEl);
-      const r = this.barNav.els[i].getBoundingClientRect();
+      const btn = i >= 0 ? this.barNav.els[i] : null;
       const pw = panelEl.offsetWidth;
-      panelEl.style.left = `${clamp(r.left + r.width / 2 - pw / 2, 24, window.innerWidth - pw - 24)}px`;
+      const cx = btn ? btn.getBoundingClientRect().left + btn.getBoundingClientRect().width / 2 : window.innerWidth / 2;
+      panelEl.style.left = `${clamp(cx - pw / 2, 24, window.innerWidth - pw - 24)}px`;
     }
     const first = def.initial ?? Math.max(0, def.rows.findIndex((r) => r.type !== 'section'));
     const nav = new FocusList(rows, { index: rebuild ? Math.max(first, Math.min(keepIndex, rows.length - 1)) : first });
     const tabs = def.tabs || null;
-    this.panel = { index: i, el: panelEl, nav, rows: def.rows, player, dlIds: def.dlIds, rail, tabs, railIndex: tabs ? tabs.findIndex((x) => x.id === def.tab) : -1, sig: def.sig };
+    this.panel = { index: i, id: it.id, item: it, el: panelEl, nav, rows: def.rows, player, dlIds: def.dlIds, rail, tabs, railIndex: tabs ? tabs.findIndex((x) => x.id === def.tab) : -1, sig: def.sig };
     if (rail) this.renderRail();
     if (!rebuild) {
       this.zone = rows.length ? 'panel' : rail ? 'rail' : 'bar';
@@ -1089,7 +1115,7 @@ export class QuickMenu {
   /** Re-render the open panel in place (e.g. after async data arrived). */
   rebuildPanel() {
     if (!this.panel) return;
-    this.openPanel(this.panel.index, { keepIndex: Math.max(0, this.panel.nav.index) });
+    this.openPanel(this.panel.index, { keepIndex: Math.max(0, this.panel.nav.index), item: this.panel.item });
   }
 
   /** Play the exit animation of a panel element, then remove it. */
@@ -1119,9 +1145,10 @@ export class QuickMenu {
   }
 
   refreshRows(id) {
-    if (!this.panel || this.items[this.panel.index].id !== id) return;
+    if (!this.panel || this.panel.id !== id) return;
     this.panel.nav.els.forEach((el) => this.renderRow(el));
-    const ic = this.barNav.els[this.barIndex('sound')].querySelector('.qm-ic');
+    const si = this.barIndex('sound');
+    const ic = si >= 0 && this.barNav && this.barNav.els[si] ? this.barNav.els[si].querySelector('.qm-ic') : null;
     if (ic) ic.innerHTML = icon(solid(sys.muted || sys.volume === 0 ? 'mute' : 'volume'));
   }
 
@@ -1635,7 +1662,7 @@ export class QuickMenu {
     this.gbTab = id;
     sfx.move();
     const zone = this.zone;
-    this.openPanel(this.panel.index, { keepIndex: 0 });
+    this.openPanel(this.panel.index, { keepIndex: 0, item: this.panel.item });
     // As Settings' tabs: the old tab's rows go at once, the new ones fade in a moment later.
     const main = this.panel.el.querySelector('.gb-main');
     if (main) main.classList.add('swap');
@@ -1907,7 +1934,7 @@ export class QuickMenu {
   openDcView(view) {
     this.dcView = view;
     this.dcError = null;
-    this.openPanel(this.panel.index, { keepIndex: 0 });
+    this.openPanel(this.panel.index, { keepIndex: 0, item: this.panel.item });
     this.panel.nav.set(0);
     this.zone = this.panel.nav.els.length ? 'panel' : 'rail';
     this.applyFocus();
@@ -2317,7 +2344,7 @@ export class QuickMenu {
       if (this.panel && this.baseTab('discord') && this.dcView) {
         this.dcView = null;
         sfx.back();
-        this.openPanel(this.panel.index, { keepIndex: 0 });
+        this.openPanel(this.panel.index, { keepIndex: 0, item: this.panel.item });
         this.applyFocus();
         this.loadDiscordView();
       } else if (this.panel) this.closePanel();
@@ -2352,10 +2379,14 @@ export class QuickMenu {
           sfx.move();
           this.applyFocus();
         } else if (this.panel && this.panel.nav.els.length) {
-          this.zone = 'panel';
-          this.panel.nav.set(this.panel.nav.els.length - 1);
-          sfx.move();
-          this.applyFocus();
+          let last = this.panel.nav.els.length - 1;
+          while (last >= 0 && (this.panel.nav.els[last].classList.contains('disabled') || this.panel.nav.els[last]._row?.type === 'section')) last--;
+          if (last >= 0) {
+            this.zone = 'panel';
+            this.panel.nav.set(last);
+            sfx.move();
+            this.applyFocus();
+          } else sfx.bump();
         } else if (!this.panel && this.cards.length) this.focus('cards', this.cardNav.index < 0 ? 0 : this.cardNav.index);
         else sfx.bump();
       } else if (action === 'confirm') this.activateBar(this.barNav.index);
@@ -2405,8 +2436,9 @@ export class QuickMenu {
         } else sfx.bump();
       } else if (action === 'left' || action === 'right') {
         if (!this.adjustRow(action === 'left' ? -1 : 1)) sfx.bump();
-      } else if (action === 'confirm') this.activateRow(nav.current._row, nav.current);
-      else if ((action === 'x' || action === 'l1' || action === 'r1') && this.panel.player) this.mediaKey(action);
+      } else if (action === 'confirm') {
+        if (nav.current) this.activateRow(nav.current._row, nav.current);
+      } else if ((action === 'x' || action === 'l1' || action === 'r1') && this.panel.player) this.mediaKey(action);
       return true;
     }
     return true;

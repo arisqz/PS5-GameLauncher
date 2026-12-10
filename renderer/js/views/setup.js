@@ -1,7 +1,8 @@
 // First-time setup, like a new PS5's: a full-screen flow over the Settings
 // light rays and the welcome screen's particles, the first thing a new user
 // sees. Choosing the language comes first and can't be skipped; the rest
-// (the design, Discord, game folders, sounds, game theme music) can.
+// (the design, Discord, Epic Games, Xbox, game folders, sounds, game theme
+// music) can.
 // (Artwork needs no step: SteamGridDB comes built in, see src-tauri/src/sgdb.rs.)
 // Progress shows bottom left, one bar per part, as on the PS5.
 //
@@ -25,14 +26,37 @@ import { party, loadDiscord, discordSetup } from '../discord.js';
 import { loadYtdlp } from '../thememusic.js';
 import { discordItems, themeMusicItems, packChoiceItems, loadPacks } from './settingsSchema.js';
 import { WebPointer } from '../ui/webpointer.js';
+import { EPIC_LOGIN, epicCodeOn, xboxResultOn } from '../ui/weblogin.js';
+import { epic, loadEpic, epicItems, epicLoginWithCode } from '../epic.js';
+import { xbox, loadXbox, xboxItems, xboxLoginWith, xboxAppIdRow } from '../xbox.js';
 import { APPEARANCES, appearance, designPreview } from '../appearance.js';
 
 const DISCORD_APPS = 'https://discord.com/developers/applications';
+// Azure's app registrations (Microsoft Entra), where the Xbox app ID is made.
+const AZURE_APPS = 'https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade';
+const AZURE_NEW_APP = 'https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/CreateApplicationBlade/quickStartType~/null/isMSAApp~/false';
 
-// The web pages a step can show on the right: where each starts and the
-// session it keeps (main/main.js lets each stay on its own sites only).
+// The web pages a step can show on the right: where each starts, the session
+// it keeps (src-tauri/src/webview.rs lets each stay on its own sites only),
+// and the Setup method that watches it.
 const WEB = {
-  discord: { home: DISCORD_APPS, partition: 'persist:discord' },
+  discord: { home: DISCORD_APPS, partition: 'persist:discord', watch: 'watchDiscord' },
+  // Epic's own sign-in: the code it ends on signs Legendary in.
+  epic: { home: EPIC_LOGIN, partition: 'persist:epic', watch: 'watchEpic' },
+  // The app registrations, then Microsoft's sign-in with the app ID made
+  // there. One session for both: signed in to Azure, the sign-in after it
+  // only asks which account.
+  azure: { home: AZURE_APPS, partition: 'persist:xbox', watch: 'watchAzure' },
+  // (A new address each time: it carries the sign-in's PKCE state.)
+  xbox: {
+    home: (su) =>
+      api.xboxLoginUrl().then((r) => {
+        su.xboxRedirect = r.redirect;
+        return r.url;
+      }),
+    partition: 'persist:xbox',
+    watch: 'watchXbox',
+  },
 };
 
 /** SHA-256 of a string, in hex. */
@@ -57,6 +81,61 @@ function discordSetupRows() {
     { type: 'step', n: 4, label: got ? 'The Client ID and Secret have been added to the launcher.' : 'Select Reset Secret there. The Client ID and Secret are added to the launcher by themselves.' },
     ...rest,
     { type: 'action', icon: 'refresh', label: 'Back to Your Applications', run: () => current && current.reloadWeb() },
+  ];
+}
+
+const notSignOut = (d) => d && !/^Sign Out\b/.test(d.label || '');
+
+/**
+ * The setup's Epic rows: how it goes while not signed in (Epic's page is on
+ * the right), then Settings' rows (less signing out: that's for Settings).
+ */
+function epicSetupRows() {
+  const s = epic.state;
+  if (!s) return [];
+  if (s.account || s.installing || s.signingIn) return epicItems().filter(notSignOut);
+  const held = !!(current && current.epicHold);
+  return [
+    held ? { type: 'action', icon: 'user', label: 'Sign In to Epic Games', value: s.error || undefined, run: () => current && current.epicRetry() } : null,
+    { type: 'step', n: 1, label: 'Sign in on Epic’s page on the right.' },
+    {
+      type: 'step',
+      n: 2,
+      label: s.installed
+        ? 'Legendary, a free open-source Epic Games client, is signed in with your account.'
+        : 'The launcher then downloads Legendary, a free open-source Epic Games client (about 18 MB), and signs it in with your account.',
+    },
+    { type: 'step', n: 3, label: 'Every game on your Epic account comes to the Game Library.' },
+    held ? null : { type: 'action', icon: 'refresh', label: 'Back to the Sign-In Page', run: () => current && current.reloadWeb() },
+  ];
+}
+
+/**
+ * The setup's Xbox rows: making the app ID on the Azure portal (on the
+ * right), signing in with it, then Settings' rows (less signing out).
+ */
+function xboxSetupRows() {
+  const s = xbox.state;
+  if (!s) return [];
+  if (s.account || s.signingIn) return xboxItems().filter(notSignOut);
+  if (!s.configured || (current && current.xboxAzure)) {
+    return [
+      { type: 'step', n: 1, label: 'Sign in to the Azure portal on the right with your Microsoft account. If it says apps can’t be made outside a directory, sign up there for a free Azure account first.' },
+      { type: 'step', n: 2, label: 'Select New registration. Give it any name and choose Personal Microsoft accounts only.', run: () => current && current.azureNewApp() },
+      { type: 'step', n: 3, label: t('Under Redirect URI, choose Public client/native and enter {uri}. Then select Register.', { uri: s.redirect }) },
+      { type: 'step', n: 4, label: s.configured ? 'A new app’s Application (client) ID takes the place of the one the launcher has.' : 'Its Application (client) ID is added to the launcher by itself.' },
+      xboxAppIdRow(),
+      { type: 'action', icon: 'refresh', label: 'Back to App Registrations', run: () => current && current.reloadWeb() },
+      s.configured ? { type: 'action', icon: 'user', label: 'Sign In to Xbox', run: () => current && current.xboxSignInPage() } : null,
+    ];
+  }
+  const held = !!(current && current.xboxHold);
+  return [
+    held ? { type: 'action', icon: 'user', label: 'Sign In to Xbox', run: () => current && current.xboxSignInPage() } : null,
+    { type: 'step', n: 1, label: 'Sign in on the right with the Microsoft account of your Xbox profile.' },
+    { type: 'step', n: 2, label: 'The Xbox PC games you’ve played come to the Game Library.' },
+    xboxAppIdRow(),
+    { type: 'action', icon: 'external', label: 'Open Azure App Registrations', run: () => current && current.showAzure() },
   ];
 }
 
@@ -110,6 +189,42 @@ const STEPS = [
           ? 'Choose Connect to Discord, then Authorize in the Discord app on this PC.'
           : 'The application is yours alone: it’s what lets the launcher see and control your voice. The secret is stored on this PC only.',
     rows: () => discordSetupRows(),
+  },
+  {
+    id: 'epic',
+    section: 2,
+    title: 'Sign In to Epic Games',
+    sub: 'Every game on your Epic account in the Game Library, downloading in the background without the Epic Games Launcher.',
+    art: 'accounts',
+    // Epic's own sign-in page on the right (Setup.watchEpic); the drawing
+    // once signed in.
+    web: (su) => su.epicSide(),
+    onEnter: () => loadEpic(),
+    done: () => !!(epic.state && epic.state.account),
+    desc: () =>
+      epic.state && epic.state.account
+        ? 'Games the Epic Games Launcher installed keep starting and updating through it.'
+        : 'You sign in on Epic’s own page: your password goes to Epic only. Games the Epic Games Launcher installed keep starting through it.',
+    rows: () => epicSetupRows(),
+  },
+  {
+    id: 'xbox',
+    section: 2,
+    title: 'Sign In to Xbox',
+    sub: 'Your Xbox PC games in the Game Library, downloading in the background through the Microsoft Store.',
+    art: 'accounts',
+    // The Azure portal on the right, where the app ID signing in needs is
+    // made (Setup.watchAzure), then Microsoft's sign-in (Setup.watchXbox).
+    web: (su) => su.xboxSide(),
+    onEnter: () => loadXbox(),
+    done: () => !!(xbox.state && xbox.state.account),
+    desc: () => {
+      const s = xbox.state || {};
+      if (s.account) return 'Xbox Live lists the PC games you’ve played, not every game you own: a game appears once you’ve started it.';
+      if (!s.configured || (current && current.xboxAzure)) return 'Signing in needs an app ID of your own, free from Microsoft: it lets the launcher read your Xbox games. You make it once, on the Azure portal on the right.';
+      return 'Sign in with the Microsoft account of your Xbox profile. The launcher takes it from there.';
+    },
+    rows: () => xboxSetupRows(),
   },
   {
     id: 'folders',
@@ -181,6 +296,8 @@ const ART = {
     '<rect x="10" y="22" width="84" height="56" rx="5"/><path class="open thin" d="M10 64c22-10 46-12 84-4"/><rect x="26" y="40" width="22" height="16" rx="2.5"/><rect x="52" y="40" width="22" height="16" rx="2.5"/><path class="thin" d="M30 72h44"/><circle cx="96" cy="86" r="16"/><path class="open thin" d="M88 86a8 8 0 0 1 16 0M96 78v-3M86 80l-2-2M106 80l2-2"/>',
   artwork:
     '<g transform="rotate(8 64 62)"><rect x="34" y="20" width="58" height="76" rx="5"/></g><g transform="rotate(-6 52 68)"><rect x="22" y="28" width="58" height="76" rx="5"/><circle cx="38" cy="48" r="6"/><path d="M28 94 44 70l11 13 8-9 12 20z"/></g><path class="thin" d="M100 14v12M94 20h12M108 40v7M104.5 43.5h7"/>',
+  accounts:
+    '<path d="M30 70h58a17 17 0 0 0 3-33.7A25 25 0 0 0 43 30a21 21 0 0 0-13 40z"/><path class="open" d="M60 40v26M50 56l10 10 10-10"/><g transform="translate(64 78) scale(1.8)"><path class="pad" d="M17.32 5H6.68a4 4 0 0 0-3.98 3.59l-.9 7.2A2.7 2.7 0 0 0 4.5 19c.9 0 1.7-.5 2.1-1.3L8 15h8l1.4 2.7c.4.8 1.2 1.3 2.1 1.3a2.7 2.7 0 0 0 2.7-3.2l-.9-7.2A4 4 0 0 0 17.32 5z"/><path class="thin" d="M6 11h4M8 9v4M15 12h.01M18 10h.01"/></g>',
   discord:
     '<path class="open" d="M28 74V60a32 32 0 0 1 64 0v14"/><rect x="20" y="66" width="15" height="28" rx="6"/><rect x="85" y="66" width="15" height="28" rx="6"/><path class="open" d="M92 94c0 10-8 15-20 15h-6"/><rect x="54" y="104" width="12" height="9" rx="4.5"/><path d="M78 8h30a6 6 0 0 1 6 6v16a6 6 0 0 1-6 6H92l-8 7v-7h-6a6 6 0 0 1-6-6V14a6 6 0 0 1 6-6z"/><path class="thin" d="M85 22h.01M93 22h.01M101 22h.01"/>',
   folders:
@@ -249,7 +366,7 @@ class Setup {
     this.hints = h('div', { class: 'su-hints' });
     this.padEl = h('div', { class: 'su-pad', html: `${PAD_SVG}<span class="su-pad-label">${escapeHtml(t('Select'))}</span>` });
     this.el = h('div', { class: `overlay setup${this.ownStage ? ' own-stage' : ''}` }, this.page, this.progress, this.hints, this.padEl);
-    this.ctl = mountOverlay(this.el, (a) => this.handle(a), { closeDelay: 700 });
+    this.ctl = mountOverlay(this.el, (a) => this.handle(a), { closeDelay: 700, onClose: () => this.cleanup() });
     // Pop-ups (library updates and the like) wait: the setup has the screen to itself, as on the PS5.
     document.body.classList.add('in-setup');
     if (this.ownStage) {
@@ -259,8 +376,11 @@ class Setup {
       this.el.prepend(this.stage.el);
     }
 
-    const rerender = () => this.renderRows(true);
-    for (const evt of ['settings', 'games', 'discord', 'soundpacks', 'ytdlp', 'info']) this.offs.push(on(evt, rerender));
+    const rerender = () => {
+      this.updateSide();
+      this.renderRows(true);
+    };
+    for (const evt of ['settings', 'games', 'discord', 'epic', 'xbox', 'soundpacks', 'ytdlp', 'info']) this.offs.push(on(evt, rerender));
     this.offs.push(on('appearance-art', () => this.onRowFocus()));
     this.offs.push(on('device', () => this.renderHints()));
     this.show(0);
@@ -289,6 +409,7 @@ class Setup {
       this.page.classList.remove('in');
       this.page.classList.add('out');
       await sleep(180);
+      if (this.ctl.closed) return;
     }
     this.page.className = `su-page su-${st.id}${dir < 0 ? ' back' : ''}`;
     this.page.innerHTML = '';
@@ -371,7 +492,8 @@ class Setup {
     );
     this.descEl = h('div', { class: 'su-desc' });
     this.btnRow = h('div', { class: 'su-btns' });
-    const side = st.web ? this.buildWeb(st.web) : h('div', { class: 'su-art', html: `<svg viewBox="0 0 120 120" aria-hidden="true">${ART[st.art] || ''}</svg>` });
+    const side = this.buildSide(st);
+    this.side = side;
     this.page.append(this.listWrap, side, this.descEl, this.btnRow);
     // Pictures of the choices (where there are some), in place of the drawing.
     this.previewEl = st.preview ? h('div', { class: 'su-preview' }) : null;
@@ -380,35 +502,97 @@ class Setup {
   }
 
   /* ---------------------------------------------------------------- */
-  /* Web pages in the setup (the Discord Developer Portal)             */
+  /* Web pages in the setup (Discord, Epic Games, Azure, Microsoft)    */
   /* ---------------------------------------------------------------- */
 
+  /** Beside the rows: the step's web page (when it has one now), or its drawing. */
+  buildSide(st) {
+    const kind = (typeof st.web === 'function' ? st.web(this) : st.web) || null;
+    this.sideKind = kind;
+    return kind ? this.buildWeb(kind) : h('div', { class: 'su-art', html: `<svg viewBox="0 0 120 120" aria-hidden="true">${ART[st.art] || ''}</svg>` });
+  }
+
   /**
-   * A site's own pages where the picture would be: Discord's applications.
-   * main/main.js keeps each view on its own sites, in a session of its own.
+   * The side again when what it should show has changed: signed in (the
+   * drawing), or the Xbox app ID made (Microsoft's sign-in after Azure).
+   */
+  updateSide() {
+    const st = this.step;
+    if (!st || typeof st.web !== 'function' || !this.side || !this.side.isConnected) return;
+    if ((st.web(this) || null) === this.sideKind) return;
+    this.dropWeb();
+    const side = this.buildSide(st);
+    this.side.replaceWith(side);
+    this.side = side;
+    if (this.zone === 'web') this.zone = 'list';
+    this.applyZone();
+  }
+
+  /** The step's page goes (if one is up), with its pointer. */
+  dropWeb() {
+    clearInterval(this.webTimer);
+    clearTimeout(this.webBusyTimer);
+    if (this.web) this.web.remove();
+    this.web = null;
+    this.webKind = null;
+    if (this.pointer) this.pointer.destroy();
+    this.pointer = null;
+  }
+
+  /**
+   * A site's own pages where the picture would be: Discord's applications,
+   * Epic's sign-in, the Azure portal or Microsoft's sign-in.
+   * src-tauri/src/webview.rs keeps each view on its own sites, in a session of its own.
    */
   buildWeb(kind) {
     this.webKind = kind;
     this.webBox = h('div', { class: 'su-web loading' }, h('div', { class: 'su-web-load', html: '<span class="spinner"></span>' }));
-    this.mountWeb(WEB[kind].home);
-    this.watchDiscord();
+    this.mountWeb();
+    this[WEB[kind].watch]();
     // The right stick moves a pointer over the page (cross clicks, a text field gets the keyboard).
     this.pointer = new WebPointer(this.webBox, { getWeb: () => this.web, onWake: () => this.setZone('web', true) });
     return this.webBox;
   }
 
+  /** Where the step's page starts. */
+  async webHome() {
+    const { home } = WEB[this.webKind];
+    return typeof home === 'function' ? home(this) : home;
+  }
+
   /** The page the step's view starts on, again. */
-  reloadWeb() {
-    if (this.web && this.webKind) this.web.loadURL(WEB[this.webKind].home).catch(() => {});
+  async reloadWeb() {
+    const web = this.web;
+    if (!web || !this.webKind) return;
+    let url;
+    try {
+      url = await this.webHome();
+    } catch {
+      return;
+    }
+    if (this.web === web) web.loadURL(url).catch(() => {});
   }
 
   /**
    * A (new) view of the page. Also after a page closes itself (a sign-in page
    * that expects to be a pop-up): the next view opens on the step's page.
    */
-  mountWeb(url) {
+  async mountWeb(url) {
+    const box = this.webBox;
+    const kind = this.webKind;
+    if (!url && typeof WEB[kind].home === 'string') url = WEB[kind].home;
+    if (!url) {
+      try {
+        url = await this.webHome();
+      } catch (err) {
+        box.classList.remove('loading');
+        pushNotification({ error: true, title: 'Can’t sign in to Xbox', body: String((err && err.message) || err), icon: 'info', kind: 'system', template: 'A', duringSetup: true });
+        return;
+      }
+      if (this.webBox !== box || this.webKind !== kind) return;
+    }
     if (this.web) this.web.remove();
-    const { home, partition } = WEB[this.webKind];
+    const { partition } = WEB[kind];
     const web = document.createElement('webview');
     web.className = 'su-webview';
     web.setAttribute('partition', partition);
@@ -420,7 +604,7 @@ class Setup {
     this.web = web;
     this.webBox.prepend(web);
     web.addEventListener('close', () => {
-      if (this.web === web) setTimeout(() => this.web === web && this.mountWeb(home), 300);
+      if (this.web === web) setTimeout(() => this.web === web && this.mountWeb(), 300);
     });
     // The spinner follows the page itself, not what it keeps loading in frames
     // (some sites' pages never stop: the spinner stayed up for good).
@@ -508,6 +692,144 @@ class Setup {
       this.renderRows(true);
     }, 1000);
   }
+
+  /** Every 0.7 s while the step's page is up: fn(url, view), one call at a time. */
+  watchWeb(fn) {
+    clearInterval(this.webTimer);
+    let checking = false;
+    const timer = setInterval(async () => {
+      if (this.webTimer !== timer) return clearInterval(timer);
+      const web = this.web;
+      if (checking || !web || !web.isConnected) return;
+      let url = '';
+      try {
+        url = web.getURL();
+      } catch {
+        return;
+      }
+      checking = true;
+      try {
+        await fn(url, web);
+      } catch {}
+      checking = false;
+    }, 700);
+    this.webTimer = timer;
+  }
+
+  /** After a sign-in that didn't work: the row to try again (first) gets the focus, when the rows have it. */
+  focusFirstRow() {
+    if (this.zone !== 'list' || !this.listNav || !this.listNav.els.length) return;
+    this.listNav.set(0);
+    this.onRowFocus();
+  }
+
+  /* Epic Games ------------------------------------------------------- */
+
+  /** Epic's page, or the drawing: signed in, signing in, or after a try that didn't work. */
+  epicSide() {
+    const s = epic.state;
+    if (!s || s.account || s.installing || s.signingIn || this.epicBusy || this.epicHold) return null;
+    return 'epic';
+  }
+
+  epicRetry() {
+    this.epicHold = false;
+    this.updateSide();
+    this.renderRows(true);
+  }
+
+  /** Epic's page ends on its code: Legendary signs in with it (downloaded first when it isn't yet). */
+  watchEpic() {
+    this.watchWeb(async (url, web) => {
+      if (this.epicBusy) return;
+      const code = await epicCodeOn(url, web);
+      if (code === null || this.web !== web) return;
+      // Not signed in after all: the sign-in page again.
+      if (code === false) return web._ready && this.reloadWeb();
+      this.epicBusy = true;
+      this.updateSide();
+      const ok = await epicLoginWithCode(code);
+      this.epicBusy = false;
+      // A try that didn't work waits for the user (the page, still signed
+      // in to Epic, would hand over a new code at once, again and again).
+      if (!ok) this.epicHold = true;
+      this.updateSide();
+      this.renderRows(true);
+      if (!ok) this.focusFirstRow();
+    });
+  }
+
+  /* Xbox ------------------------------------------------------------ */
+
+  /** The Azure portal (no app ID yet, or asked for), Microsoft's sign-in, or the drawing. */
+  xboxSide() {
+    const s = xbox.state;
+    if (!s || s.account || s.signingIn || this.xboxBusy || this.xboxHold) return null;
+    return !s.configured || this.xboxAzure ? 'azure' : 'xbox';
+  }
+
+  showAzure() {
+    this.xboxAzure = true;
+    this.xboxHold = false;
+    this.updateSide();
+    this.renderRows(true);
+  }
+
+  xboxSignInPage() {
+    this.xboxAzure = false;
+    this.xboxHold = false;
+    this.updateSide();
+    this.renderRows(true);
+  }
+
+  /** "New registration" on the Azure portal, for a controller. */
+  azureNewApp() {
+    if (this.web && this.webKind === 'azure') this.web.loadURL(AZURE_NEW_APP).catch(() => {});
+  }
+
+  /**
+   * On one of the user's app registrations (where Azure goes after Register),
+   * its Application (client) ID is the app ID: taken when it's a new one,
+   * and Microsoft's sign-in comes up.
+   */
+  watchAzure() {
+    this.watchWeb(async (url) => {
+      const m = /\/appId\/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})(?:[/?#~]|$)/i.exec(url);
+      if (!m || this.xboxIdBusy) return;
+      const id = m[1].toLowerCase();
+      if (String(state.settings.xboxClientId || '').trim().toLowerCase() === id) return;
+      this.xboxIdBusy = true;
+      try {
+        await setSetting('xboxClientId', id);
+        await loadXbox();
+      } finally {
+        this.xboxIdBusy = false;
+      }
+      this.xboxAzure = false;
+      pushNotification({ title: 'Xbox App ID Added', body: 'Sign in with the Microsoft account of your Xbox profile.', icon: 'user', kind: 'system', duringSetup: true });
+      this.updateSide();
+      this.renderRows(true);
+    });
+  }
+
+  /** Microsoft's page ends on the redirect URI with a code: signing in finishes with it. */
+  watchXbox() {
+    this.watchWeb(async (url, web) => {
+      if (this.xboxBusy) return;
+      const r = xboxResultOn(url, this.xboxRedirect);
+      if (!r || this.web !== web) return;
+      this.xboxBusy = true;
+      this.updateSide();
+      const ok = await xboxLoginWith(r);
+      this.xboxBusy = false;
+      if (!ok) this.xboxHold = true;
+      this.updateSide();
+      this.renderRows(true);
+      if (!ok) this.focusFirstRow();
+    });
+  }
+
+  /* Discord --------------------------------------------------------- */
 
   /** "New Application" on the applications page, for a controller. */
   async discordNewApp() {
@@ -720,18 +1042,44 @@ class Setup {
     await this.show(d);
   }
 
+  cleanup() {
+    if (this.cleaned) return;
+    this.cleaned = true;
+    clearInterval(this.webTimer);
+    clearTimeout(this.webBusyTimer);
+    if (this.pointer) this.pointer.destroy();
+    this.pointer = null;
+    document.body.classList.remove('in-setup');
+    for (const off of this.offs) off();
+    this.offs = [];
+    if (current === this) current = null;
+    if (this.ownStage && this.stage) {
+      const stage = this.stage;
+      this.stage = null;
+      setTimeout(() => stage.destroy(), 760);
+    }
+    this.resolve();
+  }
+
   async finish() {
     this.busy = true;
     clearInterval(this.webTimer);
+    clearTimeout(this.webBusyTimer);
     if (this.pointer) this.pointer.destroy();
     this.pointer = null;
     await setSetting('setupDone', true);
     this.el.classList.add('leaving');
     document.body.classList.remove('in-setup');
     for (const off of this.offs) off();
+    this.offs = [];
+    if (current === this) current = null;
+    this.cleaned = true;
     this.ctl.close();
-    current = null;
-    if (this.ownStage) setTimeout(() => this.stage.destroy(), 760);
+    if (this.ownStage && this.stage) {
+      const stage = this.stage;
+      this.stage = null;
+      setTimeout(() => stage.destroy(), 760);
+    }
     await sleep(this.ownStage ? 200 : 520);
     this.resolve();
   }

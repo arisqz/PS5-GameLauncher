@@ -447,14 +447,20 @@ export function openGamesAndApps(letter, { from = null } = {}) {
     }
   }
 
-  function close() {
+  function cleanup() {
     if (done) return;
     done = true;
+    clearTimeout(swapTimer);
     off();
     // Back to Storage: its page comes back in (a moment later) and grows back from the row.
     document.body.classList.remove('ga-open');
     document.body.classList.add('ga-back');
     setTimeout(() => document.body.classList.remove('ga-back'), 500);
+  }
+
+  function close() {
+    if (done) return;
+    cleanup();
     ctl.close();
   }
 
@@ -481,7 +487,7 @@ export function openGamesAndApps(letter, { from = null } = {}) {
       if (action === 'left' || action === 'right') {
         if (tabNav.move(action === 'left' ? -1 : 1)) {
           sfx.move();
-          setDrive(drives[tabNav.index].letter);
+          if (drives[tabNav.index]) setDrive(drives[tabNav.index].letter);
           zone = 'tabs';
           applyZone();
         } else sfx.bump();
@@ -489,8 +495,9 @@ export function openGamesAndApps(letter, { from = null } = {}) {
         zone = 'sort';
         sfx.move();
         applyZone();
-      } else if (action === 'confirm') setDrive(drives[tabNav.index].letter);
-      else sfx.bump();
+      } else if (action === 'confirm') {
+        if (drives[tabNav.index]) setDrive(drives[tabNav.index].letter);
+      } else sfx.bump();
     } else if (zone === 'sort') {
       if (action === 'up') {
         zone = 'tabs';
@@ -538,7 +545,7 @@ export function openGamesAndApps(letter, { from = null } = {}) {
       else sfx.bump();
     }
     return true;
-  }, { closeDelay: 260 });
+  }, { closeDelay: 260, onClose: cleanup });
 
   sfx.open();
   build();

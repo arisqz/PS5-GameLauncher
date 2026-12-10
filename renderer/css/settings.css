@@ -204,13 +204,13 @@
 /* Another section of the page: its rows fade in together (no stagger, as on
    the PS5), with its list items' fade in (0.2 s after 0.05 s). */
 .set-list.enter > * {
-  animation: listIn var(--fade-in) both;
+  animation: listIn var(--fade-in) backwards;
 }
 
 /* Another tab of the page: the old rows go at once; the new ones come in 0.11 s
    later and fade in evenly over 0.21 s (measured from the PS5). */
 .set-list.swap > * {
-  animation: listIn 0.21s linear 0.11s both;
+  animation: listIn 0.21s linear 0.11s backwards;
 }
 
 @keyframes listIn {

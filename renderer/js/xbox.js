@@ -34,16 +34,26 @@ export async function xboxSignIn() {
   }
   const r = await xboxLoginPage(start);
   if (!r) return false;
+  return xboxLoginWith(r);
+}
+
+/**
+ * Finish signing in with what Microsoft's page ended on ({ code, state } or
+ * { error }). Also the setup's Xbox step.
+ */
+export async function xboxLoginWith(r) {
+  // (The setup holds back pop-ups: not these.)
+  const duringSetup = document.body.classList.contains('in-setup');
   if (r.error) {
-    pushNotification({ error: true, title: 'Can’t sign in to Xbox', body: r.error, icon: 'info', kind: 'system', template: 'A' });
+    pushNotification({ error: true, title: 'Can’t sign in to Xbox', body: r.error, icon: 'info', kind: 'system', template: 'A', duringSetup });
     return false;
   }
   try {
     const res = await api.xboxLogin(r.code, r.state);
-    pushNotification({ title: t('Signed in to Xbox as {name}', { name: res.account }), body: t('Your Xbox games are coming to the Game Library.'), icon: 'user', kind: 'system' });
+    pushNotification({ title: t('Signed in to Xbox as {name}', { name: res.account }), body: t('Your Xbox games are coming to the Game Library.'), icon: 'user', kind: 'system', duringSetup });
     return true;
   } catch (err) {
-    pushNotification({ error: true, title: 'Can’t sign in to Xbox', body: clean(err), icon: 'info', kind: 'system', template: 'A' });
+    pushNotification({ error: true, title: 'Can’t sign in to Xbox', body: clean(err), icon: 'info', kind: 'system', template: 'A', duringSetup });
     return false;
   } finally {
     loadXbox();
@@ -66,17 +76,22 @@ export async function xboxSignOut() {
   }
 }
 
-/** Settings › Users and Accounts › Linked Platforms: the Xbox rows. */
-export function xboxItems() {
-  const s = xbox.state;
-  if (!s) return [];
-  const appId = {
+/** The row for the app ID the user registered (Settings and the setup). */
+export function xboxAppIdRow() {
+  return {
     type: 'text',
     key: 'xboxClientId',
     label: 'Xbox App ID',
     placeholder: '00000000-0000-0000-0000-000000000000',
     after: () => loadXbox(),
   };
+}
+
+/** Settings › Users and Accounts › Linked Platforms: the Xbox rows. */
+export function xboxItems() {
+  const s = xbox.state;
+  if (!s) return [];
+  const appId = xboxAppIdRow();
   if (s.signingIn) return [{ type: 'info', label: 'Xbox', value: 'Signing in…' }];
   if (!s.account) {
     return [

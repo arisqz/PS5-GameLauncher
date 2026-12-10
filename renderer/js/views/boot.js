@@ -148,7 +148,10 @@ class ColdBoot {
     if (this.video) this.video.pause();
     await sleep(500);
     this.el.remove();
-    if (this.video) this.video.removeAttribute('src');
+    if (this.video) {
+      this.video.removeAttribute('src');
+      this.video.load();
+    }
   }
 
   /** The PS button line; an Xbox controller's own button when that's what's in use. */
@@ -207,7 +210,7 @@ class Welcome {
         { class: 'welcome' },
         h('div', { class: 'ws-clock', dataset: { clock: '' } }),
         h('div', { class: 'ws-title', text: t('Welcome Back to PS5 Game Launcher') }),
-        h('div', { class: 'ws-sub', text: "Who's using this controller?" }),
+        h('div', { class: 'ws-sub', text: t("Who's using this controller?") }),
         (this.rowEl = h('div', { class: 'ws-row' })),
         (this.powerBtn = h('button', { class: 'ws-power fx', html: icon('power'), title: t('Power'), onclick: () => this.focusPower(true) && this.powerMenu() })),
         h('div', { class: 'ws-select', html: `<span data-glyph="confirm">${glyph('confirm')}</span><span>${t('Select')}</span>` })
@@ -262,6 +265,7 @@ class Welcome {
         el._key = it.key;
         el._sig = sig;
         av.addEventListener('click', () => {
+          if (this.busy) return;
           const idx = this.items.findIndex((x) => x.key === el._key);
           if (idx === this.sel && this.zone === 'row') this.choose();
           else {
@@ -269,7 +273,7 @@ class Welcome {
             this.select(idx);
           }
         });
-        el.querySelector('.ws-opt').addEventListener('click', () => this.options());
+        el.querySelector('.ws-opt').addEventListener('click', () => !this.busy && this.options());
         this.rowEl.append(el);
       }
       el.style.setProperty('--i', i);

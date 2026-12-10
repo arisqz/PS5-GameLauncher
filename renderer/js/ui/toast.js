@@ -48,13 +48,14 @@ function easing() {
  * Puts a pop-up in the stack (newest on top unless `last`) inside a slot that
  * grows to its size over 0.36 s, the card sliding in 0.06 s later (its CSS).
  */
-function mount(card, { duringSetup = false, last = false } = {}) {
+function mount(card, { duringSetup = false, last = false, beforeMeasure = null } = {}) {
   const slot = h('div', { class: `toast-slot${duringSetup ? ' during-setup' : ''}` }, card);
   if (last) box.append(slot);
   else box.prepend(slot);
+  if (beforeMeasure) beforeMeasure(card);
   const height = slot.offsetHeight;
   slot.animate([{ height: '0px' }, { height: `${height}px` }], { duration: 360, easing: easing() });
-  requestAnimationFrame(() => requestAnimationFrame(() => card.classList.add('in')));
+  requestAnimationFrame(() => requestAnimationFrame(() => !slot.classList.contains('leaving') && card.classList.add('in')));
   return slot;
 }
 
@@ -87,7 +88,8 @@ function iconHtml({ ic, image, art, kind }) {
   // A picture: a capture's thumbnail wide and whole, a person's round.
   if (image) {
     const shape = kind === 'capture' ? 'ti-landscape' : kind === 'discord' ? 'ti-circle' : 'ti-square';
-    return `<div class="toast-icon ti-url ${shape}"><img src="${escapeHtml(image)}" alt=""></div>`;
+    const src = window.appUrl ? window.appUrl(image) : image;
+    return `<div class="toast-icon ti-url ${shape}"><img src="${escapeHtml(src)}" alt=""></div>`;
   }
   return `<div class="toast-icon ti-glyph">${icon(ic)}</div>`;
 }
@@ -142,16 +144,20 @@ export function toast({
     });
   }
   // (The first-time setup holds pop-ups back, except the ones about the setup itself.)
-  const slot = mount(card, { duringSetup });
-  // TemplateA: up to 3 lines of message; the grey line gets what's left (1-2).
-  // One line alone: the icon closer to the top and bottom.
-  if (tpl === 'A') {
-    const m = card.querySelector('.toast-msg');
-    const lines = Math.round(m.offsetHeight / (parseFloat(getComputedStyle(m).lineHeight) || 1));
-    const s = card.querySelector('.toast-sub');
-    if (s) s.style.webkitLineClamp = String(Math.max(1, Math.min(2, 3 - lines)));
-    else if (lines <= 1) card.classList.add('one');
-  }
+  // TemplateA: clamp lines / .one before measuring the slot's grow height.
+  const slot = mount(card, {
+    duringSetup,
+    beforeMeasure:
+      tpl === 'A'
+        ? () => {
+            const m = card.querySelector('.toast-msg');
+            const lines = Math.round(m.offsetHeight / (parseFloat(getComputedStyle(m).lineHeight) || 1));
+            const s = card.querySelector('.toast-sub');
+            if (s) s.style.webkitLineClamp = String(Math.max(1, Math.min(2, 3 - lines)));
+            else if (lines <= 1) card.classList.add('one');
+          }
+        : null,
+  });
   // Its sound, by the PS5's rule (NPXS40011): an error's, else one for a
   // pop-up that can be opened, else the one for something to read. A
   // trophy (a Steam achievement) has its own, the platinum's for the one

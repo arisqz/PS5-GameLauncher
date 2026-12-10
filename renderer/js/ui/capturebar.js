@@ -59,16 +59,26 @@ export function openCaptureBar({ capture, navigate, onClosed }) {
     options: t('Capture Options'),
   });
 
-  function render() {
-    clip.innerHTML = icon('clipRecent');
-    shot.innerHTML = icon('screenshot');
-    rec.innerHTML = icon(st.recording ? 'recordStop' : 'record');
-    rec.classList.toggle('recording', !!st.recording);
-    for (const b of [clip, shot, rec]) b.classList.toggle('disabled', !ready());
-    clip.classList.toggle('disabled', !ready() || !st.replay);
+  clip.innerHTML = icon('clipRecent');
+  shot.innerHTML = icon('screenshot');
+  let recIcon = null;
+
+  function updateLabel() {
     const cur = nav.current;
     const id = cur === thumb ? 'thumb' : cur && cur.dataset.id;
     label.textContent = labels()[id] || '';
+  }
+
+  function render() {
+    const wantRec = st.recording ? 'recordStop' : 'record';
+    if (recIcon !== wantRec) {
+      recIcon = wantRec;
+      rec.innerHTML = icon(wantRec);
+    }
+    rec.classList.toggle('recording', !!st.recording);
+    for (const b of [clip, shot, rec]) b.classList.toggle('disabled', !ready());
+    clip.classList.toggle('disabled', !ready() || !st.replay);
+    updateLabel();
     let msg = '';
     if (st.status === 'starting') msg = t('Starting OBS…');
     else if (st.status !== 'ready') msg = t(st.error || 'Recording is not available.');
@@ -85,6 +95,7 @@ export function openCaptureBar({ capture, navigate, onClosed }) {
     } catch {
       latest = null;
     }
+    if (ctl.closed) return;
     if (latest) {
       const src = latest.kind === 'image' ? latest.url : latest.thumbUrl;
       thumb.innerHTML = src ? `<img src="${escapeHtml(window.appUrl ? window.appUrl(src) : src)}" alt="">` : `<span class="cb-thumb-empty">${icon('play')}</span>`;
@@ -137,7 +148,7 @@ export function openCaptureBar({ capture, navigate, onClosed }) {
     st = s || {};
     render();
   });
-  timer = setInterval(() => st.recording && render(), 500);
+  timer = setInterval(() => st.recording && updateLabel(), 500);
 
   const ctl = mountOverlay(
     root,

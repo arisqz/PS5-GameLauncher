@@ -50,6 +50,20 @@ function previewHtml(c) {
   return `<video src="${escapeHtml(url(c.url))}#t=0.5" preload="metadata" muted></video>`;
 }
 
+/** Release video decoders and canvas backing stores inside a container. */
+function releaseMedia(el) {
+  if (!el) return;
+  el.querySelectorAll('video').forEach((v) => {
+    v.pause();
+    v.removeAttribute('src');
+    v.load();
+  });
+  el.querySelectorAll('canvas').forEach((c) => {
+    c.width = 0;
+    c.height = 0;
+  });
+}
+
 /** The screenshots in a tile made by previewHtml, once they near the screen. */
 function fillPreviews(el) {
   el.querySelectorAll('canvas[data-pic]').forEach((c) => fillPicture(c, c.dataset.pic, { lazy: true }));
@@ -145,9 +159,13 @@ export class GalleryView {
   /* ---------------------------------------------------------------- */
 
   async load(keep = false) {
+    const my = (this.loadGen = (this.loadGen || 0) + 1);
     try {
-      this.all = await api.captureList();
+      const list = await api.captureList();
+      if (my !== this.loadGen) return;
+      this.all = list;
     } catch {
+      if (my !== this.loadGen) return;
       this.all = [];
     }
     this.loading = false;
@@ -207,11 +225,14 @@ export class GalleryView {
       });
       return el;
     });
+    releaseMedia(this.grid);
     this.grid.replaceChildren(...this.tileEls);
+    clearTimeout(this.staggerTimer);
     if (!keep) {
       this.grid.classList.remove('stagger');
       void this.grid.offsetWidth;
       this.grid.classList.add('stagger');
+      this.staggerTimer = setTimeout(() => this.grid.classList.remove('stagger'), 750);
     }
     let idx = prev ? this.items.findIndex((it) => this.keyOf(it) === prev) : 0;
     if (idx < 0) idx = clamp(this.gridIndex || 0, 0, Math.max(0, this.items.length - 1));
@@ -591,6 +612,7 @@ export class GalleryView {
   }
 
   show(params = {}, dir) {
+    clearTimeout(this.hideTimer);
     this.active = true;
     const keep = dir === 'back' || dir === 'same';
     if (!keep) {
@@ -604,6 +626,14 @@ export class GalleryView {
 
   hide() {
     this.active = false;
+    clearTimeout(this.staggerTimer);
+    clearTimeout(this.hideTimer);
+    // Free tile canvases and video decoders once the view exit finishes.
+    this.hideTimer = setTimeout(() => {
+      if (this.active) return;
+      releaseMedia(this.grid);
+      this.grid.replaceChildren();
+    }, 350);
   }
 }
 
@@ -785,7 +815,16 @@ function openSelect(list) {
         }
       }
       return true;
-    }, { closeDelay: 260 });
+    }, {
+      closeDelay: 260,
+      onClose: () => {
+        releaseMedia(grid);
+        if (!done) {
+          done = true;
+          resolve(false);
+        }
+      },
+    });
     sfx.open();
     zone = 'grid';
     gridNav.set(0, { silent: true });
@@ -824,6 +863,7 @@ function openViewer(list, start, { onMove, onChange } = {}) {
 
   function show() {
     const c = list[i];
+    releaseMedia(media);
     media.innerHTML = '';
     if (c.kind === 'image') media.append(h('img', { src: url(c.url), alt: '' }));
     else media.append(h('video', { src: url(c.url), controls: !full, autoplay: true }));
@@ -896,7 +936,7 @@ function openViewer(list, start, { onMove, onChange } = {}) {
       onClose: () => {
         clearTimeout(idleTimer);
         clearTimeout(osdTimer);
-        stage.querySelectorAll('video').forEach((v) => v.pause());
+        releaseMedia(stage);
       },
     }
   );

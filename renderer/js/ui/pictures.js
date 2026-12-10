@@ -27,6 +27,7 @@ function startWorker() {
     const job = slot.job;
     slot.job = null;
     if (job && job.msg.id === e.data.id) job.resolve(e.data.error ? null : e.data);
+    else if (e.data && e.data.bmp) e.data.bmp.close();
     pump();
   };
   slot.w.onerror = () => {
@@ -36,6 +37,7 @@ function startWorker() {
     slot.job = null;
     if (job) job.resolve(null);
     for (const j of queue.splice(0)) j.resolve(null);
+    for (const s of workers.splice(0)) s.w.terminate();
   };
   workers.push(slot);
   return slot;
@@ -73,14 +75,62 @@ function pump() {
  */
 export function preparePicture(url, { width = 0, cover = null, contain = null, tint = false, wanted = null } = {}) {
   if (!ok || broken) return Promise.resolve(null);
+  const resolved = window.appUrl ? window.appUrl(url) : url;
   return new Promise((resolve) => {
-    queue.push({ msg: { id: ++nextId, url: new URL(url, location.href).href, width, cover, contain, tint }, resolve, wanted });
+    queue.push({ msg: { id: ++nextId, url: new URL(resolved, location.href).href, width, cover, contain, tint }, resolve, wanted });
     pump();
   });
 }
 
 export function picturesSupported() {
   return ok && !broken;
+}
+
+// One ResizeObserver and one IntersectionObserver shared by every canvas in
+// flight, instead of one pair per tile (rebuilding Library/Gallery used to
+// allocate dozens of observers that lingered until GC).
+const tracked = new WeakMap();
+let sharedRo = null;
+let sharedIo = null;
+
+function getRo() {
+  if (!sharedRo) {
+    sharedRo = new ResizeObserver((entries) => {
+      for (const e of entries) {
+        const st = tracked.get(e.target);
+        if (!st || st.done) {
+          sharedRo.unobserve(e.target);
+          continue;
+        }
+        const b = e.contentRect;
+        if (!b.width || !b.height) continue;
+        st.box = { width: b.width, height: b.height };
+        sharedRo.unobserve(e.target);
+        st.go();
+      }
+    });
+  }
+  return sharedRo;
+}
+
+function getIo() {
+  if (!sharedIo) {
+    sharedIo = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          const st = tracked.get(e.target);
+          if (!st || st.done) {
+            sharedIo.unobserve(e.target);
+            continue;
+          }
+          st.near = e.isIntersecting;
+          st.go();
+        }
+      },
+      { rootMargin: '50%' }
+    );
+  }
+  return sharedIo;
 }
 
 /**
@@ -90,12 +140,14 @@ export function picturesSupported() {
  * it is on or near the screen. `fallback()` when it can't be done.
  */
 export function fillPicture(canvas, url, { lazy = false, fit = 'cover', margin = 1, fallback = null } = {}) {
-  let near = !lazy;
-  let box = null;
-  let busy = false;
-  let done = false;
+  const st = { near: !lazy, box: null, busy: false, done: false, go: null };
+  const stop = () => {
+    tracked.delete(canvas);
+    if (sharedRo) sharedRo.unobserve(canvas);
+    if (sharedIo) sharedIo.unobserve(canvas);
+  };
   const fail = () => {
-    done = true;
+    st.done = true;
     stop();
     if (fallback) fallback();
     else {
@@ -103,53 +155,34 @@ export function fillPicture(canvas, url, { lazy = false, fit = 'cover', margin =
       img.className = canvas.className;
       img.alt = '';
       img.decoding = 'async';
-      img.src = url;
+      img.src = window.appUrl ? window.appUrl(url) : url;
       if (canvas.isConnected) canvas.replaceWith(img);
     }
   };
-  const go = () => {
-    if (done || busy || !near || !box) return;
-    busy = true;
+  st.go = () => {
+    if (st.done || st.busy || !st.near || !st.box) return;
+    st.busy = true;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const size = [Math.max(1, Math.round(box.width * dpr * margin)), Math.max(1, Math.round(box.height * dpr * margin))];
-    preparePicture(url, { [fit === 'contain' ? 'contain' : 'cover']: size, wanted: () => near && canvas.isConnected }).then((r) => {
-      busy = false;
+    const size = [Math.max(1, Math.round(st.box.width * dpr * margin)), Math.max(1, Math.round(st.box.height * dpr * margin))];
+    preparePicture(url, { [fit === 'contain' ? 'contain' : 'cover']: size, wanted: () => st.near && canvas.isConnected }).then((r) => {
+      st.busy = false;
       if (r === 'skipped') return; // asked again once it's back on screen
       if (!r) return fail();
       if (!canvas.isConnected) {
         // Replaced meanwhile (the view was rebuilt).
         r.bmp.close();
-        done = true;
+        st.done = true;
         stop();
         return;
       }
-      done = true;
+      st.done = true;
       stop();
       canvas.width = r.bmp.width;
       canvas.height = r.bmp.height;
       canvas.getContext('bitmaprenderer').transferFromImageBitmap(r.bmp);
     });
   };
-  const ro = new ResizeObserver((entries) => {
-    const b = entries[entries.length - 1].contentRect;
-    if (!b.width || !b.height) return; // not shown yet
-    box = { width: b.width, height: b.height };
-    ro.disconnect();
-    go();
-  });
-  const io = lazy
-    ? new IntersectionObserver(
-        (entries) => {
-          near = entries[entries.length - 1].isIntersecting;
-          go();
-        },
-        { rootMargin: '50%' }
-      )
-    : null;
-  const stop = () => {
-    ro.disconnect();
-    if (io) io.disconnect();
-  };
-  ro.observe(canvas);
-  if (io) io.observe(canvas);
+  tracked.set(canvas, st);
+  getRo().observe(canvas);
+  if (lazy) getIo().observe(canvas);
 }

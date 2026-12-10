@@ -69,7 +69,7 @@ async fn emulator_info(app: &AppHandle) -> Value {
             continue;
         }
         let mut info = emulators::detect_switch(&exe).await;
-        let count = library::games(app).iter().filter(|g| g["source"] == "emulator" && g["platform"] == platform).count();
+        let count = library::with_games(app, |games| games.iter().filter(|g| g["source"] == "emulator" && g["platform"] == platform).count());
         info["fullscreen"] = json!(conf["fullscreen"] != false);
         info["count"] = json!(count);
         info["players"] = if conf["players"].is_array() { conf["players"].clone() } else { json!([]) };
@@ -897,9 +897,16 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
         }
         // The Epic Games Launcher's window (it comes forward if it's running).
         "downloads:openEpic" => {
-            let exe = crate::util::join(&[&std::env::var("LOCALAPPDATA").unwrap_or_default(), "Epic Games", "Launcher", "EpicGamesLauncher.exe"]);
-            if crate::util::exists(&exe) {
+            let candidates = [
+                crate::util::join(&[&std::env::var("LOCALAPPDATA").unwrap_or_default(), "Epic Games", "Launcher", "EpicGamesLauncher.exe"]),
+                r"C:\Program Files (x86)\Epic Games\Launcher\Portal\Binaries\Win32\EpicGamesLauncher.exe".to_string(),
+                r"C:\Program Files (x86)\Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe".to_string(),
+                r"C:\Program Files\Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe".to_string(),
+            ];
+            if let Some(exe) = candidates.into_iter().find(|p| crate::util::exists(p)) {
                 winapi::open_external(&exe);
+            } else {
+                winapi::open_external("com.epicgames.launcher://store");
             }
             Ok(Value::Null)
         }
@@ -1063,11 +1070,15 @@ fn steam_game(app: &AppHandle, id: &Value) -> Result<Value, String> {
 
 /* ---- Hitch log: stutters, one line each ---- */
 fn write_hitch(app: &AppHandle, text: &str) {
+    static HITCH_LOCK: std::sync::LazyLock<std::sync::Mutex<()>> = std::sync::LazyLock::new(|| std::sync::Mutex::new(()));
     let file = launcher(app).dirs.data.join("logs").join("hitches.log");
     let line = format!("{}  {text}\n", crate::util::iso_now());
-    std::thread::spawn(move || {
+    tauri::async_runtime::spawn_blocking(move || {
         use std::io::Write;
-        let _ = std::fs::create_dir_all(file.parent().unwrap());
+        let _guard = HITCH_LOCK.lock().unwrap();
+        if let Some(parent) = file.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
         // Kept small: past 1 MB the file starts over (the last one is kept as .old).
         if std::fs::metadata(&file).is_ok_and(|m| m.len() > 1024 * 1024) {
             let _ = std::fs::rename(&file, file.with_extension("log.old"));

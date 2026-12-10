@@ -2,7 +2,7 @@
 // native helper in the main process. Media is only polled while something on
 // screen is watching it.
 
-import { api, emit, pushNotification } from './state.js';
+import { api, state, emit, pushNotification } from './state.js';
 import { t } from './i18n.js';
 
 export const sys = {
@@ -112,7 +112,9 @@ export function watchMedia() {
   watchers++;
   if (watchers === 1) {
     pollMedia();
-    timer = setInterval(pollMedia, 1000);
+    timer = setInterval(() => {
+      if (!document.hidden && !state.asleep) pollMedia();
+    }, 1000);
   }
   let done = false;
   return () => {
@@ -526,6 +528,7 @@ export async function unpairDevice(dev) {
 }
 
 let scanTimer = null;
+let scanBusy = false;
 
 export async function startScan() {
   sys.btScan = { scanning: true, devices: [] };
@@ -538,15 +541,24 @@ export async function startScan() {
     return;
   }
   clearInterval(scanTimer);
+  scanBusy = false;
   scanTimer = setInterval(async () => {
+    if (scanBusy) return;
+    scanBusy = true;
     try {
       const r = await api.btScan('results');
+      if (!scanTimer) return;
       const pairing = new Map(((sys.btScan && sys.btScan.devices) || []).filter((d) => d.busy).map((d) => [d.id, d.busy]));
       r.devices = (r.devices || []).map((d) => (pairing.has(d.id) ? { ...d, busy: pairing.get(d.id) } : d));
       sys.btScan = r;
       emit('btscan');
-      if (!r.scanning) clearInterval(scanTimer);
-    } catch {}
+      if (!r.scanning) {
+        clearInterval(scanTimer);
+        scanTimer = null;
+      }
+    } catch {} finally {
+      scanBusy = false;
+    }
   }, 1500);
 }
 

@@ -66,8 +66,16 @@ function request() {
 
 // The last few songs, as blob: URLs (a few MB each), so going back to a game starts it at once.
 const urls = new Map(); // track key -> blob URL
+let sleepEvictTimer = 0;
 
 function keepUrl(key, bytes) {
+  clearTimeout(sleepEvictTimer);
+  sleepEvictTimer = 0;
+  const prev = urls.get(key);
+  if (prev) {
+    urls.delete(key);
+    setTimeout(() => URL.revokeObjectURL(prev), 10000);
+  }
   const url = URL.createObjectURL(new Blob([bytes]));
   urls.set(key, url);
   while (urls.size > 8) {
@@ -77,6 +85,11 @@ function keepUrl(key, bytes) {
     setTimeout(() => URL.revokeObjectURL(oldUrl), 10000);
   }
   return url;
+}
+
+function clearUrls() {
+  for (const oldUrl of urls.values()) URL.revokeObjectURL(oldUrl);
+  urls.clear();
 }
 
 /** The track's audio: { key, url } or null. */
@@ -149,7 +162,10 @@ function update(delay = SETTLE) {
     const a = await load(req);
     if (my !== job) return;
     pending = null;
-    if (!a || !allowed()) return;
+    if (!a || !allowed()) {
+      if (!playing && !paused && !resume) setActive(false);
+      return;
+    }
     setActive(true);
     playTheme(a.key, a.url, volume(), back && back.key === a.key ? { offset: back.offset, fadeIn: 0.5 } : {});
     playing = key;
@@ -177,6 +193,7 @@ export function themeChanged(id) {
   if (playing === `g:${id}`) {
     stopTheme();
     playing = playingKey = null;
+    setActive(false);
   }
   if (resume && resume.req === `g:${id}`) resume = null;
   pending = null;
@@ -219,9 +236,21 @@ on('settings', (k) => {
 });
 on('window', () => update());
 on('running', () => update());
-on('sleep', () => update());
+on('sleep', (asleep) => {
+  update();
+  clearTimeout(sleepEvictTimer);
+  sleepEvictTimer = 0;
+  // Release cached audio blobs while gaming; files stay cached on disk.
+  if (asleep && urls.size) {
+    sleepEvictTimer = setTimeout(() => {
+      sleepEvictTimer = 0;
+      if (state.asleep && !playing) clearUrls();
+    }, 2500);
+  }
+});
 // The audio output was rebuilt (back from a game, new device): start again.
 setThemeLostHandler(() => {
   playing = playingKey = null;
+  if (!allowed()) setActive(false);
   update(0);
 });

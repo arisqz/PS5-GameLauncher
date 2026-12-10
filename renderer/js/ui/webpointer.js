@@ -83,35 +83,41 @@ export class WebPointer {
 
   loop(now) {
     if (this.dead || !this.box.isConnected) return;
-    const dt = Math.min(0.05, (now - (this.last || now)) / 1000);
-    this.last = now;
-    const { x, y } = rightStick();
-    const mag = Math.hypot(x, y);
-    // Not while the on-screen keyboard (or anything else) is up over the page.
-    // (The overlay the page itself is in doesn't count: a sign-in page, ui/weblogin.js.)
-    const host = this.box.closest('#overlays > .overlay');
-    const covered = this.typing || [...document.querySelectorAll('#overlays > .overlay:not(.setup):not(.closing)')].some((o) => o !== host && !(host && host.compareDocumentPosition(o) & Node.DOCUMENT_POSITION_PRECEDING));
-    if (mag > DEAD && !covered) {
-      if (!this.on) this.onWake();
-      if (this.on) {
-        // Slow near the middle for aiming, about the page's width a second at full tilt.
-        const k = Math.pow(Math.min(1, (mag - DEAD) / (1 - DEAD)), 1.8);
-        const speed = k * this.box.clientWidth * 1.05;
-        const w = this.box.clientWidth;
-        const hgt = this.box.clientHeight;
-        this.x = clamp(this.x + (x / mag) * speed * dt, 0, w - 1);
-        this.y = clamp(this.y + (y / mag) * speed * dt, 0, hgt - 1);
-        this.place();
-        this.hover();
-        // Held against the top or bottom edge: the page scrolls that way.
-        const edge = (this.y <= 1 && y < -0.4) || (this.y >= hgt - 2 && y > 0.4) ? y : 0;
-        if (edge) {
-          this.wheelAcc += edge * 1400 * dt;
-          if (Math.abs(this.wheelAcc) >= 40) {
-            this.wheel(this.wheelAcc);
-            this.wheelAcc = 0;
+    if (!document.hidden && !document.body.classList.contains('asleep')) {
+      const dt = Math.min(0.05, (now - (this.last || now)) / 1000);
+      this.last = now;
+      const { x, y } = rightStick();
+      const mag = Math.hypot(x, y);
+      if (mag > DEAD && !this.typing) {
+        // Not while the on-screen keyboard (or anything else) is up over the page.
+        // (The overlay the page itself is in doesn't count: a sign-in page, ui/weblogin.js.)
+        const host = this.box.closest('#overlays > .overlay');
+        const covered = [...document.querySelectorAll('#overlays > .overlay:not(.setup):not(.closing)')].some(
+          (o) => o !== host && !(host && host.compareDocumentPosition(o) & Node.DOCUMENT_POSITION_PRECEDING)
+        );
+        if (!covered) {
+          if (!this.on) this.onWake();
+          if (this.on) {
+            // Slow near the middle for aiming, about the page's width a second at full tilt.
+            const k = Math.pow(Math.min(1, (mag - DEAD) / (1 - DEAD)), 1.8);
+            const speed = k * this.box.clientWidth * 1.05;
+            const w = this.box.clientWidth;
+            const hgt = this.box.clientHeight;
+            this.x = clamp(this.x + (x / mag) * speed * dt, 0, w - 1);
+            this.y = clamp(this.y + (y / mag) * speed * dt, 0, hgt - 1);
+            this.place();
+            this.hover();
+            // Held against the top or bottom edge: the page scrolls that way.
+            const edge = (this.y <= 1 && y < -0.4) || (this.y >= hgt - 2 && y > 0.4) ? y : 0;
+            if (edge) {
+              this.wheelAcc += edge * 1400 * dt;
+              if (Math.abs(this.wheelAcc) >= 40) {
+                this.wheel(this.wheelAcc);
+                this.wheelAcc = 0;
+              }
+            } else this.wheelAcc = 0;
           }
-        } else this.wheelAcc = 0;
+        }
       }
     }
     this.raf = requestAnimationFrame(this.loop);
@@ -140,6 +146,7 @@ export class WebPointer {
     replayClass(this.el, 'press');
     sfx.select();
     await sleep(200);
+    if (this.dead) return;
     if (!(await this.typeIfField())) this.release();
   }
 
@@ -167,7 +174,7 @@ export class WebPointer {
         return { password: type === 'password', value: el.isContentEditable ? el.textContent : el.value, label: label.slice(0, 60), rect: [r.left, r.top, r.width, r.height] };
       })()`);
     } catch {}
-    if (!field) return false;
+    if (!field || this.dead) return false;
     // Where the field is on screen, for the keyboard to go next to it.
     let zoom = 1;
     try {
@@ -182,7 +189,7 @@ export class WebPointer {
     try {
       const { textDialog } = await import('./dialogs.js');
       const v = await textDialog({ title: field.label || t('Text'), value: field.password ? '' : field.value || '', secret: field.password, anchor });
-      if (v === null) return true;
+      if (v === null || this.dead || !web.isConnected) return true;
       // Replace what the field holds, as typing would (the page sees the keystrokes' input events).
       await web.executeJavaScript(`(() => {
         const el = document.activeElement;

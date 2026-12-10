@@ -17,6 +17,7 @@ pub struct JsonStore {
     file: PathBuf,
     pub data: Value,
     gen: Arc<AtomicU64>,
+    io_lock: Arc<Mutex<()>>,
 }
 
 pub type Shared = Arc<Mutex<JsonStore>>;
@@ -32,7 +33,7 @@ impl JsonStore {
                 map.insert(k, v);
             }
         }
-        Self { file, data, gen: Arc::new(AtomicU64::new(0)) }
+        Self { file, data, gen: Arc::new(AtomicU64::new(0)), io_lock: Arc::new(Mutex::new(())) }
     }
 
     pub fn shared(self) -> Shared {
@@ -51,23 +52,24 @@ impl JsonStore {
     /// saveNow: write it out right away (and drop a pending save_soon).
     pub fn save(&self) -> Result<(), String> {
         self.gen.fetch_add(1, Ordering::SeqCst);
-        let r = (|| {
-            if let Some(dir) = self.file.parent() {
-                fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-            }
-            let tmp = PathBuf::from(format!("{}.tmp", self.file.display()));
-            let text = serde_json::to_string_pretty(&self.data).map_err(|e| e.to_string())?;
-            fs::write(&tmp, text).map_err(|e| e.to_string())?;
-            fs::rename(&tmp, &self.file).map_err(|e| e.to_string())
-        })();
+        let text = serde_json::to_string_pretty(&self.data).map_err(|e| e.to_string())?;
+        let _io = self.io_lock.lock().unwrap();
+        let r = crate::util::atomic_write(&self.file, text);
         if let Err(e) = &r {
             eprintln!("[store] failed to save {}: {e}", self.file.display());
         }
         r
     }
+
+    fn snapshot_for_save(&self) -> Result<(PathBuf, String, Arc<Mutex<()>>), String> {
+        let text = serde_json::to_string_pretty(&self.data).map_err(|e| e.to_string())?;
+        Ok((self.file.clone(), text, self.io_lock.clone()))
+    }
 }
 
-/// saveSoon(delay): the last call within `ms` wins.
+/// saveSoon(delay): the last call within `ms` wins. Serializes under the lock
+/// and writes on a blocking thread so async workers and the store mutex never
+/// stall on disk I/O.
 pub fn save_soon(store: &Shared, ms: u64) {
     let gen = {
         let s = store.lock().unwrap();
@@ -76,9 +78,21 @@ pub fn save_soon(store: &Shared, ms: u64) {
     let store = store.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_millis(ms)).await;
-        let s = store.lock().unwrap();
-        if s.gen.load(Ordering::SeqCst) == gen {
-            let _ = s.save();
+        let snap = {
+            let s = store.lock().unwrap();
+            if s.gen.load(Ordering::SeqCst) != gen {
+                return;
+            }
+            s.snapshot_for_save()
+        };
+        if let Ok((file, text, io_lock)) = snap {
+            let _ = tauri::async_runtime::spawn_blocking(move || {
+                let _io = io_lock.lock().unwrap();
+                if let Err(e) = crate::util::atomic_write(&file, text) {
+                    eprintln!("[store] failed to save {}: {e}", file.display());
+                }
+            })
+            .await;
         }
     });
 }

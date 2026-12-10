@@ -32,16 +32,23 @@ const decodedLogos = new Map(); // url → Promise<ImageBitmap | null>
 function decodeLogo(url) {
   let p = decodedLogos.get(url);
   if (!p) {
-    const img = new Image();
-    img.src = url;
-    p = img
-      .decode()
-      .then(() => {
+    const attempt = (src) => {
+      const img = new Image();
+      img.src = src;
+      return img.decode().then(() => {
         // Never larger than the logo's box (64 × 22rem) at up to twice its pixels.
         const k = Math.min(1, 1000 / img.naturalWidth, 360 / img.naturalHeight);
-        return createImageBitmap(img, { resizeWidth: Math.max(1, Math.round(img.naturalWidth * k)), resizeHeight: Math.max(1, Math.round(img.naturalHeight * k)), resizeQuality: 'high' });
-      })
-      .catch(() => null);
+        return createImageBitmap(img, {
+          resizeWidth: Math.max(1, Math.round(img.naturalWidth * k)),
+          resizeHeight: Math.max(1, Math.round(img.naturalHeight * k)),
+          resizeQuality: 'high',
+        });
+      });
+    };
+    p = attempt(url).catch(() => {
+      const alt = window.appFallbackUrl ? window.appFallbackUrl(url) : null;
+      return alt ? attempt(alt).catch(() => null) : null;
+    });
     decodedLogos.set(url, p);
     // A few dozen at most (about 1.4 MB each).
     if (decodedLogos.size > 40) {
@@ -52,6 +59,16 @@ function decodeLogo(url) {
   }
   return p;
 }
+
+on('sleep', (asleep) => {
+  if (!asleep) return;
+  // Keep only the 6 most recent logos while gaming; close the rest to free VRAM/RAM.
+  while (decodedLogos.size > 6) {
+    const old = decodedLogos.keys().next().value;
+    decodedLogos.get(old).then((b) => b && b.close());
+    decodedLogos.delete(old);
+  }
+});
 
 /** The logo as an element: shown once decoded (the name in its place if it can't be). */
 function logoImage(url, name) {
@@ -76,6 +93,7 @@ function logoImage(url, name) {
 export function warmLogos(urls) {
   const todo = urls.filter((u) => u && !decodedLogos.has(u));
   const next = () => {
+    if (state.asleep) return;
     const u = todo.shift();
     if (!u) return;
     decodeLogo(u).finally(() => (window.requestIdleCallback || setTimeout)(next));
@@ -108,9 +126,10 @@ export class HubPanel {
     this.actionDefs = [];
     this.cardDefs = [];
     // A Steam update starting, moving on or finishing for the game shown.
-    on('downloads', () => this.onDownloads());
+    on('downloads', () => !state.asleep && this.el.closest('.view.active') && this.onDownloads());
     // Achievements unlocked while the game ran: shown again.
     on('achievements', (e) => {
+      if (state.asleep || !this.el.closest('.view.active')) return;
       const g = this.item && this.item.type === 'game' ? this.item.game : null;
       if (g && String(g.steamAppId) === String(e.appId)) this.loadTrophies(g);
     });

@@ -25,10 +25,9 @@ use std::{
 const ASSETS: &str = "https://shared.akamai.steamstatic.com/store_item_assets/";
 const TTL: Duration = Duration::from_secs(600);
 
+const CACHE_CAP: usize = 80;
 static CACHE: LazyLock<Mutex<HashMap<String, (Instant, Value)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
-
-/// The store's region: Windows' (Settings › Time & language › Region), else the US.
-pub fn country() -> String {
+static COUNTRY: LazyLock<String> = LazyLock::new(|| {
     use winreg::{enums::HKEY_CURRENT_USER, RegKey};
     RegKey::predef(HKEY_CURRENT_USER)
         .open_subkey(r"Control Panel\International\Geo")
@@ -37,6 +36,18 @@ pub fn country() -> String {
         .filter(|s| s.len() == 2 && s.chars().all(|c| c.is_ascii_alphabetic()))
         .map(|s| s.to_uppercase())
         .unwrap_or_else(|| "US".into())
+});
+
+/// Drop expired/cached store responses when going into in-game sleep to free RAM.
+pub fn trim_cache() {
+    let mut c = CACHE.lock().unwrap();
+    c.clear();
+    c.shrink_to_fit();
+}
+
+/// The store's region: Windows' (Settings › Time & language › Region), else the US.
+pub fn country() -> String {
+    COUNTRY.clone()
 }
 
 /// Steam's language name, as the page sends it (english, german…).
@@ -49,8 +60,9 @@ fn lang(l: &str) -> String {
 }
 
 async fn get(url: &str, ttl: Duration) -> Result<Value, String> {
-    if let Some((at, v)) = CACHE.lock().unwrap().get(url) {
-        if at.elapsed() < ttl {
+    let now = Instant::now();
+    if let Some((exp, v)) = CACHE.lock().unwrap().get(url) {
+        if *exp > now {
             return Ok(v.clone());
         }
     }
@@ -59,11 +71,17 @@ async fn get(url: &str, ttl: Duration) -> Result<Value, String> {
         return Err(format!("Steam answered {}", res.status().as_u16()));
     }
     let v = res.json::<Value>().await.map_err(|e| e.to_string())?;
+    let now = Instant::now();
     let mut c = CACHE.lock().unwrap();
-    if c.len() > 400 {
-        c.retain(|_, (at, _)| at.elapsed() < ttl);
+    if c.len() >= CACHE_CAP {
+        c.retain(|_, (exp, _)| *exp > now);
+        while c.len() >= CACHE_CAP {
+            // Evict the entry expiring soonest so the cache stays strictly bounded.
+            let Some(oldest) = c.iter().min_by_key(|(_, (exp, _))| *exp).map(|(k, _)| k.clone()) else { break };
+            c.remove(&oldest);
+        }
     }
-    c.insert(url.to_string(), (Instant::now(), v.clone()));
+    c.insert(url.to_string(), (now + ttl, v.clone()));
     Ok(v)
 }
 

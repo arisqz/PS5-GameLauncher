@@ -160,7 +160,7 @@ function sendHitches() {
       recent: events.filter((e) => e.t >= t - 3000 && e.t <= end + 50),
       frames,
       heapMB: heapMB(),
-      anims: anims.css + anims.tr,
+      anims: runningAnims(),
     });
   }
   flush();
@@ -186,7 +186,7 @@ function tick() {
       p99: r2(sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.99))]),
       late: lens.filter((d) => d > vsync * 1.5).length,
       heapMB: heapMB(),
-      anims: anims.css + anims.tr,
+      anims: runningAnims(),
       screen: screen(),
       focused: document.hasFocus(),
     };
@@ -229,15 +229,12 @@ function watchHeap() {
   heapLast = used;
 }
 
-const anims = { css: 0, tr: 0 };
-const animOn = {
-  animationstart: () => anims.css++,
-  animationend: () => (anims.css = Math.max(0, anims.css - 1)),
-  animationcancel: () => (anims.css = Math.max(0, anims.css - 1)),
-  transitionrun: () => anims.tr++,
-  transitionend: () => (anims.tr = Math.max(0, anims.tr - 1)),
-  transitioncancel: () => (anims.tr = Math.max(0, anims.tr - 1)),
-};
+function runningAnims() {
+  if (!document.getAnimations) return 0;
+  let n = 0;
+  for (const a of document.getAnimations()) if (a.playState === 'running') n++;
+  return n;
+}
 
 /* ---------------- Chromium's own timing ---------------- */
 
@@ -347,7 +344,6 @@ function taps(on) {
   window.__ipcTap = on ? (ch, t0, ok) => ev('ipc', { ch, ms: r2(performance.now() - t0), ok }) : undefined;
   window.__evTap = on ? (ch, t0) => ev('msg', { ch, ms: r2(performance.now() - t0) }) : undefined;
   const fn = on ? 'addEventListener' : 'removeEventListener';
-  for (const [type, f] of Object.entries(animOn)) document[fn](type, f, true);
   document[fn]('visibilitychange', onVis);
   window[fn]('focus', onFocus);
   window[fn]('blur', onBlur);
@@ -430,7 +426,7 @@ function showHud(on) {
     // draw; its compositor animations still run at the screen's rate.)
     const lines = [
       `page ${last ? last.fps : '-'} frames/s  slowest ${last ? last.worst.toFixed(1) : '-'} ms  hitches ${hitches}`,
-      `heap ${heapMB() ?? '-'} MB  anims ${anims.css + anims.tr}`,
+      `heap ${heapMB() ?? '-'} MB  anims ${runningAnims()}`,
     ];
     if (s) lines.push(`cpu ${s.cpu.launcher.toFixed(1)}% (pc ${s.cpu.system.toFixed(0)}%)  gpu ${s.gpu ? s.gpu.launcher.toFixed(1) : '-'}% (all ${s.gpu ? s.gpu.total3d.toFixed(0) : '-'}%)  host lag ${s.mainLagMax.toFixed(1)} ms`);
     text.textContent = lines.join('\n');

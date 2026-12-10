@@ -14,6 +14,7 @@
   const tauri = window.__TAURI__;
   if (!tauri) {
     window.appUrl = (url) => url;
+    window.appFallbackUrl = () => null;
     return;
   }
 
@@ -43,6 +44,7 @@
     const m = typeof u === 'string' && /^https:\/\/([a-z]+)\.ps5launcher\.example\//.exec(u);
     return m ? `http://app.localhost/${m[1]}/${u.slice(m[0].length)}` : null;
   };
+  window.appFallbackUrl = viaProtocol;
   document.addEventListener(
     'error',
     (e) => {
@@ -320,6 +322,7 @@
     const realState = Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState').get;
     let out = false;
     let held = new Map(); // id (negative) -> callback
+    const forwarded = new Map(); // negative id -> native rAF id once flushed
     let lastId = 0;
     window.requestAnimationFrame = (cb) => {
       if (!out) return nativeRaf(cb);
@@ -328,8 +331,14 @@
       return lastId;
     };
     window.cancelAnimationFrame = (id) => {
-      if (id < 0) held.delete(id);
-      else nativeCaf(id);
+      if (id < 0) {
+        held.delete(id);
+        const nid = forwarded.get(id);
+        if (nid !== undefined) {
+          forwarded.delete(id);
+          nativeCaf(nid);
+        }
+      } else nativeCaf(id);
     };
     Object.defineProperty(document, 'hidden', { configurable: true, get: () => out || realHidden.call(document) });
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (out ? 'hidden' : realState.call(document)) });
@@ -379,9 +388,15 @@
       } else quietUntil = performance.now() + 2000;
       for (const [type, , opts, wrapped] of padListeners) (out ? removeListener : addListener)(type, wrapped, opts);
       if (!out) {
-        const waiting = [...held.values()];
+        const waiting = [...held.entries()];
         held = new Map();
-        for (const cb of waiting) nativeRaf(cb);
+        for (const [negId, cb] of waiting) {
+          const nid = nativeRaf((ts) => {
+            forwarded.delete(negId);
+            cb(ts);
+          });
+          forwarded.set(negId, nid);
+        }
       }
       if (document.hidden !== was) document.dispatchEvent(new Event('visibilitychange'));
     });
@@ -409,6 +424,7 @@
     if (p.type === 'dom-ready') {
       el._live = true;
       el._lastCursor = null; // a new document: the pointer goes in again
+      el._lastCursorKey = null;
     }
     const ev = new Event(p.type);
     Object.assign(ev, { isMainFrame: p.isMainFrame !== false, isInPlace: !!p.isInPlace, url: p.url || '' });
@@ -469,6 +485,14 @@
   };
 
   // The pointer, inside the page (sizes as the launcher's .wp-cursor, in the page's zoom).
+  function cursorKey(el, box) {
+    const on = box.classList.contains('pointing') ? 1 : 0;
+    const press = box.querySelector('.wp-cursor.press') ? 1 : 0;
+    const [x, y] = el._cursorAt || [0, 0];
+    const z = el._zoom || 1;
+    return `${on}|${press}|${x.toFixed(1)}|${y.toFixed(1)}|${z}`;
+  }
+
   function cursorScript(el, box) {
     const on = box.classList.contains('pointing');
     const press = !!box.querySelector('.wp-cursor.press');
@@ -520,7 +544,7 @@
           el._dead = true;
           webCall('destroy', { id: el._id });
         }
-        if (!el.isConnected && el._dead) webs.delete(el._id);
+        webs.delete(el._id);
         continue;
       }
       const src = el.getAttribute('src');
@@ -557,10 +581,14 @@
         }
       }
       if (live) {
-        const cs = cursorScript(el, box);
-        if (cs !== el._lastCursor) {
-          el._lastCursor = cs;
-          webCall('exec', { id: el._id, code: cs }).catch(() => {});
+        const ck = cursorKey(el, box);
+        if (ck !== el._lastCursorKey) {
+          el._lastCursorKey = ck;
+          const cs = cursorScript(el, box);
+          if (cs !== el._lastCursor) {
+            el._lastCursor = cs;
+            webCall('exec', { id: el._id, code: cs }).catch(() => {});
+          }
         }
       }
     }
@@ -585,10 +613,12 @@
     const finish = (r) => {
       if (settled) return;
       settled = true;
+      clearTimeout(guard);
       worker.terminate();
       invoke('ipc', { channel: 'jsc:done', args: [{ token, ...r }] }).catch(() => {});
     };
     const worker = new Worker(`http://app.localhost/jsc/${token}.js`);
+    const guard = setTimeout(() => finish({ err: 'The script timed out.' }), 60000);
     worker.onmessage = (m) => finish({ out: String((m.data && m.data.out) || '') });
     worker.onerror = (err) => {
       err.preventDefault();

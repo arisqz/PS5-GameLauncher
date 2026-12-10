@@ -41,39 +41,52 @@ fn mtime_ms(m: &fs::Metadata) -> f64 {
 }
 
 /// localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }), near enough:
-/// case-insensitive, runs of digits compared by value.
+/// case-insensitive, runs of digits compared by value, zero heap allocations.
 pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     use std::cmp::Ordering;
-    let (a, b): (Vec<char>, Vec<char>) = (a.to_lowercase().chars().collect(), b.to_lowercase().chars().collect());
-    let (mut i, mut j) = (0, 0);
-    while i < a.len() && j < b.len() {
-        if a[i].is_ascii_digit() && b[j].is_ascii_digit() {
-            let si = i;
-            while i < a.len() && a[i].is_ascii_digit() {
-                i += 1;
+    let mut ai = a.char_indices().peekable();
+    let mut bi = b.char_indices().peekable();
+    while let (Some(&(ia, ca)), Some(&(ib, cb))) = (ai.peek(), bi.peek()) {
+        if ca.is_ascii_digit() && cb.is_ascii_digit() {
+            let mut ea = ia;
+            while let Some(&(pos, c)) = ai.peek() {
+                if !c.is_ascii_digit() {
+                    break;
+                }
+                ea = pos + c.len_utf8();
+                ai.next();
             }
-            let sj = j;
-            while j < b.len() && b[j].is_ascii_digit() {
-                j += 1;
+            let mut eb = ib;
+            while let Some(&(pos, c)) = bi.peek() {
+                if !c.is_ascii_digit() {
+                    break;
+                }
+                eb = pos + c.len_utf8();
+                bi.next();
             }
-            let na: String = a[si..i].iter().collect::<String>().trim_start_matches('0').to_string();
-            let nb: String = b[sj..j].iter().collect::<String>().trim_start_matches('0').to_string();
-            let o = na.len().cmp(&nb.len()).then_with(|| na.cmp(&nb));
+            let na = a[ia..ea].trim_start_matches('0');
+            let nb = b[ib..eb].trim_start_matches('0');
+            let o = na.len().cmp(&nb.len()).then_with(|| na.cmp(nb));
             if o != Ordering::Equal {
                 return o;
             }
         } else {
-            // Letters before punctuation is close to ICU's order; compare plainly otherwise.
-            let (x, y) = (a[i], b[j]);
+            let x = ca.to_ascii_lowercase();
+            let y = cb.to_ascii_lowercase();
+            let (x, y) = if ca.is_ascii() && cb.is_ascii() {
+                (x, y)
+            } else {
+                (ca.to_lowercase().next().unwrap_or(ca), cb.to_lowercase().next().unwrap_or(cb))
+            };
             if x != y {
                 let rank = |c: char| if c.is_alphanumeric() { 1 } else { 0 };
                 return rank(x).cmp(&rank(y)).then(x.cmp(&y));
             }
-            i += 1;
-            j += 1;
+            ai.next();
+            bi.next();
         }
     }
-    (a.len() - i).cmp(&(b.len() - j))
+    ai.peek().is_some().cmp(&bi.peek().is_some())
 }
 
 /// A folder's contents: folders first, then files (only those with one of
@@ -194,7 +207,30 @@ pub fn kind(p: &str) -> Option<&'static str> {
     fs::metadata(resolve(p)).ok().map(|m| if m.is_dir() { "dir" } else { "file" })
 }
 
-/// Total size of the files in a folder (and below).
+/// Total size of the files in a folder (and below), iterative and safe against
+/// Windows NTFS junctions / symlink cycles.
 pub fn dir_size(d: &Path) -> u64 {
-    fs::read_dir(d).map(|rd| rd.flatten().map(|e| if e.file_type().is_ok_and(|t| t.is_dir()) { dir_size(&e.path()) } else { e.metadata().map(|m| m.len()).unwrap_or(0) }).sum()).unwrap_or(0)
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+    let mut total = 0u64;
+    let mut stack = vec![d.to_path_buf()];
+    while let Some(cur) = stack.pop() {
+        let Ok(rd) = fs::read_dir(&cur) else { continue };
+        for e in rd.flatten() {
+            let Ok(ft) = e.file_type() else { continue };
+            if ft.is_symlink() {
+                continue;
+            }
+            let Ok(meta) = fs::symlink_metadata(e.path()) else { continue };
+            if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                continue;
+            }
+            if meta.is_dir() {
+                stack.push(e.path());
+            } else if meta.is_file() {
+                total += meta.len();
+            }
+        }
+    }
+    total
 }

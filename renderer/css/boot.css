@@ -417,13 +417,16 @@ body.booting.views-ready .boot-stage {
   display: grid;
   place-items: center;
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
-  transition: opacity 0.25s;
+  transition: opacity 0.25s, visibility 0s linear 0.25s;
   text-align: center;
 }
 
 .drop-hint.show {
   opacity: 1;
+  visibility: visible;
+  transition: opacity 0.25s, visibility 0s;
 }
 
 .drop-hint b {

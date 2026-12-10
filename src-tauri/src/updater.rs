@@ -289,6 +289,10 @@ const EXE: &str = "PS5 Game Launcher.exe";
 
 /// Download the setup (with progress) and check it.
 pub async fn download(app: &AppHandle) -> Result<Value, String> {
+    let _guard = match up(app).busy.try_lock() {
+        Ok(g) => g,
+        Err(_) => return Ok(public_state(app)),
+    };
     let st = public_state(app);
     let l = st["latest"].clone();
     if l.is_null() {
@@ -302,11 +306,13 @@ pub async fn download(app: &AppHandle) -> Result<Value, String> {
         return Ok(public_state(app));
     }
     let dir = std::env::temp_dir().join("PS5GameLauncher-update");
-    let file = dir.join(l["asset"]["name"].as_str().unwrap_or("setup.exe"));
+    let raw_name = l["asset"]["name"].as_str().unwrap_or("setup.exe");
+    let safe_name = crate::util::basename(raw_name);
+    let file = dir.join(if safe_name.is_empty() { "setup.exe" } else { &safe_name });
     set(app, json!({ "status": "downloading", "progress": 0, "error": null }));
     let r: Result<bool, String> = async {
         tokio::fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
-        let mut res = crate::metadata::client().get(l["asset"]["url"].as_str().unwrap_or("")).send().await.map_err(|e| e.to_string())?;
+        let mut res = crate::metadata::client().get(l["asset"]["url"].as_str().unwrap_or("")).timeout(Duration::from_secs(600)).send().await.map_err(|e| e.to_string())?;
         if !res.status().is_success() {
             return Err(format!("The download failed ({}).", res.status().as_u16()));
         }

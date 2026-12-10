@@ -58,10 +58,13 @@ fn drive_root(p: &str) -> String {
     }
 }
 
-/// Bytes in a folder (files only; links and junctions aren't followed), or in one file.
+/// Bytes in a folder (files only; links and NTFS junctions aren't followed), or in one file.
 pub fn folder_size(dir: &str) -> u64 {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
     match fs::symlink_metadata(dir) {
         Ok(m) if m.is_file() => return m.len(),
+        Ok(m) if m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 => return 0,
         Ok(_) => {}
         Err(_) => return 0,
     }
@@ -74,10 +77,14 @@ pub fn folder_size(dir: &str) -> u64 {
             if ft.is_symlink() {
                 continue;
             }
-            if ft.is_dir() {
+            let Ok(meta) = fs::symlink_metadata(e.path()) else { continue };
+            if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                continue;
+            }
+            if meta.is_dir() {
                 stack.push(e.path());
-            } else if ft.is_file() {
-                total += e.metadata().map(|m| m.len()).unwrap_or(0);
+            } else if meta.is_file() {
+                total += meta.len();
             }
         }
     }

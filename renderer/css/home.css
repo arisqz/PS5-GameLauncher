@@ -235,7 +235,7 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
 }
 
 .carousel.tab-in .tile-inner {
-  animation: tileIn calc(0.55s * var(--spd)) var(--ease-out) both;
+  animation: tileIn calc(0.55s * var(--spd)) var(--ease-out) backwards;
   animation-delay: calc(var(--i) * 30ms);
 }
 
@@ -276,7 +276,7 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
 }
 
 .carousel.tab-in .tile .tile-inner.press {
-  animation: tileIn calc(0.55s * var(--spd)) var(--ease-out) both,
+  animation: tileIn calc(0.55s * var(--spd)) var(--ease-out) backwards,
     tilePress 0.32s var(--ease) !important;
   animation-delay: calc(var(--i) * 30ms), 0s !important;
 }
@@ -517,15 +517,15 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
 }
 
 .hub-main.enter .hub-logo-wrap {
-  animation: logoIn calc(0.7s * var(--spd)) var(--ease-out) both;
+  animation: logoIn calc(0.7s * var(--spd)) var(--ease-out) backwards;
 }
 
 .hub-main.enter .hub-desc {
-  animation: fadeUp calc(0.6s * var(--spd)) var(--ease-out) 0.08s both;
+  animation: fadeUp calc(0.6s * var(--spd)) var(--ease-out) 0.08s backwards;
 }
 
 .hub-main.enter .hub-stats {
-  animation: fadeIn calc(0.6s * var(--spd)) var(--ease-out) 0.12s both;
+  animation: fadeIn calc(0.6s * var(--spd)) var(--ease-out) 0.12s backwards;
 }
 
 @keyframes logoIn {
@@ -689,7 +689,7 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   overflow: hidden;
   position: relative;
   transition: box-shadow 0.25s var(--ease), transform 0.35s var(--ease-out), background 0.25s;
-  animation: fadeUp 0.5s var(--ease-out) both;
+  animation: fadeUp 0.5s var(--ease-out) backwards;
 }
 
 .hub-card.focused {
@@ -1025,12 +1025,15 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
 
 .home-view:not(.scrolled):not(.hub-deep) .hub-cards {
   opacity: 0;
+  visibility: hidden;
   transform: translateY(6rem);
   pointer-events: none;
+  transition: opacity 0.45s var(--ease), transform 0.55s var(--ease-out), visibility 0s linear 0.45s;
 }
 
 .home-view .hub-cards {
-  transition: opacity 0.45s var(--ease), transform 0.55s var(--ease-out);
+  visibility: visible;
+  transition: opacity 0.45s var(--ease), transform 0.55s var(--ease-out), visibility 0s;
 }
 
 /* Logo and Play come in together, as in the PS5 video (2026-12-04, no value
@@ -1039,11 +1042,11 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
 .home-view .hub-main.enter .hub-logo-wrap,
 .home-view .hub-main.enter .hub-actions,
 .home-view .hub-main.enter .np-progress {
-  animation: hubRise calc(0.32s * var(--spd)) cubic-bezier(0.3333, 0.6667, 0.6667, 1) calc(0.395s * var(--spd)) both;
+  animation: hubRise calc(0.32s * var(--spd)) cubic-bezier(0.3333, 0.6667, 0.6667, 1) calc(0.395s * var(--spd)) backwards;
 }
 
 .home-view .hub-main.enter .hub-stats {
-  animation: fadeIn calc(0.5s * var(--spd)) var(--ease) 0.45s both;
+  animation: fadeIn calc(0.5s * var(--spd)) var(--ease) 0.45s backwards;
 }
 
 @keyframes hubRise {
@@ -1238,11 +1241,11 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
 }
 
 .explore.enter .ex-welcome {
-  animation: fadeUp calc(0.55s * var(--spd)) var(--ease-out) both;
+  animation: fadeUp calc(0.55s * var(--spd)) var(--ease-out) backwards;
 }
 
 .explore.enter .ex-w {
-  animation: fadeUp calc(0.55s * var(--spd)) var(--ease-out) both;
+  animation: fadeUp calc(0.55s * var(--spd)) var(--ease-out) backwards;
 }
 
 .explore.enter .ex-w:nth-child(4) { animation-delay: 0.04s; }
@@ -2178,7 +2181,7 @@ html.font-sst .hub-title.big {
   text-align: left;
   white-space: nowrap;
   transition: background 0.2s;
-  animation: fadeIn calc(0.3s * var(--spd)) var(--ease) both;
+  animation: fadeIn calc(0.3s * var(--spd)) var(--ease) backwards;
 }
 
 .hub-trophy.none {

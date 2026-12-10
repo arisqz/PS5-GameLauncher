@@ -78,7 +78,7 @@ export function optionsMenu({ items: all, anchor = null, index = 0, side = 'righ
     if (look === 'profile' && title && panels[0]) panels[0].prepend(h('div', { class: 'pom-head', text: t(title) }));
     const box = h('div', { class: `pom-box${parent ? ' pom-sub' : ''}${checks ? ' has-checks' : ''}${wide ? ' wide' : ''}${look ? ` pom-${look}` : ''}` }, ...panels);
     const dim = parent ? null : h('div', { class: 'psel-dim' });
-    const root = h('div', { class: `overlay psel-overlay pom-overlay${parent ? ' pom-child' : ''}` }, dim, box);
+    const root = h('div', { class: `overlay psel-overlay pom-overlay${parent ? ' pom-child' : ''}${look ? ` is-${look}` : ''}` }, dim, box);
     const me = { closed: false, closeAll: () => closeAll(), panel: box };
     let busy = false;
 
@@ -97,6 +97,8 @@ export function optionsMenu({ items: all, anchor = null, index = 0, side = 'righ
     // What it is for loses its ring (it grows a little and fades as it leaves).
     const src = !parent && anchor instanceof Element ? anchor : null;
     if (src) src.classList.add('menu-src');
+    let readyTimer = 0;
+    let ringTimer = 0;
     const ctl = mountOverlay(
       root,
       (action) => {
@@ -112,7 +114,21 @@ export function optionsMenu({ items: all, anchor = null, index = 0, side = 'righ
         return true;
       },
       // (The profile menu's frame takes 0.3 s to fade out, as the PS5's.)
-      { closeDelay: look === 'profile' ? 310 : 110, onClose: () => src && (src.classList.remove('menu-src'), showRing(src)) }
+      {
+        closeDelay: look === 'profile' ? 310 : 110,
+        onClose: () => {
+          clearTimeout(readyTimer);
+          clearTimeout(ringTimer);
+          if (src) {
+            src.classList.remove('menu-src');
+            showRing(src);
+          }
+          if (!me.closed) {
+            me.closed = true;
+            resolve(null);
+          }
+        },
+      }
     );
     // Where it goes (it is in the page already, so it can be measured).
     const u = rem();
@@ -170,10 +186,10 @@ export function optionsMenu({ items: all, anchor = null, index = 0, side = 'righ
     if (parent) requestAnimationFrame(() => !me.closed && nav.current && playWave(nav.current, 0));
     else if (look === 'profile') setTimeout(() => !me.closed && nav.current && playWave(nav.current, 0), 90);
     // The ring on the focused choice comes on once the panel is in, from a touch larger.
-    setTimeout(() => {
+    readyTimer = setTimeout(() => {
       if (me.closed) return;
       root.classList.add('ready', 'ring-in');
-      setTimeout(() => root.classList.remove('ring-in'), 320);
+      ringTimer = setTimeout(() => root.classList.remove('ring-in'), 320);
     }, parent || look === 'profile' ? 170 : 250);
     sfx.optionsOpen(!!parent);
 
@@ -343,6 +359,7 @@ export function filterPanel({ anchor = null, rows }) {
 
     const src = anchor instanceof Element ? anchor : null;
     if (src) src.classList.add('menu-src');
+    let readyTimer = 0;
     const ctl = mountOverlay(
       root,
       (action) => {
@@ -355,7 +372,20 @@ export function filterPanel({ anchor = null, rows }) {
         }
         return true;
       },
-      { closeDelay: 110, onClose: () => src && (src.classList.remove('menu-src'), showRing(src)) }
+      {
+        closeDelay: 110,
+        onClose: () => {
+          clearTimeout(readyTimer);
+          if (src) {
+            src.classList.remove('menu-src');
+            showRing(src);
+          }
+          if (!host.closed) {
+            host.closed = true;
+            resolve();
+          }
+        },
+      }
     );
     // 1rem right of the button, 0.9rem above its top (measured).
     const u = rem();
@@ -367,7 +397,7 @@ export function filterPanel({ anchor = null, rows }) {
     const y = rect ? rect.top - 0.9 * u : (innerHeight - ph) / 2;
     panel.style.left = `${clamp(x, m, innerWidth - pw - m)}px`;
     panel.style.top = `${clamp(y, m, innerHeight - ph - m)}px`;
-    setTimeout(() => root.classList.add('ready'), 170);
+    readyTimer = setTimeout(() => !host.closed && root.classList.add('ready'), 170);
     sfx.open();
 
     function close() {
@@ -424,6 +454,8 @@ export function checkMenu({ items, anchor = null, onChange }) {
       sfx.check(it.checked);
       onChange && onChange(items);
     }
+    let closed = false;
+    let readyTimer = 0;
     const ctl = mountOverlay(
       root,
       (action) => {
@@ -435,7 +467,17 @@ export function checkMenu({ items, anchor = null, onChange }) {
         }
         return true;
       },
-      { closeDelay: 110 }
+      {
+        closeDelay: 110,
+        onClose: () => {
+          clearTimeout(readyTimer);
+          if (!closed) {
+            closed = true;
+            if (parent) parent.child.back = true;
+            resolve(items);
+          }
+        },
+      }
     );
     const u = rem();
     const m = 3 * u;
@@ -456,9 +498,12 @@ export function checkMenu({ items, anchor = null, onChange }) {
     }
     panel.style.left = `${clamp(x, m, innerWidth - pw - m)}px`;
     panel.style.top = `${clamp(y, m, innerHeight - ph - m)}px`;
-    setTimeout(() => root.classList.add('ready'), 120);
+    readyTimer = setTimeout(() => !closed && root.classList.add('ready'), 120);
     sfx.open();
     function close() {
+      if (closed) return;
+      closed = true;
+      clearTimeout(readyTimer);
       if (parent) parent.child.back = true;
       ctl.close();
       resolve(items);
@@ -484,6 +529,7 @@ export function confirmDialog({ title, message = '', confirmLabel = 'OK', cancel
       b.addEventListener('mouseenter', () => mouseActive() && nav.set(i));
       b.addEventListener('click', () => done(i === 0));
     });
+    let resolved = false;
     const ctl = mountOverlay(
       root,
       (action) => {
@@ -501,11 +547,21 @@ export function confirmDialog({ title, message = '', confirmLabel = 'OK', cancel
         }
         return true;
       },
-      { dimApp: true }
+      {
+        dimApp: true,
+        onClose: () => {
+          if (!resolved) {
+            resolved = true;
+            resolve(false);
+          }
+        },
+      }
     );
     sfx.open();
     // The PS5's dialog sounds: the positive button, the negative one, or ○ (cancel).
     function done(v, back = false) {
+      if (resolved) return;
+      resolved = true;
       if (back) sfx.back();
       else if (!v) sfx.no();
       else if (!quietYes) sfx.yes();
@@ -597,7 +653,15 @@ export function textDialog({ title, value = '', placeholder = '', secret = false
         if (!osk.handle(action) && ['up', 'down', 'left', 'right'].includes(action)) sfx.bump();
         return true;
       },
-      { closeDelay: 200 }
+      {
+        closeDelay: 200,
+        onClose: () => {
+          if (!closed) {
+            closed = true;
+            resolve(null);
+          }
+        },
+      }
     );
     placeKeyboard(win, from);
     sfx.kbOpen();
@@ -646,6 +710,13 @@ export function sliderDialog({ title, value, min = 0, max = 100, step = 5, unit 
       onChange && onChange(v);
     };
     dragSlider(track.firstElementChild, (p) => set(min + (p / 100) * (max - min), true));
+    let resolved = false;
+    const finish = (val) => {
+      if (resolved) return;
+      resolved = true;
+      ctl.close();
+      resolve(val);
+    };
     const ctl = mountOverlay(
       root,
       (action) => {
@@ -653,16 +724,22 @@ export function sliderDialog({ title, value, min = 0, max = 100, step = 5, unit 
         else if (action === 'right' || action === 'up') set(v + step);
         else if (action === 'confirm') {
           sfx.select();
-          ctl.close();
-          resolve(v);
+          finish(v);
         } else if (action === 'back') {
           sfx.back();
-          ctl.close();
-          resolve(null);
+          finish(null);
         }
         return true;
       },
-      { dimApp: true }
+      {
+        dimApp: true,
+        onClose: () => {
+          if (!resolved) {
+            resolved = true;
+            resolve(null);
+          }
+        },
+      }
     );
     sfx.open();
   });
@@ -691,11 +768,26 @@ export function matchDialog(game) {
     );
     let nav = new FocusList([]);
     let results = [];
+    let gen = 0;
+    let resolved = false;
+    const finish = (val) => {
+      if (resolved) return;
+      resolved = true;
+      gen++;
+      ctl.close();
+      resolve(val);
+    };
 
     async function search() {
+      const my = ++gen;
       termEl.innerHTML = `${icon('search')}<span>${escapeHtml(term)}</span>`;
       listEl.innerHTML = '<div class="match-loading"><div class="spinner"></div></div>';
-      results = await api.searchSteam(term);
+      try {
+        results = (await api.searchSteam(term)) || [];
+      } catch {
+        results = [];
+      }
+      if (my !== gen || ctl.closed) return;
       const rows = [
         { kind: 'search', label: 'Search for a different name…', icon: 'search' },
         ...results.map((r) => ({ kind: 'result', ...r })),
@@ -726,14 +818,13 @@ export function matchDialog(game) {
       sfx.select();
       if (r.kind === 'search') {
         const t = await textDialog({ title: 'Search Steam', value: term });
-        if (t && t.trim()) {
+        if (t && t.trim() && !ctl.closed) {
           term = t.trim();
           search();
         }
         return;
       }
-      ctl.close();
-      resolve(r.kind === 'result' ? r.appid : 'none');
+      finish(r.kind === 'result' ? r.appid : 'none');
     }
 
     const ctl = mountOverlay(
@@ -744,12 +835,20 @@ export function matchDialog(game) {
         } else if (action === 'confirm') pick(nav.index);
         else if (action === 'back') {
           sfx.back();
-          ctl.close();
-          resolve(null);
+          finish(null);
         }
         return true;
       },
-      { dimApp: true }
+      {
+        dimApp: true,
+        onClose: () => {
+          gen++;
+          if (!resolved) {
+            resolved = true;
+            resolve(null);
+          }
+        },
+      }
     );
     sfx.open();
     search();
@@ -827,7 +926,11 @@ export function themeTrackDialog(game) {
       if (nav.current) focusRow(nav.current);
     }
 
+    let resolved = false;
     function close(value) {
+      if (resolved) return;
+      resolved = true;
+      gen++;
       clearTimeout(previewTimer);
       themePreview(null);
       ctl.close();
@@ -862,7 +965,18 @@ export function themeTrackDialog(game) {
         }
         return true;
       },
-      { dimApp: true }
+      {
+        dimApp: true,
+        onClose: () => {
+          gen++;
+          clearTimeout(previewTimer);
+          themePreview(null);
+          if (!resolved) {
+            resolved = true;
+            resolve(null);
+          }
+        },
+      }
     );
     sfx.open();
     search();
@@ -919,6 +1033,13 @@ export function infoDialog({ title, html }) {
     const hints = h('div', { class: 'dlg-hints' });
     renderHints(hints, [['back', 'Close']]);
     const root = h('div', { class: 'overlay dialog-overlay' }, h('div', { class: 'dialog info-dialog' }, h('div', { class: 'dlg-title', text: t(title) }), body, hints));
+    let resolved = false;
+    const done = () => {
+      if (resolved) return;
+      resolved = true;
+      ctl.close();
+      resolve();
+    };
     const ctl = mountOverlay(
       root,
       (action) => {
@@ -927,18 +1048,22 @@ export function infoDialog({ title, html }) {
         } else if (action === 'back' || action === 'confirm') {
           // ✕ is its OK (the PS5's neutral button); ○ cancels.
           action === 'confirm' ? sfx.neutral() : sfx.back();
-          ctl.close();
-          resolve();
+          done();
         }
         return true;
       },
-      { dimApp: true }
+      {
+        dimApp: true,
+        onClose: () => {
+          if (!resolved) {
+            resolved = true;
+            resolve();
+          }
+        },
+      }
     );
     root.addEventListener('click', (e) => {
-      if (e.target === root) {
-        ctl.close();
-        resolve();
-      }
+      if (e.target === root) done();
     });
     sfx.open();
   });

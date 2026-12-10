@@ -67,6 +67,20 @@ pub fn visible(app: &AppHandle) -> bool {
     state(app).visible.load(Ordering::SeqCst)
 }
 
+pub fn hwnd(app: &AppHandle) -> isize {
+    app.get_webview_window(LABEL).map(|w| games::hwnd_of(&w)).unwrap_or(0)
+}
+
+/// Release cached exclusive-fullscreen frame data once no games are running.
+pub fn clear_picture(app: &AppHandle) {
+    let o = state(app);
+    *o.picture.lock().unwrap() = None;
+    *o.fullscreen.lock().unwrap() = None;
+    if !visible(app) {
+        *o.backdrop.lock().unwrap() = None;
+    }
+}
+
 pub fn toast_shown(app: &AppHandle) -> bool {
     state(app).toast_shown.load(Ordering::SeqCst)
 }
@@ -570,6 +584,7 @@ pub async fn hide_now(app: &AppHandle, restore_focus: bool) {
         if o.hide_gen.load(Ordering::SeqCst) != gen {
             return; // a new menu opened meanwhile
         }
+        *o.backdrop.lock().unwrap() = None;
         send_to(app, LABEL, "overlay:hidden", Value::Null);
         if o.toast_until.load(Ordering::SeqCst) > now_ms() {
             let _ = win.set_ignore_cursor_events(true);
@@ -583,6 +598,7 @@ pub async fn hide_now(app: &AppHandle, restore_focus: bool) {
     }
     // Whatever is still open in the page goes too (it opened the launcher, or
     // the game ended), so it never shows up again with the next menu or toast.
+    *o.backdrop.lock().unwrap() = None;
     send_to(app, LABEL, "overlay:hidden", Value::Null);
     if o.toast_until.load(Ordering::SeqCst) > now_ms() {
         // A notification arrived while the menu was open (e.g. "Screenshot

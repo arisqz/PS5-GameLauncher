@@ -339,8 +339,8 @@ svg.ic.ps5 {
 .view.anim-in,
 .view.anim-back-in {
   animation:
-    viewFadeIn calc(0.23s * var(--spd)) var(--zoom-fade-ease) calc(0.11s * var(--spd)) both,
-    viewGrow calc(0.32s * var(--spd)) var(--zoom-in-ease) calc(0.11s * var(--spd)) both;
+    viewFadeIn calc(0.23s * var(--spd)) var(--zoom-fade-ease) calc(0.11s * var(--spd)) backwards,
+    viewGrow calc(0.32s * var(--spd)) var(--zoom-in-ease) calc(0.11s * var(--spd)) backwards;
 }
 
 .view.anim-out,
@@ -461,7 +461,7 @@ html.windowed .boot {
 }
 
 .hero-motion .hero-layer.drifting {
-  animation: heroDrift 18s var(--ease-out) both;
+  animation: heroDrift 18s var(--ease-out) backwards;
 }
 
 @keyframes heroDrift {
@@ -516,11 +516,14 @@ html.windowed .boot {
   background: rgba(4, 6, 12, 0.82);
   backdrop-filter: blur(1.8rem);
   opacity: 0;
-  transition: opacity calc(0.6s * var(--spd)) var(--ease);
+  visibility: hidden;
+  transition: opacity calc(0.6s * var(--spd)) var(--ease), visibility 0s linear calc(0.6s * var(--spd));
 }
 
 #hero-bg.deep::after {
   opacity: 1;
+  visibility: visible;
+  transition: opacity calc(0.6s * var(--spd)) var(--ease), visibility 0s;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1118,6 +1121,16 @@ html.font-sst .card-head {
 
 body.reduce-motion .pulse > i::after {
   display: none;
+}
+
+/* Pause CSS animations while asleep (in-game) or inside inactive views. */
+body.asleep *,
+body.asleep *::before,
+body.asleep *::after,
+.view:not(.active):not(.anim-out):not(.anim-back-out):not(.anim-morph-out) *,
+.view:not(.active):not(.anim-out):not(.anim-back-out):not(.anim-morph-out) *::before,
+.view:not(.active):not(.anim-out):not(.anim-back-out):not(.anim-morph-out) *::after {
+  animation-play-state: paused !important;
 }
 
 /* Readable chat scrolling prompts: left stick or separate up/down keys. */

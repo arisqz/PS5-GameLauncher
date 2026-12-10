@@ -137,9 +137,17 @@ impl SystemBridge {
             .name("syshelper-out".into())
             .stack_size(256 * 1024)
             .spawn(move || {
-                for line in BufReader::new(stdout).lines() {
-                    let Ok(line) = line else { break };
-                    let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
+                let mut reader = BufReader::new(stdout);
+                let mut raw = Vec::new();
+                loop {
+                    raw.clear();
+                    match reader.read_until(b'\n', &mut raw) {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) => {}
+                    }
+                    let line = String::from_utf8_lossy(&raw);
+                    let Ok(msg) = serde_json::from_str::<Value>(line.trim()) else { continue };
+                    me.failures.store(0, Ordering::SeqCst);
                     if let Some(event) = msg.get("event").and_then(|e| e.as_str()) {
                         let handler = me.on_event.lock().unwrap().clone();
                         if let Some(h) = handler {
@@ -158,17 +166,22 @@ impl SystemBridge {
                         let _ = tx.send(r);
                     }
                 }
-                // The helper exited.
-                {
+                // The helper exited: clear proc and drain pending together if this is still the active instance.
+                let was_current = {
                     let mut g = me.proc.lock().unwrap();
                     if g.as_ref().is_some_and(|p| p.child.id() == pid) {
                         *g = None;
+                        true
+                    } else {
+                        false
                     }
+                };
+                if was_current {
+                    for (_, tx) in me.pending.lock().unwrap().drain() {
+                        let _ = tx.send(Err("helper exited".into()));
+                    }
+                    me.failures.fetch_add(1, Ordering::SeqCst);
                 }
-                for (_, tx) in me.pending.lock().unwrap().drain() {
-                    let _ = tx.send(Err("helper exited".into()));
-                }
-                me.failures.fetch_add(1, Ordering::SeqCst);
             })
             .ok();
 
@@ -245,7 +258,12 @@ impl SystemBridge {
             let mut g = q.lock().unwrap();
             g.next = Some(args);
             g.waiters.push(tx);
-            !g.busy
+            if !g.busy {
+                g.busy = true;
+                true
+            } else {
+                false
+            }
         };
         if start {
             let me = self.clone();
@@ -254,17 +272,17 @@ impl SystemBridge {
                     let v = {
                         let mut g = q.lock().unwrap();
                         match g.next.take() {
-                            Some(v) => {
-                                g.busy = true;
-                                v
+                            Some(v) => v,
+                            None => {
+                                g.busy = false;
+                                break;
                             }
-                            None => break,
                         }
                     };
                     let result = me.request(cmd, v, timeout_ms).await.unwrap_or(Value::Null);
                     let mut g = q.lock().unwrap();
-                    g.busy = false;
                     if g.next.is_none() {
+                        g.busy = false;
                         for w in g.waiters.drain(..) {
                             let _ = w.send(result.clone());
                         }
@@ -311,7 +329,7 @@ impl SystemBridge {
 
     /// The media app's own volume (the Music card), only that app's.
     pub async fn set_app_volume(self: &Arc<Self>, app: &str, v: f64) -> Value {
-        self.coalesce("appVolume", "setAppVolume", json!({ "app": app, "value": crate::util::js_round(v) }), 8000).await
+        self.coalesce(&format!("appVolume:{app}"), "setAppVolume", json!({ "app": app, "value": crate::util::js_round(v) }), 8000).await
     }
 
     pub async fn set_brightness(self: &Arc<Self>, v: f64, index: i64) -> Value {

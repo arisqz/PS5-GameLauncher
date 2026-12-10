@@ -65,9 +65,8 @@ pub fn app_url(s: &str) -> Option<String> {
         return Some(format!("app://{rest}"));
     }
     let (host, tail) = s.strip_prefix("https://")?.split_once('/')?;
-    // Also the folders that used to be mapped (<root>.ps5launcher.example).
-    let root = host.strip_suffix(".ps5launcher.example")?;
-    ["art", "avatar", "sounds", "captures", "capthumbs"].contains(&root).then(|| format!("app://{root}/{tail}"))
+    let host_lower = host.to_ascii_lowercase();
+    FOLDERS.iter().find(|(_, h)| *h == host_lower).map(|(root, _)| format!("app://{root}/{tail}"))
 }
 
 /// A page of the interface.

@@ -289,6 +289,7 @@ function installDialog(game, info) {
       sfx.toggle(true);
       paint();
     }
+    let resolved = false;
     const ctl = mountOverlay(
       root,
       (action) => {
@@ -300,10 +301,20 @@ function installDialog(game, info) {
         else if (action === 'back') done(null);
         return true;
       },
-      { dimApp: true }
+      {
+        dimApp: true,
+        onClose: () => {
+          if (!resolved) {
+            resolved = true;
+            resolve(null);
+          }
+        },
+      }
     );
     sfx.open();
     function done(v) {
+      if (resolved) return;
+      resolved = true;
       v ? sfx.select() : sfx.back();
       ctl.close();
       resolve(v);

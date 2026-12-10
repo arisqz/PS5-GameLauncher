@@ -580,8 +580,9 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
               updateHints();
               applyZone();
             } else sfx.bump();
-          } else if (action === 'confirm') openPlace(placeNav.current._place);
-          else sfx.bump();
+          } else if (action === 'confirm') {
+            if (placeNav.current) openPlace(placeNav.current._place);
+          } else sfx.bump();
         } else if (zone === 'buttons') {
           if (action === 'left' || action === 'right') {
             let i = btnNav.index;
@@ -627,9 +628,13 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
     paint();
     (async () => {
       await loadPlaces();
+      if (done) return;
       const first = start || remembered(key);
       const kind = first ? await api.fsKind(first).catch(() => null) : null;
-      if (kind !== 'dir' || !(await open(first, select))) await open(null);
+      if (done) return;
+      if (kind !== 'dir' || !(await open(first, select))) {
+        if (!done) await open(null);
+      }
     })();
   });
 }

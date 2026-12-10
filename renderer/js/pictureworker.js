@@ -7,14 +7,19 @@
 // every move on Home. A full-size screenshot on Home's captures card was
 // decoded again (~20 ms) each time Home came back, and the frame waited.
 
+let tintCtx = null;
+
 /** The picture's colour, darkened for use under text ("r, g, b"). */
 async function tintOf(bmp) {
   const small = await createImageBitmap(bmp, { resizeWidth: 24, resizeHeight: 12, resizeQuality: 'low' });
-  const c = new OffscreenCanvas(24, 12);
-  const x = c.getContext('2d', { willReadFrequently: true });
-  x.drawImage(small, 0, 0);
-  small.close();
-  const d = x.getImageData(0, 0, 24, 12).data;
+  try {
+    if (!tintCtx) tintCtx = new OffscreenCanvas(24, 12).getContext('2d', { willReadFrequently: true });
+    tintCtx.clearRect(0, 0, 24, 12);
+    tintCtx.drawImage(small, 0, 0);
+  } finally {
+    small.close();
+  }
+  const d = tintCtx.getImageData(0, 0, 24, 12).data;
   let r = 0;
   let g = 0;
   let b = 0;
@@ -43,35 +48,48 @@ self.onmessage = async (e) => {
     });
     if (alt && !(res && res.ok)) res = await fetch(alt);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const full = await createImageBitmap(await res.blob());
-    // width: about that wide; cover: [w, h] just big enough to fill that box;
-    // contain: [w, h] as big as fits in it. Never larger than the picture is.
-    let scale = width
-      ? width / full.width
-      : cover
-        ? Math.max(cover[0] / full.width, cover[1] / full.height)
-        : Math.min(contain[0] / full.width, contain[1] / full.height);
-    scale = Math.min(1, scale);
-    let bmp = full;
-    if (scale < 1) {
-      const w = Math.max(1, Math.round(full.width * scale));
-      const h = Math.max(1, Math.round(full.height * scale));
-      bmp = await createImageBitmap(full, { resizeWidth: w, resizeHeight: h, resizeQuality: 'high' });
-      full.close();
-    }
-    const colour = tint ? await tintOf(bmp).catch(() => null) : undefined;
-    // Onto the GPU here (an accelerated canvas): handed over as is, the
-    // page kept the pixels in its own memory (2 × 10.6 MB for the hero).
-    let out = bmp;
+    let full = await createImageBitmap(await res.blob());
+    let bmp = null;
     try {
-      const c = new OffscreenCanvas(bmp.width, bmp.height);
-      c.getContext('2d', { alpha: true }).drawImage(bmp, 0, 0);
-      out = c.transferToImageBitmap();
-      bmp.close();
-    } catch {
-      out = bmp;
+      // width: about that wide; cover: [w, h] just big enough to fill that box;
+      // contain: [w, h] as big as fits in it. Never larger than the picture is.
+      let scale = width
+        ? width / full.width
+        : cover
+          ? Math.max(cover[0] / full.width, cover[1] / full.height)
+          : Math.min(contain[0] / full.width, contain[1] / full.height);
+      scale = Math.min(1, scale);
+      if (scale < 1) {
+        const w = Math.max(1, Math.round(full.width * scale));
+        const h = Math.max(1, Math.round(full.height * scale));
+        bmp = await createImageBitmap(full, { resizeWidth: w, resizeHeight: h, resizeQuality: 'high' });
+        full.close();
+        full = null;
+      } else {
+        bmp = full;
+        full = null;
+      }
+      const colour = tint ? await tintOf(bmp).catch(() => null) : undefined;
+      // Onto the GPU here (an accelerated canvas): handed over as is, the
+      // page kept the pixels in its own memory (2 × 10.6 MB for the hero).
+      let out = bmp;
+      try {
+        const c = new OffscreenCanvas(bmp.width, bmp.height);
+        c.getContext('2d', { alpha: true }).drawImage(bmp, 0, 0);
+        out = c.transferToImageBitmap();
+        c.width = 0;
+        c.height = 0;
+        bmp.close();
+        bmp = null;
+      } catch {
+        out = bmp;
+        bmp = null;
+      }
+      self.postMessage({ id, bmp: out, tint: colour }, [out]);
+    } finally {
+      if (full) full.close();
+      if (bmp) bmp.close();
     }
-    self.postMessage({ id, bmp: out, tint: colour }, [out]);
   } catch (err) {
     self.postMessage({ id, error: String((err && err.message) || err) });
   }

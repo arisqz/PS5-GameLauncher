@@ -14,7 +14,7 @@
   display: flex;
   align-items: center;
   gap: 4.6rem;
-  animation: fadeIn 0.5s var(--ease) both;
+  animation: fadeIn 0.5s var(--ease) backwards;
 }
 
 /* The PS5's: a faint square (measured: 10,12,14 on the page's 5,4,7), its
@@ -47,7 +47,7 @@
   left: 17.4rem;
   display: flex;
   gap: 2.4rem;
-  animation: fadeIn 0.5s var(--ease) 0.05s both;
+  animation: fadeIn 0.5s var(--ease) 0.05s backwards;
 }
 
 /* The focused tab's ring, measured on a PS5 screenshot: 26.3 x 8.2rem round
@@ -311,7 +311,7 @@ html.font-sst .lib-count {
   left: 0;
   right: 0;
   text-align: center;
-  animation: fadeUp 0.5s var(--ease-out) both;
+  animation: fadeUp 0.5s var(--ease-out) backwards;
 }
 
 .le-icon {
@@ -370,7 +370,7 @@ html.font-sst .lib-count {
   align-items: center;
   gap: 1.4rem;
   font-size: 3rem;
-  animation: fadeUp 0.5s var(--ease-out) both;
+  animation: fadeUp 0.5s var(--ease-out) backwards;
 }
 
 .hub-view .hub-main {
@@ -407,7 +407,7 @@ html.font-sst .lib-count {
   left: 9.6rem;
   font-size: 4.4rem;
   font-weight: 300;
-  animation: fadeIn 0.5s var(--ease) both;
+  animation: fadeIn 0.5s var(--ease) backwards;
 }
 
 .dl-nav {
@@ -418,7 +418,7 @@ html.font-sst .lib-count {
   display: flex;
   flex-direction: column;
   gap: 0.6rem;
-  animation: fadeIn 0.5s var(--ease) 0.05s both;
+  animation: fadeIn 0.5s var(--ease) 0.05s backwards;
 }
 
 .dl-nav-item {
@@ -491,7 +491,7 @@ html.font-sst .lib-count {
   padding: 1.4rem;
   border-radius: 0.6rem;
   text-align: left;
-  animation: fadeUp 0.45s var(--ease-out) both;
+  animation: fadeUp 0.45s var(--ease-out) backwards;
   transition: background 0.2s;
   --fx-r: 0.6rem;
   --fx-gap: 0.3rem;
@@ -608,7 +608,7 @@ html.font-sst .lib-count {
   top: 28.2rem;
   font-size: 2.6rem;
   color: var(--text-2);
-  animation: fadeIn 0.5s var(--ease) 0.1s both;
+  animation: fadeIn 0.5s var(--ease) 0.1s backwards;
 }
 
 .gal-sortlabel {
@@ -643,7 +643,7 @@ html.font-sst .lib-count {
 }
 
 .gal-grid.stagger .gal-tile {
-  animation: fadeUp 0.55s var(--ease-out) both;
+  animation: fadeUp 0.55s var(--ease-out) backwards;
   animation-delay: calc(var(--i) * 26ms);
 }
 
@@ -989,7 +989,7 @@ body.ga-back .settings-view .set-page {
 /* Another drive: its games go at once and fade in 0.11 s later over 0.21 s. */
 .ga-list.swap > *,
 .ga-side.swap .ga-meter {
-  animation: listIn 0.21s linear 0.11s both;
+  animation: listIn 0.21s linear 0.11s backwards;
 }
 
 .ga-sortrow {

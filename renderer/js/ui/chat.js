@@ -73,9 +73,15 @@ export async function openChat(conv) {
     if (!e.message.self) sfx.message();
   });
 
-  const finish = () => {
+  let cleaned = false;
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
     off();
     api.discordCloseChat().catch(() => {});
+  };
+  const finish = () => {
+    cleanup();
     ctl.close();
   };
   const openInDiscord = () => {
@@ -86,29 +92,35 @@ export async function openChat(conv) {
   reply.addEventListener('click', openInDiscord);
   close.addEventListener('click', () => (sfx.back(), finish()));
 
-  const ctl = mountOverlay(root, (action) => {
-    if (action === 'back') {
-      sfx.back();
-      finish();
-    } else if (action === 'up' || action === 'down') {
-      list.scrollBy({ top: (action === 'up' ? -1 : 1) * list.clientHeight * 0.4, behavior: 'smooth' });
-    } else if (action === 'left' || action === 'right') {
-      if (nav.move(action === 'left' ? -1 : 1)) sfx.move();
-    } else if (action === 'confirm') {
-      if (nav.index === 0) openInDiscord();
-      else {
+  const ctl = mountOverlay(
+    root,
+    (action) => {
+      if (action === 'back') {
         sfx.back();
         finish();
+      } else if (action === 'up' || action === 'down') {
+        list.scrollBy({ top: (action === 'up' ? -1 : 1) * list.clientHeight * 0.4, behavior: 'smooth' });
+      } else if (action === 'left' || action === 'right') {
+        if (nav.move(action === 'left' ? -1 : 1)) sfx.move();
+      } else if (action === 'confirm') {
+        if (nav.index === 0) openInDiscord();
+        else {
+          sfx.back();
+          finish();
+        }
       }
-    }
-    return true;
-  });
+      return true;
+    },
+    { onClose: cleanup }
+  );
   sfx.open();
 
   try {
     chat = await api.discordOpenChat(conv.channelId);
+    if (ctl.closed) return ctl;
     renderAll(chat.messages);
   } catch (err) {
+    if (ctl.closed) return ctl;
     list.innerHTML = '';
     list.append(h('div', { class: 'chat-empty', text: t("Discord didn't share this conversation. You can still open it in Discord.") }));
     pushNotification({ error: true, title: 'Discord', body: String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), icon: 'party', kind: 'party', silent: true });

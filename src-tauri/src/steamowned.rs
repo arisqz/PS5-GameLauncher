@@ -29,15 +29,18 @@ struct Reader<'a> {
     strings: Option<&'a [String]>,
 }
 
+const MAX_KV_DEPTH: usize = 64;
+
 impl Reader<'_> {
     fn u32_at(&self, at: usize) -> Result<u32, String> {
-        self.buf.get(at..at + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).ok_or_else(|| "truncated file".to_string())
+        let end = at.checked_add(4).ok_or("truncated file")?;
+        self.buf.get(at..end).map(|b| u32::from_le_bytes(b.try_into().unwrap())).ok_or_else(|| "truncated file".to_string())
     }
     fn cstr(&mut self) -> Result<String, String> {
         let rest = self.buf.get(self.pos..).ok_or("truncated file")?;
         let e = rest.iter().position(|&b| b == 0).ok_or("truncated file")?;
         let s = String::from_utf8_lossy(&rest[..e]).into_owned();
-        self.pos += e + 1;
+        self.pos = self.pos.checked_add(e + 1).ok_or("truncated file")?;
         Ok(s)
     }
     fn key(&mut self) -> Result<String, String> {
@@ -45,12 +48,18 @@ impl Reader<'_> {
             None => self.cstr(),
             Some(strings) => {
                 let i = self.u32_at(self.pos)? as usize;
-                self.pos += 4;
+                self.pos = self.pos.checked_add(4).ok_or("truncated file")?;
                 Ok(strings.get(i).cloned().unwrap_or_else(|| "undefined".into()))
             }
         }
     }
     fn kv(&mut self) -> Result<Map<String, Value>, String> {
+        self.kv_depth(0)
+    }
+    fn kv_depth(&mut self, depth: usize) -> Result<Map<String, Value>, String> {
+        if depth >= MAX_KV_DEPTH {
+            return Err("KeyValues nesting too deep".into());
+        }
         let mut obj = Map::new();
         loop {
             let Some(&t) = self.buf.get(self.pos) else { return Ok(obj) };
@@ -60,7 +69,7 @@ impl Reader<'_> {
             }
             let name = self.key()?;
             let v = match t {
-                0x00 => Value::Object(self.kv()?),
+                0x00 => Value::Object(self.kv_depth(depth + 1)?),
                 0x01 => Value::String(self.cstr()?),
                 0x02 => {
                     let v = self.u32_at(self.pos)? as i32;
@@ -73,8 +82,9 @@ impl Reader<'_> {
                     json!(v as f64)
                 }
                 0x07 => {
-                    let b = self.buf.get(self.pos..self.pos + 8).ok_or("truncated file")?;
-                    self.pos += 8;
+                    let end = self.pos.checked_add(8).ok_or("truncated file")?;
+                    let b = self.buf.get(self.pos..end).ok_or("truncated file")?;
+                    self.pos = end;
                     json!(u64::from_le_bytes(b.try_into().unwrap()).to_string())
                 }
                 other => return Err(format!("unknown KeyValues type {other}")),
@@ -85,7 +95,8 @@ impl Reader<'_> {
 }
 
 fn u32_at(buf: &[u8], at: usize) -> Result<u32, String> {
-    buf.get(at..at + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).ok_or_else(|| "truncated file".to_string())
+    let end = at.checked_add(4).ok_or("truncated file")?;
+    buf.get(at..end).map(|b| u32::from_le_bytes(b.try_into().unwrap())).ok_or_else(|| "truncated file".to_string())
 }
 
 /// Package id -> app ids, from packageinfo.vdf (format 27 / 28).
@@ -125,13 +136,19 @@ fn each_app(buf: &[u8], wanted: &HashSet<u32>, f: &mut dyn FnMut(u32, Value)) ->
     let mut start = 8;
     if magic == 0x07564429 {
         // Format 29: key names come from a string table at the offset after the universe.
-        let mut p = buf.get(8..16).map(|b| i64::from_le_bytes(b.try_into().unwrap())).ok_or("truncated file")? as usize;
-        let count = u32_at(buf, p)?;
-        p += 4;
+        let raw_p = buf.get(8..16).map(|b| i64::from_le_bytes(b.try_into().unwrap())).ok_or("truncated file")?;
+        if raw_p < 0 {
+            return Err("invalid string table offset".into());
+        }
+        let mut p = raw_p as usize;
+        let count = u32_at(buf, p)? as usize;
+        p = p.checked_add(4).ok_or("truncated file")?;
+        strings.reserve(count.min(buf.len().saturating_sub(p)));
         for _ in 0..count {
-            let e = buf[p..].iter().position(|&b| b == 0).ok_or("truncated file")? + p;
-            strings.push(String::from_utf8_lossy(&buf[p..e]).into_owned());
-            p = e + 1;
+            let rest = buf.get(p..).ok_or("truncated file")?;
+            let rel = rest.iter().position(|&b| b == 0).ok_or("truncated file")?;
+            strings.push(String::from_utf8_lossy(&rest[..rel]).into_owned());
+            p = p.checked_add(rel + 1).ok_or("truncated file")?;
         }
         start = 16;
     } else if magic != 0x07564428 {
@@ -143,13 +160,18 @@ fn each_app(buf: &[u8], wanted: &HashSet<u32>, f: &mut dyn FnMut(u32, Value)) ->
         if id == 0 {
             break;
         }
-        let size = r.u32_at(r.pos + 4)? as usize;
-        let end = r.pos + 8 + size;
+        let size = r.u32_at(r.pos.checked_add(4).ok_or("truncated file")?)? as usize;
+        let end = r.pos.checked_add(8).and_then(|v| v.checked_add(size)).ok_or("truncated file")?;
+        if end > buf.len() {
+            return Err("truncated file".into());
+        }
         if wanted.contains(&id) {
             // info state, last updated, PICS token, sha1, change number, binary sha1
-            r.pos += 8 + 4 + 4 + 8 + 20 + 4 + 20;
-            if let Ok(data) = r.kv() {
-                f(id, first_appinfo(data));
+            r.pos = r.pos.checked_add(8 + 4 + 4 + 8 + 20 + 4 + 20).ok_or("truncated file")?;
+            if r.pos < end {
+                if let Ok(data) = r.kv() {
+                    f(id, first_appinfo(data));
+                }
             }
         }
         r.pos = end;
@@ -163,28 +185,36 @@ fn each_app(buf: &[u8], wanted: &HashSet<u32>, f: &mut dyn FnMut(u32, Value)) ->
 fn each_shard_app(buf: &[u8], wanted: &HashSet<u32>, f: &mut dyn FnMut(u32, Value)) -> Result<(), String> {
     let count = u32_at(buf, 16)?;
     let index_size = u32_at(buf, 20)? as usize;
-    let string_count = u32_at(buf, 24)?;
+    let string_count = u32_at(buf, 24)? as usize;
     let table_size = u32_at(buf, 28)? as usize;
     let index = 44usize;
-    let mut strings = Vec::with_capacity(string_count as usize);
-    let mut p = index + index_size;
-    for _ in 0..string_count {
-        let e = buf.get(p..).and_then(|r| r.iter().position(|&b| b == 0)).ok_or("truncated file")? + p;
-        strings.push(String::from_utf8_lossy(&buf[p..e]).into_owned());
-        p = e + 1;
+    let mut p = index.checked_add(index_size).ok_or("truncated file")?;
+    let data = p.checked_add(table_size).ok_or("truncated file")?;
+    if data > buf.len() {
+        return Err("truncated file".into());
     }
-    let data = index + index_size + table_size;
+    let mut strings = Vec::with_capacity(string_count.min(table_size));
+    for _ in 0..string_count {
+        let rest = buf.get(p..).ok_or("truncated file")?;
+        let rel = rest.iter().position(|&b| b == 0).ok_or("truncated file")?;
+        strings.push(String::from_utf8_lossy(&rest[..rel]).into_owned());
+        p = p.checked_add(rel + 1).ok_or("truncated file")?;
+    }
     let mut r = Reader { buf, pos: 0, strings: Some(&strings) };
     let mut p = index;
     for _ in 0..count {
         let id = u32_at(buf, p)?;
-        let offset = u32_at(buf, p + 4)? as usize;
-        let summary = u32_at(buf, p + 12)? as usize;
-        p += 16 + summary;
+        let offset = u32_at(buf, p.checked_add(4).ok_or("truncated file")?)? as usize;
+        let summary = u32_at(buf, p.checked_add(12).ok_or("truncated file")?)? as usize;
+        p = p.checked_add(16).and_then(|v| v.checked_add(summary)).ok_or("truncated file")?;
         if !wanted.contains(&id) {
             continue;
         }
-        r.pos = data + offset + 20; // binary SHA-1
+        let pos = data.checked_add(offset).and_then(|v| v.checked_add(20)).ok_or("truncated file")?;
+        if pos >= buf.len() {
+            continue;
+        }
+        r.pos = pos; // binary SHA-1
         if let Ok(kv) = r.kv() {
             f(id, first_appinfo(kv));
         }
@@ -224,12 +254,14 @@ fn read_apps(steam_path: &str, wanted: &HashSet<u32>, f: &mut dyn FnMut(u32, Val
             f(id, a)
         });
     }
-    // Not where the hash says (another client build mapping them differently): look in the other shards too.
-    let left: HashSet<u32> = wanted.iter().copied().filter(|id| !seen.contains(id)).collect();
-    if !left.is_empty() {
+    // Fallback only if zero wanted apps matched the MurmurHash3-predicted shards
+    // (meaning a future Steam build changed its shard mapping). Delisted/DLC IDs
+    // from packageinfo.vdf are routinely absent from every shard, so scanning
+    // all 256 shards whenever `left` is non-empty wastes huge disk I/O and RAM.
+    if seen.is_empty() && !wanted.is_empty() {
         for s in shards.iter().filter(|s| !first.contains(s)) {
             let Ok(buf) = fs::read(dir.join(s)) else { continue };
-            let _ = each_app(&buf, &left, f);
+            let _ = each_app(&buf, wanted, f);
         }
     }
     Ok(())

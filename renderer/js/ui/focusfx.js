@@ -318,8 +318,10 @@ const sizes = new ResizeObserver((entries) => {
   }
 });
 // The ring's light and the area go to the element's own ::before / ::after
-// through rules of their own: set on the element, they'd restyle all inside it.
+// through a small pool of reusable rules: set on the element, they'd restyle
+// all inside it; inserting/deleting rules on every move rebuilt the stylesheet.
 let sheet = null;
+const rulePool = [];
 function rulesFor(el) {
   if (!sheet) {
     const style = document.createElement('style');
@@ -327,17 +329,20 @@ function rulesFor(el) {
     document.head.append(style);
     sheet = style.sheet;
   }
-  const id = String(++seq);
-  el.dataset.fx = id;
-  const add = (pseudo) => sheet.cssRules[sheet.insertRule(`[data-fx="${id}"]${pseudo}{}`, sheet.cssRules.length)];
-  return { ring: add('::before'), area: add('::after') };
+  let slot = rulePool.pop();
+  if (!slot) {
+    const id = String(++seq);
+    const add = (pseudo) => sheet.cssRules[sheet.insertRule(`[data-fx="${id}"]${pseudo}{}`, sheet.cssRules.length)];
+    slot = { id, ring: add('::before'), area: add('::after') };
+  }
+  el.dataset.fx = slot.id;
+  return slot;
 }
 function dropRules(el, rules) {
-  for (const rule of [rules.ring, rules.area]) {
-    const i = [...sheet.cssRules].indexOf(rule);
-    if (i >= 0) sheet.deleteRule(i);
-  }
+  rules.ring.style.cssText = '';
+  rules.area.style.cssText = '';
   if (el.dataset.fx) delete el.dataset.fx;
+  rulePool.push(rules);
 }
 
 /* ---- Press ------------------------------------------------------------ */
@@ -569,11 +574,21 @@ function tick(now) {
   }
 }
 
+function isPaused() {
+  return document.hidden || document.body.classList.contains('asleep');
+}
+
 function draw(now) {
+  if (isPaused()) {
+    clearTimeout(timer);
+    timer = 0;
+    return;
+  }
   const still = document.body.classList.contains('reduce-motion');
   const t = now / 1000;
   const th = themeColor(now);
   let fast = false;
+  let anyVisible = false;
   for (const g of ghosts) {
     if (!still && drawGhost(g, now)) fast = true;
     else {
@@ -601,6 +616,7 @@ function draw(now) {
       if (!st.hidden) showRing(el, 'show');
     }
     if (st.hidden) continue;
+    anyVisible = true;
     const step = Math.floor(t * RING_FPS);
     if (step !== st.ring) {
       st.ring = step;
@@ -615,13 +631,13 @@ function draw(now) {
   }
   clearTimeout(timer);
   timer = 0;
-  if ((!active.size && !ghosts.size) || still) return;
+  if ((!anyVisible && !ghosts.size) || still || isPaused()) return;
   // The flash, the shimmer, the press and the stretch move smoothly; otherwise only the light's steps.
   const wait = fast || soon ? 1000 / LIVE_FPS : 1000 / RING_FPS;
   soon = false;
   timer = setTimeout(() => {
     timer = 0;
-    if (!raf) raf = requestAnimationFrame(tick);
+    if (!raf && !isPaused()) raf = requestAnimationFrame(tick);
   }, wait - 6);
 }
 
@@ -633,6 +649,11 @@ function draw(now) {
  * loop each time, and they never ended: 145 ticks a second where 20 were meant.)
  */
 function kick() {
+  if (isPaused()) {
+    clearTimeout(timer);
+    timer = 0;
+    return;
+  }
   if (ticking) soon = true;
   if (ticking || raf || (!active.size && !ghosts.size)) return;
   clearTimeout(timer);
@@ -699,14 +720,32 @@ function look(el, starts, leaves) {
 }
 
 export function watchFocusRings() {
+  let wasStill = document.body.classList.contains('reduce-motion');
+  let wasAsleep = document.body.classList.contains('asleep');
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) kick();
+    else {
+      clearTimeout(timer);
+      timer = 0;
+    }
+  });
   new MutationObserver((records) => {
     const starts = new Set();
     const leaves = new Set();
+    let wake = false;
     for (const r of records) {
       if (r.type === 'attributes') {
-        // Reduce Motion turned off: moving again. (Not sooner if it's running: the
-        // body's class is set on every mouse move.)
-        if (r.target === document.body && !timer) kick();
+        if (r.target === document.body) {
+          const isStill = document.body.classList.contains('reduce-motion');
+          const isAsleep = document.body.classList.contains('asleep');
+          if (isStill !== wasStill || isAsleep !== wasAsleep) {
+            wasStill = isStill;
+            wasAsleep = isAsleep;
+            wake = true;
+          }
+        } else if (r.target.classList.contains('view') && r.target.classList.contains('active')) {
+          wake = true;
+        }
         look(r.target, starts, leaves);
         // .focused > .fx: the parent lost its focus
         if (!r.target.classList.contains('focused')) for (const child of r.target.children) if (active.has(child)) leaves.add(child);
@@ -725,6 +764,7 @@ export function watchFocusRings() {
     // The old focus first, then the new one.
     for (const el of leaves) if (!starts.has(el) || !el.isConnected) leave(el);
     for (const el of starts) if (el.matches(ACTIVE) && el.isConnected) start(el);
+    if (wake) kick();
   }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
   const starts = new Set();
   document.querySelectorAll('.focused, .sel').forEach((e) => look(e, starts, new Set()));

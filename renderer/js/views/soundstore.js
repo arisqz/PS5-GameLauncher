@@ -25,6 +25,7 @@ export function openSoundStore({ kind = 'Audio' } = {}) {
   let installed = [];
   let loading = false;
   let busyId = null;
+  let gen = 0;
 
   const tabs = ['Audio', 'Music'].map((k) => h('button', { class: 'ss-tab', text: t(k === 'Audio' ? 'Sound Effects' : 'Home Screen Music'), onclick: () => switchTab(k) }));
   const status = h('div', { class: 'ss-status' });
@@ -101,7 +102,8 @@ export function openSoundStore({ kind = 'Audio' } = {}) {
   }
 
   async function load(reset) {
-    if (loading) return;
+    if (loading && !reset) return;
+    const my = ++gen;
     loading = true;
     if (reset) {
       page = 1;
@@ -110,13 +112,18 @@ export function openSoundStore({ kind = 'Audio' } = {}) {
     }
     try {
       installed = await api.soundPacks();
+      if (my !== gen || ctl.closed) return;
       const r = await api.browseSoundPacks({ page, search, order, kind: tab });
+      if (my !== gen || ctl.closed) return;
       total = r.total;
       items = reset ? r.items : items.concat(r.items);
     } catch (err) {
+      if (my !== gen || ctl.closed) return;
       if (reset) items = [];
+    } finally {
+      if (my === gen) loading = false;
     }
-    loading = false;
+    if (my !== gen || ctl.closed) return;
     render(!reset);
   }
 
@@ -218,7 +225,7 @@ export function openSoundStore({ kind = 'Audio' } = {}) {
     else if (action === 'l1') switchTab('Audio');
     else if (action === 'r1') switchTab('Music');
     return true;
-  }, { closeDelay: 320 });
+  }, { closeDelay: 320, onClose: () => { gen++; } });
   sfx.open();
   load(true);
   return ctl;

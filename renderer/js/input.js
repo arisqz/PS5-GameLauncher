@@ -2,7 +2,7 @@
 // hiding. Everything is reduced to semantic actions:
 //   up down left right confirm back options guide x y l1 r1 l2 r2 select
 
-import { emit, state } from './state.js';
+import { emit, on, state } from './state.js';
 import { hapticsInUse, vibrationGain } from './haptics.js';
 
 const KEYS = {
@@ -269,10 +269,23 @@ function hdOf(pad) {
 const prevButtons = new Map(); // pad index -> Set(actions)
 
 let pollPads = true;
+let pollScheduled = false;
+let connectedCount = 0;
+
+function ensurePolling() {
+  if (!gamepadApi || pollScheduled) return;
+  if (!pollPads && !probe) return;
+  if (connectedCount === 0 && !probe) return;
+  if (document.hidden || state.asleep) return;
+  pollScheduled = true;
+  requestAnimationFrame(poll);
+}
 
 /** The overlay window gets controller input from the native helper instead. */
 export function setGamepadPolling(on) {
   pollPads = !!on;
+  if (!pollPads) held.clear();
+  else ensurePolling();
 }
 
 let probe = null;
@@ -282,6 +295,7 @@ let probe = null;
  */
 export function setGamepadProbe(fn) {
   probe = fn || null;
+  if (probe) ensurePolling();
 }
 
 /** Input that arrives from the main process (native controller reading). */
@@ -355,28 +369,59 @@ function currentPressed(pad) {
  */
 let slowPoll = 0;
 function pollAgain(focused) {
-  if (focused) requestAnimationFrame(poll);
-  else if (!slowPoll) {
-    slowPoll = setTimeout(() => {
-      slowPoll = 0;
-      requestAnimationFrame(poll);
-    }, 250);
+  if ((!pollPads && !probe) || (connectedCount === 0 && !probe) || document.hidden || state.asleep) {
+    pollScheduled = false;
+    return;
+  }
+  if (focused) {
+    pollScheduled = true;
+    requestAnimationFrame(poll);
+  } else {
+    pollScheduled = false;
+    if (!slowPoll) {
+      slowPoll = setTimeout(() => {
+        slowPoll = 0;
+        ensurePolling();
+      }, 250);
+    }
   }
 }
 function pollNow() {
-  if (!slowPoll) return;
-  clearTimeout(slowPoll);
-  slowPoll = 0;
-  requestAnimationFrame(poll);
+  if (slowPoll) {
+    clearTimeout(slowPoll);
+    slowPoll = 0;
+  }
+  ensurePolling();
 }
 window.addEventListener('focus', pollNow);
 // A web page in the launcher (the setup's SteamGridDB view) has the focus.
 document.addEventListener('focusin', pollNow);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) pollNow();
+  else if (slowPoll) { clearTimeout(slowPoll); slowPoll = 0; }
+});
+on('sleep', (asleep) => {
+  if (!asleep) pollNow();
+  else if (slowPoll) { clearTimeout(slowPoll); slowPoll = 0; }
+});
+
+const activeSet = new Set();
+const EMPTY_SET = new Set();
 
 function poll(now) {
+  pollScheduled = false;
+  if ((!pollPads && !probe) || document.hidden || state.asleep) return;
+  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+  let anyConnected = false;
+  for (let i = 0; i < pads.length; i++) {
+    if (pads[i] && pads[i].connected) { anyConnected = true; break; }
+  }
+  connectedCount = anyConnected ? 1 : 0;
+  if (!anyConnected && !probe) return;
   if (!pollPads) {
     if (probe && document.hasFocus()) {
-      for (const pad of navigator.getGamepads ? navigator.getGamepads() : []) {
+      for (let pi = 0; pi < pads.length; pi++) {
+        const pad = pads[pi];
         if (!pad || !pad.connected) continue;
         const pressed = currentPressed(pad);
         if (!pressed.size) continue;
@@ -390,7 +435,6 @@ function poll(now) {
     pollAgain(document.hasFocus());
     return;
   }
-  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
   // Chromium keeps reporting the controller to background windows. The launcher
   // must ignore it while a game (or the overlay) has focus — and a button that
   // is still held when we get focus back must not count as a new press.
@@ -399,41 +443,49 @@ function poll(now) {
   const focused = document.hasFocus() || (document.activeElement && document.activeElement.tagName === 'WEBVIEW' && state.window.focused !== false);
   if (!focused || !hadFocus) {
     held.clear();
-    for (const pad of pads) if (pad && pad.connected) prevButtons.set(pad.index, currentPressed(pad));
+    for (let pi = 0; pi < pads.length; pi++) {
+      const pad = pads[pi];
+      if (pad && pad.connected) prevButtons.set(pad.index, currentPressed(pad));
+    }
     hadFocus = focused;
     pollAgain(focused);
     return;
   }
-  const active = new Set();
-  for (const pad of pads) {
+  activeSet.clear();
+  for (let pi = 0; pi < pads.length; pi++) {
+    const pad = pads[pi];
     if (!pad || !pad.connected) continue;
+    let prev = prevButtons.get(pad.index);
+    if (!prev) { prev = new Set(); prevButtons.set(pad.index, prev); }
     const pressed = new Set();
-    pad.buttons.forEach((b, i) => {
-      const a = BUTTONS[i];
-      if (a && (b.pressed || b.value > 0.6)) pressed.add(a);
-    });
-    const [ax = 0, ay = 0, rx = 0, ry = 0] = pad.axes;
+    const btns = pad.buttons;
+    for (let bi = 0; bi < btns.length; bi++) {
+      const a = BUTTONS[bi];
+      if (a && (btns[bi].pressed || btns[bi].value > 0.6)) pressed.add(a);
+    }
+    const axes = pad.axes;
+    const ax = axes[0] || 0, ay = axes[1] || 0, rx = axes[2] || 0, ry = axes[3] || 0;
     if (Math.abs(ax) > 0.55 && Math.abs(ax) > Math.abs(ay)) pressed.add(ax < 0 ? 'left' : 'right');
     else if (Math.abs(ay) > 0.55) pressed.add(ay < 0 ? 'up' : 'down');
     // The right stick of the pad pushed furthest.
-    if (rx * rx + ry * ry > 0.15 * 0.15 && rx * rx + ry * ry >= stickPush) {
-      stickPush = rx * rx + ry * ry;
+    const rMag2 = rx * rx + ry * ry;
+    if (rMag2 > 0.15 * 0.15 && rMag2 >= stickPush) {
+      stickPush = rMag2;
       externalStick(rx, ry);
     }
 
-    const prev = prevButtons.get(pad.index) || new Set();
     for (const a of pressed) {
       if (!prev.has(a)) {
         lastPad = pad.index;
         setDevice('gamepad', kindOf(pad), hdOf(pad));
         if (REPEATABLE.has(a)) {
           // Only one direction auto-repeats at a time.
-          for (const k of [...held.keys()]) if (REPEATABLE.has(k)) held.delete(k);
+          for (const k of held.keys()) if (REPEATABLE.has(k)) held.delete(k);
           held.set(a, { next: now + FIRST_DELAY, count: 0 });
         } else if (repeats(a)) held.set(a, { next: now + FIRST_DELAY, count: 0 });
         fire(a, 'gamepad');
       }
-      active.add(a);
+      activeSet.add(a);
     }
     prevButtons.set(pad.index, pressed);
   }
@@ -441,18 +493,20 @@ function poll(now) {
   if (!stickPush && stick.at && (stick.x || stick.y) && performance.now() - stick.at > 50) externalStick(0, 0);
   stickPush = 0;
 
-  for (const [a, st] of held) {
-    if (!active.has(a) || (!REPEATABLE.has(a) && !repeats(a))) {
-      held.delete(a);
-      continue;
-    }
-    if (now >= st.next) {
-      st.count++;
-      st.next = now + (st.count > 6 ? 62 : st.count > 2 ? 85 : 115);
-      fireRepeat(a);
+  if (held.size) {
+    for (const [a, st] of held) {
+      if (!activeSet.has(a) || (!REPEATABLE.has(a) && !repeats(a))) {
+        held.delete(a);
+        continue;
+      }
+      if (now >= st.next) {
+        st.count++;
+        st.next = now + (st.count > 6 ? 62 : st.count > 2 ? 85 : 115);
+        fireRepeat(a);
+      }
     }
   }
-  requestAnimationFrame(poll);
+  pollAgain(true);
 }
 
 /*
@@ -468,13 +522,20 @@ export function useGamepadApi() {
   if (gamepadApi) return;
   gamepadApi = true;
   window.addEventListener('gamepadconnected', (e) => {
+    connectedCount = 1;
     emit('gamepad', { connected: true, pad: e.gamepad, kind: kindOf(e.gamepad) });
+    ensurePolling();
   });
   window.addEventListener('gamepaddisconnected', (e) => {
     prevButtons.delete(e.gamepad.index);
     emit('gamepad', { connected: false, pad: e.gamepad, kind: kindOf(e.gamepad) });
   });
-  requestAnimationFrame(poll);
+  // Check once on init in case a pad is already connected before the event fires.
+  try {
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    for (let i = 0; i < pads.length; i++) if (pads[i] && pads[i].connected) { connectedCount = 1; break; }
+  } catch {}
+  ensurePolling();
 }
 
 export function connectedPads() {

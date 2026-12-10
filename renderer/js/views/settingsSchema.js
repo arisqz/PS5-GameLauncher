@@ -585,7 +585,20 @@ function packChoiceItems(kind) {
   const install = (from) => async () => {
     const picked = await browseFiles(from === 'folder' ? { title: 'Choose a Sound Pack Folder', mode: 'folder', key: 'sounds' } : { title: 'Choose a Sound Pack', mode: 'file', exts: ['zip'], key: 'sounds' });
     if (!picked) return;
-    const p = await api.installSoundPack(from, picked);
+    let p;
+    try {
+      p = await api.installSoundPack(from, picked);
+    } catch (err) {
+      pushNotification({
+        error: true,
+        title: 'Can’t install sound pack',
+        body: String((err && err.message) || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''),
+        icon: 'info',
+        kind: 'system',
+        template: 'A',
+      });
+      return;
+    }
     if (!p) return;
     await loadPacks();
     await setSetting(isUiPack(p) ? 'soundPack' : 'musicPack', p.id);

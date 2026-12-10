@@ -48,12 +48,22 @@ export async function epicSignIn() {
   }
   const code = await epicLoginPage();
   if (!code) return false;
+  return epicLoginWithCode(code);
+}
+
+/**
+ * Sign Legendary in with the code Epic's page ended on (Legendary is
+ * downloaded first when it isn't yet). Also the setup's Epic step.
+ */
+export async function epicLoginWithCode(code) {
+  // (The setup holds back pop-ups: not these.)
+  const duringSetup = document.body.classList.contains('in-setup');
   try {
     const r = await api.legendaryLogin(code);
-    pushNotification({ title: t('Signed in to Epic Games as {name}', { name: r.account }), body: t('Your Epic games are coming to the Game Library.'), icon: 'user', kind: 'system' });
+    pushNotification({ title: t('Signed in to Epic Games as {name}', { name: r.account }), body: t('Your Epic games are coming to the Game Library.'), icon: 'user', kind: 'system', duringSetup });
     return true;
   } catch (err) {
-    pushNotification({ error: true, title: 'Can’t sign in to Epic Games', body: clean(err), icon: 'info', kind: 'system', template: 'A' });
+    pushNotification({ error: true, title: 'Can’t sign in to Epic Games', body: clean(err), icon: 'info', kind: 'system', template: 'A', duringSetup });
     return false;
   } finally {
     loadEpic();

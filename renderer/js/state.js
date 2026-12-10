@@ -88,6 +88,7 @@ export async function loadState() {
   // A game is in front and nothing of ours is on screen: drop audio output and polling.
   api.on('app:sleep', (on) => {
     state.asleep = !!on;
+    document.body.classList.toggle('asleep', state.asleep);
     emit('sleep', state.asleep);
   });
 }
@@ -114,11 +115,14 @@ export async function refreshInfo() {
   return state.info;
 }
 
+let settingGen = 0;
+
 export async function setSetting(key, value) {
+  const tok = ++settingGen;
   state.settings = { ...state.settings, [key]: value };
   emit('settings', key);
   const saved = await api.setSettings({ [key]: value });
-  state.settings = saved;
+  if (tok === settingGen && saved) state.settings = saved;
 }
 
 /** Notification kinds, for Settings › Notifications. */

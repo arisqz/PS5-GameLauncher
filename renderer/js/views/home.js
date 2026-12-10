@@ -90,7 +90,7 @@ export class HomeView {
       this.hub.tickNowPlaying();
       if (this.active && this.items[this.sel]?.type === 'nowplaying') this.updateHero();
     });
-    setInterval(() => this.active && this.tab === 'media' && !state.asleep && this.hub.tickNowPlaying(), 500);
+    this.mediaTick = null;
     on('sleep', () => this.syncMediaWatch());
     on('running', () => this.refresh());
     on('downloads', () => updateTileDownloads(this.carousel));
@@ -357,6 +357,7 @@ export class HomeView {
     const imgs = [...this.carousel.querySelectorAll('.tile-art img')].filter((img) => !img._warm);
     const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 50));
     const next = () => {
+      if (state.asleep) return;
       const img = imgs.shift();
       if (!img) return;
       img._warm = true;
@@ -534,12 +535,12 @@ export class HomeView {
 
   focusZone(zone, index = null, fromMouse = false) {
     if (zone === 'cards' && !this.hub.hasCards()) return;
+    if (zone === 'widgets' && !this.hub.explore) return;
     const changed = zone !== this.zone;
     this.zone = zone;
     if (zone === 'top' && index !== null) this.topNav.set(index, { silent: true });
     if (zone === 'actions' && index !== null) this.hub.actions.set(index);
     if (zone === 'cards' && index !== null) this.hub.cardNav.set(index);
-    if (zone === 'widgets' && !this.hub.explore) return;
     if (zone === 'widgets' && index !== null) this.hub.explore.set(index);
     if (changed && !fromMouse) sfx.move();
     this.restoreFocusVisual();
@@ -650,7 +651,10 @@ export class HomeView {
     if (tab === 'media' && !sys.media) pollMedia();
     this.carousel.classList.add('switching');
     this.titleEl.classList.add('switching');
-    setTimeout(() => {
+    clearTimeout(this.switchTimer);
+    this.switchTimer = setTimeout(() => {
+      this.switchTimer = 0;
+      if (this.tab !== tab) return;
       this.sig = null;
       const want = this.selByTab[tab];
       this.items = [];
@@ -914,6 +918,12 @@ export class HomeView {
       this.unwatch();
       this.unwatch = null;
     }
+    if (want && !this.mediaTick) {
+      this.mediaTick = setInterval(() => this.active && this.tab === 'media' && !state.asleep && this.hub.tickNowPlaying(), 500);
+    } else if (!want && this.mediaTick) {
+      clearInterval(this.mediaTick);
+      this.mediaTick = null;
+    }
   }
 
   /** Home showing at its top row: the pop-ups move down under the clock (overlays.css body.home-top). */
@@ -967,6 +977,7 @@ export class HomeView {
    * settled: the 1450 ms step (the battery pop-up and the like may show).
    */
   async playBootIntro(stage, { quiet = false, shown = () => {}, settled = () => {} } = {}) {
+    const bootGen = (this.bootGen = (this.bootGen || 0) + 1);
     const el = this.el;
     const car = this.carousel;
     const reduce = document.body.classList.contains('reduce-motion');
@@ -1035,16 +1046,20 @@ export class HomeView {
       const springMs = slow.dur * 1000;
       if (!reduce) {
         await sleep(333);
+        if (bootGen !== this.bootGen) return;
         el.classList.add('boot-title');
         await sleep(517);
+        if (bootGen !== this.bootGen) return;
       } else el.classList.add('boot-title');
       el.classList.add('boot-hub');
       settled();
       // The tiles' own moves again once the focus spring is done (600 ms + its length).
       await sleep(reduce ? 300 : Math.max(0, 600 + springMs - 1450));
+      if (bootGen !== this.bootGen) return;
       tiles.forEach(([, t]) => (t.style.transition = ''));
       // And the rest once the hub's is.
       await sleep(reduce ? 0 : 1450 + springMs + 100 - Math.max(1450, 600 + springMs));
+      if (bootGen !== this.bootGen) return;
       el.classList.remove('boot-ring', 'boot-top', 'boot-title', 'boot-hub');
       car.style.transition = car.style.transform = car.style.translate = car.style.opacity = '';
     })();

@@ -45,10 +45,44 @@ namespace PS5GameLauncher
 {
     static class Program
     {
-        static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+        [ThreadStatic] static JavaScriptSerializer _json;
+        static JavaScriptSerializer Json
+        {
+            get { return _json ?? (_json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue }); }
+        }
 
         static readonly object WriteLock = new object();
         static StreamWriter stdout;
+
+        // State-mutating commands execute strictly in FIFO order so rapid pairs
+        // like suspend+resume or passthroughMute(true)+passthroughMute(false)
+        // can never invert on ThreadPool workers.
+        static readonly HashSet<string> SerialCmds = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "suspend", "resume", "procQos",
+            "passthrough", "passthroughMute", "passthroughConfig", "passthroughRate", "padGain",
+            "padForward", "captureButton",
+            "setVolume", "setMute", "setAppVolume", "setAppMute", "setAudioOutput", "setAudioInput",
+            "setBrightness", "setNightLight", "setHdr", "fgSet", "focusProc",
+        };
+        static readonly Queue<Dictionary<string, object>> SerialQueue = new Queue<Dictionary<string, object>>();
+        static readonly AutoResetEvent SerialWake = new AutoResetEvent(false);
+        static volatile bool SerialStop;
+
+        static void SerialLoop()
+        {
+            while (true)
+            {
+                Dictionary<string, object> req = null;
+                lock (SerialQueue)
+                {
+                    if (SerialQueue.Count > 0) req = SerialQueue.Dequeue();
+                    else if (SerialStop) return;
+                }
+                if (req == null) { SerialWake.WaitOne(); continue; }
+                ProcessParsed(req);
+            }
+        }
 
         [MTAThread]
         static void Main()
@@ -57,6 +91,7 @@ namespace PS5GameLauncher
             AppDomain.CurrentDomain.ProcessExit += (s, e) => { GameWin.ResumeAll(); Qos.ReleaseGames(); Passthrough.ShutDown(); };
             stdout = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
             var stdin = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
+            new Thread(SerialLoop) { IsBackground = true, Name = "serial-cmd" }.Start();
             stdout.WriteLine("{\"ready\":true}");
             Pad.Start();
             string line;
@@ -64,8 +99,21 @@ namespace PS5GameLauncher
             {
                 if (line.Trim().Length == 0) continue;
                 var copy = line;
-                ThreadPool.QueueUserWorkItem(_ => Process(copy));
+                Dictionary<string, object> req = null;
+                try { req = Json.Deserialize<Dictionary<string, object>>(copy); } catch { }
+                var cmd = req != null ? Str(req, "cmd") : null;
+                if (req != null && cmd != null && SerialCmds.Contains(cmd))
+                {
+                    lock (SerialQueue) SerialQueue.Enqueue(req);
+                    SerialWake.Set();
+                }
+                else
+                {
+                    ThreadPool.QueueUserWorkItem(_ => { if (req != null) ProcessParsed(req); else Process(copy); });
+                }
             }
+            SerialStop = true;
+            SerialWake.Set();
             BtScan.Stop();
             Passthrough.ShutDown();
             GameWin.ResumeAll();
@@ -75,8 +123,12 @@ namespace PS5GameLauncher
         /// <summary>Unsolicited event line (no id), e.g. a controller button.</summary>
         public static void Emit(Dictionary<string, object> evt)
         {
-            var text = Json.Serialize(evt);
-            lock (WriteLock) stdout.WriteLine(text);
+            try
+            {
+                var text = Json.Serialize(evt);
+                lock (WriteLock) stdout.WriteLine(text);
+            }
+            catch { }
         }
 
         static void Process(string line)
@@ -97,8 +149,37 @@ namespace PS5GameLauncher
                 res["error"] = inner.Message;
             }
             res["id"] = id;
-            var text = Json.Serialize(res);
-            lock (WriteLock) stdout.WriteLine(text);
+            try
+            {
+                var text = Json.Serialize(res);
+                lock (WriteLock) stdout.WriteLine(text);
+            }
+            catch { }
+        }
+
+        static void ProcessParsed(Dictionary<string, object> req)
+        {
+            var res = new Dictionary<string, object>();
+            object id = null;
+            try
+            {
+                if (req.ContainsKey("id")) id = req["id"];
+                res["data"] = Handle(req);
+                res["ok"] = true;
+            }
+            catch (Exception e)
+            {
+                var inner = e is AggregateException && e.InnerException != null ? e.InnerException : e;
+                res["ok"] = false;
+                res["error"] = inner.Message;
+            }
+            res["id"] = id;
+            try
+            {
+                var text = Json.Serialize(res);
+                lock (WriteLock) stdout.WriteLine(text);
+            }
+            catch { }
         }
 
         static string Str(Dictionary<string, object> r, string k)
@@ -138,11 +219,16 @@ namespace PS5GameLauncher
         /// </summary>
         static object Launch(string file, string args, string cwd)
         {
+            var dir = cwd;
+            if (string.IsNullOrEmpty(dir) && !string.IsNullOrEmpty(file) && file.IndexOf("://", StringComparison.Ordinal) < 0)
+            {
+                try { dir = System.IO.Path.GetDirectoryName(file); } catch { dir = ""; }
+            }
             var psi = new System.Diagnostics.ProcessStartInfo(file)
             {
                 Arguments = args ?? "",
                 UseShellExecute = true,
-                WorkingDirectory = string.IsNullOrEmpty(cwd) ? System.IO.Path.GetDirectoryName(file) : cwd,
+                WorkingDirectory = dir ?? "",
             };
             using (var p = System.Diagnostics.Process.Start(psi))
             {
@@ -248,24 +334,68 @@ namespace PS5GameLauncher
     {
         public static T Await<T>(IAsyncOperation<T> op, int timeoutMs)
         {
-            using (var done = new ManualResetEvent(false))
+            var gate = new object();
+            var closed = false;
+            var done = new ManualResetEvent(false);
+            try
             {
-                op.Completed = (info, status) => done.Set();
-                if (op.Status == AsyncStatus.Started && !done.WaitOne(timeoutMs)) throw new TimeoutException("request timed out");
+                op.Completed = (info, status) =>
+                {
+                    lock (gate)
+                    {
+                        if (!closed) done.Set();
+                    }
+                };
+                if (op.Status == AsyncStatus.Started && !done.WaitOne(timeoutMs))
+                {
+                    try { op.Cancel(); } catch { }
+                    throw new TimeoutException("request timed out");
+                }
                 if (op.Status == AsyncStatus.Error) throw new Exception(op.ErrorCode.Message, op.ErrorCode);
                 if (op.Status == AsyncStatus.Canceled) throw new OperationCanceledException();
                 return op.GetResults();
+            }
+            finally
+            {
+                lock (gate)
+                {
+                    closed = true;
+                    done.Dispose();
+                }
+                try { op.Close(); } catch { }
             }
         }
 
         public static void Run(IAsyncAction op, int timeoutMs)
         {
-            using (var done = new ManualResetEvent(false))
+            var gate = new object();
+            var closed = false;
+            var done = new ManualResetEvent(false);
+            try
             {
-                op.Completed = (info, status) => done.Set();
-                if (op.Status == AsyncStatus.Started && !done.WaitOne(timeoutMs)) throw new TimeoutException("request timed out");
+                op.Completed = (info, status) =>
+                {
+                    lock (gate)
+                    {
+                        if (!closed) done.Set();
+                    }
+                };
+                if (op.Status == AsyncStatus.Started && !done.WaitOne(timeoutMs))
+                {
+                    try { op.Cancel(); } catch { }
+                    throw new TimeoutException("request timed out");
+                }
                 if (op.Status == AsyncStatus.Error) throw new Exception(op.ErrorCode.Message, op.ErrorCode);
                 if (op.Status == AsyncStatus.Canceled) throw new OperationCanceledException();
+            }
+            finally
+            {
+                lock (gate)
+                {
+                    closed = true;
+                    done.Dispose();
+                }
+                try { op.Close(); } catch { }
             }
         }
     }
@@ -445,7 +575,10 @@ namespace PS5GameLauncher
                 foreach (var s in Manager().GetSessions())
                 {
                     var id = s.SourceAppUserModelId ?? "";
-                    if (id.IndexOf("electron", StringComparison.OrdinalIgnoreCase) >= 0 || id.IndexOf("PS5 Game Launcher", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                    if (id.IndexOf("electron", StringComparison.OrdinalIgnoreCase) >= 0
+                        || id.IndexOf("PS5 Game Launcher", StringComparison.OrdinalIgnoreCase) >= 0
+                        || id.IndexOf("PS5GameLauncher", StringComparison.OrdinalIgnoreCase) >= 0
+                        || id.IndexOf("ps5-game-launcher", StringComparison.OrdinalIgnoreCase) >= 0) continue;
                     if (IsPlaying(s)) return true;
                 }
             }
@@ -514,7 +647,7 @@ namespace PS5GameLauncher
             {
                 try
                 {
-                    var st = Await(p.Thumbnail.OpenReadAsync());
+                    using (var st = Await(p.Thumbnail.OpenReadAsync()))
                     using (var reader = new Windows.Storage.Streams.DataReader(st))
                     {
                         var n = Await(reader.LoadAsync((uint)st.Size));
@@ -523,7 +656,6 @@ namespace PS5GameLauncher
                         var type = string.IsNullOrEmpty(st.ContentType) ? "image/png" : st.ContentType;
                         d["art"] = "data:" + type + ";base64," + Convert.ToBase64String(bytes);
                     }
-                    st.Dispose();
                 }
                 catch { }
             }
@@ -553,66 +685,66 @@ namespace PS5GameLauncher
     /* System volume (Core Audio)                                          */
     /* ------------------------------------------------------------------ */
 
-    [Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    [ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IAudioEndpointVolume
     {
-        int RegisterControlChangeNotify(IntPtr p);
-        int UnregisterControlChangeNotify(IntPtr p);
-        int GetChannelCount(out uint c);
-        int SetMasterVolumeLevel(float l, ref Guid ctx);
-        int SetMasterVolumeLevelScalar(float l, ref Guid ctx);
-        int GetMasterVolumeLevel(out float l);
-        int GetMasterVolumeLevelScalar(out float l);
-        int SetChannelVolumeLevel(uint ch, float l, ref Guid ctx);
-        int SetChannelVolumeLevelScalar(uint ch, float l, ref Guid ctx);
-        int GetChannelVolumeLevel(uint ch, out float l);
-        int GetChannelVolumeLevelScalar(uint ch, out float l);
-        int SetMute([MarshalAs(UnmanagedType.Bool)] bool mute, ref Guid ctx);
-        int GetMute([MarshalAs(UnmanagedType.Bool)] out bool mute);
+        [PreserveSig] int RegisterControlChangeNotify(IntPtr p);
+        [PreserveSig] int UnregisterControlChangeNotify(IntPtr p);
+        [PreserveSig] int GetChannelCount(out uint c);
+        [PreserveSig] int SetMasterVolumeLevel(float l, ref Guid ctx);
+        [PreserveSig] int SetMasterVolumeLevelScalar(float l, ref Guid ctx);
+        [PreserveSig] int GetMasterVolumeLevel(out float l);
+        [PreserveSig] int GetMasterVolumeLevelScalar(out float l);
+        [PreserveSig] int SetChannelVolumeLevel(uint ch, float l, ref Guid ctx);
+        [PreserveSig] int SetChannelVolumeLevelScalar(uint ch, float l, ref Guid ctx);
+        [PreserveSig] int GetChannelVolumeLevel(uint ch, out float l);
+        [PreserveSig] int GetChannelVolumeLevelScalar(uint ch, out float l);
+        [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool mute, ref Guid ctx);
+        [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool mute);
     }
 
-    [Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IMMDevice
     {
-        int Activate(ref Guid iid, int clsCtx, IntPtr activationParams, [MarshalAs(UnmanagedType.IUnknown)] out object iface);
-        int OpenPropertyStore(int access, out IntPtr store);
-        int GetId([MarshalAs(UnmanagedType.LPWStr)] out string id);
-        int GetState(out int state);
+        [PreserveSig] int Activate(ref Guid iid, int clsCtx, IntPtr activationParams, [MarshalAs(UnmanagedType.IUnknown)] out object iface);
+        [PreserveSig] int OpenPropertyStore(int access, out IntPtr store);
+        [PreserveSig] int GetId([MarshalAs(UnmanagedType.LPWStr)] out string id);
+        [PreserveSig] int GetState(out int state);
     }
 
-    [Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    [ComImport, Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IMMDeviceCollection
     {
-        int GetCount(out uint count);
-        int Item(uint index, out IMMDevice device);
+        [PreserveSig] int GetCount(out uint count);
+        [PreserveSig] int Item(uint index, out IMMDevice device);
     }
 
-    [Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IMMDeviceEnumerator
     {
-        int EnumAudioEndpoints(int dataFlow, int stateMask, out IMMDeviceCollection devices);
-        int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice endpoint);
-        int GetDevice([MarshalAs(UnmanagedType.LPWStr)] string id, out IMMDevice device);
+        [PreserveSig] int EnumAudioEndpoints(int dataFlow, int stateMask, out IMMDeviceCollection devices);
+        [PreserveSig] int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice endpoint);
+        [PreserveSig] int GetDevice([MarshalAs(UnmanagedType.LPWStr)] string id, out IMMDevice device);
     }
 
-    [Guid("2A07407E-6497-4A18-9787-32F79BD0D98F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    [ComImport, Guid("2A07407E-6497-4A18-9787-32F79BD0D98F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IDeviceTopology
     {
-        int GetConnectorCount(out uint count);
-        int GetConnector(uint index, out IConnector connector);
+        [PreserveSig] int GetConnectorCount(out uint count);
+        [PreserveSig] int GetConnector(uint index, out IConnector connector);
     }
 
-    [Guid("9C2C4058-23F5-41DE-877A-DF3AF236A09E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    [ComImport, Guid("9C2C4058-23F5-41DE-877A-DF3AF236A09E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IConnector
     {
-        int GetType(out int type);
-        int GetDataFlow(out int flow);
-        int ConnectTo(IConnector other);
-        int Disconnect();
-        int IsConnected([MarshalAs(UnmanagedType.Bool)] out bool connected);
-        int GetConnectedTo(out IConnector other);
-        int GetConnectorIdConnectedTo([MarshalAs(UnmanagedType.LPWStr)] out string id);
-        int GetDeviceIdConnectedTo([MarshalAs(UnmanagedType.LPWStr)] out string id);
+        [PreserveSig] int GetType(out int type);
+        [PreserveSig] int GetDataFlow(out int flow);
+        [PreserveSig] int ConnectTo(IConnector other);
+        [PreserveSig] int Disconnect();
+        [PreserveSig] int IsConnected([MarshalAs(UnmanagedType.Bool)] out bool connected);
+        [PreserveSig] int GetConnectedTo(out IConnector other);
+        [PreserveSig] int GetConnectorIdConnectedTo([MarshalAs(UnmanagedType.LPWStr)] out string id);
+        [PreserveSig] int GetDeviceIdConnectedTo([MarshalAs(UnmanagedType.LPWStr)] out string id);
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -623,7 +755,7 @@ namespace PS5GameLauncher
         public uint Flags;
     }
 
-    [Guid("28F54685-06FD-11D2-B27A-00A0C9223196"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    [ComImport, Guid("28F54685-06FD-11D2-B27A-00A0C9223196"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IKsControl
     {
         [PreserveSig] int KsProperty(ref KSPROPERTY prop, uint propLen, IntPtr data, uint dataLen, out uint returned);
@@ -650,34 +782,34 @@ namespace PS5GameLauncher
         public IntPtr p2;
     }
 
-    [Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IPropertyStore
     {
-        int GetCount(out uint count);
-        int GetAt(uint index, out PROPERTYKEY key);
-        int GetValue(ref PROPERTYKEY key, out PROPVARIANT value);
-        int SetValue(ref PROPERTYKEY key, ref PROPVARIANT value);
-        int Commit();
+        [PreserveSig] int GetCount(out uint count);
+        [PreserveSig] int GetAt(uint index, out PROPERTYKEY key);
+        [PreserveSig] int GetValue(ref PROPERTYKEY key, out PROPVARIANT value);
+        [PreserveSig] int SetValue(ref PROPERTYKEY key, ref PROPVARIANT value);
+        [PreserveSig] int Commit();
     }
 
     // Not in the SDK, but stable since Windows 7: the interface Windows' own
     // Sound settings use to change the default playback device. Only
     // SetDefaultEndpoint is called; the slots before it keep the vtable order.
-    [Guid("F8679F50-850A-41CF-9C72-430F290290C8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    [ComImport, Guid("F8679F50-850A-41CF-9C72-430F290290C8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IPolicyConfig
     {
-        int GetMixFormat(IntPtr a, IntPtr b);
-        int GetDeviceFormat(IntPtr a, int b, IntPtr c);
-        int ResetDeviceFormat(IntPtr a);
-        int SetDeviceFormat(IntPtr a, IntPtr b, IntPtr c);
-        int GetProcessingPeriod(IntPtr a, int b, IntPtr c, IntPtr d);
-        int SetProcessingPeriod(IntPtr a, IntPtr b);
-        int GetShareMode(IntPtr a, IntPtr b);
-        int SetShareMode(IntPtr a, IntPtr b);
-        int GetPropertyValue(IntPtr a, IntPtr b, IntPtr c);
-        int SetPropertyValue(IntPtr a, IntPtr b, IntPtr c);
-        int SetDefaultEndpoint([MarshalAs(UnmanagedType.LPWStr)] string id, int role);
-        int SetEndpointVisibility(IntPtr a, int b);
+        [PreserveSig] int GetMixFormat(IntPtr a, IntPtr b);
+        [PreserveSig] int GetDeviceFormat(IntPtr a, int b, IntPtr c);
+        [PreserveSig] int ResetDeviceFormat(IntPtr a);
+        [PreserveSig] int SetDeviceFormat(IntPtr a, IntPtr b, IntPtr c);
+        [PreserveSig] int GetProcessingPeriod(IntPtr a, int b, IntPtr c, IntPtr d);
+        [PreserveSig] int SetProcessingPeriod(IntPtr a, IntPtr b);
+        [PreserveSig] int GetShareMode(IntPtr a, IntPtr b);
+        [PreserveSig] int SetShareMode(IntPtr a, IntPtr b);
+        [PreserveSig] int GetPropertyValue(IntPtr a, IntPtr b, IntPtr c);
+        [PreserveSig] int SetPropertyValue(IntPtr a, IntPtr b, IntPtr c);
+        [PreserveSig] int SetDefaultEndpoint([MarshalAs(UnmanagedType.LPWStr)] string id, int role);
+        [PreserveSig] int SetEndpointVisibility(IntPtr a, int b);
     }
 
     [ComImport, Guid("870AF99C-171D-4F9E-AF0D-E63DF40C2BC9")]
@@ -685,41 +817,71 @@ namespace PS5GameLauncher
 
     static class Audio
     {
-        static IAudioEndpointVolume Endpoint()
+        static void ReleaseCom(object o)
+        {
+            if (o != null) try { Marshal.ReleaseComObject(o); } catch { }
+        }
+
+        static T WithEndpoint<T>(Func<IAudioEndpointVolume, T> fn)
         {
             var en = (IMMDeviceEnumerator)new MMDeviceEnumerator();
-            IMMDevice dev;
-            Marshal.ThrowExceptionForHR(en.GetDefaultAudioEndpoint(0, 1, out dev));
-            var iid = typeof(IAudioEndpointVolume).GUID;
-            object o;
-            Marshal.ThrowExceptionForHR(dev.Activate(ref iid, 23, IntPtr.Zero, out o));
-            return (IAudioEndpointVolume)o;
+            IMMDevice dev = null;
+            IAudioEndpointVolume vol = null;
+            try
+            {
+                Marshal.ThrowExceptionForHR(en.GetDefaultAudioEndpoint(0, 1, out dev));
+                var iid = typeof(IAudioEndpointVolume).GUID;
+                object o;
+                Marshal.ThrowExceptionForHR(dev.Activate(ref iid, 23, IntPtr.Zero, out o));
+                vol = (IAudioEndpointVolume)o;
+                return fn(vol);
+            }
+            finally
+            {
+                ReleaseCom(vol);
+                ReleaseCom(dev);
+                ReleaseCom(en);
+            }
         }
 
         public static int GetVolume()
         {
-            float v;
-            Marshal.ThrowExceptionForHR(Endpoint().GetMasterVolumeLevelScalar(out v));
-            return (int)Math.Round(v * 100);
+            return WithEndpoint(ep =>
+            {
+                float v;
+                Marshal.ThrowExceptionForHR(ep.GetMasterVolumeLevelScalar(out v));
+                return (int)Math.Round(v * 100);
+            });
         }
 
         public static void SetVolume(int percent)
         {
-            var g = Guid.Empty;
-            Marshal.ThrowExceptionForHR(Endpoint().SetMasterVolumeLevelScalar(Math.Max(0, Math.Min(100, percent)) / 100f, ref g));
+            WithEndpoint(ep =>
+            {
+                var g = Guid.Empty;
+                Marshal.ThrowExceptionForHR(ep.SetMasterVolumeLevelScalar(Math.Max(0, Math.Min(100, percent)) / 100f, ref g));
+                return 0;
+            });
         }
 
         public static bool GetMute()
         {
-            bool m;
-            Marshal.ThrowExceptionForHR(Endpoint().GetMute(out m));
-            return m;
+            return WithEndpoint(ep =>
+            {
+                bool m;
+                Marshal.ThrowExceptionForHR(ep.GetMute(out m));
+                return m;
+            });
         }
 
         public static void SetMute(bool mute)
         {
-            var g = Guid.Empty;
-            Marshal.ThrowExceptionForHR(Endpoint().SetMute(mute, ref g));
+            WithEndpoint(ep =>
+            {
+                var g = Guid.Empty;
+                Marshal.ThrowExceptionForHR(ep.SetMute(mute, ref g));
+                return 0;
+            });
         }
 
         static readonly Guid PkeyDevice = new Guid("A45C254E-DF1C-4EFD-8020-67D146A850E0");
@@ -748,49 +910,64 @@ namespace PS5GameLauncher
         {
             var list = new List<Dictionary<string, object>>();
             var en = (IMMDeviceEnumerator)new MMDeviceEnumerator();
-            string def = null;
-            IMMDevice d;
-            if (en.GetDefaultAudioEndpoint(flow, 1, out d) == 0) d.GetId(out def);
-            IMMDeviceCollection col;
-            Marshal.ThrowExceptionForHR(en.EnumAudioEndpoints(flow /* 0 render, 1 capture */, 1 /* active */, out col));
-            uint count;
-            col.GetCount(out count);
-            for (uint i = 0; i < count; i++)
+            IMMDeviceCollection col = null;
+            try
             {
-                try
+                string def = null;
+                IMMDevice d;
+                if (en.GetDefaultAudioEndpoint(flow, 1, out d) == 0 && d != null)
                 {
-                    IMMDevice dev;
-                    if (col.Item(i, out dev) != 0) continue;
-                    string id;
-                    dev.GetId(out id);
-                    string name = null, desc = null, adapter = null;
-                    IntPtr ps;
-                    if (dev.OpenPropertyStore(0 /* read */, out ps) == 0 && ps != IntPtr.Zero)
-                    {
-                        try
-                        {
-                            var store = (IPropertyStore)Marshal.GetObjectForIUnknown(ps);
-                            name = Prop(store, PkeyDevice, 14); // Device_FriendlyName
-                            desc = Prop(store, PkeyDevice, 2); // Device_DeviceDesc
-                            adapter = Prop(store, PkeyInterface, 2); // DeviceInterface_FriendlyName
-                        }
-                        finally
-                        {
-                            Marshal.Release(ps);
-                        }
-                    }
-                    list.Add(new Dictionary<string, object>
-                    {
-                        { "id", id },
-                        { "name", name ?? desc ?? id },
-                        { "desc", desc ?? "" },
-                        { "adapter", adapter ?? "" },
-                        { "default", id == def },
-                    });
+                    try { d.GetId(out def); }
+                    finally { ReleaseCom(d); }
                 }
-                catch { }
+                Marshal.ThrowExceptionForHR(en.EnumAudioEndpoints(flow /* 0 render, 1 capture */, 1 /* active */, out col));
+                uint count;
+                col.GetCount(out count);
+                for (uint i = 0; i < count; i++)
+                {
+                    IMMDevice dev = null;
+                    try
+                    {
+                        if (col.Item(i, out dev) != 0 || dev == null) continue;
+                        string id;
+                        dev.GetId(out id);
+                        string name = null, desc = null, adapter = null;
+                        IntPtr ps;
+                        if (dev.OpenPropertyStore(0 /* read */, out ps) == 0 && ps != IntPtr.Zero)
+                        {
+                            IPropertyStore store = null;
+                            try
+                            {
+                                store = (IPropertyStore)Marshal.GetObjectForIUnknown(ps);
+                                name = Prop(store, PkeyDevice, 14); // Device_FriendlyName
+                                desc = Prop(store, PkeyDevice, 2); // Device_DeviceDesc
+                                adapter = Prop(store, PkeyInterface, 2); // DeviceInterface_FriendlyName
+                            }
+                            finally
+                            {
+                                ReleaseCom(store);
+                                Marshal.Release(ps);
+                            }
+                        }
+                        list.Add(new Dictionary<string, object>
+                        {
+                            { "id", id },
+                            { "name", name ?? desc ?? id },
+                            { "desc", desc ?? "" },
+                            { "adapter", adapter ?? "" },
+                            { "default", id == def },
+                        });
+                    }
+                    catch { }
+                    finally { ReleaseCom(dev); }
+                }
+                return list;
             }
-            return list;
+            finally
+            {
+                ReleaseCom(col);
+                ReleaseCom(en);
+            }
         }
 
         /// <summary>Make a device the default for every role (console, multimedia, communications); a playback or a recording one.</summary>
@@ -798,8 +975,12 @@ namespace PS5GameLauncher
         {
             if (string.IsNullOrEmpty(id)) throw new ArgumentException("id required");
             var pc = (IPolicyConfig)new PolicyConfigClient();
-            for (int role = 0; role < 3; role++) Marshal.ThrowExceptionForHR(pc.SetDefaultEndpoint(id, role));
-            return true;
+            try
+            {
+                for (int role = 0; role < 3; role++) Marshal.ThrowExceptionForHR(pc.SetDefaultEndpoint(id, role));
+                return true;
+            }
+            finally { ReleaseCom(pc); }
         }
     }
 
@@ -911,6 +1092,11 @@ namespace PS5GameLauncher
             return exe == "firefox" && System.Text.RegularExpressions.Regex.IsMatch(a, "^[0-9a-f]{16}$");
         }
 
+        static void ReleaseCom(object o)
+        {
+            if (o != null) try { Marshal.ReleaseComObject(o); } catch { }
+        }
+
         /// <summary>The app's audio sessions on every active playback device.</summary>
         static List<ISimpleAudioVolume> Find(string app)
         {
@@ -918,40 +1104,56 @@ namespace PS5GameLauncher
             if (string.IsNullOrEmpty(app)) return list;
             var names = new Dictionary<int, string>();
             var en = (IMMDeviceEnumerator)new MMDeviceEnumerator();
-            IMMDeviceCollection col;
-            if (en.EnumAudioEndpoints(0 /* render */, 1 /* active */, out col) != 0) return list;
-            uint count;
-            col.GetCount(out count);
-            for (uint i = 0; i < count; i++)
+            IMMDeviceCollection col = null;
+            try
             {
-                try
+                if (en.EnumAudioEndpoints(0 /* render */, 1 /* active */, out col) != 0 || col == null) return list;
+                uint count;
+                col.GetCount(out count);
+                for (uint i = 0; i < count; i++)
                 {
-                    IMMDevice dev;
-                    if (col.Item(i, out dev) != 0) continue;
-                    var iid = typeof(IAudioSessionManager2).GUID;
-                    object o;
-                    if (dev.Activate(ref iid, 23, IntPtr.Zero, out o) != 0) continue;
-                    IAudioSessionEnumerator sessions;
-                    if (((IAudioSessionManager2)o).GetSessionEnumerator(out sessions) != 0) continue;
-                    int n;
-                    sessions.GetCount(out n);
-                    for (int k = 0; k < n; k++)
+                    IMMDevice dev = null;
+                    object o = null;
+                    IAudioSessionEnumerator sessions = null;
+                    try
                     {
-                        try
+                        if (col.Item(i, out dev) != 0 || dev == null) continue;
+                        var iid = typeof(IAudioSessionManager2).GUID;
+                        if (dev.Activate(ref iid, 23, IntPtr.Zero, out o) != 0 || o == null) continue;
+                        if (((IAudioSessionManager2)o).GetSessionEnumerator(out sessions) != 0 || sessions == null) continue;
+                        int n;
+                        sessions.GetCount(out n);
+                        for (int k = 0; k < n; k++)
                         {
-                            IAudioSessionControl2 s;
-                            if (sessions.GetSession(k, out s) != 0 || s == null) continue;
-                            if (s.IsSystemSoundsSession() == 0) continue; // S_OK: system sounds
-                            uint pid;
-                            if (s.GetProcessId(out pid) != 0 || pid == 0) continue;
-                            if (Matches(app, (int)pid, names)) list.Add((ISimpleAudioVolume)s);
+                            IAudioSessionControl2 s = null;
+                            bool kept = false;
+                            try
+                            {
+                                if (sessions.GetSession(k, out s) != 0 || s == null) continue;
+                                if (s.IsSystemSoundsSession() == 0) continue; // S_OK: system sounds
+                                uint pid;
+                                if (s.GetProcessId(out pid) != 0 || pid == 0) continue;
+                                if (Matches(app, (int)pid, names)) { list.Add((ISimpleAudioVolume)s); kept = true; }
+                            }
+                            catch { }
+                            finally { if (!kept) ReleaseCom(s); }
                         }
-                        catch { }
+                    }
+                    catch { }
+                    finally
+                    {
+                        ReleaseCom(sessions);
+                        ReleaseCom(o);
+                        ReleaseCom(dev);
                     }
                 }
-                catch { }
+                return list;
             }
-            return list;
+            finally
+            {
+                ReleaseCom(col);
+                ReleaseCom(en);
+            }
         }
 
         /// <summary>{ volume 0..100, muted } of the app, or null when it has no audio session.</summary>
@@ -960,17 +1162,21 @@ namespace PS5GameLauncher
             lock (Gate)
             {
                 var found = Find(app);
-                if (found.Count == 0) return null;
-                float best = 0;
-                bool muted = true;
-                foreach (var v in found)
+                try
                 {
-                    float l;
-                    bool m;
-                    if (v.GetMasterVolume(out l) == 0) best = Math.Max(best, l);
-                    if (v.GetMute(out m) == 0 && !m) muted = false;
+                    if (found.Count == 0) return null;
+                    float best = 0;
+                    bool muted = true;
+                    foreach (var v in found)
+                    {
+                        float l;
+                        bool m;
+                        if (v.GetMasterVolume(out l) == 0) best = Math.Max(best, l);
+                        if (v.GetMute(out m) == 0 && !m) muted = false;
+                    }
+                    return new Dictionary<string, object> { { "volume", (int)Math.Round(best * 100) }, { "muted", muted } };
                 }
-                return new Dictionary<string, object> { { "volume", (int)Math.Round(best * 100) }, { "muted", muted } };
+                finally { foreach (var v in found) ReleaseCom(v); }
             }
         }
 
@@ -979,14 +1185,18 @@ namespace PS5GameLauncher
             lock (Gate)
             {
                 var found = Find(app);
-                var g = Guid.Empty;
-                var level = Math.Max(0, Math.Min(100, percent)) / 100f;
-                foreach (var v in found)
+                try
                 {
-                    v.SetMasterVolume(level, ref g);
-                    if (percent > 0) v.SetMute(false, ref g);
+                    var g = Guid.Empty;
+                    var level = Math.Max(0, Math.Min(100, percent)) / 100f;
+                    foreach (var v in found)
+                    {
+                        v.SetMasterVolume(level, ref g);
+                        if (percent > 0) v.SetMute(false, ref g);
+                    }
+                    return found.Count > 0;
                 }
-                return found.Count > 0;
+                finally { foreach (var v in found) ReleaseCom(v); }
             }
         }
 
@@ -995,9 +1205,13 @@ namespace PS5GameLauncher
             lock (Gate)
             {
                 var found = Find(app);
-                var g = Guid.Empty;
-                foreach (var v in found) v.SetMute(mute, ref g);
-                return found.Count > 0;
+                try
+                {
+                    var g = Guid.Empty;
+                    foreach (var v in found) v.SetMute(mute, ref g);
+                    return found.Count > 0;
+                }
+                finally { foreach (var v in found) ReleaseCom(v); }
             }
         }
     }
@@ -1140,14 +1354,18 @@ namespace PS5GameLauncher
                 try
                 {
                     using (var q = new ManagementObjectSearcher("root\\WMI", "SELECT CurrentBrightness FROM WmiMonitorBrightness"))
+                    using (var col = q.Get())
                     {
-                        foreach (ManagementObject o in q.Get())
+                        foreach (ManagementObject o in col)
                         {
-                            list.Add(new Dictionary<string, object> {
-                                { "name", "Built-in display" },
-                                { "percent", Convert.ToInt32(o["CurrentBrightness"]) },
-                                { "method", "wmi" },
-                            });
+                            using (o)
+                            {
+                                list.Add(new Dictionary<string, object> {
+                                    { "name", "Built-in display" },
+                                    { "percent", Convert.ToInt32(o["CurrentBrightness"]) },
+                                    { "method", "wmi" },
+                                });
+                            }
                             break;
                         }
                     }
@@ -1180,11 +1398,15 @@ namespace PS5GameLauncher
                 try
                 {
                     using (var q = new ManagementObjectSearcher("root\\WMI", "SELECT * FROM WmiMonitorBrightnessMethods"))
+                    using (var col = q.Get())
                     {
-                        foreach (ManagementObject o in q.Get())
+                        foreach (ManagementObject o in col)
                         {
-                            o.InvokeMethod("WmiSetBrightness", new object[] { (uint)1, (byte)percent });
-                            ok = 1;
+                            using (o)
+                            {
+                                o.InvokeMethod("WmiSetBrightness", new object[] { (uint)1, (byte)percent });
+                                ok = 1;
+                            }
                             break;
                         }
                     }
@@ -1319,21 +1541,22 @@ namespace PS5GameLauncher
                 {
                     try
                     {
-                        var dev = Async.Await(Windows.Devices.Bluetooth.BluetoothDevice.FromIdAsync(info.Id), 5000);
-                        if (dev == null || string.IsNullOrWhiteSpace(dev.Name)) continue;
-                        var hex = Hex(dev.BluetoothAddress);
-                        names.Add(dev.Name);
-                        list.Add(new Dictionary<string, object>
+                        using (var dev = Async.Await(Windows.Devices.Bluetooth.BluetoothDevice.FromIdAsync(info.Id), 5000))
                         {
-                            { "id", info.Id },
-                            { "name", dev.Name },
-                            { "address", Colons(hex) },
-                            { "connected", dev.ConnectionStatus == Windows.Devices.Bluetooth.BluetoothConnectionStatus.Connected },
-                            { "le", false },
-                            { "kind", Kind(dev.Name, dev.ClassOfDevice.MajorClass, (int)dev.ClassOfDevice.RawValue >> 2 & 0x3F) },
-                            { "audio", audio.Contains(hex) },
-                        });
-                        dev.Dispose();
+                            if (dev == null || string.IsNullOrWhiteSpace(dev.Name)) continue;
+                            var hex = Hex(dev.BluetoothAddress);
+                            names.Add(dev.Name);
+                            list.Add(new Dictionary<string, object>
+                            {
+                                { "id", info.Id },
+                                { "name", dev.Name },
+                                { "address", Colons(hex) },
+                                { "connected", dev.ConnectionStatus == Windows.Devices.Bluetooth.BluetoothConnectionStatus.Connected },
+                                { "le", false },
+                                { "kind", Kind(dev.Name, dev.ClassOfDevice.MajorClass, (int)dev.ClassOfDevice.RawValue >> 2 & 0x3F) },
+                                { "audio", audio.Contains(hex) },
+                            });
+                        }
                     }
                     catch { }
                 }
@@ -1346,20 +1569,21 @@ namespace PS5GameLauncher
                     {
                         try
                         {
-                            var dev = Async.Await(Windows.Devices.Bluetooth.BluetoothLEDevice.FromIdAsync(info.Id), 5000);
-                            if (dev == null || string.IsNullOrWhiteSpace(dev.Name) || names.Contains(dev.Name)) continue;
-                            var hex = Hex(dev.BluetoothAddress);
-                            list.Add(new Dictionary<string, object>
+                            using (var dev = Async.Await(Windows.Devices.Bluetooth.BluetoothLEDevice.FromIdAsync(info.Id), 5000))
                             {
-                                { "id", info.Id },
-                                { "name", dev.Name },
-                                { "address", Colons(hex) },
-                                { "connected", dev.ConnectionStatus == Windows.Devices.Bluetooth.BluetoothConnectionStatus.Connected },
-                                { "le", true },
-                                { "kind", Kind(dev.Name, 0, 0) },
-                                { "audio", audio.Contains(hex) },
-                            });
-                            dev.Dispose();
+                                if (dev == null || string.IsNullOrWhiteSpace(dev.Name) || names.Contains(dev.Name)) continue;
+                                var hex = Hex(dev.BluetoothAddress);
+                                list.Add(new Dictionary<string, object>
+                                {
+                                    { "id", info.Id },
+                                    { "name", dev.Name },
+                                    { "address", Colons(hex) },
+                                    { "connected", dev.ConnectionStatus == Windows.Devices.Bluetooth.BluetoothConnectionStatus.Connected },
+                                    { "le", true },
+                                    { "kind", Kind(dev.Name, 0, 0) },
+                                    { "audio", audio.Contains(hex) },
+                                });
+                            }
                         }
                         catch { }
                     }
@@ -1409,16 +1633,20 @@ namespace PS5GameLauncher
             DeviceInformation info = null;
             try
             {
-                var dev = Async.Await(Windows.Devices.Bluetooth.BluetoothDevice.FromIdAsync(id), 5000);
-                if (dev != null) info = dev.DeviceInformation;
+                using (var dev = Async.Await(Windows.Devices.Bluetooth.BluetoothDevice.FromIdAsync(id), 5000))
+                {
+                    if (dev != null) info = dev.DeviceInformation;
+                }
             }
             catch { }
             if (info == null)
             {
                 try
                 {
-                    var le = Async.Await(Windows.Devices.Bluetooth.BluetoothLEDevice.FromIdAsync(id), 5000);
-                    if (le != null) info = le.DeviceInformation;
+                    using (var le = Async.Await(Windows.Devices.Bluetooth.BluetoothLEDevice.FromIdAsync(id), 5000))
+                    {
+                        if (le != null) info = le.DeviceInformation;
+                    }
                 }
                 catch { }
             }
@@ -3159,21 +3387,37 @@ namespace PS5GameLauncher
 
         /* ---------------- Output: game -> real controller ---------------- */
 
-        static uint[] crcTable;
+        static readonly uint[] crcTable = BuildCrcTable();
+        static readonly uint CrcSeedA2 = Crc32Byte(0xA2, 0xFFFFFFFF);
+
+        static uint[] BuildCrcTable()
+        {
+            var t = new uint[256];
+            for (uint i = 0; i < 256; i++)
+            {
+                var c = i;
+                for (int k = 0; k < 8; k++) c = (c & 1) != 0 ? 0xEDB88320 ^ (c >> 1) : c >> 1;
+                t[i] = c;
+            }
+            return t;
+        }
+
+        static uint Crc32Byte(byte b, uint crc)
+        {
+            return crcTable[(crc ^ b) & 0xFF] ^ (crc >> 8);
+        }
+
         static uint Crc32(byte[] data, int start, int len, uint crc)
         {
-            if (crcTable == null)
-            {
-                crcTable = new uint[256];
-                for (uint i = 0; i < 256; i++)
-                {
-                    var c = i;
-                    for (int k = 0; k < 8; k++) c = (c & 1) != 0 ? 0xEDB88320 ^ (c >> 1) : c >> 1;
-                    crcTable[i] = c;
-                }
-            }
             for (int i = start; i < start + len; i++) crc = crcTable[(crc ^ data[i]) & 0xFF] ^ (crc >> 8);
             return crc;
+        }
+
+        static bool BytesEqual(byte[] a, byte[] b)
+        {
+            if (a == null || b == null || a.Length != b.Length) return false;
+            for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false;
+            return true;
         }
 
         [DllImport("kernel32", SetLastError = true)]
@@ -3304,7 +3548,7 @@ namespace PS5GameLauncher
                 {
                     var p = state;
                     state = null;
-                    if (p == null || (sent != null && p.SequenceEqual(sent))) return null;
+                    if (p == null || BytesEqual(p, sent)) return null;
                     sent = p;
                     return (byte[])p.Clone();
                 }
@@ -3363,8 +3607,7 @@ namespace PS5GameLauncher
                 seq = (byte)((seq + 1) & 0x0F);
                 r[2] = 0x10;
                 Array.Copy(p, 0, r, 3, p.Length);
-                var crc = Crc32(new byte[] { 0xA2 }, 0, 1, 0xFFFFFFFF);
-                crc = ~Crc32(r, 0, 74, crc);
+                var crc = ~Crc32(r, 0, 74, CrcSeedA2);
                 r[74] = (byte)crc; r[75] = (byte)(crc >> 8); r[76] = (byte)(crc >> 16); r[77] = (byte)(crc >> 24);
                 return r;
             }
@@ -3373,7 +3616,7 @@ namespace PS5GameLauncher
             {
                 while (!stop)
                 {
-                    wake.WaitOne(100);
+                    wake.WaitOne();
                     while (!stop)
                     {
                         byte[] r;
@@ -3385,7 +3628,7 @@ namespace PS5GameLauncher
                                 var p = state;
                                 state = null;
                                 // The same state again changes nothing on the pad (and costs a Bluetooth packet).
-                                if (sent != null && p.SequenceEqual(sent)) continue;
+                                if (BytesEqual(p, sent)) continue;
                                 sent = p;
                                 r = Report(p);
                             }
@@ -3478,8 +3721,7 @@ namespace PS5GameLauncher
                 r[11] = 0x92; r[12] = 0x40; // packet 0x12 (sized, 64 bytes): haptics
                 UiHaptics.MixInto(path, frames); // the launcher's menu haptics, while it's in front
                 Array.Copy(frames, 0, r, 13, frames.Length);
-                var crc = Crc32(new byte[] { 0xA2 }, 0, 1, 0xFFFFFFFF);
-                crc = ~Crc32(r, 0, 138, crc);
+                var crc = ~Crc32(r, 0, 138, CrcSeedA2);
                 r[138] = (byte)crc; r[139] = (byte)(crc >> 8); r[140] = (byte)(crc >> 16); r[141] = (byte)(crc >> 24);
                 writer.PostHaptics(r);
                 LastSend = Environment.TickCount;
@@ -3509,8 +3751,7 @@ namespace PS5GameLauncher
         /// <summary>A Bluetooth report's CRC (seeded with 0xA2) over its first len bytes, written after them.</summary>
         internal static void PutCrc(byte[] r, int len)
         {
-            var crc = Crc32(new byte[] { 0xA2 }, 0, 1, 0xFFFFFFFF);
-            crc = ~Crc32(r, 0, len, crc);
+            var crc = ~Crc32(r, 0, len, CrcSeedA2);
             r[len] = (byte)crc; r[len + 1] = (byte)(crc >> 8); r[len + 2] = (byte)(crc >> 16); r[len + 3] = (byte)(crc >> 24);
         }
 
@@ -3589,6 +3830,8 @@ namespace PS5GameLauncher
                     + (error != null ? ", error: " + error : "");
             }
 
+            int lastVol = -2, lastHp = -2, lastCtl = -2, lastCtl2 = -2;
+
             /// <summary>An output state the game sent (on libVIIPER's thread): its audio settings are kept.</summary>
             public void Observe(byte[] p)
             {
@@ -3596,13 +3839,12 @@ namespace PS5GameLauncher
                 if ((p[0] & 0x20) != 0) gameVolume = p[5];
                 if ((p[0] & 0x80) != 0) gameControl = p[7];
                 if ((p[1] & 0x80) != 0) gameControl2 = p[37];
+                if (gameVolume == lastVol && gameHeadphones == lastHp && gameControl == lastCtl && gameControl2 == lastCtl2) return;
+                lastVol = gameVolume; lastHp = gameHeadphones; lastCtl = gameControl; lastCtl2 = gameControl2;
                 var now = string.Format("game audio: speaker volume {0}, headphone volume {1}, audio control {2}, audio control 2 {3}",
                     Hex(gameVolume), Hex(gameHeadphones), Hex(gameControl), Hex(gameControl2));
-                if (now != loggedSettings)
-                {
-                    loggedSettings = now;
-                    Log(now);
-                }
+                loggedSettings = now;
+                Log(now);
             }
 
             static string Hex(int v) { return v < 0 ? "unset" : "0x" + v.ToString("X2"); }
@@ -3721,7 +3963,7 @@ namespace PS5GameLauncher
                     lock (gate) any = blocks.Count > 0;
                     if (!any)
                     {
-                        wake.WaitOne(200);
+                        wake.WaitOne();
                         continue;
                     }
                     timeBeginPeriod(1);
@@ -4147,25 +4389,25 @@ namespace PS5GameLauncher
     [ComImport, Guid("1CB9AD4C-DBFA-4c32-B178-C2F568A703B2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IAudioClient
     {
-        int Initialize(int shareMode, uint streamFlags, long bufferDuration, long periodicity, IntPtr format, IntPtr sessionGuid);
-        int GetBufferSize(out uint frames);
-        int GetStreamLatency(out long latency);
-        int GetCurrentPadding(out uint frames);
-        int IsFormatSupported(int shareMode, IntPtr format, out IntPtr closest);
-        int GetMixFormat(out IntPtr format);
-        int GetDevicePeriod(out long defaultPeriod, out long minimumPeriod);
-        int Start();
-        int Stop();
-        int Reset();
-        int SetEventHandle(IntPtr handle);
-        int GetService(ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object service);
+        [PreserveSig] int Initialize(int shareMode, uint streamFlags, long bufferDuration, long periodicity, IntPtr format, IntPtr sessionGuid);
+        [PreserveSig] int GetBufferSize(out uint frames);
+        [PreserveSig] int GetStreamLatency(out long latency);
+        [PreserveSig] int GetCurrentPadding(out uint frames);
+        [PreserveSig] int IsFormatSupported(int shareMode, IntPtr format, out IntPtr closest);
+        [PreserveSig] int GetMixFormat(out IntPtr format);
+        [PreserveSig] int GetDevicePeriod(out long defaultPeriod, out long minimumPeriod);
+        [PreserveSig] int Start();
+        [PreserveSig] int Stop();
+        [PreserveSig] int Reset();
+        [PreserveSig] int SetEventHandle(IntPtr handle);
+        [PreserveSig] int GetService(ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object service);
     }
 
     [ComImport, Guid("F294ACFC-3146-4483-A7BF-ADDCA7C260E2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IAudioRenderClient
     {
-        int GetBuffer(uint frames, out IntPtr data);
-        int ReleaseBuffer(uint frames, uint flags);
+        [PreserveSig] int GetBuffer(uint frames, out IntPtr data);
+        [PreserveSig] int ReleaseBuffer(uint frames, uint flags);
     }
 
     /// <summary>Audio endpoints: the one of a given device, the defaults, and keeping the defaults.</summary>
@@ -4194,33 +4436,47 @@ namespace PS5GameLauncher
             return new Guid(buf);
         }
 
+        static void ReleaseCom(object o)
+        {
+            if (o != null) try { Marshal.ReleaseComObject(o); } catch { }
+        }
+
         static IPropertyStore Store(IMMDevice d)
         {
             IntPtr ps;
             if (d.OpenPropertyStore(0, out ps) != 0 || ps == IntPtr.Zero) return null;
-            return (IPropertyStore)Marshal.GetObjectForIUnknown(ps);
+            try { return (IPropertyStore)Marshal.GetObjectForIUnknown(ps); }
+            finally { Marshal.Release(ps); }
         }
 
         public static string Name(IMMDevice d)
         {
             var store = Store(d);
             if (store == null) return "";
-            var key = new PROPERTYKEY { fmtid = NameKey, pid = 14 };
-            PROPVARIANT v;
-            if (store.GetValue(ref key, out v) != 0) return "";
-            try { return v.vt == 31 ? Marshal.PtrToStringUni(v.p) : ""; }
-            finally { PropVariantClear(ref v); }
+            try
+            {
+                var key = new PROPERTYKEY { fmtid = NameKey, pid = 14 };
+                PROPVARIANT v;
+                if (store.GetValue(ref key, out v) != 0) return "";
+                try { return v.vt == 31 ? Marshal.PtrToStringUni(v.p) : ""; }
+                finally { PropVariantClear(ref v); }
+            }
+            finally { ReleaseCom(store); }
         }
 
         static Guid? Container(IMMDevice d)
         {
             var store = Store(d);
             if (store == null) return null;
-            var key = new PROPERTYKEY { fmtid = ContainerKey, pid = 2 };
-            PROPVARIANT v;
-            if (store.GetValue(ref key, out v) != 0) return null;
-            try { return v.vt == 72 /* VT_CLSID */ && v.p != IntPtr.Zero ? (Guid?)(Guid)Marshal.PtrToStructure(v.p, typeof(Guid)) : null; }
-            finally { PropVariantClear(ref v); }
+            try
+            {
+                var key = new PROPERTYKEY { fmtid = ContainerKey, pid = 2 };
+                PROPVARIANT v;
+                if (store.GetValue(ref key, out v) != 0) return null;
+                try { return v.vt == 72 /* VT_CLSID */ && v.p != IntPtr.Zero ? (Guid?)(Guid)Marshal.PtrToStructure(v.p, typeof(Guid)) : null; }
+                finally { PropVariantClear(ref v); }
+            }
+            finally { ReleaseCom(store); }
         }
 
         /// <summary>The playback endpoint of the physical device a HID device path belongs to.</summary>
@@ -4229,20 +4485,28 @@ namespace PS5GameLauncher
             var container = ContainerOf(hidPath);
             if (container == null) return null;
             var en = (IMMDeviceEnumerator)new MMDeviceEnumerator();
-            IMMDeviceCollection col;
-            if (en.EnumAudioEndpoints(0 /* render */, 1 /* active */, out col) != 0) return null;
-            uint count;
-            col.GetCount(out count);
-            for (uint i = 0; i < count; i++)
+            IMMDeviceCollection col = null;
+            try
             {
-                IMMDevice d;
-                if (col.Item(i, out d) != 0) continue;
-                if (Container(d) != container) continue;
-                string id;
-                d.GetId(out id);
-                return id;
+                if (en.EnumAudioEndpoints(0 /* render */, 1 /* active */, out col) != 0 || col == null) return null;
+                uint count;
+                col.GetCount(out count);
+                for (uint i = 0; i < count; i++)
+                {
+                    IMMDevice d;
+                    if (col.Item(i, out d) != 0 || d == null) continue;
+                    try
+                    {
+                        if (Container(d) != container) continue;
+                        string id;
+                        d.GetId(out id);
+                        return id;
+                    }
+                    finally { ReleaseCom(d); }
+                }
+                return null;
             }
-            return null;
+            finally { ReleaseCom(col); ReleaseCom(en); }
         }
 
         /// <summary>Default playback endpoint per role (console, multimedia, communications).</summary>
@@ -4250,11 +4514,19 @@ namespace PS5GameLauncher
         {
             var ids = new string[3];
             var en = (IMMDeviceEnumerator)new MMDeviceEnumerator();
-            for (int role = 0; role < 3; role++)
+            try
             {
-                IMMDevice d;
-                if (en.GetDefaultAudioEndpoint(0, role, out d) == 0) d.GetId(out ids[role]);
+                for (int role = 0; role < 3; role++)
+                {
+                    IMMDevice d;
+                    if (en.GetDefaultAudioEndpoint(0, role, out d) == 0 && d != null)
+                    {
+                        try { d.GetId(out ids[role]); }
+                        finally { ReleaseCom(d); }
+                    }
+                }
             }
+            finally { ReleaseCom(en); }
             return ids;
         }
 
@@ -4268,24 +4540,32 @@ namespace PS5GameLauncher
             if (before == null) return;
             new Thread(() =>
             {
-                var until = Environment.TickCount + 15000;
-                while (Environment.TickCount - until < 0)
+                var until = Pad.NowMs() + 15000;
+                while (Pad.NowMs() < until)
                 {
                     Thread.Sleep(200);
+                    IMMDeviceEnumerator en = null;
+                    IPolicyConfig pc = null;
                     try
                     {
-                        var en = (IMMDeviceEnumerator)new MMDeviceEnumerator();
+                        en = (IMMDeviceEnumerator)new MMDeviceEnumerator();
                         for (int role = 0; role < 3; role++)
                         {
                             IMMDevice d;
                             string id;
-                            if (before[role] == null || en.GetDefaultAudioEndpoint(0, role, out d) != 0) continue;
-                            d.GetId(out id);
-                            if (id == before[role] || Name(d).IndexOf("DualSense", StringComparison.OrdinalIgnoreCase) < 0) continue;
-                            ((IPolicyConfig)new PolicyConfigClient()).SetDefaultEndpoint(before[role], role);
+                            if (before[role] == null || en.GetDefaultAudioEndpoint(0, role, out d) != 0 || d == null) continue;
+                            try
+                            {
+                                d.GetId(out id);
+                                if (id == before[role] || Name(d).IndexOf("DualSense", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                                if (pc == null) pc = (IPolicyConfig)new PolicyConfigClient();
+                                pc.SetDefaultEndpoint(before[role], role);
+                            }
+                            finally { ReleaseCom(d); }
                         }
                     }
                     catch { }
+                    finally { ReleaseCom(pc); ReleaseCom(en); }
                 }
             }) { IsBackground = true, Name = "keep-default-output" }.Start();
         }
@@ -4422,11 +4702,13 @@ namespace PS5GameLauncher
         void Run()
         {
             IAudioClient client = null;
+            IMMDeviceEnumerator en = null;
+            IMMDevice dev = null;
+            IAudioRenderClient render = null;
             var fmt = Format();
             try
             {
-                var en = (IMMDeviceEnumerator)new MMDeviceEnumerator();
-                IMMDevice dev;
+                en = (IMMDeviceEnumerator)new MMDeviceEnumerator();
                 Marshal.ThrowExceptionForHR(en.GetDevice(endpoint, out dev));
                 var iid = typeof(IAudioClient).GUID;
                 object o;
@@ -4442,7 +4724,7 @@ namespace PS5GameLauncher
                     var riid = typeof(IAudioRenderClient).GUID;
                     object ro;
                     Marshal.ThrowExceptionForHR(client.GetService(ref riid, out ro));
-                    var render = (IAudioRenderClient)ro;
+                    render = (IAudioRenderClient)ro;
                     var chunk = new byte[size * FrameBytes];
                     Marshal.ThrowExceptionForHR(client.Start());
                     state = "playing";
@@ -4459,6 +4741,8 @@ namespace PS5GameLauncher
                         render.ReleaseBuffer((uint)(n / FrameBytes), 0);
                     }
                     client.Stop();
+                    if (render != null) { Marshal.ReleaseComObject(render); render = null; }
+                    if (client != null) { Marshal.ReleaseComObject(client); client = null; }
                 }
                 state = "stopped";
             }
@@ -4469,7 +4753,10 @@ namespace PS5GameLauncher
             finally
             {
                 Marshal.FreeHGlobal(fmt);
-                if (client != null) Marshal.ReleaseComObject(client);
+                if (render != null) try { Marshal.ReleaseComObject(render); } catch { }
+                if (client != null) try { Marshal.ReleaseComObject(client); } catch { }
+                if (dev != null) try { Marshal.ReleaseComObject(dev); } catch { }
+                if (en != null) try { Marshal.ReleaseComObject(en); } catch { }
             }
         }
 
@@ -4712,7 +4999,7 @@ namespace PS5GameLauncher
             {
                 while (!Stop)
                 {
-                    Wake.WaitOne(1000);
+                    Wake.WaitOne();
                     lock (Lock) if (mix.Pending == 0) continue;
                     timeBeginPeriod(1);
                     try { Stream(); }
@@ -4805,7 +5092,7 @@ namespace PS5GameLauncher
             {
                 while (!Stop)
                 {
-                    Wake.WaitOne(1000);
+                    Wake.WaitOne();
                     lock (Lock) if (mix.Pending == 0) continue;
                     try { Stream(); }
                     catch (Exception e)
@@ -4911,7 +5198,11 @@ namespace PS5GameLauncher
         static readonly List<string> HidSeen = new List<string>();
         static string xinputState = "not loaded";
 
-        static long Now() { return Environment.TickCount; }
+        [DllImport("kernel32")] static extern ulong GetTickCount64();
+        public static long NowMs() { return (long)GetTickCount64(); }
+        static long Now() { return (long)GetTickCount64(); }
+
+        static readonly string[] XSrc = { "x0", "x1", "x2", "x3" };
 
         // The kind of controller pressed last ("ps" for PlayStation pads read over HID), for button prompts.
         static string lastKind = "xbox";
@@ -4941,10 +5232,11 @@ namespace PS5GameLauncher
                     lastKind = src.StartsWith("h") ? "ps" : "xbox";
                     lastHd = HdSources.Contains(src);
                 }
+                var forward = Forward;
+                var released = prev & ~mask;
                 for (var i = 0; i < Bits.Length; i++)
                 {
                     var bit = Bits[i];
-                    var key = src + ":" + bit;
                     if ((pressed & bit) != 0)
                     {
                         if (bit == GUIDE) Emit("guide", null, false);
@@ -4952,22 +5244,27 @@ namespace PS5GameLauncher
                         {
                             // Create button of a PlayStation controller: the capture menu.
                             if (bit == SELECT && src.StartsWith("h")) Emit("share", null, false);
-                            if (Forward) Emit("pad", Names[i], false);
+                            if (forward) Emit("pad", Names[i], false);
                         }
                         // Held, these repeat. Square and cross too (deleting on the on-screen
                         // keyboard): the launcher drops their repeats everywhere else.
-                        if (bit <= RIGHT || bit == X || bit == CONFIRM)
+                        if (forward && (bit <= RIGHT || bit == X || bit == CONFIRM))
                         {
-                            HoldSince[key] = Now();
-                            NextRepeat[key] = Now() + 380;
+                            var key = src + ":" + bit;
+                            var t = Now();
+                            HoldSince[key] = t;
+                            NextRepeat[key] = t + 380;
                             RepeatCount[key] = 0;
                         }
                     }
-                    else if ((mask & bit) == 0 && HoldSince.ContainsKey(key))
+                    else if ((released & bit) != 0 && HoldSince.Count > 0 && (bit <= RIGHT || bit == X || bit == CONFIRM))
                     {
-                        HoldSince.Remove(key);
-                        NextRepeat.Remove(key);
-                        RepeatCount.Remove(key);
+                        var key = src + ":" + bit;
+                        if (HoldSince.Remove(key))
+                        {
+                            NextRepeat.Remove(key);
+                            RepeatCount.Remove(key);
+                        }
                     }
                 }
             }
@@ -4975,7 +5272,8 @@ namespace PS5GameLauncher
 
         // The right stick, for the launcher's pointer (the setup's web page): about
         // 30 times a second while it's pushed, then one "let go" (x = y = 0).
-        static readonly Dictionary<string, double[]> Sticks = new Dictionary<string, double[]>();
+        struct StickPos { public double X, Y; }
+        static readonly Dictionary<string, StickPos> Sticks = new Dictionary<string, StickPos>();
         static long lastStickEmit;
         static bool stickOut;
 
@@ -4985,10 +5283,10 @@ namespace PS5GameLauncher
             if (!Forward) return;
             lock (Gate)
             {
-                Sticks[src] = new[] { x, y };
+                Sticks[src] = new StickPos { X = x, Y = y };
                 // The controller pushed furthest counts.
                 double bx = 0, by = 0;
-                foreach (var v in Sticks.Values) if (v[0] * v[0] + v[1] * v[1] > bx * bx + by * by) { bx = v[0]; by = v[1]; }
+                foreach (var v in Sticks.Values) if (v.X * v.X + v.Y * v.Y > bx * bx + by * by) { bx = v.X; by = v.Y; }
                 var outNow = bx * bx + by * by > 0.15 * 0.15;
                 if (!outNow && !stickOut) return;
                 var now = Now();
@@ -5000,11 +5298,17 @@ namespace PS5GameLauncher
             }
         }
 
+        static void ClearSource(string src)
+        {
+            lock (Gate) Sticks.Remove(src);
+        }
+
         static void Repeats()
         {
             if (!Forward) return;
             lock (Gate)
             {
+                if (NextRepeat.Count == 0) return;
                 var now = Now();
                 foreach (var key in NextRepeat.Keys.ToList())
                 {
@@ -5027,8 +5331,12 @@ namespace PS5GameLauncher
         /// <summary>An Xbox controller's Share button (XboxPads): the capture menu, as a DualSense's Create button.</summary>
         public static void XboxShare()
         {
-            lastKind = "xbox";
-            Emit("share", null, false);
+            lock (Gate)
+            {
+                lastKind = "xbox";
+                lastHd = false;
+                Emit("share", null, false);
+            }
         }
 
         /// <summary>True when no button on any controller is held.</summary>
@@ -5299,6 +5607,8 @@ namespace PS5GameLauncher
             if (get == null) xinputState = "unavailable";
             var connected = new bool[4];
             var lastProbe = new long[4];
+            var lastPacket = new uint[4];
+            var hasPacket = new bool[4];
             while (true)
             {
                 var padsChanged = false;
@@ -5311,15 +5621,18 @@ namespace PS5GameLauncher
                         if (!connected[i] && Now() - lastProbe[i] < (Passthrough.ExpectingVirtual ? 150 : 2000)) continue;
                         XINPUT_STATE st;
                         var r = get(i, out st);
+                        var src = XSrc[i];
                         if (r != 0)
                         {
                             if (connected[i])
                             {
-                                Update("x" + i, 0);
+                                Update(src, 0);
+                                ClearSource(src);
                                 Passthrough.XInputSlotGone((int)i);
                                 lock (XSlots) padsChanged |= XSlots.Remove((int)i);
                             }
                             connected[i] = false;
+                            hasPacket[i] = false;
                             lastProbe[i] = Now();
                             continue;
                         }
@@ -5331,12 +5644,15 @@ namespace PS5GameLauncher
                         // Controller passthrough: games get it through a virtual pad.
                         var gp = st.Gamepad;
                         Passthrough.OnXInput((int)i, st.dwPacketNumber, gp.wButtons, gp.bLeftTrigger, gp.bRightTrigger, gp.sThumbLX, gp.sThumbLY, gp.sThumbRX, gp.sThumbRY);
-                        var b = st.Gamepad.wButtons;
+                        if (hasPacket[i] && st.dwPacketNumber == lastPacket[i]) continue;
+                        hasPacket[i] = true;
+                        lastPacket[i] = st.dwPacketNumber;
+                        var b = gp.wButtons;
                         var m = 0;
-                        if ((b & 0x0001) != 0 || st.Gamepad.sThumbLY > 16000) m |= UP;
-                        if ((b & 0x0002) != 0 || st.Gamepad.sThumbLY < -16000) m |= DOWN;
-                        if ((b & 0x0004) != 0 || st.Gamepad.sThumbLX < -16000) m |= LEFT;
-                        if ((b & 0x0008) != 0 || st.Gamepad.sThumbLX > 16000) m |= RIGHT;
+                        if ((b & 0x0001) != 0 || gp.sThumbLY > 16000) m |= UP;
+                        if ((b & 0x0002) != 0 || gp.sThumbLY < -16000) m |= DOWN;
+                        if ((b & 0x0004) != 0 || gp.sThumbLX < -16000) m |= LEFT;
+                        if ((b & 0x0008) != 0 || gp.sThumbLX > 16000) m |= RIGHT;
                         if ((b & 0x0010) != 0) m |= OPTIONS;
                         if ((b & 0x0020) != 0) m |= SELECT;
                         if ((b & 0x0100) != 0) m |= L1;
@@ -5344,14 +5660,14 @@ namespace PS5GameLauncher
                         if ((b & 0x0400) != 0) m |= GUIDE;
                         if ((b & 0x0040) != 0) m |= L3;
                         if ((b & 0x0080) != 0) m |= R3;
-                        if (st.Gamepad.bLeftTrigger > 128) m |= L2;
-                        if (st.Gamepad.bRightTrigger > 128) m |= R2;
+                        if (gp.bLeftTrigger > 128) m |= L2;
+                        if (gp.bRightTrigger > 128) m |= R2;
                         if ((b & 0x1000) != 0) m |= CONFIRM;
                         if ((b & 0x2000) != 0) m |= BACK;
                         if ((b & 0x4000) != 0) m |= X;
                         if ((b & 0x8000) != 0) m |= Y;
-                        Update("x" + i, m);
-                        Stick("x" + i, st.Gamepad.sThumbRX / 32768.0, -st.Gamepad.sThumbRY / 32768.0);
+                        Update(src, m);
+                        Stick(src, gp.sThumbRX / 32768.0, -gp.sThumbRY / 32768.0);
                     }
                 }
                 Repeats();
@@ -6208,19 +6524,28 @@ namespace PS5GameLauncher
             return all;
         }
 
+        static Dictionary<string, string> BuildDevices()
+        {
+            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            for (var c = 'A'; c <= 'Z'; c++)
+            {
+                var sb = new StringBuilder(512);
+                if (QueryDosDevice(c + ":", sb, sb.Capacity) > 0) map[sb.ToString()] = c + ":";
+            }
+            return map;
+        }
+
         static string ToDos(string nt)
         {
-            if (devices == null)
+            var map = devices;
+            if (map == null) map = devices = BuildDevices();
+            foreach (var kv in map)
             {
-                var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                for (var c = 'A'; c <= 'Z'; c++)
-                {
-                    var sb = new StringBuilder(512);
-                    if (QueryDosDevice(c + ":", sb, sb.Capacity) > 0) map[sb.ToString()] = c + ":";
-                }
-                devices = map;
+                if (nt.StartsWith(kv.Key + "\\", StringComparison.OrdinalIgnoreCase)) return kv.Value + nt.Substring(kv.Key.Length);
             }
-            foreach (var kv in devices)
+            // Refresh once on miss so drives plugged in after startup resolve properly.
+            map = devices = BuildDevices();
+            foreach (var kv in map)
             {
                 if (nt.StartsWith(kv.Key + "\\", StringComparison.OrdinalIgnoreCase)) return kv.Value + nt.Substring(kv.Key.Length);
             }
@@ -6468,6 +6793,7 @@ namespace PS5GameLauncher
                     var interop = (IGraphicsCaptureItemInterop)System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeMarshal.GetActivationFactory(typeof(Windows.Graphics.Capture.GraphicsCaptureItem));
                     var iid = ItemIid;
                     var p = interop.CreateForWindow(h, ref iid);
+                    if (p == IntPtr.Zero) return null;
                     Windows.Graphics.Capture.GraphicsCaptureItem item;
                     try { item = (Windows.Graphics.Capture.GraphicsCaptureItem)Marshal.GetObjectForIUnknown(p); }
                     finally { Marshal.Release(p); }
@@ -6480,8 +6806,8 @@ namespace PS5GameLauncher
                         try { session.IsBorderRequired = false; } catch { }
                         session.StartCapture();
                         Windows.Graphics.Capture.Direct3D11CaptureFrame frame;
-                        var until = Environment.TickCount + 700;
-                        while ((frame = pool.TryGetNextFrame()) == null && Environment.TickCount < until) Thread.Sleep(4);
+                        var until = Pad.NowMs() + 700;
+                        while ((frame = pool.TryGetNextFrame()) == null && Pad.NowMs() < until) Thread.Sleep(4);
                         if (frame == null) return null;
                         using (frame)
                         {
@@ -6502,7 +6828,7 @@ namespace PS5GameLauncher
                 }
                 catch
                 {
-                    device = null; // a lost device (driver reset) is made again next time
+                    if (device != null) { try { device.Dispose(); } catch { } device = null; } // a lost device (driver reset) is made again next time
                     throw;
                 }
             }
@@ -6545,7 +6871,8 @@ namespace PS5GameLauncher
                 t.ScaledWidth = sw;
                 t.ScaledHeight = sh;
                 // Bounds are in the scaled picture.
-                uint x = (uint)Math.Floor(crop.L * s), y = (uint)Math.Floor(crop.T * s);
+                uint x = Math.Min(sw - 1, (uint)Math.Max(0, Math.Floor(crop.L * s)));
+                uint y = Math.Min(sh - 1, (uint)Math.Max(0, Math.Floor(crop.T * s)));
                 t.Bounds = new Windows.Graphics.Imaging.BitmapBounds
                 {
                     X = x,
@@ -6609,23 +6936,39 @@ namespace PS5GameLauncher
             return new RECT { L = 0, T = 0, R = 1920, B = 1080 };
         }
 
+        [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out int val, int size);
+
+        static bool IsCloaked(IntPtr h)
+        {
+            int cloaked = 0;
+            return DwmGetWindowAttribute(h, 14 /* DWMWA_CLOAKED */, out cloaked, 4) == 0 && cloaked != 0;
+        }
+
         public static object Get()
         {
             var h = GetForegroundWindow();
             if (h == IntPtr.Zero) return null;
-            uint pid;
-            GetWindowThreadProcessId(h, out pid);
-            RECT r;
-            GetWindowRect(h, out r);
-            var m = MonitorRect(h);
-            return new Dictionary<string, object>
+            var old = SetThreadDpiAwarenessContext(new IntPtr(-4)); // per-monitor v2 physical pixels
+            try
             {
-                { "hwnd", h.ToInt64() },
-                { "pid", (int)pid },
-                { "x", r.L }, { "y", r.T }, { "w", r.R - r.L }, { "h", r.B - r.T },
-                { "mw", m.R - m.L }, { "mh", m.B - m.T },
-                { "name", SafeName((int)pid) },
-            };
+                uint pid;
+                GetWindowThreadProcessId(h, out pid);
+                RECT r;
+                GetWindowRect(h, out r);
+                var m = MonitorRect(h);
+                return new Dictionary<string, object>
+                {
+                    { "hwnd", h.ToInt64() },
+                    { "pid", (int)pid },
+                    { "x", r.L }, { "y", r.T }, { "w", r.R - r.L }, { "h", r.B - r.T },
+                    { "mw", m.R - m.L }, { "mh", m.B - m.T },
+                    { "name", SafeName((int)pid) },
+                };
+            }
+            finally
+            {
+                if (old != IntPtr.Zero) SetThreadDpiAwarenessContext(old);
+            }
         }
 
         static string SafeName(int pid)
@@ -6644,40 +6987,50 @@ namespace PS5GameLauncher
                 .Select(d => System.IO.Path.GetFullPath(d).TrimEnd('\\').ToLowerInvariant() + "\\").ToList();
             var list = new List<object>();
             if (roots.Count == 0) return list;
-            var fg = GetForegroundWindow();
-            var paths = new Dictionary<uint, string>();
-            EnumWindowsProc cb = (h, l) =>
+            var old = SetThreadDpiAwarenessContext(new IntPtr(-4)); // per-monitor v2 physical pixels
+            try
             {
-                if (!IsWindowVisible(h) || GetWindow(h, 4 /* GW_OWNER */) != IntPtr.Zero) return true;
-                uint pid;
-                GetWindowThreadProcessId(h, out pid);
-                string path;
-                if (!paths.TryGetValue(pid, out path))
+                var fg = GetForegroundWindow();
+                var paths = new Dictionary<uint, string>();
+                EnumWindowsProc cb = (h, l) =>
                 {
-                    try { path = (Procs.ImagePath((int)pid) ?? "").ToLowerInvariant(); } catch { path = ""; }
-                    paths[pid] = path;
-                }
-                if (path.Length == 0 || !roots.Any(root => path.StartsWith(root))) return true;
-                RECT r;
-                GetWindowRect(h, out r);
-                var m = MonitorRect(h);
-                var sb = new StringBuilder(256);
-                GetWindowText(h, sb, sb.Capacity);
-                list.Add(new Dictionary<string, object>
-                {
-                    { "hwnd", h.ToInt64() },
-                    { "pid", (int)pid },
-                    { "name", System.IO.Path.GetFileNameWithoutExtension(path) },
-                    { "title", sb.ToString() },
-                    { "w", r.R - r.L }, { "h", r.B - r.T },
-                    { "mw", m.R - m.L }, { "mh", m.B - m.T },
-                    { "fg", h == fg },
-                });
-                return true;
-            };
-            EnumWindows(cb, IntPtr.Zero);
-            GC.KeepAlive(cb);
-            return list;
+                    if (!IsWindowVisible(h) || IsCloaked(h) || GetWindow(h, 4 /* GW_OWNER */) != IntPtr.Zero) return true;
+                    uint pid;
+                    GetWindowThreadProcessId(h, out pid);
+                    string path;
+                    if (!paths.TryGetValue(pid, out path))
+                    {
+                        try { path = (Procs.ImagePath((int)pid) ?? "").ToLowerInvariant(); } catch { path = ""; }
+                        paths[pid] = path;
+                    }
+                    if (path.Length == 0 || !roots.Any(root => path.StartsWith(root))) return true;
+                    RECT r;
+                    GetWindowRect(h, out r);
+                    int ww = r.R - r.L, wh = r.B - r.T;
+                    if (ww <= 0 || wh <= 0) return true;
+                    var m = MonitorRect(h);
+                    var sb = new StringBuilder(256);
+                    GetWindowText(h, sb, sb.Capacity);
+                    list.Add(new Dictionary<string, object>
+                    {
+                        { "hwnd", h.ToInt64() },
+                        { "pid", (int)pid },
+                        { "name", System.IO.Path.GetFileNameWithoutExtension(path) },
+                        { "title", sb.ToString() },
+                        { "w", ww }, { "h", wh },
+                        { "mw", m.R - m.L }, { "mh", m.B - m.T },
+                        { "fg", h == fg },
+                    });
+                    return true;
+                };
+                EnumWindows(cb, IntPtr.Zero);
+                GC.KeepAlive(cb);
+                return list;
+            }
+            finally
+            {
+                if (old != IntPtr.Zero) SetThreadDpiAwarenessContext(old);
+            }
         }
 
         [DllImport("user32")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
@@ -6697,11 +7050,12 @@ namespace PS5GameLauncher
             var h = new IntPtr(hwnd);
             if (!IsWindow(h)) return false;
             var fg = GetForegroundWindow();
-            if (fg == h) return true;
-            uint ignored;
-            var fgThread = fg == IntPtr.Zero ? 0 : GetWindowThreadProcessId(fg, out ignored);
+            if (fg == h && onto == null && !IsIconic(h)) return true;
+            uint fgPid = 0;
+            var fgThread = fg == IntPtr.Zero ? 0 : GetWindowThreadProcessId(fg, out fgPid);
             var me = GetCurrentThreadId();
-            var attached = fgThread != 0 && fgThread != me && AttachThreadInput(me, fgThread, true);
+            // Never attach to a suspended process's thread (deadlock hazard).
+            var attached = fgThread != 0 && fgThread != me && !GameWin.IsSuspended((int)fgPid) && AttachThreadInput(me, fgThread, true);
             try
             {
                 if (onto != null)
@@ -6762,6 +7116,20 @@ namespace PS5GameLauncher
         static readonly object Gate = new object();
         static readonly HashSet<int> Suspended = new HashSet<int>();
 
+        [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out int val, int size);
+        [DllImport("user32")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr ctx);
+
+        public static bool IsSuspended(int pid)
+        {
+            lock (Gate) return Suspended.Contains(pid);
+        }
+
+        static bool IsCloaked(IntPtr h)
+        {
+            int cloaked = 0;
+            return DwmGetWindowAttribute(h, 14 /* DWMWA_CLOAKED */, out cloaked, 4) == 0 && cloaked != 0;
+        }
+
         /// <summary>Visible, un-owned top-level windows of a process (by window manager only — no process handle).</summary>
         static List<IntPtr> Windows(int pid)
         {
@@ -6770,7 +7138,7 @@ namespace PS5GameLauncher
             {
                 uint owner;
                 GetWindowThreadProcessId(h, out owner);
-                if (owner == pid && IsWindowVisible(h) && GetWindow(h, 4 /* GW_OWNER */) == IntPtr.Zero) list.Add(h);
+                if (owner == pid && IsWindowVisible(h) && !IsCloaked(h) && GetWindow(h, 4 /* GW_OWNER */) == IntPtr.Zero) list.Add(h);
                 return true;
             };
             EnumWindows(cb, IntPtr.Zero);
@@ -6799,20 +7167,28 @@ namespace PS5GameLauncher
         /// <summary>The biggest visible window of a process (its game window).</summary>
         public static IntPtr MainWindow(int pid)
         {
-            IntPtr best = IntPtr.Zero;
-            long bestArea = -1;
-            foreach (var h in Windows(pid))
+            var old = SetThreadDpiAwarenessContext(new IntPtr(-4));
+            try
             {
-                RECT r;
-                GetWindowRect(h, out r);
-                long area = (long)(r.R - r.L) * (r.B - r.T);
-                if (area > bestArea)
+                IntPtr best = IntPtr.Zero;
+                long bestArea = -1;
+                foreach (var h in Windows(pid))
                 {
-                    bestArea = area;
-                    best = h;
+                    RECT r;
+                    GetWindowRect(h, out r);
+                    long area = (long)(r.R - r.L) * (r.B - r.T);
+                    if (area > bestArea)
+                    {
+                        bestArea = area;
+                        best = h;
+                    }
                 }
+                return best;
             }
-            return best;
+            finally
+            {
+                if (old != IntPtr.Zero) SetThreadDpiAwarenessContext(old);
+            }
         }
 
         /// <summary>
@@ -6825,7 +7201,11 @@ namespace PS5GameLauncher
             {
                 if (suspend == Suspended.Contains(pid)) return true;
                 var h = OpenProcess(0x0800 /* PROCESS_SUSPEND_RESUME */, false, pid);
-                if (h == IntPtr.Zero) return false;
+                if (h == IntPtr.Zero)
+                {
+                    if (!suspend) Suspended.Remove(pid); // process already gone
+                    return false;
+                }
                 try
                 {
                     var st = suspend ? NtSuspendProcess(h) : NtResumeProcess(h);
@@ -6906,14 +7286,17 @@ namespace PS5GameLauncher
         /// game: a game process; efficiency mode off then means "Windows decides",
         /// as it was before we touched it.
         /// </summary>
+        [DllImport("kernel32", SetLastError = true)] static extern bool GetExitCodeProcess(IntPtr h, out uint code);
+
         public static int Apply(IEnumerable<int> pids, bool eco, bool lower, bool trim, bool game = false)
         {
             var n = 0;
+            var access = SET_INFORMATION | QUERY_LIMITED | (trim ? SET_QUOTA : 0u);
             lock (saved)
             {
                 foreach (var pid in pids)
                 {
-                    var h = OpenProcess(SET_QUOTA | SET_INFORMATION | QUERY_LIMITED, false, pid);
+                    var h = OpenProcess(access, false, pid);
                     if (h == IntPtr.Zero) continue;
                     try
                     {
@@ -6924,7 +7307,13 @@ namespace PS5GameLauncher
                             if (eco) games.Add(pid);
                             else games.Remove(pid);
                         }
-                        SetProcessInformation(h, 4 /* ProcessPowerThrottling */, ref st, Marshal.SizeOf(typeof(PROCESS_POWER_THROTTLING_STATE)));
+                        if (!SetProcessInformation(h, 4 /* ProcessPowerThrottling */, ref st, Marshal.SizeOf(typeof(PROCESS_POWER_THROTTLING_STATE))))
+                        {
+                            // Windows 10 rejects IGNORE_TIMER_RESOLUTION (0x4): retry with EXECUTION_SPEED alone.
+                            st.ControlMask = !eco && game ? 0 : EXECUTION_SPEED;
+                            st.StateMask = eco ? EXECUTION_SPEED : 0;
+                            SetProcessInformation(h, 4, ref st, Marshal.SizeOf(typeof(PROCESS_POWER_THROTTLING_STATE)));
+                        }
                         if (eco && lower)
                         {
                             // (Lowered again before being put back: keep the first, its own.)
@@ -6965,7 +7354,16 @@ namespace PS5GameLauncher
                         saved.Remove(pid);
                         games.Remove(pid);
                     }
-                    else CloseHandle(h);
+                    else
+                    {
+                        uint exitCode;
+                        if (GetExitCodeProcess(h, out exitCode) && exitCode != 259 /* STILL_ACTIVE */)
+                        {
+                            saved.Remove(pid);
+                            games.Remove(pid);
+                        }
+                        CloseHandle(h);
+                    }
                 }
             }
             return n;
@@ -7000,44 +7398,64 @@ namespace PS5GameLauncher
             int size = 0;
             GetExtendedTcpTable(IntPtr.Zero, ref size, false, af, 4 /* TCP_TABLE_OWNER_PID_CONNECTIONS */, 0);
             if (size <= 0) return 0;
-            var buf = Marshal.AllocHGlobal(size);
-            try
+            for (int attempt = 0; attempt < 3; attempt++)
             {
-                if (GetExtendedTcpTable(buf, ref size, false, af, 4, 0) != 0) return 0;
-                int rows = Marshal.ReadInt32(buf);
-                int n = 0;
-                if (af == 2)
+                int alloc = size + 4096;
+                var buf = Marshal.AllocHGlobal(alloc);
+                try
                 {
-                    // MIB_TCPROW_OWNER_PID: state, localAddr, localPort, remoteAddr, remotePort, pid (6 x 4 bytes)
-                    for (int i = 0; i < rows; i++)
+                    int req = alloc;
+                    var err = GetExtendedTcpTable(buf, ref req, false, af, 4, 0);
+                    if (err == 122 /* ERROR_INSUFFICIENT_BUFFER */)
                     {
-                        var row = buf + 4 + i * 24;
-                        int state = Marshal.ReadInt32(row);
-                        uint remote = (uint)Marshal.ReadInt32(row + 12);
-                        int owner = Marshal.ReadInt32(row + 20);
-                        if (owner == pid && state == 5 && (remote & 0xFF) != 127) n++;
+                        size = req;
+                        continue;
                     }
+                    if (err != 0) return 0;
+                    int rows = Marshal.ReadInt32(buf);
+                    int n = 0;
+                    if (af == 2)
+                    {
+                        // MIB_TCPROW_OWNER_PID: state, localAddr, localPort, remoteAddr, remotePort, pid (6 x 4 bytes)
+                        for (int i = 0; i < rows; i++)
+                        {
+                            var row = buf + 4 + i * 24;
+                            int state = Marshal.ReadInt32(row);
+                            uint remote = (uint)Marshal.ReadInt32(row + 12);
+                            int owner = Marshal.ReadInt32(row + 20);
+                            if (owner == pid && state == 5 && (remote & 0xFF) != 127) n++;
+                        }
+                    }
+                    else
+                    {
+                        // MIB_TCP6ROW_OWNER_PID: localAddr[16], localScope, localPort, remoteAddr[16], remoteScope, remotePort, state, pid
+                        for (int i = 0; i < rows; i++)
+                        {
+                            var row = buf + 4 + i * 56;
+                            int state = Marshal.ReadInt32(row + 48);
+                            int owner = Marshal.ReadInt32(row + 52);
+                            if (owner != pid || state != 5) continue;
+                            bool loopback = true;
+                            for (int b = 0; b < 15; b++) if (Marshal.ReadByte(row + 24 + b) != 0) { loopback = false; break; }
+                            if (Marshal.ReadByte(row + 24 + 15) != 1) loopback = false;
+                            // Also skip IPv4-mapped loopback ::ffff:127.x.x.x (local IPC).
+                            if (!loopback && Marshal.ReadByte(row + 24 + 10) == 0xFF && Marshal.ReadByte(row + 24 + 11) == 0xFF && Marshal.ReadByte(row + 24 + 12) == 127)
+                            {
+                                bool zeros = true;
+                                for (int b = 0; b < 10; b++) if (Marshal.ReadByte(row + 24 + b) != 0) { zeros = false; break; }
+                                if (zeros) loopback = true;
+                            }
+                            if (!loopback) n++;
+                        }
+                    }
+                    return n;
                 }
-                else
+                finally
                 {
-                    // MIB_TCP6ROW_OWNER_PID: localAddr[16], localScope, localPort, remoteAddr[16], remoteScope, remotePort, state, pid
-                    for (int i = 0; i < rows; i++)
-                    {
-                        var row = buf + 4 + i * 56;
-                        int state = Marshal.ReadInt32(row + 48);
-                        int owner = Marshal.ReadInt32(row + 52);
-                        bool loopback = true;
-                        for (int b = 0; b < 15; b++) if (Marshal.ReadByte(row + 24 + b) != 0) { loopback = false; break; }
-                        if (Marshal.ReadByte(row + 24 + 15) != 1) loopback = false;
-                        if (owner == pid && state == 5 && !loopback) n++;
-                    }
+                    Marshal.FreeHGlobal(buf);
                 }
-                return n;
             }
-            finally
-            {
-                Marshal.FreeHGlobal(buf);
-            }
+            return 0;
         }
     }
 }

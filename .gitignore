@@ -45,3 +45,6 @@ renderer/media/ps5boot/
 # Local tools and notes - not published
 simulate/
 docs/ps5-parity.md
+
+# The SteamGridDB proxy (Cloudflare Worker, see src-tauri/src/sgdb.rs) - kept out of the repo
+cloudflare/sgdb-proxy/

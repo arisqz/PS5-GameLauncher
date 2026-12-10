@@ -32,17 +32,31 @@ function liftRow(row) {
 }
 
 /** The overlay both use: the dimmed screen and the lifted row. */
-function mount(anchor, cls, extra, handle) {
+function mount(anchor, cls, extra, handle, onClose = null) {
   const dim = h('div', { class: 'psel-dim' });
   const keep = liftRow(anchor);
   const root = h('div', { class: `overlay psel-overlay ${cls}` }, dim, keep, ...extra);
   anchor.classList.add('psel-src');
-  const ctl = mountOverlay(root, handle, { closeDelay: 110, onClose: () => anchor.classList.remove('psel-src') });
+  let raf = 0;
+  let closed = false;
+  const readyTimer = setTimeout(() => !closed && root.classList.add('ready'), 170);
+  const ctl = mountOverlay(root, handle, {
+    closeDelay: 110,
+    onClose: () => {
+      closed = true;
+      clearTimeout(readyTimer);
+      if (raf) cancelAnimationFrame(raf);
+      raf = 0;
+      anchor.classList.remove('psel-src');
+      if (onClose) onClose();
+    },
+  });
   // The row can still be settling (the one above closing its description, the
   // list scrolling): the copy follows it until it's gone.
   let last = '';
   const follow = () => {
-    if (!root.isConnected) return;
+    raf = 0;
+    if (closed || !root.isConnected) return;
     if (anchor.isConnected) {
       const r = anchor.getBoundingClientRect();
       const at = `${r.left}|${r.top}|${r.width}|${r.height}`;
@@ -51,11 +65,9 @@ function mount(anchor, cls, extra, handle) {
         Object.assign(keep.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
       }
     }
-    requestAnimationFrame(follow);
+    raf = requestAnimationFrame(follow);
   };
-  requestAnimationFrame(follow);
-  // The focus ring of what's chosen lights up once the rest has come in.
-  setTimeout(() => root.classList.add('ready'), 170);
+  raf = requestAnimationFrame(follow);
   return { root, dim, keep, ctl };
 }
 
@@ -80,17 +92,28 @@ export function selectMenu({ anchor, items, index = 0 }) {
       })
     );
     list.append(...els);
-    const { root, dim, ctl } = mount(anchor, 'is-select', [panel], (action) => {
-      if (action === 'up' || action === 'down') {
-        if (nav.move(action === 'up' ? -1 : 1)) sfx.move();
-        else sfx.bump();
-      } else if (action === 'confirm') choose(nav.index);
-      else if (action === 'back' || action === 'options') {
-        sfx.back();
-        finish(null);
+    const { root, dim, ctl } = mount(
+      anchor,
+      'is-select',
+      [panel],
+      (action) => {
+        if (action === 'up' || action === 'down') {
+          if (nav.move(action === 'up' ? -1 : 1)) sfx.move();
+          else sfx.bump();
+        } else if (action === 'confirm') choose(nav.index);
+        else if (action === 'back' || action === 'options') {
+          sfx.back();
+          finish(null);
+        }
+        return true;
+      },
+      () => {
+        if (!done) {
+          done = true;
+          resolve(null);
+        }
       }
-      return true;
-    });
+    );
     dim.addEventListener('click', () => {
       sfx.back();
       finish(null);
@@ -159,16 +182,27 @@ export function adjustSlider({ anchor, value, min = 0, max = 100, step = 5, unit
   return new Promise((resolve) => {
     let v = value;
     let done = false;
-    const { root, dim, keep, ctl } = mount(anchor, 'is-slider', [], (action) => {
-      if (action === 'left' || action === 'down') set(v - step);
-      else if (action === 'right' || action === 'up') set(v + step);
-      else if (action === 'confirm' || action === 'back' || action === 'options') {
-        if (action === 'confirm') sfx.select();
-        else sfx.back();
-        finish();
+    const { root, dim, keep, ctl } = mount(
+      anchor,
+      'is-slider',
+      [],
+      (action) => {
+        if (action === 'left' || action === 'down') set(v - step);
+        else if (action === 'right' || action === 'up') set(v + step);
+        else if (action === 'confirm' || action === 'back' || action === 'options') {
+          if (action === 'confirm') sfx.select();
+          else sfx.back();
+          finish();
+        }
+        return true;
+      },
+      () => {
+        if (!done) {
+          done = true;
+          resolve(v);
+        }
       }
-      return true;
-    });
+    );
     const slider = keep.querySelector('.ps-slider');
     const render = () => {
       const p = ((v - min) / (max - min || 1)) * 100;

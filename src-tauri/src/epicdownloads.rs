@@ -109,8 +109,13 @@ pub fn start(app: &AppHandle) {
             if GEN.load(Ordering::SeqCst) != gen || STOPPED.load(Ordering::SeqCst) {
                 return;
             }
-            let _ = tauri::async_runtime::spawn_blocking(read_log).await;
-            let busy = launcher_running(&app) && STATE.lock().unwrap().products.values().any(|p| matches!(status_of(&p.state), Some("downloading" | "installing" | "queued")));
+            let running = launcher_running(&app);
+            let has_active = STATE.lock().unwrap().products.values().any(|p| status_of(&p.state).is_some());
+            // Skip log directory scans when Epic Games Launcher isn't running and no download is tracked.
+            if running || has_active {
+                let _ = tauri::async_runtime::spawn_blocking(read_log).await;
+            }
+            let busy = running && STATE.lock().unwrap().products.values().any(|p| matches!(status_of(&p.state), Some("downloading" | "installing" | "queued")));
             if busy {
                 sample_io(&app).await;
             } else {
@@ -118,9 +123,18 @@ pub fn start(app: &AppHandle) {
                 s.samples.clear();
                 s.speed = 0.0;
             }
-            announce(&app);
-            publish(&app);
-            tokio::time::sleep(Duration::from_millis(if busy { BUSY_POLL } else { IDLE_POLL })).await;
+            if running || has_active {
+                announce(&app);
+                publish(&app);
+            }
+            let wait_ms = if busy {
+                BUSY_POLL
+            } else if crate::games::asleep(&app) {
+                30_000
+            } else {
+                IDLE_POLL
+            };
+            tokio::time::sleep(Duration::from_millis(wait_ms)).await;
         }
     });
 }
@@ -147,35 +161,65 @@ fn newest_log() -> Option<PathBuf> {
         .map(|(_, p)| p)
 }
 
-/// Reads what the launcher wrote since the last look (a new log: its last FIRST_READ bytes).
+/// Reads what the launcher wrote since the last look (a new log: its last FIRST_READ bytes),
+/// streaming lines with a 64 KB BufReader outside the STATE mutex to avoid large memory spikes.
 fn read_log() {
+    use std::io::BufRead;
     let Some(file) = newest_log() else { return };
     let len = fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
+    let (reset, start_pos) = {
+        let s = STATE.lock().unwrap();
+        let reset = s.log.as_ref() != Some(&file) || len < s.pos;
+        let pos = if reset { len.saturating_sub(FIRST_READ) } else { s.pos };
+        (reset, pos)
+    };
+    if !reset && len <= start_pos {
+        return;
+    }
+    let from = if len.saturating_sub(start_pos) > FIRST_READ { len - FIRST_READ } else { start_pos };
+    let Ok(mut f) = fs::File::open(&file) else { return };
+    if f.seek(SeekFrom::Start(from)).is_err() {
+        return;
+    }
+    let mut reader = std::io::BufReader::with_capacity(64 * 1024, f.take(len - from));
+    let mut lines: Vec<String> = Vec::new();
+    let mut raw = Vec::new();
+    let mut consumed = 0u64;
+    let mut first_line = from > 0 && (reset || from > start_pos);
+    loop {
+        raw.clear();
+        let Ok(n) = reader.read_until(b'\n', &mut raw) else { break };
+        if n == 0 || !raw.ends_with(b"\n") {
+            break; // partial trailing line stays for next read
+        }
+        consumed += n as u64;
+        if first_line {
+            first_line = false;
+            continue;
+        }
+        let line = String::from_utf8_lossy(&raw);
+        let trimmed = line.trim_end_matches(['\r', '\n']);
+        if trimmed.contains("category=Library.ProductStateChanged")
+            || trimmed.contains("category=Download.InstallPrepared")
+            || trimmed.contains("category=Download.UpdatePrepared")
+            || trimmed.contains("category=Download.Started")
+            || trimmed.contains("category=Download.Paused")
+            || trimmed.contains("category=Download.Ended")
+        {
+            lines.push(trimmed.to_string());
+        }
+    }
     let mut s = STATE.lock().unwrap();
-    if s.log.as_ref() != Some(&file) || len < s.pos {
-        // The launcher started again (a new log): what the old one said is over.
-        s.log = Some(file.clone());
-        s.pos = len.saturating_sub(FIRST_READ);
+    if reset {
+        s.log = Some(file);
+        s.pos = from + consumed;
         s.products.clear();
         s.attempts.clear();
         s.live.clear();
+    } else if consumed > 0 {
+        s.pos = from + consumed;
     }
-    if len <= s.pos {
-        return;
-    }
-    let Ok(mut f) = fs::File::open(&file) else { return };
-    if f.seek(SeekFrom::Start(s.pos)).is_err() {
-        return;
-    }
-    let mut buf = Vec::with_capacity((len - s.pos) as usize);
-    if f.take(len - s.pos).read_to_end(&mut buf).is_err() {
-        return;
-    }
-    // Whole lines only: the rest is read next time.
-    let Some(end) = buf.iter().rposition(|&b| b == b'\n') else { return };
-    s.pos += end as u64 + 1;
-    let text = String::from_utf8_lossy(&buf[..end]);
-    for line in text.lines() {
+    for line in &lines {
         parse_line(&mut s, line);
     }
 }
@@ -223,7 +267,7 @@ fn parse_line(s: &mut State, line: &str) {
     if line.contains("category=Library.ProductStateChanged") {
         let (Some(key), Some(state)) = (f.get("app_id"), f.get("new_state")) else { return };
         let p = s.products.entry(key.to_string()).or_default();
-        if !matches!(status_of(&p.state), Some(_)) {
+        if status_of(&p.state).is_none() {
             // Something new starts: forget the last download's numbers.
             *p = Product { since: at, ..Default::default() };
         }
@@ -300,7 +344,7 @@ async fn sample_io(app: &AppHandle) {
 /// samples taken around then, or (it started before we looked) everything
 /// but what the session's other downloads fetched.
 fn anchor(s: &State, key: &str, p: &Product, io: Io) -> Live {
-    let before = s.samples.iter().filter(|x| x.pid == io.pid && x.t <= p.prepared_at).last();
+    let before = s.samples.iter().filter(|x| x.pid == io.pid && x.t <= p.prepared_at).next_back();
     let after = s.samples.iter().find(|x| x.pid == io.pid && x.t >= p.prepared_at);
     if let (Some(a), Some(b)) = (before, after) {
         if b.t - a.t <= 10000 {
@@ -318,7 +362,14 @@ pub fn items(app: &AppHandle) -> Vec<Value> {
     if !available() || !STATE.lock().unwrap().products.values().any(|p| status_of(&p.state).is_some()) {
         return Vec::new();
     }
-    let games = library::games(app);
+    // Look up only the lightweight fields of matching Epic games without cloning all of library.json.
+    let epic_games: HashMap<String, (String, bool)> = library::with_games(app, |games| {
+        games
+            .iter()
+            .filter(|g| g["source"] == "epic")
+            .filter_map(|g| Some((g["id"].as_str()?.to_string(), (g["name"].as_str().unwrap_or("").to_string(), g["installed"] != false))))
+            .collect()
+    });
     let running = launcher_running(app);
     let mut s = STATE.lock().unwrap();
     let mut out = Vec::new();
@@ -334,7 +385,7 @@ pub fn items(app: &AppHandle) -> Vec<Value> {
         let app_name = key.rsplit(':').next().unwrap_or("");
         let id = format!("epic-{app_name}");
         // Add-ons and other parts of a game have no tile of their own.
-        let Some(game) = games.iter().find(|g| g["id"] == id.as_str()) else { continue };
+        let Some((game_name, game_installed)) = epic_games.get(&id) else { continue };
         if !running && status != "paused" {
             status = "paused"; // the launcher closed in the middle: it picks up again when it starts
         }
@@ -369,12 +420,12 @@ pub fn items(app: &AppHandle) -> Vec<Value> {
             // Paused or queued again: where it got to.
             done = lv.last.min(p.total);
         }
-        let install = p.install || game["installed"] == false;
+        let install = p.install || !*game_installed;
         out.push(json!({
             "appid": format!("epic:{app_name}"),
             "source": "epic",
-            "gameId": game["id"],
-            "name": game["name"],
+            "gameId": id,
+            "name": game_name,
             "status": status,
             "phase": phase,
             "install": install,

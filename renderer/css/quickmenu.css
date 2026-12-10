@@ -135,7 +135,7 @@ html[data-appearance="ps2"] .qm.has-art .qm-hints {
 
 /* In and out with the menu (the PS5's 0.3 s, Blast). */
 .qm-card.anim {
-  animation: qmCardIn 0.3s var(--ps5-blast) both;
+  animation: qmCardIn 0.3s var(--ps5-blast) backwards;
 }
 
 .qm.closing .qm-card {
@@ -354,7 +354,7 @@ html[data-appearance="ps2"] .qm.has-art .qm-hints {
   padding: 2rem;
   pointer-events: auto;
   box-shadow: 0 2rem 6rem rgba(0, 0, 0, 0.55);
-  animation: panelRise 0.3s var(--ps5-blast) both, panelFade 0.25s var(--ps5-blast) 0.05s both;
+  animation: panelRise 0.3s var(--ps5-blast) backwards, panelFade 0.25s var(--ps5-blast) 0.05s backwards;
 }
 
 /* As the PS5's function cards (from its code): in, a fade of 0.25 s after
@@ -1809,7 +1809,7 @@ html.font-sst .qm-panel:not(.gamebase) .qp-section {
 
 /* Another Social tab: its content fades in 0.11 s later over 0.21 s (Settings' tabs, measured on the PS5). */
 .gb-main.swap {
-  animation: listIn 0.21s linear 0.11s both;
+  animation: listIn 0.21s linear 0.11s backwards;
 }
 
 .gb-rail {

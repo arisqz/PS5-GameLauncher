@@ -370,16 +370,26 @@ fn proc_kind(pid: u32) -> String {
     use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
     unsafe {
         let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return String::new() };
-        let mut buf = vec![0u8; 8192];
+        let mut buf = vec![0u64; 1024];
         let mut len = 0u32;
         // ProcessCommandLineInformation (60): a UNICODE_STRING and its text.
-        let st = NtQueryInformationProcess(h, PROCESSINFOCLASS(60), buf.as_mut_ptr() as *mut _, buf.len() as u32, &mut len);
+        let byte_len = buf.len() * std::mem::size_of::<u64>();
+        let st = NtQueryInformationProcess(h, PROCESSINFOCLASS(60), buf.as_mut_ptr() as *mut _, byte_len as u32, &mut len);
         let _ = CloseHandle(h);
         if st.is_err() {
             return String::new();
         }
         let us = &*(buf.as_ptr() as *const UNICODE_STRING);
-        let cmd = String::from_utf16_lossy(std::slice::from_raw_parts(us.Buffer.0, us.Length as usize / 2));
+        if us.Buffer.0.is_null() || us.Length == 0 {
+            return String::new();
+        }
+        let start = buf.as_ptr() as usize;
+        let ptr = us.Buffer.0 as usize;
+        let bytes = us.Length as usize;
+        if ptr < start || ptr.saturating_add(bytes) > start + byte_len {
+            return String::new();
+        }
+        let cmd = String::from_utf16_lossy(std::slice::from_raw_parts(us.Buffer.0, bytes / 2));
         let kind = cmd.split(" --").find_map(|a| a.strip_prefix("type=")).map(|s| s.trim_matches('"').to_string());
         match kind {
             Some(k) if k == "utility" => cmd.split(" --").find_map(|a| a.strip_prefix("utility-sub-type=")).map(|s| format!("utility:{}", s.rsplit('.').nth(1).unwrap_or(s))).unwrap_or(k),
@@ -395,8 +405,8 @@ fn system_times() -> Option<(u64, u64)> {
     let (mut i, mut k, mut u) = (FILETIME::default(), FILETIME::default(), FILETIME::default());
     unsafe { GetSystemTimes(Some(&mut i), Some(&mut k), Some(&mut u)).ok()? };
     // (busy, total): kernel time includes idle.
-    let total = ft(k) + ft(u);
-    Some((total - ft(i), total))
+    let total = ft(k).saturating_add(ft(u));
+    Some((total.saturating_sub(ft(i)), total))
 }
 
 /// GPU load per process from Windows' "GPU Engine" counters (3D engines).
@@ -409,7 +419,7 @@ unsafe impl Send for Gpu {}
 impl Gpu {
     fn open() -> Option<Gpu> {
         use windows::core::w;
-        use windows::Win32::System::Performance::{PdhAddEnglishCounterW, PdhCollectQueryData, PdhOpenQueryW, PDH_HCOUNTER, PDH_HQUERY};
+        use windows::Win32::System::Performance::{PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhOpenQueryW, PDH_HCOUNTER, PDH_HQUERY};
         unsafe {
             let mut q = PDH_HQUERY::default();
             if PdhOpenQueryW(None, 0, &mut q) != 0 {
@@ -417,6 +427,7 @@ impl Gpu {
             }
             let mut c = PDH_HCOUNTER::default();
             if PdhAddEnglishCounterW(q, w!("\\GPU Engine(*engtype_3D)\\Utilization Percentage"), 0, &mut c) != 0 {
+                let _ = PdhCloseQuery(q);
                 return None;
             }
             PdhCollectQueryData(q);
@@ -437,7 +448,7 @@ impl Gpu {
             if size == 0 {
                 return out;
             }
-            let mut buf = vec![0u8; size as usize];
+            let mut buf = vec![0u64; (size as usize).div_ceil(8)];
             let items = buf.as_mut_ptr() as *mut PDH_FMT_COUNTERVALUE_ITEM_W;
             if PdhGetFormattedCounterArrayW(self.counter, PDH_FMT_DOUBLE, &mut size, &mut count, Some(items)) != 0 {
                 return out;
@@ -701,7 +712,7 @@ async fn trace_task(app: &AppHandle, mut rx: tokio::sync::mpsc::UnboundedReceive
     let mut url = String::new();
     for _ in 0..20 {
         tokio::time::sleep(Duration::from_millis(1000)).await;
-        if let Ok(r) = reqwest::get("http://127.0.0.1:9334/json/version").await {
+        if let Ok(r) = crate::metadata::client().get("http://127.0.0.1:9334/json/version").timeout(Duration::from_secs(2)).send().await {
             if let Ok(v) = r.json::<Value>().await {
                 url = v["webSocketDebuggerUrl"].as_str().unwrap_or("").to_string();
                 if !url.is_empty() {

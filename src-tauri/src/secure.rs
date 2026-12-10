@@ -24,8 +24,14 @@ fn dpapi(data: &[u8], protect: bool) -> Option<Vec<u8>> {
             CryptUnprotectData(&input, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out)
         };
         ok.ok()?;
-        let bytes = std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec();
-        let _ = LocalFree(Some(HLOCAL(out.pbData as *mut _)));
+        let bytes = if out.pbData.is_null() || out.cbData == 0 {
+            Vec::new()
+        } else {
+            std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec()
+        };
+        if !out.pbData.is_null() {
+            let _ = LocalFree(Some(HLOCAL(out.pbData as *mut _)));
+        }
         Some(bytes)
     }
 }

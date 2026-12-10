@@ -176,7 +176,11 @@ fn publish(app: &AppHandle, now: bool) {
     {
         let mut s = ST.lock().unwrap();
         let t = now_ms();
-        let sig = s.entries.iter().map(|e| format!("{}:{}:{}:{}", e.product, e.state, (e.done / 1e5) as u64, e.total as u64)).collect::<Vec<_>>().join(",");
+        let sig = format!(
+            "{}|{}",
+            s.entries.iter().map(|e| format!("{}:{}:{}:{}", e.product, e.state, (e.done / 1e5) as u64, e.total as u64)).collect::<Vec<_>>().join(","),
+            s.cancelled.len()
+        );
         if sig == s.last_sig || (!now && t - s.last_publish < 700) {
             return;
         }
@@ -210,17 +214,20 @@ async fn poll(app: &AppHandle) -> bool {
     let Ok(q) = sys.request("storeQueue", json!({}), 15_000).await else {
         return ST.lock().unwrap().entries.iter().any(busy);
     };
-    // The library's Xbox games, by Store ID and by package family.
-    let mut by_product: HashMap<String, (String, String)> = HashMap::new();
-    let mut by_id: HashMap<String, String> = HashMap::new();
-    for g in crate::library::games(app).into_iter().filter(|g| g["source"] == "xbox") {
-        let id = g["id"].as_str().unwrap_or("").to_string();
-        let name = g["name"].as_str().unwrap_or("").to_string();
-        if let Some(p) = g["storeId"].as_str().filter(|p| valid_product(p)) {
-            by_product.insert(p.to_uppercase(), (id.clone(), name.clone()));
+    // The library's Xbox games, by Store ID and by package family (no full library clone).
+    let (by_product, by_id): (HashMap<String, (String, String)>, HashMap<String, String>) = crate::library::with_games(app, |games| {
+        let mut by_product = HashMap::new();
+        let mut by_id = HashMap::new();
+        for g in games.iter().filter(|g| g["source"] == "xbox") {
+            let id = g["id"].as_str().unwrap_or("").to_string();
+            let name = g["name"].as_str().unwrap_or("").to_string();
+            if let Some(p) = g["storeId"].as_str().filter(|p| valid_product(p)) {
+                by_product.insert(p.to_uppercase(), (id.clone(), name.clone()));
+            }
+            by_id.insert(id, name);
         }
-        by_id.insert(id, name);
-    }
+        (by_product, by_id)
+    });
     let now = now_ms();
     let (finished, failed_now) = {
         let mut s = ST.lock().unwrap();
@@ -304,19 +311,33 @@ async fn finish(app: &AppHandle, e: Entry) {
         return;
     }
     // Windows registers the package as the item leaves the queue; give the scan a few tries.
+    // Uninstalled titles without a PFN start as "xbox-title-<titleId>" and become
+    // "xbox-<pkg>" once installed, so also match by Store ID.
     let mut installed = false;
+    let mut final_id = e.game_id.clone();
     for i in 0..4 {
         if i > 0 {
             tokio::time::sleep(Duration::from_secs(5)).await;
         }
         crate::library::scan(app, true).await;
-        installed = crate::library::find(app, &e.game_id).is_some_and(|g| g["installed"] != false);
-        if installed {
+        let hit = crate::library::with_games(app, |games| {
+            games
+                .iter()
+                .find(|g| {
+                    g["installed"] != false
+                        && (g["id"].as_str() == Some(e.game_id.as_str())
+                            || g["storeId"].as_str().is_some_and(|p| p.eq_ignore_ascii_case(&e.product)))
+                })
+                .and_then(|g| g["id"].as_str().map(str::to_string))
+        });
+        if let Some(id) = hit {
+            installed = true;
+            final_id = id;
             break;
         }
     }
     if installed {
-        notify(app, json!({ "title": if e.install { "Download complete" } else { "Update complete" }, "body": e.name, "gameId": e.game_id }));
+        notify(app, json!({ "title": if e.install { "Download complete" } else { "Update complete" }, "body": e.name, "gameId": final_id }));
     } else if e.ours && e.install {
         notify(app, json!({ "error": true, "icon": "info", "title": "Download failed", "body": format!("{} · {}", e.name, error_text(e.hresult)), "gameId": e.game_id }));
     }
@@ -472,9 +493,12 @@ pub fn start(app: &AppHandle) {
                 return;
             }
             // Only with Xbox games in the library (or something of ours in the queue).
-            let wanted = crate::launcher(&app).system.available() && (any(&app) || crate::library::games(&app).iter().any(|g| g["source"] == "xbox"));
+            // Skip idle Store WinRT polling while asleep in-game unless a download is active.
+            let has_queue = any(&app);
+            let asleep = crate::games::asleep(&app);
+            let wanted = crate::launcher(&app).system.available() && (has_queue || (!asleep && crate::library::has_source(&app, "xbox")));
             let moving = wanted && poll(&app).await;
-            let wait = if moving { FAST_MS } else { IDLE_MS };
+            let wait = if moving { FAST_MS } else if asleep { 60_000 } else { IDLE_MS };
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_millis(wait)) => {}
                 _ = WAKE.notified() => {}

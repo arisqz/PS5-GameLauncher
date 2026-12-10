@@ -91,9 +91,30 @@ function transition(from, to, params, dir) {
     setTimeout(() => el.classList.remove('anim-out', 'anim-back-out', 'anim-morph-out'), 320);
   }
   if (!to) return;
-  to.el.classList.remove('anim-out', 'anim-back-out', 'anim-in', 'anim-back-in');
-  void to.el.offsetWidth;
-  to.el.classList.add('active', dir === 'back' ? 'anim-back-in' : 'anim-in');
+  const toEl = to.el;
+  clearTimeout(toEl._inTimer);
+  if (toEl._inEnd) {
+    toEl.removeEventListener('animationend', toEl._inEnd);
+    toEl._inEnd = null;
+  }
+  toEl.classList.remove('anim-out', 'anim-back-out', 'anim-morph-out', 'anim-in', 'anim-back-in');
+  void toEl.offsetWidth;
+  const inCls = dir === 'back' ? 'anim-back-in' : 'anim-in';
+  toEl.classList.add('active', inCls);
+  // Remove the entrance animation class once viewGrow (the longer of viewFadeIn/viewGrow) finishes.
+  const clearIn = () => {
+    clearTimeout(toEl._inTimer);
+    if (toEl._inEnd) {
+      toEl.removeEventListener('animationend', toEl._inEnd);
+      toEl._inEnd = null;
+    }
+    toEl.classList.remove(inCls);
+  };
+  toEl._inEnd = (e) => {
+    if (e.target === toEl && e.animationName === 'viewGrow') clearIn();
+  };
+  toEl.addEventListener('animationend', toEl._inEnd);
+  toEl._inTimer = setTimeout(clearIn, 700);
   if (!to.usesHero) heroBg.hide();
   background.setVisible(to.usesCanvas !== false);
   to.show(params, dir);
@@ -159,7 +180,7 @@ function homeMusic() {
 
 function updateAmbient() {
   const s = state.settings;
-  const focused = (ambientReady || bootMusic) && state.window.focused !== false;
+  const focused = (ambientReady || bootMusic) && state.window.focused !== false && !state.asleep;
   // (The cold boot's own music plays even with the menu music off.)
   const own = bootMusic && !ambientReady && ps5BootMusic();
   const want = focused && (!!s.ambient || own);
@@ -177,12 +198,16 @@ function updateAmbient() {
   }
 }
 
+let mediaChecking = false;
 async function checkOtherMedia() {
+  if (mediaChecking || !mediaTimer || state.asleep) return;
+  mediaChecking = true;
   let playing = false;
   try {
     playing = !!(await api.mediaPlaying());
   } catch {}
-  if (playing === otherMedia) return;
+  mediaChecking = false;
+  if (!mediaTimer || state.asleep || playing === otherMedia) return;
   otherMedia = playing;
   updateAmbient();
 }
@@ -235,16 +260,20 @@ function applySettings() {
 }
 
 function updateClocks() {
+  if (state.asleep || document.hidden) return;
   const s = state.settings;
   const now = new Date();
   const text = now.toLocaleTimeString(language(), { hour: 'numeric', minute: '2-digit', hour12: !s.clock24 });
+  const vis = s.showClock === false ? 'hidden' : '';
   document.querySelectorAll('[data-clock]').forEach((el) => {
-    el.textContent = text;
-    el.style.visibility = s.showClock === false ? 'hidden' : '';
+    if (el.textContent !== text) el.textContent = text;
+    if (el.style.visibility !== vis) el.style.visibility = vis;
   });
 }
 
 let awaySince = 0;
+let warmPending = false;
+let warmRetryTimer = 0;
 
 /*
  * A fresh audio output made ahead, not by the first button press (making an
@@ -255,26 +284,37 @@ let awaySince = 0;
  * arrive in either order).
  */
 function warmAudio(tries = 0) {
+  if (tries === 0 && warmPending) return;
+  warmPending = true;
+  clearTimeout(warmRetryTimer);
   const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 300));
   idle(() => {
     probe('warmAudio', { asleep: !!state.asleep, focused: state.window.focused });
-    if (state.asleep) return;
-    if (state.window.focused === false) {
-      if (tries < 10) setTimeout(() => warmAudio(tries + 1), 300);
+    if (state.asleep) {
+      warmPending = false;
       return;
     }
+    if (state.window.focused === false) {
+      if (tries < 10) warmRetryTimer = setTimeout(() => warmAudio(tries + 1), 300);
+      else warmPending = false;
+      return;
+    }
+    warmPending = false;
     unlockAudio();
+    updateAmbient();
   }, { timeout: 1500 });
 }
 
 function applyWindow() {
   // Back from a game (or anything else that kept the launcher in the background
   // for a while): start with a fresh audio output.
+  let deferredAudio = false;
   if (state.window.focused === false) awaySince = awaySince || Date.now();
   else if (awaySince) {
     if (Date.now() - awaySince > 5000) {
       resetAudio();
       warmAudio();
+      deferredAudio = true;
     }
     awaySince = 0;
   }
@@ -282,7 +322,9 @@ function applyWindow() {
   document.documentElement.classList.toggle('windowed', windowed);
   document.body.classList.toggle('windowed', windowed);
   // Pause the ambient music while another app (e.g. a game) has focus.
-  updateAmbient();
+  // When returning after >5s, warmAudio() runs updateAmbient() on idle so we
+  // don't synchronously allocate AudioContext during the first return frame.
+  if (!deferredAudio) updateAmbient();
 }
 
 /* ------------------------------------------------------------------ */
@@ -356,7 +398,16 @@ async function main() {
   on('window', applyWindow);
   on('theme-music', updateAmbient);
   // In-game sleep: close the audio output (the next sound opens a fresh one).
-  on('sleep', (asleep) => (asleep ? resetAudio() : warmAudio()));
+  on('sleep', (asleep) => {
+    if (asleep) {
+      resetAudio();
+      updateAmbient();
+    } else {
+      warmAudio();
+      updateClocks();
+    }
+  });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) updateClocks(); });
   on('clock', updateClocks);
   setInterval(updateClocks, 5000);
 

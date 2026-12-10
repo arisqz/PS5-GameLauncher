@@ -155,7 +155,12 @@ let support = null;
 export function rippleSupported() {
   if (support === null) {
     try {
-      support = !!document.createElement('canvas').getContext('webgl2');
+      const gl = document.createElement('canvas').getContext('webgl2');
+      support = !!gl;
+      if (gl) {
+        const lose = gl.getExtension('WEBGL_lose_context');
+        if (lose) lose.loseContext();
+      }
     } catch {
       support = false;
     }
@@ -190,17 +195,34 @@ export function drawCover(ctx, src, box, posX = 0.5, posY = 0.5) {
  */
 export function loadImage(url, timeout = 680) {
   if (!url) return Promise.resolve(null);
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.decoding = 'async';
-    // (The art's folder allows it: a WebGL texture can't come from a tainted canvas.)
-    if (!url.startsWith('data:')) img.crossOrigin = 'anonymous';
-    img.src = url;
-    const t = setTimeout(() => resolve(img.complete && img.naturalWidth ? img : null), timeout);
-    img.decode().then(
-      () => (clearTimeout(t), resolve(img)),
-      () => (clearTimeout(t), resolve(img.complete && img.naturalWidth ? img : null))
-    );
+  const src = window.appUrl ? window.appUrl(url) : url;
+  const deadline = performance.now() + timeout;
+  const attempt = (u) =>
+    new Promise((resolve) => {
+      const rem = deadline - performance.now();
+      if (rem <= 0) return resolve(null);
+      const img = new Image();
+      img.decoding = 'async';
+      // (The art's folder allows it: a WebGL texture can't come from a tainted canvas.)
+      if (!u.startsWith('data:')) img.crossOrigin = 'anonymous';
+      let done = false;
+      const finish = (v) => {
+        if (done) return;
+        done = true;
+        clearTimeout(t);
+        resolve(v);
+      };
+      const t = setTimeout(() => finish(img.complete && img.naturalWidth ? img : null), rem);
+      img.src = u;
+      img.decode().then(
+        () => finish(img),
+        () => finish(img.complete && img.naturalWidth ? img : null)
+      );
+    });
+  return attempt(src).then((img) => {
+    if (img) return img;
+    const alt = window.appFallbackUrl ? window.appFallbackUrl(src) : null;
+    return alt ? attempt(alt) : null;
   });
 }
 
@@ -225,9 +247,13 @@ export class Ripple {
       return s;
     };
     const p = gl.createProgram();
-    gl.attachShader(p, sh(gl.VERTEX_SHADER, VS));
-    gl.attachShader(p, sh(gl.FRAGMENT_SHADER, FS));
+    const vs = sh(gl.VERTEX_SHADER, VS);
+    const fs = sh(gl.FRAGMENT_SHADER, FS);
+    gl.attachShader(p, vs);
+    gl.attachShader(p, fs);
     gl.linkProgram(p);
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
     gl.useProgram(p);
     this.u = {};

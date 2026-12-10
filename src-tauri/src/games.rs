@@ -261,16 +261,26 @@ pub fn set_occluded(app: &AppHandle, out: bool) {
     }
 }
 
-/// While the launcher isn't in front, look again every second: a game can
+/// True while the launcher is in its in-game sleep state.
+pub fn asleep(app: &AppHandle) -> bool {
+    launcher(app).games.asleep.load(Ordering::SeqCst)
+}
+
+/// While the launcher isn't in front, look again periodically: a game can
 /// go full screen (or move away) after it took the focus, and minimizing is
-/// only seen for sure once it is done.
+/// only seen for sure once it is done. Backs off while already asleep and
+/// occluded to avoid waking the process every second during gameplay.
 fn watch_occlusion(app: &AppHandle) {
     let g = &launcher(app).games;
     let gen = g.occlusion_gen.fetch_add(1, Ordering::SeqCst) + 1;
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         loop {
-            tokio::time::sleep(Duration::from_millis(1000)).await;
+            let ms = {
+                let g = &launcher(&app).games;
+                if g.asleep.load(Ordering::SeqCst) && g.occluded.load(Ordering::SeqCst) { 3000 } else { 1000 }
+            };
+            tokio::time::sleep(Duration::from_millis(ms)).await;
             let l = launcher(&app);
             if l.games.occlusion_gen.load(Ordering::SeqCst) != gen || l.games.quitting.load(Ordering::SeqCst) {
                 return;
@@ -349,6 +359,9 @@ pub fn set_sleep(app: &AppHandle, on: bool) {
             let _ = sys.request("procQos", json!({ "pids": own, "eco": false, "trim": true }), 8000).await;
         }
     });
+    if on {
+        crate::steamstore::trim_cache();
+    }
     send(app, "app:sleep", on);
 }
 
@@ -523,6 +536,9 @@ pub fn on_ended(app: &AppHandle, id: &str, minutes: i64) {
     if minutes > 0 {
         library::add_playtime(app, id, minutes);
     }
+    if l.monitor.is_empty() {
+        overlay::clear_picture(app);
+    }
     send(app, "game:exited", json!({ "id": id, "minutes": minutes, "shortLived": minutes < 1 }));
     let overlay_open = overlay::visible(app);
     let was_in_launcher = launcher_in_front(app) && !overlay_open;
@@ -677,14 +693,15 @@ pub fn set_cover(app: &AppHandle, on: bool) {
     if h == 0 || l.games.cover_on.load(Ordering::SeqCst) == on {
         return;
     }
-    l.games.cover_on.store(on, Ordering::SeqCst);
     if on {
         if !winapi::is_visible(h) || winapi::is_iconic(h) {
             return;
         }
+        l.games.cover_on.store(true, Ordering::SeqCst);
         winapi::set_topmost(h, true);
         winapi::move_top(h);
     } else {
+        l.games.cover_on.store(false, Ordering::SeqCst);
         winapi::set_topmost(h, false);
     }
 }
@@ -754,6 +771,7 @@ fn when_game_shows(app: &AppHandle, id: &str, then: impl FnOnce() + Send + 'stat
             let mut game: Option<Value> = None;
             if !dirs.is_empty() {
                 let wins = l.system.request("dirWindows", json!({ "dirs": dirs }), 4000).await.ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
+                let dir_hwnds: Vec<i64> = wins.iter().filter_map(|w| w["hwnd"].as_i64()).collect();
                 let real: Vec<Value> = wins.into_iter().filter(|w| !BOOTSTRAP.is_match(w["name"].as_str().unwrap_or("")) && n(w, "w") >= 320.0 && n(w, "h") >= 200.0).collect();
                 for w in &real {
                     first_seen.entry(w["hwnd"].as_i64().unwrap_or(0)).or_insert(now);
@@ -775,8 +793,13 @@ fn when_game_shows(app: &AppHandle, id: &str, then: impl FnOnce() + Send + 'stat
                 };
                 // Something outside the game is asking for attention (a store
                 // sign-in, an update, an anti-cheat error): stop covering it.
-                let ours = fg.as_ref().is_some_and(|f| f["hwnd"].as_i64() == Some(main_hwnd(&app) as i64));
-                let foreign = fg.as_ref().is_some_and(|f| !ours && game.is_none() && !BOOTSTRAP.is_match(f["name"].as_str().unwrap_or("")) && n(f, "w") >= 300.0 && n(f, "h") >= 200.0);
+                // Never treat our own windows, the launching game's own windows,
+                // or the Windows desktop/taskbar shell as a foreign prompt.
+                let fg_hwnd = fg.as_ref().and_then(|f| f["hwnd"].as_i64()).unwrap_or(0);
+                let ours = fg_hwnd == main_hwnd(&app) as i64 || (fg_hwnd != 0 && fg_hwnd == overlay::hwnd(&app) as i64);
+                let is_game_win = fg_hwnd != 0 && dir_hwnds.contains(&fg_hwnd);
+                let is_desktop = winapi::is_desktop_window(fg_hwnd as isize);
+                let foreign = fg.as_ref().is_some_and(|f| !ours && !is_game_win && !is_desktop && game.is_none() && !BOOTSTRAP.is_match(f["name"].as_str().unwrap_or("")) && n(f, "w") >= 300.0 && n(f, "h") >= 200.0);
                 foreign_since = if foreign { if foreign_since == 0 { now } else { foreign_since } } else { 0 };
                 if foreign_since != 0 && now - foreign_since > 3000 {
                     set_cover(&app, false);

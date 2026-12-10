@@ -179,7 +179,11 @@ pub fn by_id(id: &str) -> Option<(&'static str, &'static str)> {
 }
 
 /// The "Available Encoders" list from OBS's newest log that has one. None without one.
+/// Reads only the first 64 KB of each log (the encoder list is written near OBS startup)
+/// instead of pulling multi-megabyte session logs into RAM.
 pub fn from_obs_log(obs_dir: &Path) -> Option<Vec<String>> {
+    use std::io::Read;
+    static LINE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"(?m)^\S*\s*\t?-\s+([\w.-]+)\s+\(").unwrap());
     let dir = obs_dir.join("logs");
     let mut files: Vec<(std::path::PathBuf, std::time::SystemTime)> = fs::read_dir(&dir)
         .ok()?
@@ -187,15 +191,18 @@ pub fn from_obs_log(obs_dir: &Path) -> Option<Vec<String>> {
         .filter(|e| e.file_name().to_string_lossy().to_lowercase().ends_with(".txt"))
         .filter_map(|e| Some((e.path(), e.metadata().ok()?.modified().ok()?)))
         .collect();
-    files.sort_by(|a, b| b.1.cmp(&a.1));
-    let line = regex::Regex::new(r"(?m)^\S*\s*\t?-\s+([\w.-]+)\s+\(").unwrap();
+    files.sort_by_key(|a| std::cmp::Reverse(a.1));
     for (f, _) in files.into_iter().take(8) {
-        let Ok(bytes) = fs::read(&f) else { continue };
+        let Ok(file) = fs::File::open(&f) else { continue };
+        let mut bytes = Vec::with_capacity(65536);
+        if file.take(65536).read_to_end(&mut bytes).is_err() {
+            continue;
+        }
         let text = String::from_utf8_lossy(&bytes);
         let Some(at) = text.find("Available Encoders:") else { continue };
         let end = text[at..].find("Audio Encoders:").map(|e| at + e).filter(|e| *e > 0).unwrap_or_else(|| (at + 4000).min(text.len()));
         let end = (at..=end.min(text.len())).rev().find(|i| text.is_char_boundary(*i)).unwrap_or(at);
-        let ids: Vec<String> = line.captures_iter(&text[at..end]).map(|c| c[1].to_string()).collect();
+        let ids: Vec<String> = LINE.captures_iter(&text[at..end]).map(|c| c[1].to_string()).collect();
         if !ids.is_empty() {
             return Some(ids);
         }

@@ -122,10 +122,25 @@ pub fn tool_installed(app: &AppHandle) -> bool {
     exe_in(&data(app)).exists()
 }
 
-/// The Epic account Legendary is signed in to (its display name).
+/// The Epic account Legendary is signed in to (its display name), cached by
+/// user.json's (mtime, size) so frequent downloads:state polls do zero JSON parsing.
 fn account_in(data: &Path) -> Option<String> {
-    let u = read_json(&config_in(data).join("user.json"))?;
-    u["displayName"].as_str().filter(|s| !s.is_empty()).map(str::to_string)
+    type FileStamp = Option<(std::time::SystemTime, u64)>;
+    type AccountCache = Option<(PathBuf, FileStamp, Option<String>)>;
+    static CACHE: LazyLock<Mutex<AccountCache>> = LazyLock::new(|| Mutex::new(None));
+    let file = config_in(data).join("user.json");
+    let stamp = std::fs::metadata(&file).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
+    {
+        let c = CACHE.lock().unwrap();
+        if let Some((ref p, ref st, ref val)) = *c {
+            if *p == file && *st == stamp {
+                return val.clone();
+            }
+        }
+    }
+    let val = stamp.and_then(|_| read_json(&file)).and_then(|u| u["displayName"].as_str().filter(|s| !s.is_empty()).map(str::to_string));
+    *CACHE.lock().unwrap() = Some((file, stamp, val.clone()));
+    val
 }
 
 pub fn account(app: &AppHandle) -> Option<String> {
@@ -194,7 +209,14 @@ pub async fn state(app: &AppHandle) -> Value {
             ST.lock().unwrap().version = v;
         }
     }
-    let count = read_json(&library_file(&data)).and_then(|v| v["games"].as_array().map(|a| a.len())).unwrap_or(0);
+    let (count, acc, installs) = tauri::async_runtime::spawn_blocking(move || {
+        let count = read_json(&library_file(&data)).and_then(|v| v["games"].as_array().map(|a| a.len())).unwrap_or(0);
+        let acc = account_in(&data);
+        let installs = installed_in(&data).values().filter(|g| g["is_dlc"] != true).count();
+        (count, acc, installs)
+    })
+    .await
+    .unwrap_or((0, None, 0));
     let s = ST.lock().unwrap();
     json!({
         "installed": have,
@@ -202,11 +224,11 @@ pub async fn state(app: &AppHandle) -> Value {
         "installing": s.tool_busy,
         "progress": s.tool_progress,
         "error": s.tool_error,
-        "account": account_in(&data),
+        "account": acc,
         "signingIn": s.signing_in,
         "refreshing": s.refreshing,
         "games": count,
-        "installs": installed_in(&data).values().filter(|g| g["is_dlc"] != true).count(),
+        "installs": installs,
     })
 }
 
@@ -245,7 +267,11 @@ pub async fn install_tool(app: &AppHandle) -> Result<(), String> {
     let exe = exe_in(&data(app));
     let r: Result<String, String> = async {
         let net = |e: reqwest::Error| if e.is_timeout() || e.is_connect() { "GitHub can’t be reached. Check the internet connection.".to_string() } else { e.to_string() };
-        let rel: Value = github(RELEASE).send().await.map_err(net)?.json().await.map_err(|e| e.to_string())?;
+        let rel_res = github(RELEASE).send().await.map_err(net)?;
+        if !rel_res.status().is_success() {
+            return Err(format!("GitHub answered {}. Try again later.", rel_res.status().as_u16()));
+        }
+        let rel: Value = rel_res.json().await.map_err(|e| e.to_string())?;
         let assets = rel["assets"].as_array().cloned().unwrap_or_default();
         let Some(asset) = assets.iter().find(|a| a["name"] == ASSET) else { return Err("The Legendary release has no Windows download.".into()) };
         // GitHub's own SHA-256 of the file ("sha256:…").
@@ -457,7 +483,7 @@ pub async fn refresh_library(app: &AppHandle) {
     let new = json!({ "account": account_in(&data), "at": now_ms(), "games": games });
     let old = read_json(&library_file(&data));
     let changed = old.as_ref().is_none_or(|o| o["games"] != new["games"] || o["account"] != new["account"]);
-    let _ = std::fs::write(library_file(&data), serde_json::to_vec(&new).unwrap_or_default());
+    let _ = crate::util::atomic_write(&library_file(&data), serde_json::to_vec(&new).unwrap_or_default());
     emit(app);
     if changed {
         crate::library::scan(app, true).await;
@@ -522,9 +548,10 @@ pub fn scan(data: &Path, egl: Vec<Value>, owned: bool) -> Vec<Value> {
     if !owned {
         return out;
     }
-    if library.is_some() {
-        // Owned, not installed: downloads through Legendary.
-        for (app_name, info) in &by_app {
+    if let Some(lib) = &library {
+        // Owned, not installed: downloads through Legendary (preserve ordered array order).
+        for info in lib["games"].as_array().into_iter().flatten() {
+            let Some(app_name) = info["app"].as_str() else { continue };
             if seen.contains(app_name) {
                 continue;
             }
@@ -544,7 +571,7 @@ pub fn scan(data: &Path, egl: Vec<Value>, owned: bool) -> Vec<Value> {
                 "epicInstall": if ns.is_empty() || item.is_empty() { Value::Null } else { json!(crate::scanner::epic_install_uri(ns, item, app_name)) },
                 "epicSlug": slug,
             }));
-            seen.insert(app_name.clone());
+            seen.insert(app_name.to_string());
         }
     }
     // Owned per the Epic Games Launcher's caches (not signed in here, or
@@ -619,7 +646,7 @@ pub async fn install(app: &AppHandle, game: &Value, base: &str) -> Result<Value,
         return Err("Sign in to Epic Games first (Settings › Users and Accounts).".into());
     }
     let base = base.trim_end_matches(['\\', '/']).to_string();
-    let root_ok = base.len() >= 3 && base.as_bytes()[1] == b':' && exists(&format!("{}\\", &base[..2]));
+    let root_ok = base.len() >= 2 && base.as_bytes()[0].is_ascii_alphabetic() && base.as_bytes()[1] == b':' && exists(&format!("{}\\", &base[..2]));
     if !root_ok {
         return Err("That drive is gone.".into());
     }
@@ -748,15 +775,18 @@ fn kill_tree(pid: u32) {
 }
 
 /// A cancelled install: its resume file and (if it made it) the game's folder.
+/// Runs cleanup on a blocking thread so multi-GB directory removal never stalls Tokio.
 fn clean_up(app: &AppHandle, j: &Job) {
     let data = data(app);
-    let _ = std::fs::remove_file(config_in(&data).join("tmp").join(format!("{}.resume", j.app)));
-    if j.install && j.fresh && !installed_in(&data).contains_key(&j.app) && !j.base.is_empty() && !j.folder.is_empty() {
-        let dir = Path::new(&j.base).join(&j.folder);
-        if dir.is_dir() {
+    let app_name = j.app.clone();
+    let remove_game_dir = j.install && j.fresh && !j.base.is_empty() && !j.folder.is_empty();
+    let dir = Path::new(&j.base).join(&j.folder);
+    tauri::async_runtime::spawn_blocking(move || {
+        let _ = std::fs::remove_file(config_in(&data).join("tmp").join(format!("{app_name}.resume")));
+        if remove_game_dir && !installed_in(&data).contains_key(&app_name) && dir.is_dir() {
             let _ = std::fs::remove_dir_all(&dir);
         }
-    }
+    });
 }
 
 fn save_jobs(app: &AppHandle) {
@@ -776,7 +806,7 @@ fn save_jobs(app: &AppHandle) {
     if list.is_empty() {
         let _ = std::fs::remove_file(file);
     } else {
-        let _ = std::fs::write(file, serde_json::to_vec(&list).unwrap_or_default());
+        let _ = crate::util::atomic_write(&file, serde_json::to_vec(&list).unwrap_or_default());
     }
 }
 
@@ -1070,32 +1100,61 @@ pub fn items(app: &AppHandle) -> Vec<Value> {
     }
     drop(s);
     // Updates: Epic has a newer build than the one installed here.
-    if let Some(lib) = read_json(&library_file(&data)) {
-        let installed = installed_in(&data);
-        for g in lib["games"].as_array().into_iter().flatten() {
-            let Some(app_name) = g["app"].as_str() else { continue };
-            let Some(e) = installed.get(app_name) else { continue };
-            let latest = g["version"].as_str().unwrap_or("");
-            if listed.contains(app_name) || latest.is_empty() || e["version"].as_str() == Some(latest) || !e["install_path"].as_str().is_some_and(exists) {
-                continue;
+    // Cached by (library-file stamp, installed-file stamp) so 1s downloads:state
+    // polls don't re-read & parse both JSON files from disk every second.
+    type FileStamp = Option<(std::time::SystemTime, u64)>;
+    type UpdCache = Option<(FileStamp, FileStamp, Vec<(String, String)>)>;
+    static UPD_CACHE: LazyLock<Mutex<UpdCache>> = LazyLock::new(|| Mutex::new(None));
+    let lib_f = library_file(&data);
+    let inst_f = config_in(&data).join("installed.json");
+    let stamp = |p: &Path| std::fs::metadata(p).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
+    let (ls, is) = (stamp(&lib_f), stamp(&inst_f));
+    let updates: Vec<(String, String)> = {
+        let cached = {
+            let c = UPD_CACHE.lock().unwrap();
+            c.as_ref().filter(|(a, b, _)| *a == ls && *b == is).map(|(_, _, u)| u.clone())
+        };
+        match cached {
+            Some(u) => u,
+            None => {
+                let mut u = Vec::new();
+                if let Some(lib) = read_json(&lib_f) {
+                    let installed = installed_in(&data);
+                    for g in lib["games"].as_array().into_iter().flatten() {
+                        let Some(app_name) = g["app"].as_str() else { continue };
+                        let Some(e) = installed.get(app_name) else { continue };
+                        let latest = g["version"].as_str().unwrap_or("");
+                        if latest.is_empty() || e["version"].as_str() == Some(latest) || !e["install_path"].as_str().is_some_and(exists) {
+                            continue;
+                        }
+                        u.push((app_name.to_string(), tidy_name(e["title"].as_str().unwrap_or(app_name))));
+                    }
+                }
+                *UPD_CACHE.lock().unwrap() = Some((ls, is, u.clone()));
+                u
             }
-            out.push(json!({
-                "appid": format!("legendary:{app_name}"),
-                "source": "epic",
-                "legendary": true,
-                "gameId": format!("epic-{app_name}"),
-                "name": tidy_name(e["title"].as_str().unwrap_or(app_name)),
-                "status": "available",
-                "phase": "",
-                "install": false,
-                "total": 0, "done": 0, "stageTotal": 0, "staged": 0, "speed": 0,
-                "eta": Value::Null,
-                "error": "",
-                "scheduled": 0,
-                "launcherRunning": true,
-                "since": 0,
-            }));
         }
+    };
+    for (app_name, name) in updates {
+        if listed.contains(&app_name) {
+            continue;
+        }
+        out.push(json!({
+            "appid": format!("legendary:{app_name}"),
+            "source": "epic",
+            "legendary": true,
+            "gameId": format!("epic-{app_name}"),
+            "name": name,
+            "status": "available",
+            "phase": "",
+            "install": false,
+            "total": 0, "done": 0, "stageTotal": 0, "staged": 0, "speed": 0,
+            "eta": Value::Null,
+            "error": "",
+            "scheduled": 0,
+            "launcherRunning": true,
+            "since": 0,
+        }));
     }
     out
 }
@@ -1143,10 +1202,36 @@ fn quote(arg: &str) -> String {
     if arg.is_empty() {
         return "\"\"".into();
     }
-    if (arg.starts_with('"') && arg.ends_with('"') && arg.len() > 1) || !arg.contains([' ', '\t']) {
+    if (arg.starts_with('"') && arg.ends_with('"') && arg.len() > 1) || !arg.contains([' ', '\t', '"']) {
         return arg.to_string();
     }
-    format!("\"{}\"", arg.replace('"', "\\\""))
+    let mut out = String::with_capacity(arg.len() + 2);
+    out.push('"');
+    let mut slashes = 0usize;
+    for ch in arg.chars() {
+        match ch {
+            '\\' => slashes += 1,
+            '"' => {
+                for _ in 0..slashes * 2 + 1 {
+                    out.push('\\');
+                }
+                out.push('"');
+                slashes = 0;
+            }
+            other => {
+                for _ in 0..slashes {
+                    out.push('\\');
+                }
+                slashes = 0;
+                out.push(other);
+            }
+        }
+    }
+    for _ in 0..slashes * 2 {
+        out.push('\\');
+    }
+    out.push('"');
+    out
 }
 
 /// How to start a game installed here: (exe, arguments, working folder), with
@@ -1200,6 +1285,10 @@ pub async fn launch_params(app: &AppHandle, app_name: &str, extra: &str) -> Resu
 pub fn start(app: &AppHandle) {
     STOPPED.store(false, Ordering::SeqCst);
     load_jobs(app);
+    // Resume any queued downloads right away instead of waiting for refresh_library.
+    if account(app).is_some() {
+        pump(app);
+    }
     let gen = REFRESH_GEN.fetch_add(1, Ordering::SeqCst) + 1;
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -1208,7 +1297,8 @@ pub fn start(app: &AppHandle) {
             if REFRESH_GEN.load(Ordering::SeqCst) != gen || STOPPED.load(Ordering::SeqCst) {
                 return;
             }
-            if account(&app).is_some() {
+            // Don't spawn PyInstaller legendary.exe or a full library scan while gaming.
+            if !crate::games::asleep(&app) && crate::launcher(&app).monitor.is_empty() && account(&app).is_some() {
                 update_tool_if_due(&app).await;
                 refresh_library(&app).await;
                 pump(&app);

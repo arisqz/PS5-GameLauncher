@@ -432,17 +432,27 @@ pub fn on_running(app: &AppHandle, list: &Value) {
     }
 }
 
-async fn stats_time(app_id: &str) -> Option<std::time::SystemTime> {
+async fn resolve_stats_file(app_id: &str) -> Option<PathBuf> {
     let (dir, account) = paths().await.ok()?;
     let acc = account?;
-    tokio::fs::metadata(dir.join(format!("UserGameStats_{acc}_{app_id}.bin"))).await.ok()?.modified().ok()
+    Some(dir.join(format!("UserGameStats_{acc}_{app_id}.bin")))
+}
+
+async fn file_mtime(path: &std::path::Path) -> Option<std::time::SystemTime> {
+    tokio::fs::metadata(path).await.ok()?.modified().ok()
 }
 
 async fn watch(app: AppHandle, app_id: String, g: Value, stop: Arc<AtomicBool>) {
     let lang = cur_lang(&app);
     let first = read(&app, &app_id, &lang, false).await;
+    let mut seeded = truthy(&first["known"]);
     let mut have: HashSet<String> = first["list"].as_array().cloned().unwrap_or_default().iter().filter(|a| truthy(&a["achieved"])).filter_map(|a| a["id"].as_str().map(String::from)).collect();
-    let mut mtime = stats_time(&app_id).await;
+    // Resolve UserGameStats path once so the 2-second poll doesn't re-read loginusers.vdf from disk.
+    let mut stats_file = resolve_stats_file(&app_id).await;
+    let mut mtime = match &stats_file {
+        Some(p) => file_mtime(p).await,
+        None => None,
+    };
     let mut last_web = now_ms();
     loop {
         tokio::time::sleep(Duration::from_millis(FILE_POLL)).await;
@@ -451,14 +461,20 @@ async fn watch(app: AppHandle, app_id: String, g: Value, stop: Arc<AtomicBool>) 
             // Steam writes the stats as the game closes, too.
             tokio::time::sleep(Duration::from_secs(5)).await;
         }
-        let m = stats_time(&app_id).await;
+        if stats_file.is_none() {
+            stats_file = resolve_stats_file(&app_id).await;
+        }
+        let m = match &stats_file {
+            Some(p) => file_mtime(p).await,
+            None => None,
+        };
         let web = !ended && steamfriends::api_key(&app).is_some() && now_ms() - last_web >= WEB_POLL;
         if web {
             last_web = now_ms();
         }
         if ended || web || (m.is_some() && m != mtime) {
             mtime = m;
-            check(&app, &app_id, &g, &mut have, web).await;
+            check(&app, &app_id, &g, &mut have, &mut seeded, web).await;
         }
         if ended {
             return;
@@ -467,13 +483,27 @@ async fn watch(app: AppHandle, app_id: String, g: Value, stop: Arc<AtomicBool>) 
 }
 
 /// Read the game's achievements again; each one unlocked since pops up.
-async fn check(app: &AppHandle, app_id: &str, g: &Value, have: &mut HashSet<String>, web: bool) {
+async fn check(app: &AppHandle, app_id: &str, g: &Value, have: &mut HashSet<String>, seeded: &mut bool, web: bool) {
     let lang = cur_lang(app);
     let now = read(app, app_id, &lang, web).await;
     if now["total"].as_u64().unwrap_or(0) == 0 || !truthy(&now["known"]) {
         return;
     }
     st(app).cache.lock().unwrap().insert(format!("{app_id}|{lang}"), now.clone());
+    // If initial read was unknown (Steam hadn't synced yet), seed `have` silently
+    // so previously unlocked achievements don't flood trophy pop-ups.
+    if !*seeded {
+        *seeded = true;
+        for a in now["list"].as_array().into_iter().flatten() {
+            if truthy(&a["achieved"]) {
+                if let Some(id) = a["id"].as_str() {
+                    have.insert(id.to_string());
+                }
+            }
+        }
+        send(app, "achievements:changed", json!({ "appId": app_id, "gameId": g["id"] }));
+        return;
+    }
     let mut fresh: Vec<Value> = now["list"].as_array().cloned().unwrap_or_default().into_iter().filter(|a| truthy(&a["achieved"]) && a["id"].as_str().is_some_and(|id| !have.contains(id))).collect();
     if fresh.is_empty() {
         return;

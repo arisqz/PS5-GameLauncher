@@ -312,29 +312,54 @@ pub async fn close(app: &AppHandle) {
         let _ = tx.send(Err("Disconnected".into()));
     }
     *d.channel_subs.lock().unwrap() = None;
+    *d.chat_channel.lock().unwrap() = None;
+    *d.voice_cache.lock().unwrap() = None;
 }
 
 async fn read_loop(app: AppHandle, mut rd: tokio::io::ReadHalf<NamedPipeClient>, gen: u64) {
+    const MAX_FRAME: usize = 16 * 1024 * 1024;
     let mut head = [0u8; 8];
+    let mut close_error: Option<String> = None;
     loop {
         if rd.read_exact(&mut head).await.is_err() {
             break;
         }
         let op = i32::from_le_bytes(head[0..4].try_into().unwrap());
-        let len = i32::from_le_bytes(head[4..8].try_into().unwrap()).max(0) as usize;
-        let mut body = vec![0u8; len];
+        let len = i32::from_le_bytes(head[4..8].try_into().unwrap());
+        if len < 0 || (len as usize) > MAX_FRAME {
+            break;
+        }
+        let mut body = vec![0u8; len as usize];
         if rd.read_exact(&mut body).await.is_err() {
             break;
         }
         let msg: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+        if op == OP_CLOSE {
+            let reason = msg["message"].as_str().unwrap_or("Discord closed the connection").to_string();
+            static BAD_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)client id|invalid").unwrap());
+            close_error = Some(if BAD_ID.is_match(&reason) { "Discord rejected the Application ID. Check it in Settings.".to_string() } else { reason });
+            break;
+        }
         on_message(&app, op, msg).await;
     }
-    // The pipe closed.
+    // The pipe closed (or Discord sent OP_CLOSE): clean up without aborting ourselves.
     let d = discord(&app);
     if d.conn_gen.load(Ordering::SeqCst) != gen {
         return;
     }
+    d.conn_gen.fetch_add(1, Ordering::SeqCst);
     *d.writer.lock().await = None;
+    for (_, tx) in d.pending.lock().unwrap().drain() {
+        let _ = tx.send(Err("Disconnected".into()));
+    }
+    *d.channel_subs.lock().unwrap() = None;
+    *d.chat_channel.lock().unwrap() = None;
+    *d.voice_cache.lock().unwrap() = None;
+    if let Some(err) = close_error {
+        d.retry_gen.fetch_add(1, Ordering::SeqCst);
+        set_status(&app, "error", Some(err));
+        return;
+    }
     d.set(|s| {
         s.insert("channel".into(), Value::Null);
         s.insert("members".into(), json!([]));
@@ -347,14 +372,6 @@ async fn on_message(app: &AppHandle, op: i32, msg: Value) {
     let d = discord(app);
     if op == OP_PING {
         let _ = write(app, OP_PONG, &msg).await;
-        return;
-    }
-    if op == OP_CLOSE {
-        let reason = msg["message"].as_str().unwrap_or("Discord closed the connection").to_string();
-        close(app).await;
-        static BAD_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)client id|invalid").unwrap());
-        let text = if BAD_ID.is_match(&reason) { "Discord rejected the Application ID. Check it in Settings.".to_string() } else { reason };
-        set_status(app, "error", Some(text));
         return;
     }
     if msg.is_null() {
@@ -453,7 +470,8 @@ fn schedule_retry(app: &AppHandle) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(15)).await;
+        let wait = if crate::games::asleep(&app) { 60 } else { 15 };
+        tokio::time::sleep(Duration::from_secs(wait)).await;
         if discord(&app).retry_gen.load(Ordering::SeqCst) == gen {
             connect(&app, false).await;
         }

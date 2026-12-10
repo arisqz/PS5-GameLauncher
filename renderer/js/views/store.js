@@ -426,6 +426,7 @@ class GridPage {
     this.items = [];
     this.els = [];
     this.total = 0;
+    this.busy = false;
     this.grid.replaceChildren(...Array.from({ length: 12 }, () => h('div', { class: 'st-tile tall ghost' }, h('div', { class: 'st-art' }))));
     this.grid.style.transform = '';
     this.note.textContent = '';
@@ -757,6 +758,7 @@ export class StoreView {
   /** The focused game: its art behind the store (a moment after the move, as Home). */
   focused(item, { promo = false } = {}) {
     clearTimeout(this.heroTimer);
+    if (!this.active) return;
     const url = heroOf(item);
     if (!url) return;
     this.heroTimer = setTimeout(() => this.active && heroBg.set(url, { still: !promo }), promo ? 120 : 260);
@@ -910,6 +912,8 @@ export class StoreView {
     this.active = false;
     clearTimeout(this.heroTimer);
     heroBg.deep(false);
+    // Keep the active tab for Back navigation; drop hidden tabs' image trees.
+    for (const k of Object.keys(this.pages)) if (k !== this.tab) delete this.pages[k];
   }
 }
 
@@ -983,19 +987,19 @@ export class StoreAppView {
     const my = (this.gen = (this.gen || 0) + 1);
     try {
       const d = await api.storeApp(this.appid, lang());
-      if (my !== this.gen) return;
+      if (my !== this.gen || !this.active) return;
       this.details = d;
       if (d.item) this.item = d.item;
       if (!this.item) this.item = { appid: this.appid, name: d.name || '', art: {}, price: null };
       this.render();
       if (Array.isArray(d.dlc) && d.dlc.length) {
         const r = await api.storeItems(d.dlc.slice(0, 24).map(String), lang()).catch(() => null);
-        if (my !== this.gen || !r || !r.items || !r.items.length) return;
+        if (my !== this.gen || !this.active || !r || !r.items || !r.items.length) return;
         this.dlc = r.items;
         this.render(true);
       }
     } catch (e) {
-      if (my !== this.gen) return;
+      if (my !== this.gen || !this.active) return;
       this.error = errText(e);
       this.render();
     }
@@ -1185,7 +1189,7 @@ export class StoreAppView {
     for (const row of this.rows) row.nav = new FocusList(row.els, { index: 0 });
     this.rows.forEach((row) => row.nav.blur());
     this.focusRow(Math.min(keepR, this.rows.length - 1), keepI, true);
-    if (it) {
+    if (this.active && it) {
       const shot = shots[0] && shots[0].full;
       const url = it.art && it.art.hasHero === false && shot ? shot : heroOf(it) || shot;
       if (url) heroBg.set(url, { still: true });
@@ -1288,6 +1292,7 @@ export class StoreAppView {
 
   hide() {
     this.active = false;
+    this.gen = (this.gen || 0) + 1;
     heroBg.deep(false);
   }
 }
@@ -1430,6 +1435,8 @@ export function openStoreSearch(router) {
     {
       dimApp: true,
       onClose: () => {
+        clearTimeout(timer);
+        gen++;
         searching = false;
       },
     }

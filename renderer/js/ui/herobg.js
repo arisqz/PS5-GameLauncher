@@ -1,6 +1,7 @@
 // Full-screen hero artwork with cross-fades and tint extraction.
 
 import { background } from '../background.js';
+import { on, state } from '../state.js';
 import { preparePicture } from './pictures.js';
 import { Ps5Particles } from './ps5particles.js';
 import { drawCover } from './ripple.js';
@@ -50,17 +51,30 @@ async function extractTint(img) {
 }
 
 function load(url) {
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.decoding = 'async';
-    img.onerror = () => resolve(null);
-    img.src = url;
-    // Decoded off the main thread before it's shown, so the fade doesn't wait on it.
-    img.decode().then(
-      () => resolve(img),
-      () => resolve(img.complete && img.naturalWidth ? img : null)
-    );
+  const attempt = (src) =>
+    new Promise((resolve) => {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.decoding = 'async';
+      let done = false;
+      const finish = (v) => {
+        if (done) return;
+        done = true;
+        resolve(v);
+      };
+      img.onerror = () => finish(null);
+      img.src = src;
+      // Decoded off the main thread before it's shown, so the fade doesn't wait on it.
+      img.decode().then(
+        () => finish(img),
+        () => finish(img.complete && img.naturalWidth ? img : null)
+      );
+    });
+  const src = window.appUrl ? window.appUrl(url) : url;
+  return attempt(src).then((img) => {
+    if (img) return img;
+    const alt = window.appFallbackUrl ? window.appFallbackUrl(src) : null;
+    return alt ? attempt(alt) : null;
   });
 }
 
@@ -186,7 +200,7 @@ function endWipe() {
 
 /** The picture is going away (none, the stage, a failed load): no wipe left running or waiting. */
 function cancelWipe() {
-  if (wipeQueued && wipeQueued.pic instanceof HTMLVideoElement) stopVideo(wipeQueued.pic);
+  if (wipeQueued) releasePic(wipeQueued.pic);
   wipeQueued = null;
   endWipe();
 }
@@ -195,7 +209,7 @@ function cancelWipe() {
 function show(pic, url, my, { blur, still, dir = 0 }) {
   if (wipeRun) {
     wipeRun.rate = 2;
-    if (wipeQueued && wipeQueued.pic !== pic && wipeQueued.pic instanceof HTMLVideoElement) stopVideo(wipeQueued.pic);
+    if (wipeQueued && wipeQueued.pic !== pic) releasePic(wipeQueued.pic);
     wipeQueued = { pic, go: () => my === token && show(pic, url, my, { blur, still, dir }) };
     return;
   }
@@ -205,7 +219,7 @@ function show(pic, url, my, { blur, still, dir = 0 }) {
   const next = layers[active ^ 1];
   const prev = layers[active];
   const wipe = !!dir && prev.classList.contains('show') && root.classList.contains('has-image') && !document.body.classList.contains('reduce-motion');
-  next.querySelectorAll('video').forEach(stopVideo);
+  clearLayer(next);
   next.replaceChildren(pic);
   // Keep each image's treatment through its entire fade, including hide().
   next.classList.toggle('blur-art', blur);
@@ -221,10 +235,12 @@ function show(pic, url, my, { blur, still, dir = 0 }) {
   if (!wipe) prev.classList.remove('show');
   active ^= 1;
   root.classList.add('has-image');
-  // The canvas is fully covered once the fade finishes (and a video left behind stops).
+  // The canvas is fully covered once the fade finishes (and a video or bitmap left behind is freed).
   setTimeout(() => {
     if (my !== token) return;
     if (current) background.setVisible(false);
+    const inactive = layers[active ^ 1];
+    if (!wipeRun && !inactive.classList.contains('show')) clearLayer(inactive);
     pauseHidden();
   }, 900);
 }
@@ -237,16 +253,22 @@ function loadVideo(url, poster) {
   v.loop = true;
   v.playsInline = true;
   v.preload = 'auto';
-  if (poster) v.poster = poster;
-  v.src = url;
+  if (poster) v.poster = window.appUrl ? window.appUrl(poster) : poster;
+  v.src = window.appUrl ? window.appUrl(url) : url;
   return new Promise((resolve) => {
+    let settled = false;
     const done = () => {
-      v.play().catch(() => {});
+      if (settled) return;
+      settled = true;
+      clearTimeout(t);
+      v.removeEventListener('canplay', done);
+      v.removeEventListener('error', done);
+      if (!state.asleep) v.play().catch(() => {});
       resolve(v);
     };
+    const t = setTimeout(done, 1500);
     v.addEventListener('canplay', done, { once: true });
     v.addEventListener('error', done, { once: true });
-    setTimeout(done, 1500);
   });
 }
 
@@ -256,10 +278,32 @@ function stopVideo(v) {
   v.load();
 }
 
+function releasePic(el) {
+  if (!el) return;
+  if (el instanceof HTMLVideoElement) stopVideo(el);
+  else if (el instanceof HTMLCanvasElement) {
+    el.width = 0;
+    el.height = 0;
+  }
+}
+
+function clearLayer(l) {
+  l.querySelectorAll('video').forEach(stopVideo);
+  l.querySelectorAll('canvas').forEach((c) => {
+    c.width = 0;
+    c.height = 0;
+  });
+  l.replaceChildren();
+}
+
 // Videos in a layer that isn't showing hold their decoder: paused (and played
 // again when their layer shows).
 function pauseHidden() {
-  layers.forEach((l, i) => l.querySelectorAll('video').forEach((v) => (i === active && l.classList.contains('show') ? v.play().catch(() => {}) : v.pause())));
+  layers.forEach((l, i) =>
+    l.querySelectorAll('video').forEach((v) =>
+      !state.asleep && i === active && l.classList.contains('show') ? v.play().catch(() => {}) : v.pause()
+    )
+  );
 }
 
 /*
@@ -292,7 +336,7 @@ function showStage(on) {
   stageOn = on;
   clearTimeout(stageTimer);
   if (on) {
-    stage.particles.start();
+    if (!state.asleep) stage.particles.start();
     requestAnimationFrame(() => stageOn && stage.el.classList.add('show'));
     // Once it covers the screen the theme's canvas can rest.
     stageTimer = setTimeout(() => stageOn && background.setVisible(false), 900);
@@ -302,6 +346,14 @@ function showStage(on) {
     stageTimer = setTimeout(() => !stageOn && stage.particles.stop(), 900);
   }
 }
+
+on('sleep', (asleep) => {
+  pauseHidden();
+  if (stage && stageOn) {
+    if (asleep) stage.particles.stop();
+    else stage.particles.start();
+  }
+});
 
 export const heroBg = {
   /** Home's Explore without a PS5 background: the welcome screen's stage (see showStage). */
@@ -329,7 +381,10 @@ export const heroBg = {
       layers.forEach((l) => l.classList.remove('show'));
       root.classList.remove('has-image');
       if (!stageOn) background.setVisible(true);
-      setTimeout(() => my === token && pauseHidden(), 900);
+      setTimeout(() => {
+        if (my !== token || current) return;
+        layers.forEach(clearLayer);
+      }, 900);
       return;
     }
     if (video) {
@@ -380,7 +435,7 @@ export const heroBg = {
       if (!tintCache.has(url)) tintCache.set(url, await extractTint(img));
       if (my !== token) return;
       pic = await heroCanvas(img);
-      if (my !== token) return;
+      if (my !== token) return releasePic(pic);
     }
     show(pic, url, my, { blur, still, dir });
   },

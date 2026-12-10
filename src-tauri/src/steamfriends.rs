@@ -333,9 +333,16 @@ fn schedule_background(app: &AppHandle) {
     let gen = sf(app).timer.fetch_add(1, Ordering::SeqCst) + 1;
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(BACKGROUND)).await;
-        if sf(&app).timer.load(Ordering::SeqCst) == gen {
+        loop {
+            tokio::time::sleep(Duration::from_millis(BACKGROUND)).await;
+            if sf(&app).timer.load(Ordering::SeqCst) != gen {
+                return;
+            }
+            if crate::games::asleep(&app) {
+                continue; // skip network/VDF polling while in-game sleep is active
+            }
             refresh(&app, true).await;
+            return;
         }
     });
 }

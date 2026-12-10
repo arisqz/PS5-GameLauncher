@@ -22,8 +22,14 @@ const ART_KEYS: [&str; 6] = ["hero", "logo", "capsule", "banner", "grid", "icon"
 #[derive(Default)]
 pub struct LibState {
     scan: tokio::sync::Mutex<()>,
+    rescan_pending: std::sync::atomic::AtomicBool,
+    rescan_silent: std::sync::atomic::AtomicBool,
     last_scan: Mutex<Value>,
     publish_gen: std::sync::atomic::AtomicU64,
+    /// Bumped whenever the games list changes (lets monitor.rs skip re-indexing).
+    version: std::sync::atomic::AtomicU64,
+    /// Game IDs currently being metadata-fetched (deduplicates concurrent refreshes).
+    fetching: Mutex<HashSet<String>>,
     info: Mutex<Info>,
     /// Games known installed (for theme music of new games).
     known: Mutex<HashSet<String>>,
@@ -52,6 +58,27 @@ fn t(v: Option<&Value>) -> bool {
     v.is_some_and(truthy)
 }
 
+/// Monotonic revision of the library games list.
+pub fn version(app: &AppHandle) -> u64 {
+    launcher(app).lib.version.load(Ordering::SeqCst)
+}
+
+fn bump_version(app: &AppHandle) {
+    launcher(app).lib.version.fetch_add(1, Ordering::SeqCst);
+}
+
+/// Inspect the games slice under the lock without cloning the entire library.
+pub fn with_games<R>(app: &AppHandle, f: impl FnOnce(&[Value]) -> R) -> R {
+    let l = launcher(app);
+    let lib = l.library.lock().unwrap();
+    let slice = lib.data["games"].as_array().map(|a| a.as_slice()).unwrap_or(&[]);
+    f(slice)
+}
+
+pub fn has_source(app: &AppHandle, source: &str) -> bool {
+    with_games(app, |list| list.iter().any(|g| s(g, "source") == source))
+}
+
 /// A copy of every game.
 pub fn games(app: &AppHandle) -> Vec<Value> {
     launcher(app).library.lock().unwrap().data["games"].as_array().cloned().unwrap_or_default()
@@ -76,7 +103,12 @@ pub fn with_game<R>(app: &AppHandle, id: &str, f: impl FnOnce(&mut Map<String, V
     let l = launcher(app);
     let mut lib = l.library.lock().unwrap();
     let g = lib.data["games"].as_array_mut()?.iter_mut().find(|g| s(g, "id") == id)?;
-    g.as_object_mut().map(f)
+    let out = g.as_object_mut().map(f);
+    drop(lib);
+    if out.is_some() {
+        bump_version(app);
+    }
+    out
 }
 
 /* ---------------------------------------------------------------- */
@@ -117,8 +149,8 @@ pub fn publish(app: &AppHandle, now: bool) {
     let gen = l.lib.publish_gen.fetch_add(1, Ordering::SeqCst) + 1;
     let go = |app: &AppHandle| {
         let list = games_value(app);
-        send(app, "library:changed", &list);
         on_library_changed(app, list.as_array().map(|a| a.as_slice()).unwrap_or(&[]));
+        crate::util::send_value(app, "library:changed", list);
     };
     if now {
         go(app);
@@ -174,8 +206,20 @@ fn new_game(r: &Value) -> Value {
 
 fn delete_art(app: &AppHandle, id: &str) {
     let dir = art_path(app, id);
-    std::thread::spawn(move || {
+    tauri::async_runtime::spawn_blocking(move || {
         let _ = std::fs::remove_dir_all(dir);
+    });
+}
+
+fn delete_art_batch(app: &AppHandle, ids: Vec<String>) {
+    if ids.is_empty() {
+        return;
+    }
+    let dirs: Vec<PathBuf> = ids.iter().map(|id| art_path(app, id)).collect();
+    tauri::async_runtime::spawn_blocking(move || {
+        for dir in dirs {
+            let _ = std::fs::remove_dir_all(dir);
+        }
     });
 }
 
@@ -184,19 +228,35 @@ fn delete_art(app: &AppHandle, id: &str) {
 /* ---------------------------------------------------------------- */
 
 /// Scan every enabled store and folder, merge, then fetch missing artwork.
-/// A second call while a scan runs gets that scan's result.
+/// If a second call arrives while a scan is running, mark a rescan pending so
+/// changes to settings/folders/exclusions are never dropped; the active scan
+/// runs one follow-up pass before releasing the lock.
 pub async fn scan(app: &AppHandle, silent: bool) -> Value {
     crate::debug::note("scan", serde_json::json!({ "silent": silent }));
     let l = launcher(app);
     let guard = match l.lib.scan.try_lock() {
         Ok(g) => g,
         Err(_) => {
+            if !silent {
+                l.lib.rescan_silent.store(false, Ordering::SeqCst);
+            }
+            l.lib.rescan_pending.store(true, Ordering::SeqCst);
             let _wait = l.lib.scan.lock().await;
             return l.lib.last_scan.lock().unwrap().clone();
         }
     };
-    let result = scan_inner(app, silent).await;
-    *l.lib.last_scan.lock().unwrap() = result.clone();
+    let mut cur_silent = silent;
+    let mut result;
+    loop {
+        l.lib.rescan_pending.store(false, Ordering::SeqCst);
+        l.lib.rescan_silent.store(true, Ordering::SeqCst);
+        result = scan_inner(app, cur_silent).await;
+        *l.lib.last_scan.lock().unwrap() = result.clone();
+        if !l.lib.rescan_pending.swap(false, Ordering::SeqCst) {
+            break;
+        }
+        cur_silent = l.lib.rescan_silent.load(Ordering::SeqCst);
+    }
     drop(guard);
     result
 }
@@ -353,7 +413,7 @@ fn merge(app: &AppHandle, settings: &Value, found: Vec<Value>) -> Vec<Value> {
         }
         seen.insert(id.clone());
         if let Some(&i) = index.get(&id) {
-            let g = list[i].as_object_mut().unwrap();
+            let Some(g) = list[i].as_object_mut() else { continue };
             let own_args = (t(g.get("argsEdited")) && g.get("launch").is_some_and(|l| l["type"] == "exe")).then(|| g["launch"]["args"].clone());
             for k in ["launch", "direct", "directSafe", "storeId", "altDirs", "path", "folder", "installDir", "exe", "sizeOnDisk", "steamPlaytime", "steamLastPlayed", "installed", "epicInstall", "epicSlug", "legendaryApp", "xboxInstall"] {
                 if let Some(v) = r.get(k) {
@@ -425,9 +485,8 @@ fn merge(app: &AppHandle, settings: &Value, found: Vec<Value>) -> Vec<Value> {
     });
     lib.data["games"] = Value::Array(list);
     drop(lib);
-    for id in removed {
-        delete_art(app, &id);
-    }
+    bump_version(app);
+    delete_art_batch(app, removed);
     added
 }
 
@@ -436,9 +495,11 @@ pub async fn import_paths(app: &AppHandle, paths: Vec<String>) -> usize {
     let mut found = Vec::new();
     let mut add_folders = Vec::new();
     for p in paths {
-        match std::fs::metadata(&p) {
-            Ok(m) if m.is_dir() => add_folders.push(p),
-            Ok(_) => {
+        let p_check = p.clone();
+        let is_dir = tauri::async_runtime::spawn_blocking(move || std::fs::metadata(&p_check).map(|m| m.is_dir()).ok()).await.ok().flatten();
+        match is_dir {
+            Some(true) => add_folders.push(crate::util::resolve(&p)),
+            Some(false) => {
                 let mut extra = Map::new();
                 extra.insert("source".into(), json!("manual"));
                 let file = p.clone();
@@ -446,20 +507,25 @@ pub async fn import_paths(app: &AppHandle, paths: Vec<String>) -> usize {
                     found.push(g);
                 }
             }
-            Err(_) => {}
+            None => {}
         }
     }
     let mut added = Vec::new();
     {
         let l = launcher(app);
         let mut lib = l.library.lock().unwrap();
+        let mut existing_ids: HashSet<String> = lib.data["games"].as_array().map(|a| a.iter().map(|g| s(g, "id").to_string()).collect()).unwrap_or_default();
+        let mut existing_steam: HashSet<String> = lib.data["games"]
+            .as_array()
+            .map(|a| a.iter().filter(|g| t(g.get("steamAppId"))).map(|g| crate::util::js_str(&g["steamAppId"])).collect())
+            .unwrap_or_default();
         for r in found {
             let id = s(&r, "id").to_string();
-            let list = lib.data["games"].as_array().cloned().unwrap_or_default();
-            if list.iter().any(|g| s(g, "id") == id) {
+            if existing_ids.contains(&id) {
                 continue;
             }
-            if t(r.get("steamAppId")) && list.iter().any(|g| g["steamAppId"] == r["steamAppId"]) {
+            let sa = t(r.get("steamAppId")).then(|| crate::util::js_str(&r["steamAppId"]));
+            if sa.as_ref().is_some_and(|a| existing_steam.contains(a)) {
                 continue;
             }
             if let Some(ex) = lib.data["excluded"].as_array_mut() {
@@ -469,8 +535,15 @@ pub async fn import_paths(app: &AppHandle, paths: Vec<String>) -> usize {
             if let Some(games) = lib.data["games"].as_array_mut() {
                 games.push(ng.clone());
             }
+            existing_ids.insert(id);
+            if let Some(a) = sa {
+                existing_steam.insert(a);
+            }
             added.push(ng);
         }
+    }
+    if !added.is_empty() {
+        bump_version(app);
     }
     if !add_folders.is_empty() {
         let saved = {
@@ -510,14 +583,40 @@ pub async fn import_paths(app: &AppHandle, paths: Vec<String>) -> usize {
 
 /// At startup without a rescan: games still waiting for their artwork.
 pub async fn fetch_pending(app: &AppHandle) {
-    let pending: Vec<String> = games(app).iter().filter(|g| s(g, "metaStatus") == "pending").map(|g| s(g, "id").to_string()).collect();
+    let pending: Vec<String> = with_games(app, |list| list.iter().filter(|g| s(g, "metaStatus") == "pending").map(|g| s(g, "id").to_string()).collect());
     fetch_metadata(app, pending, false).await;
 }
 
 pub async fn fetch_metadata(app: &AppHandle, ids: Vec<String>, force: bool) {
+    // Deduplicate against any in-flight metadata fetch for the same game IDs.
+    let ids: Vec<String> = {
+        let l = launcher(app);
+        let mut active = l.lib.fetching.lock().unwrap();
+        let mut kept = Vec::new();
+        for id in ids {
+            if active.insert(id.clone()) {
+                kept.push(id);
+            }
+        }
+        kept
+    };
     if ids.is_empty() {
         return;
     }
+    struct FetchGuard {
+        app: AppHandle,
+        ids: Vec<String>,
+    }
+    impl Drop for FetchGuard {
+        fn drop(&mut self) {
+            let l = launcher(&self.app);
+            let mut active = l.lib.fetching.lock().unwrap();
+            for id in &self.ids {
+                active.remove(id);
+            }
+        }
+    }
+    let _guard = FetchGuard { app: app.clone(), ids: ids.clone() };
     let settings = launcher(app).settings.lock().unwrap().data.clone();
     let total = ids.len();
     let done = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -705,6 +804,14 @@ async fn fetch_art_for(app: &AppHandle, g: &Value, item: Option<&Value>, force: 
 
     let found_sg = sg.is_some();
     with_game(app, &id, |g| {
+        // Re-check customArt so a user's concurrent artwork choice is never clobbered.
+        for k in ART_KEYS {
+            if t(g.get("customArt").and_then(|c| c.get(k))) {
+                if let Some(v) = g.get("art").and_then(|a| a.get(k)).filter(|v| truthy(v)) {
+                    art.insert(k.into(), v.clone());
+                }
+            }
+        }
         g.insert("art".into(), Value::Object(art));
         g.insert("artVersion".into(), json!(now_ms()));
         if let Some(item) = item {
@@ -729,27 +836,32 @@ async fn fetch_art_for(app: &AppHandle, g: &Value, item: Option<&Value>, force: 
 
 async fn steam_local_assets(appid: &str) -> Vec<(&'static str, String)> {
     let Some(steam) = scanner::find_steam_path_cached().await else { return Vec::new() };
-    let base = Path::new(&steam).join("appcache").join("librarycache");
-    let app_dir = base.join(appid);
-    let subdirs: Vec<PathBuf> = std::fs::read_dir(&app_dir).map(|rd| rd.flatten().filter(|e| e.path().is_dir()).map(|e| e.path()).collect()).unwrap_or_default();
-    let wanted: [(&str, &[&str]); 4] = [
-        ("logo", &["logo.png"]),
-        ("hero", &["library_hero.jpg"]),
-        ("capsule", &["library_600x900.jpg", "library_capsule.jpg"]),
-        ("banner", &["header.jpg", "library_header.jpg"]),
-    ];
-    let mut out = Vec::new();
-    for (k, names) in wanted {
-        for n in names {
-            let mut candidates = vec![base.join(format!("{appid}_{n}")), app_dir.join(n)];
-            candidates.extend(subdirs.iter().map(|d| d.join(n)));
-            if let Some(hit) = candidates.into_iter().find(|f| f.exists()) {
-                out.push((k, hit.to_string_lossy().into_owned()));
-                break;
+    let appid = appid.to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        let base = Path::new(&steam).join("appcache").join("librarycache");
+        let app_dir = base.join(&appid);
+        let subdirs: Vec<PathBuf> = std::fs::read_dir(&app_dir).map(|rd| rd.flatten().filter(|e| e.path().is_dir()).map(|e| e.path()).collect()).unwrap_or_default();
+        let wanted: [(&str, &[&str]); 4] = [
+            ("logo", &["logo.png"]),
+            ("hero", &["library_hero.jpg"]),
+            ("capsule", &["library_600x900.jpg", "library_capsule.jpg"]),
+            ("banner", &["header.jpg", "library_header.jpg"]),
+        ];
+        let mut out = Vec::new();
+        for (k, names) in wanted {
+            for n in names {
+                let mut candidates = vec![base.join(format!("{appid}_{n}")), app_dir.join(n)];
+                candidates.extend(subdirs.iter().map(|d| d.join(n)));
+                if let Some(hit) = candidates.into_iter().find(|f| f.exists()) {
+                    out.push((k, hit.to_string_lossy().into_owned()));
+                    break;
+                }
             }
         }
-    }
-    out
+        out
+    })
+    .await
+    .unwrap_or_default()
 }
 
 /* ---------------------------------------------------------------- */
@@ -819,8 +931,12 @@ pub async fn set_custom_art(app: &AppHandle, id: &str, kind: &str, file: &Path) 
     let dir = art_path(app, id);
     let _ = tokio::fs::create_dir_all(&dir).await;
     if let Ok(mut rd) = tokio::fs::read_dir(&dir).await {
+        let dot_prefix = format!("custom-{kind}.");
+        let dash_prefix = format!("custom-{kind}-");
         while let Ok(Some(e)) = rd.next_entry().await {
-            if e.file_name().to_string_lossy().starts_with(&format!("custom-{kind}.")) {
+            let fname = e.file_name();
+            let s = fname.to_string_lossy();
+            if s.starts_with(&dot_prefix) || s.starts_with(&dash_prefix) {
                 let _ = tokio::fs::remove_file(e.path()).await;
             }
         }
@@ -882,7 +998,9 @@ pub fn update(app: &AppHandle, id: &str, patch: &Value) -> Value {
         }
         Value::Object(g.clone())
     });
-    save(app);
+    if done.is_some() {
+        save(app);
+    }
     done.unwrap_or(Value::Null)
 }
 
@@ -932,6 +1050,7 @@ pub fn remove(app: &AppHandle, id: &str) {
             }
         }
     }
+    bump_version(app);
     delete_art(app, id);
     save(app);
 }
@@ -948,6 +1067,7 @@ pub fn forget(app: &AppHandle, id: &str) {
             return;
         }
     }
+    bump_version(app);
     delete_art(app, id);
     save(app);
 }
@@ -968,6 +1088,7 @@ pub async fn reset(app: &AppHandle) {
         lib.data["games"] = json!([]);
         lib.data["excluded"] = json!([]);
     }
+    bump_version(app);
     let _ = tokio::fs::remove_dir_all(&launcher(app).dirs.art).await;
     save_now(app);
     publish(app, true);

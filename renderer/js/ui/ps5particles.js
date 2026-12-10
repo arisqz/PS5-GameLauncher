@@ -483,10 +483,14 @@ function compile(gl, type, src) {
 
 function program(gl, vs, fs, feedback = null) {
   const p = gl.createProgram();
-  gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, vs));
-  gl.attachShader(p, compile(gl, gl.FRAGMENT_SHADER, fs));
+  const v = compile(gl, gl.VERTEX_SHADER, vs);
+  const f = compile(gl, gl.FRAGMENT_SHADER, fs);
+  gl.attachShader(p, v);
+  gl.attachShader(p, f);
   if (feedback) gl.transformFeedbackVaryings(p, feedback, gl.INTERLEAVED_ATTRIBS);
   gl.linkProgram(p);
+  gl.deleteShader(v);
+  gl.deleteShader(f);
   if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(`ps5particles link: ${gl.getProgramInfoLog(p)}`);
   const locs = new Map();
   p.u = (name) => {
@@ -602,6 +606,7 @@ export class Ps5Particles {
     gl.bindVertexArray(null);
     this.cur = 0;
     this.frame = 0;
+    this.drawnBuf = new Int32Array(DRAW.length + 1);
     this.setPreset(this.preset);
   }
 
@@ -828,7 +833,9 @@ export class Ps5Particles {
     gl.uniform1f(this.sim.u('uDt'), dt);
     gl.uniform1ui(this.sim.u('uFrame'), this.frame++);
     gl.uniform1i(this.sim.u('uRespawn'), this.respawn ? 1 : 0);
-    gl.uniform1iv(this.sim.u('uDrawn'), new Int32Array([...drawn, 0]));
+    for (let i = 0; i < drawn.length; i++) this.drawnBuf[i] = drawn[i];
+    this.drawnBuf[drawn.length] = 0;
+    gl.uniform1iv(this.sim.u('uDrawn'), this.drawnBuf);
     gl.bindVertexArray(this.simVao[src]);
     gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, this.tf[dst]);
     gl.enable(gl.RASTERIZER_DISCARD);
@@ -886,12 +893,18 @@ export class Ps5Particles {
     this.timer = 0;
     if (this.ro) this.ro.disconnect();
     this.ro = null;
+    if (this.target && this.gl && !this.gl.isContextLost()) {
+      this.gl.deleteTexture(this.target.tex);
+      this.target = null;
+    }
   }
 
   destroy() {
     this.stop();
     const gl = this.gl;
     if (!gl) return;
+    if (this.fbo && !gl.isContextLost()) gl.deleteFramebuffer(this.fbo);
+    this.fbo = null;
     if (this.layer) this.layer.destroy();
     this.layer = null;
     if (this.light) this.light.destroy();

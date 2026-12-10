@@ -63,6 +63,7 @@ const MAP = {
     r2: ['PgDn', 'kb'],
     adjust: [ARROWS, 'kb'],
     scroll: ['↑ ↓', 'kb'],
+    rstick: ['Mouse', 'kb'],
   },
 };
 

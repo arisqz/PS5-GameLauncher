@@ -33,10 +33,14 @@ function applySettings() {
   document.documentElement.classList.toggle('font-sst', s.font === 'sst');
   applyAppearance();
   configureSound(s);
-  const key = `${s.soundPack || ''}|${s.musicPack || ''}`;
+  const key = s.soundPack || '';
   if (key !== packsKey) {
     packsKey = key;
-    api.soundPacks().then(withBuiltinPacks).then((list) => setSoundPacks(list, s.soundPack, null)).catch(() => {});
+    api
+      .soundPacks()
+      .then(withBuiltinPacks)
+      .then((list) => setSoundPacks(list, s.soundPack, null, undefined, { overlay: true }))
+      .catch(() => {});
   }
   updateClock();
 }
@@ -64,8 +68,19 @@ async function main() {
   // gamepads while this window is focused, which a game may not allow).
   setGamepadPolling(false);
 
+  let clockTimer = 0;
+  const startClock = () => {
+    updateClock();
+    if (!clockTimer) clockTimer = setInterval(updateClock, 5000);
+  };
+  const stopClock = () => {
+    clearInterval(clockTimer);
+    clockTimer = 0;
+  };
+
   const quick = new QuickMenu(router, { overlay: true });
   quick.onClosed = () => {
+    stopClock();
     if (!quick.ctl) api.overlayClosed();
   };
 
@@ -132,7 +147,7 @@ async function main() {
     }
     quick.endPrewarm();
     if (!quick.ctl) quick.open();
-    updateClock();
+    startClock();
   });
   api.on('overlay:toast', (n) => toast({ ...n, sound: true }));
   // Controller passthrough (the quick menu's controller rows show it).
@@ -158,14 +173,21 @@ async function main() {
   let rip = null;
   let from = null;
   let revealing = null;
+  let revealEnd = null;
+  let coverGen = 0;
   const remnants = () => [...document.body.children].filter((el) => el !== cover && el.tagName !== 'SCRIPT');
   const uncover = () => {
+    coverGen++;
     if (rip) rip.destroy();
     rip = null;
     if (cover) cover.remove();
     cover = null;
     clearTimeout(revealing);
     revealing = null;
+    if (revealEnd) {
+      document.body.removeEventListener('animationend', revealEnd);
+      revealEnd = null;
+    }
     document.body.classList.remove('ov-reveal');
     remnants().forEach((el) => {
       el.style.webkitMaskImage = '';
@@ -174,12 +196,14 @@ async function main() {
   };
   api.on('overlay:cover', async (c) => {
     uncover();
+    const my = coverGen;
     const src = c && c.frame;
     from = (c && c.from) || null;
     if (!src) return;
     const img = new Image();
     img.src = src;
     await img.decode().catch(() => {});
+    if (my !== coverGen) return;
     if (rippleSupported() && !document.body.classList.contains('reduce-motion')) {
       const canvas = document.createElement('canvas');
       canvas.className = 'ov-cover';
@@ -190,7 +214,10 @@ async function main() {
       if (rip && rip.ok) {
         const w = canvas.width;
         const h = canvas.height;
-        rip.set(0, layer(w, h, (ctx) => drawCover(ctx, img, { x: 0, y: 0, w, h })));
+        const frameCanvas = layer(w, h, (ctx) => drawCover(ctx, img, { x: 0, y: 0, w, h }));
+        rip.set(0, frameCanvas);
+        frameCanvas.width = 0;
+        frameCanvas.height = 0;
         rip.set(1, null);
         rip.draw(0);
         cover = canvas;
@@ -206,13 +233,17 @@ async function main() {
     }
     // (The same picture: the cover takes over from it.)
     dropBackdrop();
-    requestAnimationFrame(() => requestAnimationFrame(() => api.overlayCovered()));
+    requestAnimationFrame(() => requestAnimationFrame(() => my === coverGen && api.overlayCovered()));
   });
   api.on('overlay:reveal', () => {
     const left = () => {
       if (!revealing) return;
       clearTimeout(revealing);
       revealing = null;
+      if (revealEnd) {
+        document.body.removeEventListener('animationend', revealEnd);
+        revealEnd = null;
+      }
       api.overlayLeft().catch(() => {});
     };
     const b = document.body;
@@ -241,17 +272,18 @@ async function main() {
     b.style.setProperty('--ly', `${p.y * window.innerHeight}px`);
     revealing = setTimeout(left, 1200);
     if (b.classList.contains('reduce-motion')) return left();
-    b.addEventListener('animationend', function end(e) {
+    revealEnd = (e) => {
       if (e.target !== b || e.animationName !== 'arriveOut') return;
-      b.removeEventListener('animationend', end);
       left();
-    });
+    };
+    b.addEventListener('animationend', revealEnd);
     b.classList.add('ov-reveal');
   });
   api.on('overlay:open', uncover);
   // The window was hidden without the page closing its menu (it opened the
   // launcher, or the game ended): close what is left, quietly.
   api.on('overlay:hidden', () => {
+    stopClock();
     uncover();
     dropBackdrop();
     if (capture) capture.close();
@@ -270,7 +302,6 @@ async function main() {
 
   on('settings', applySettings);
   on('clock', updateClock);
-  setInterval(updateClock, 5000);
   // The menu once, unseen, while this window is still hidden (see QuickMenu.prewarm).
   quick.prewarm().catch(() => {});
 }

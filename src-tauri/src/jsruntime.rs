@@ -73,7 +73,12 @@ fn run_client() -> i32 {
         eprintln!("the launcher didn't answer");
         return 1;
     }
+    const MAX_FRAME: usize = 16 * 1024 * 1024;
     let len = u32::from_le_bytes(head[1..5].try_into().unwrap()) as usize;
+    if len > MAX_FRAME {
+        eprintln!("the launcher's answer was too large");
+        return 1;
+    }
     let mut body = vec![0u8; len];
     if pipe.read_exact(&mut body).is_err() {
         eprintln!("the launcher's answer was cut off");
@@ -115,15 +120,23 @@ pub fn ytdlp_env(app: &AppHandle, cmd: &mut tokio::process::Command) {
 
 async fn serve(app: AppHandle) {
     use tokio::net::windows::named_pipe::ServerOptions;
+    const MAX_SCRIPT: usize = 16 * 1024 * 1024;
     let name = pipe_name();
-    let Ok(mut server) = ServerOptions::new().first_pipe_instance(true).create(&name) else { return };
+    let mut first = true;
     loop {
+        let mut opts = ServerOptions::new();
+        if first {
+            opts.first_pipe_instance(true);
+            first = false;
+        }
+        let Ok(server) = opts.create(&name) else {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            continue;
+        };
         if server.connect().await.is_err() {
-            return;
+            continue;
         }
         let conn = server;
-        let Ok(next) = ServerOptions::new().create(&name) else { return };
-        server = next;
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             let mut conn = conn;
@@ -131,7 +144,11 @@ async fn serve(app: AppHandle) {
             if conn.read_exact(&mut len).await.is_err() {
                 return;
             }
-            let mut script = vec![0u8; u32::from_le_bytes(len) as usize];
+            let size = u32::from_le_bytes(len) as usize;
+            if size > MAX_SCRIPT {
+                return;
+            }
+            let mut script = vec![0u8; size];
             if conn.read_exact(&mut script).await.is_err() {
                 return;
             }

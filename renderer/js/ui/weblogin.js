@@ -111,7 +111,7 @@ export function webSignIn({ title, sub, partition, start, check }) {
         }
         return true;
       },
-      { dimApp: true }
+      { dimApp: true, onClose: () => done(null) }
     );
     sfx.open();
     // The pointer out in the middle of the page, once the dialog has its size.
@@ -121,6 +121,7 @@ export function webSignIn({ title, sub, partition, start, check }) {
       if (finished) return;
       finished = true;
       clearInterval(timer);
+      clearTimeout(box._busy);
       if (code) sfx.select();
       pointer.destroy();
       ctl.close();
@@ -135,7 +136,21 @@ export function webSignIn({ title, sub, partition, start, check }) {
 
 // Epic's sign-in, ending on the page that shows the code for Legendary's client.
 const EPIC_REDIRECT = 'https://www.epicgames.com/id/api/redirect?clientId=34a02cf8f4414e29b15921876da36f9a&responseType=code';
-const EPIC_LOGIN = `https://www.epicgames.com/id/login?redirectUrl=${encodeURIComponent(EPIC_REDIRECT)}`;
+export const EPIC_LOGIN = `https://www.epicgames.com/id/login?redirectUrl=${encodeURIComponent(EPIC_REDIRECT)}`;
+
+/**
+ * Where Epic's sign-in is at (also the setup's page, views/setup.js): the
+ * code once it shows it, false when it ended without one (not signed in
+ * after all), null while it's still going.
+ */
+export async function epicCodeOn(url, web) {
+  if (!/^https:\/\/www\.epicgames\.com\/id\/api\/redirect/i.test(url)) return null;
+  // A small page of JSON: the code, or null when not signed in after all.
+  const code = await web.executeJavaScript(`(() => {
+    try { const j = JSON.parse(document.body ? document.body.innerText : ''); return j && j.authorizationCode || null; } catch { return null; }
+  })()`);
+  return code || false;
+}
 
 /** Epic's sign-in: resolves with the authorization code, or null. */
 export function epicLoginPage() {
@@ -144,14 +159,7 @@ export function epicLoginPage() {
     sub: 'Sign in on Epic’s page below. The launcher takes it from there.',
     partition: 'persist:epic',
     start: EPIC_LOGIN,
-    async check(url, web) {
-      if (!/^https:\/\/www\.epicgames\.com\/id\/api\/redirect/i.test(url)) return null;
-      // A small page of JSON: the code, or null when not signed in after all.
-      const code = await web.executeJavaScript(`(() => {
-        try { const j = JSON.parse(document.body ? document.body.innerText : ''); return j && j.authorizationCode || null; } catch { return null; }
-      })()`);
-      return code || false;
-    },
+    check: epicCodeOn,
   });
 }
 
@@ -169,11 +177,20 @@ export async function xboxLoginPage({ url, redirect }) {
     partition: 'persist:xbox',
     start: url,
     async check(now) {
-      if (!now.toLowerCase().startsWith(redirect.toLowerCase())) return null;
-      const q = new URL(now).searchParams;
-      if (q.get('code')) return JSON.stringify({ code: q.get('code'), state: q.get('state') || '' });
-      return JSON.stringify({ error: q.get('error_description') || q.get('error') || 'Microsoft didn’t sign you in.' });
+      const r = xboxResultOn(now, redirect);
+      return r ? JSON.stringify(r) : null;
     },
   });
   return r ? JSON.parse(r) : null;
+}
+
+/**
+ * Microsoft's sign-in once it's on the redirect URI (also the setup's page):
+ * { code, state }, or { error } when Microsoft reports one; null before.
+ */
+export function xboxResultOn(url, redirect) {
+  if (!url || !redirect || !url.toLowerCase().startsWith(redirect.toLowerCase())) return null;
+  const q = new URL(url).searchParams;
+  if (q.get('code')) return { code: q.get('code'), state: q.get('state') || '' };
+  return { error: q.get('error_description') || q.get('error') || 'Microsoft didn’t sign you in.' };
 }

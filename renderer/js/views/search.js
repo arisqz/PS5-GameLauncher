@@ -34,7 +34,7 @@ export function openSearch(router) {
   let zone = 'osk';
   let results = [];
 
-  const input = h('input', { class: 'search-input', placeholder: 'Search your games', spellcheck: 'false' });
+  const input = h('input', { class: 'search-input', placeholder: t('Search your games'), spellcheck: 'false' });
   const resultsRow = h('div', { class: 'search-results' });
   const label = h('div', { class: 'search-label' });
   // Docked: the keyboard stays put under the results (the PS5's locked position).

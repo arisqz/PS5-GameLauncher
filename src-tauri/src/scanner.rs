@@ -509,13 +509,24 @@ pub fn watch_epic_installs(app: tauri::AppHandle) {
     static GEN: AtomicU64 = AtomicU64::new(0);
     let gen = GEN.fetch_add(1, Ordering::SeqCst) + 1;
     let file = join(&[&std::env::var("LOCALAPPDATA").unwrap_or_default(), "com.epicgames.eglv2", "installations.jsonl"]);
-    let stamp = move || fs::metadata(&file).and_then(|m| m.modified()).ok();
+    let classic = epic_manifests_dir();
+    let stamp = move || {
+        let v2 = fs::metadata(&file).and_then(|m| m.modified()).ok();
+        let v1 = fs::read_dir(&classic).ok().map(|rd| rd.flatten().count());
+        (v2, v1)
+    };
     tauri::async_runtime::spawn(async move {
-        let mut last = stamp();
+        let s1 = stamp.clone();
+        let mut last = tauri::async_runtime::spawn_blocking(s1).await.unwrap_or((None, None));
         let until = std::time::Instant::now() + std::time::Duration::from_secs(12 * 3600);
         while GEN.load(Ordering::SeqCst) == gen && std::time::Instant::now() < until {
-            tokio::time::sleep(std::time::Duration::from_secs(10)).await;
-            let now = stamp();
+            let wait = if crate::games::asleep(&app) { 30 } else { 10 };
+            tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+            if crate::games::asleep(&app) {
+                continue;
+            }
+            let s2 = stamp.clone();
+            let now = tauri::async_runtime::spawn_blocking(s2).await.unwrap_or(last);
             if now != last {
                 last = now;
                 crate::library::scan(&app, true).await;
@@ -529,7 +540,7 @@ pub fn watch_epic_installs(app: tauri::AppHandle) {
 /// per account (cache\prod\account\<account>\library-cache.json, the newest
 /// one when several accounts were used here) and its catalog cache to tell
 /// games from add-ons, apps and tools. installed: the installed games' app names.
-fn epic_owned_v2(installed: &std::collections::HashSet<String>) -> Vec<Value> {
+fn epic_owned_v2(installed: &std::collections::HashSet<String>, catalog: &Value) -> Vec<Value> {
     let base = join(&[&std::env::var("LOCALAPPDATA").unwrap_or_default(), "com.epicgames.eglv2", "cache", "prod"]);
     let newest = fs::read_dir(join(&[&base, "account"]))
         .ok()
@@ -542,7 +553,6 @@ fn epic_owned_v2(installed: &std::collections::HashSet<String>) -> Vec<Value> {
         })
         .max_by_key(|(m, _)| *m);
     let Some(lib) = newest.and_then(|(_, f)| read_json(&f)) else { return Vec::new() };
-    let catalog = read_json(&join(&[&base, "catalog-cache.json"])).and_then(|c| c.get("items").cloned()).unwrap_or(json!({}));
     let slugs = read_json(&join(&[&base, "product-mapping-cache.json"])).and_then(|c| c.get("mapping").cloned()).unwrap_or(json!({}));
     let mut games = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -608,22 +618,24 @@ fn js_string(v: &Value) -> String {
 /// one line per write; a later line replaces an earlier one with the same id.
 /// Names come from its catalog cache (by item id), else the classic manifest it
 /// imported, else the folder.
-fn scan_epic_v2() -> Option<Vec<Value>> {
+fn scan_epic_v2(catalog: &Value) -> Option<Vec<Value>> {
     let base = join(&[&std::env::var("LOCALAPPDATA").unwrap_or_default(), "com.epicgames.eglv2"]);
     let text = read_text(&join(&[&base, "installations.jsonl"]))?;
     let mut latest: Vec<(String, Value)> = Vec::new();
+    let mut idx: HashMap<String, usize> = HashMap::new();
     for line in text.lines().skip(1) {
         if line.trim().is_empty() {
             continue;
         }
         let Ok(e) = serde_json::from_str::<Value>(line) else { continue };
         let Some(id) = e.get("installationId").filter(|v| crate::util::truthy(v)).map(js_string) else { continue };
-        match latest.iter_mut().find(|(k, _)| *k == id) {
-            Some(slot) => slot.1 = e,
-            None => latest.push((id, e)),
+        if let Some(&pos) = idx.get(&id) {
+            latest[pos].1 = e;
+        } else {
+            idx.insert(id.clone(), latest.len());
+            latest.push((id, e));
         }
     }
-    let catalog = read_json(&join(&[&base, "cache", "prod", "catalog-cache.json"])).and_then(|c| c.get("items").cloned()).unwrap_or(json!({}));
     let mut games = Vec::new();
     for (inst, e) in &latest {
         let t = |k: &str| crate::util::truthy(&e[k]);
@@ -674,9 +686,7 @@ fn scan_epic_v2() -> Option<Vec<Value>> {
     Some(games)
 }
 
-/// owned: also the games the account owns that aren't installed (ready to install).
-pub fn scan_epic(owned: bool) -> Option<Vec<Value>> {
-    let v2 = scan_epic_v2();
+fn epic_manifests_dir() -> String {
     let mut dir = r"C:\ProgramData\Epic\EpicGamesLauncher\Data\Manifests".to_string();
     if let Some(reg) = reg_value(HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Epic Games\EpicGamesLauncher", "AppDataPath") {
         let m = join(&[&reg, "Manifests"]);
@@ -684,6 +694,15 @@ pub fn scan_epic(owned: bool) -> Option<Vec<Value>> {
             dir = m;
         }
     }
+    dir
+}
+
+/// owned: also the games the account owns that aren't installed (ready to install).
+pub fn scan_epic(owned: bool) -> Option<Vec<Value>> {
+    let v2_base = join(&[&std::env::var("LOCALAPPDATA").unwrap_or_default(), "com.epicgames.eglv2"]);
+    let catalog = read_json(&join(&[&v2_base, "cache", "prod", "catalog-cache.json"])).and_then(|c| c.get("items").cloned()).unwrap_or(json!({}));
+    let v2 = scan_epic_v2(&catalog);
+    let dir = epic_manifests_dir();
     let files: Option<Vec<String>> = fs::read_dir(&dir).ok().map(|rd| rd.flatten().filter_map(|f| f.file_name().into_string().ok()).collect());
     if files.is_none() && v2.is_none() {
         return None;
@@ -725,7 +744,7 @@ pub fn scan_epic(owned: bool) -> Option<Vec<Value>> {
     }
     if owned {
         let installed: std::collections::HashSet<String> = games.iter().filter_map(|g| g["id"].as_str().and_then(|i| i.strip_prefix("epic-")).map(str::to_string)).collect();
-        games.extend(epic_owned_v2(&installed));
+        games.extend(epic_owned_v2(&installed, &catalog));
     }
     Some(games)
 }
@@ -825,6 +844,10 @@ pub fn powershell(script: &str) -> String {
 }
 
 fn xml_attr(xml: &str, tag: &str, attr: &str) -> Option<String> {
+    if tag == "ShellVisuals" && attr == "DefaultDisplayName" {
+        static SHELL_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)<ShellVisuals\b[^>]*\bDefaultDisplayName="([^"]*)""#).unwrap());
+        return SHELL_NAME.captures(xml).map(|c| c[1].to_string());
+    }
     let re = Regex::new(&format!(r#"(?i)<{tag}\b[^>]*\b{attr}="([^"]*)""#)).ok()?;
     re.captures(xml).map(|c| c[1].to_string())
 }

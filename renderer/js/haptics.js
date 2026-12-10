@@ -95,5 +95,6 @@ export async function feel(name) {
     }
     await api.padHaptic({ name, pcm: await pcmOf(name), gain });
     sent.add(name);
+    loading.delete(name);
   } catch {}
 }

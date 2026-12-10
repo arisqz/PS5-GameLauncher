@@ -99,10 +99,14 @@ fn video_seconds(file: &Path) -> Option<f64> {
             if len < hdr {
                 return None;
             }
-            if &head[4..8] == want {
-                return Some((pos + hdr, pos + len));
+            let box_end = pos.checked_add(len)?;
+            if box_end > end {
+                return None;
             }
-            pos += len;
+            if &head[4..8] == want {
+                return Some((pos + hdr, box_end));
+            }
+            pos = box_end;
         }
         None
     };
@@ -131,7 +135,13 @@ fn mkv_seconds(buf: &[u8]) -> Option<f64> {
         if len > 8 || *pos + len > buf.len() {
             return None;
         }
-        let mut val = if id { first as f64 } else { (first & (0xffu8 >> len)) as f64 };
+        let mut val = if id {
+            first as f64
+        } else if len == 8 {
+            0.0
+        } else {
+            (first & (0xffu8 >> len)) as f64
+        };
         for i in 1..len {
             val = val * 256.0 + buf[*pos + i] as f64;
         }
@@ -155,7 +165,15 @@ fn mkv_seconds(buf: &[u8]) -> Option<f64> {
                 scale = scale * 256.0 + buf[pos + i] as f64;
             }
         } else if id == 0x4489 as f64 {
-            duration = Some(if size == 4 { f32::from_be_bytes(buf[pos..pos + 4].try_into().ok()?) as f64 } else { f64::from_be_bytes(buf[pos..pos + 8].try_into().ok()?) });
+            if size == 4 {
+                if let Some(b) = buf.get(pos..pos + 4) {
+                    duration = Some(f32::from_be_bytes(b.try_into().ok()?) as f64);
+                }
+            } else if size == 8 {
+                if let Some(b) = buf.get(pos..pos + 8) {
+                    duration = Some(f64::from_be_bytes(b.try_into().ok()?));
+                }
+            }
         }
         pos += size;
     }
@@ -506,9 +524,13 @@ async fn connect(app: &AppHandle) -> Result<(), String> {
                     let _ = tx2.send(json!({ "op": 1, "d": ident }).to_string());
                 }
                 Some(2) => {
-                    *o(&a).ws.lock().unwrap() = Some(tx2.clone());
-                    if let Some(r) = ready.take() {
-                        let _ = r.send(Ok(()));
+                    if o(&a).conn_gen.load(Ordering::SeqCst) == gen {
+                        *o(&a).ws.lock().unwrap() = Some(tx2.clone());
+                        if let Some(r) = ready.take() {
+                            let _ = r.send(Ok(()));
+                        }
+                    } else {
+                        break;
                     }
                 }
                 Some(7) => {
@@ -586,6 +608,9 @@ fn on_disconnected(app: &AppHandle) {
     *o(app).ws.lock().unwrap() = None;
     for (_, p) in o(app).pending.lock().unwrap().drain() {
         let _ = p.send(Err("OBS closed.".into()));
+    }
+    for w in o(app).replay_waiters.lock().unwrap().drain(..) {
+        let _ = w.send(None);
     }
     {
         let mut i = o(app).inner.lock().unwrap();
@@ -1218,11 +1243,12 @@ pub async fn on_running(app: &AppHandle, list: Value) {
         let name = crate::library::find(app, id).and_then(|g| g["name"].as_str().map(str::to_string)).unwrap_or_else(|| "Game".into());
         json!({ "id": cur["id"], "pid": cur["pid"], "name": name })
     });
-    let changed = {
+    let (changed, prev_game) = {
         let mut i = o(app).inner.lock().unwrap();
-        let changed = next.as_ref().map(|n| n["pid"].clone()) != i.game.as_ref().map(|g| g["pid"].clone());
+        let prev = i.game.clone();
+        let changed = next.as_ref().map(|n| n["pid"].clone()) != prev.as_ref().map(|g| g["pid"].clone());
         i.game = next.clone();
-        changed
+        (changed, prev)
     };
     if !changed || !truthy(&setting(app, "captureEnabled")) {
         return;
@@ -1245,7 +1271,8 @@ pub async fn on_running(app: &AppHandle, list: Value) {
     } else if connected(app) {
         unwatch(app);
         if state_of(app, "recording") == true {
-            let _ = toggle_recording(app).await;
+            let game = prev_game.unwrap_or_else(|| json!({ "id": Value::Null, "name": "Game" }));
+            let _ = stop_recording(app, &game).await;
         }
         let _ = req(app, "StopReplayBuffer", json!({})).await;
         set_state(app, json!({ "replay": false }));
@@ -1276,22 +1303,21 @@ pub async fn on_settings(app: &AppHandle) {
 pub async fn shutdown(app: &AppHandle) {
     ensure_loaded(app);
     unwatch(app);
-    if !connected(app) {
-        return;
-    }
-    if state_of(app, "recording") == true {
-        let _ = req(app, "StopRecord", json!({})).await;
-    }
-    let _ = req(app, "StopReplayBuffer", json!({})).await;
-    let (pc, pp) = {
-        let i = o(app).inner.lock().unwrap();
-        (i.store["prevCollection"].as_str().map(str::to_string), i.store["prevProfile"].as_str().map(str::to_string))
-    };
-    if let Some(c) = pc {
-        let _ = request(app, "SetCurrentSceneCollection", json!({ "sceneCollectionName": c }), 30000).await;
-    }
-    if let Some(p) = pp {
-        let _ = request(app, "SetCurrentProfile", json!({ "profileName": p }), 30000).await;
+    if connected(app) {
+        if state_of(app, "recording") == true {
+            let _ = req(app, "StopRecord", json!({})).await;
+        }
+        let _ = req(app, "StopReplayBuffer", json!({})).await;
+        let (pc, pp) = {
+            let i = o(app).inner.lock().unwrap();
+            (i.store["prevCollection"].as_str().map(str::to_string), i.store["prevProfile"].as_str().map(str::to_string))
+        };
+        if let Some(c) = pc {
+            let _ = request(app, "SetCurrentSceneCollection", json!({ "sceneCollectionName": c }), 30000).await;
+        }
+        if let Some(p) = pp {
+            let _ = request(app, "SetCurrentProfile", json!({ "profileName": p }), 30000).await;
+        }
     }
     let pid = {
         let mut i = o(app).inner.lock().unwrap();
@@ -1319,13 +1345,14 @@ pub async fn shutdown(app: &AppHandle) {
             let _ = c.creation_flags(0x0800_0000).output();
         };
         let _ = tauri::async_runtime::spawn_blocking(move || taskkill(false)).await;
-        for _ in 0..40 {
-            if !obs_pids().contains(&pid) {
+        for _ in 0..12 {
+            let alive = tauri::async_runtime::spawn_blocking(obs_pids).await.unwrap_or_default().contains(&pid);
+            if !alive {
                 break;
             }
             sleep(500).await;
         }
-        if obs_pids().contains(&pid) {
+        if tauri::async_runtime::spawn_blocking(obs_pids).await.unwrap_or_default().contains(&pid) {
             let _ = tauri::async_runtime::spawn_blocking(move || taskkill(true)).await;
         }
     }
@@ -1433,12 +1460,30 @@ pub async fn toggle_recording(app: &AppHandle) -> Result<Value, String> {
         set_state(app, json!({ "recording": true }));
         return Ok(json!({ "started": true }));
     }
+    stop_recording(app, &game).await
+}
+
+/// Stop an active OBS recording (works even after the game exited and `i.game` became None).
+async fn stop_recording(app: &AppHandle, game: &Value) -> Result<Value, String> {
     let thumb = thumbnail(app, &format!("rec-{}", now_ms())).await;
     let since = o(app).inner.lock().unwrap().record_since;
-    let r = request(app, "StopRecord", json!({}), 30000).await?;
+    let r = match request(app, "StopRecord", json!({}), 30000).await {
+        Ok(r) => r,
+        Err(e) => {
+            if let Some(t) = thumb {
+                let _ = tokio::fs::remove_file(thumb_dir(app).join(t)).await;
+            }
+            return Err(e);
+        }
+    };
     o(app).inner.lock().unwrap().record_since = 0;
     set_state(app, json!({ "recording": false }));
-    let Some(out) = r["outputPath"].as_str().filter(|p| !p.is_empty()) else { return Ok(json!({ "stopped": true })) };
+    let Some(out) = r["outputPath"].as_str().filter(|p| !p.is_empty()) else {
+        if let Some(t) = thumb {
+            let _ = tokio::fs::remove_file(thumb_dir(app).join(t)).await;
+        }
+        return Ok(json!({ "stopped": true }));
+    };
     let out = name_for_game(app, out).await;
     let mut thumb_name: Option<String> = None;
     if let Some(t) = thumb {

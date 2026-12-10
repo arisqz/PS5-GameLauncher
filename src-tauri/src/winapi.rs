@@ -688,3 +688,23 @@ pub fn window_pid(h: isize) -> u32 {
     }
     pid
 }
+
+/// True when `h` is a Windows desktop/taskbar shell window (Progman, WorkerW,
+/// Shell_TrayWnd, etc.) — never treated as a foreground app asking for user
+/// attention while a game is launching.
+pub fn is_desktop_window(h: isize) -> bool {
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetClassNameW(h: isize, buf: *mut u16, max: i32) -> i32;
+    }
+    if h == 0 {
+        return false;
+    }
+    let mut buf = [0u16; 64];
+    let n = unsafe { GetClassNameW(h, buf.as_mut_ptr(), buf.len() as i32) };
+    if n <= 0 {
+        return false;
+    }
+    let cls = String::from_utf16_lossy(&buf[..n as usize]);
+    matches!(cls.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "NotifyIconOverflowWindow" | "TaskListThumbnailWnd")
+}

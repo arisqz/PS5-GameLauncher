@@ -89,18 +89,34 @@ pub fn unzip(buf: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
         let extra_len = u16_at(p + 30).ok_or_else(damaged)?;
         let comment_len = u16_at(p + 32).ok_or_else(damaged)?;
         let local = u32_at(p + 42).ok_or_else(damaged)?;
-        let name = String::from_utf8_lossy(buf.get(p + 46..p + 46 + name_len).ok_or_else(damaged)?).replace('\\', "/");
-        p += 46 + name_len + extra_len + comment_len;
+        let name_start = p.checked_add(46).ok_or_else(damaged)?;
+        let name_end = name_start.checked_add(name_len).ok_or_else(damaged)?;
+        let name = String::from_utf8_lossy(buf.get(name_start..name_end).ok_or_else(damaged)?).replace('\\', "/");
+        p = name_end.checked_add(extra_len).and_then(|v| v.checked_add(comment_len)).ok_or_else(damaged)?;
         if name.ends_with('/') {
             continue;
         }
-        let start = local + 30 + u16_at(local + 26).ok_or_else(damaged)? + u16_at(local + 28).ok_or_else(damaged)?;
-        let raw = buf.get(start..start + csize).ok_or_else(damaged)?;
+        let l26 = local.checked_add(26).and_then(u16_at).ok_or_else(damaged)?;
+        let l28 = local.checked_add(28).and_then(u16_at).ok_or_else(damaged)?;
+        let start = local.checked_add(30).and_then(|v| v.checked_add(l26)).and_then(|v| v.checked_add(l28)).ok_or_else(damaged)?;
+        let end = start.checked_add(csize).ok_or_else(damaged)?;
+        let raw = buf.get(start..end).ok_or_else(damaged)?;
+        const MAX_ENTRY: usize = 32 * 1024 * 1024;
+        const MAX_TOTAL: usize = 128 * 1024 * 1024;
         let data = match method {
-            0 => raw.to_vec(),
-            8 => miniz_oxide::inflate::decompress_to_vec(raw).map_err(|_| damaged())?,
+            0 => {
+                if raw.len() > MAX_ENTRY {
+                    return Err(damaged());
+                }
+                raw.to_vec()
+            }
+            8 => miniz_oxide::inflate::decompress_to_vec_with_limit(raw, MAX_ENTRY).map_err(|_| damaged())?,
             _ => continue,
         };
+        let total_so_far: usize = files.iter().map(|(_, d): &(String, Vec<u8>)| d.len()).sum();
+        if total_so_far.saturating_add(data.len()) > MAX_TOTAL {
+            return Err("This sound pack is too large.".into());
+        }
         files.push((name, data));
     }
     Ok(files)
@@ -128,7 +144,7 @@ pub fn install_files(dir: &Path, id: &str, files: Vec<(String, Vec<u8>)>) -> Res
     let base = files
         .iter()
         .map(|(n, _)| n)
-        .find(|n| n.to_lowercase() == "pack.json" || n.to_lowercase().ends_with("/pack.json"))
+        .find(|n| n.eq_ignore_ascii_case("pack.json") || n.to_ascii_lowercase().ends_with("/pack.json"))
         .map(|n| n[..n.len() - "pack.json".len()].to_string())
         .unwrap_or_default();
     let keep: Vec<&(String, Vec<u8>)> = files.iter().filter(|(n, _)| n.starts_with(&base) && keep_file(n)).collect();
@@ -159,7 +175,7 @@ pub async fn download(dir: &Path, theme: &Value) -> Result<Value, String> {
     if !valid_id(&id) || !valid_id(&download_id) {
         return Err("Unknown theme".into());
     }
-    let res = crate::metadata::client().get(format!("{API}/blobs/{download_id}")).send().await.map_err(|e| e.to_string())?;
+    let res = crate::metadata::client().get(format!("{API}/blobs/{download_id}")).timeout(std::time::Duration::from_secs(60)).send().await.map_err(|e| e.to_string())?;
     if !res.status().is_success() {
         return Err(format!("Download failed ({})", res.status().as_u16()));
     }
@@ -185,23 +201,33 @@ pub fn install_local(dir: &Path, source: &Path) -> Result<Value, String> {
     }
     let id = format!("local-{}", clean.chars().take(40).collect::<String>());
     if source.is_dir() {
-        fn walk(d: &Path, rel: &str, depth: u32, out: &mut Vec<(String, Vec<u8>)>) {
+        fn walk(d: &Path, rel: &str, depth: u32, total: &mut usize, out: &mut Vec<(String, Vec<u8>)>) {
+            use std::os::windows::fs::MetadataExt;
+            const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+            const MAX_ENTRY: u64 = 32 * 1024 * 1024;
+            const MAX_TOTAL: usize = 128 * 1024 * 1024;
             let Ok(rd) = fs::read_dir(d) else { return };
             for e in rd.flatten() {
                 let name = e.file_name().to_string_lossy().into_owned();
                 let r = if rel.is_empty() { name } else { format!("{rel}/{name}") };
                 let path = e.path();
-                if path.is_dir() && depth < 3 {
-                    walk(&path, &r, depth + 1, out);
-                } else if path.is_file() {
+                let Ok(meta) = fs::symlink_metadata(&path) else { continue };
+                if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                    continue;
+                }
+                if meta.is_dir() && depth < 3 {
+                    walk(&path, &r, depth + 1, total, out);
+                } else if meta.is_file() && keep_file(&r) && meta.len() <= MAX_ENTRY && total.saturating_add(meta.len() as usize) <= MAX_TOTAL {
                     if let Ok(data) = fs::read(&path) {
+                        *total += data.len();
                         out.push((r, data));
                     }
                 }
             }
         }
         let mut files = Vec::new();
-        walk(source, "", 0, &mut files);
+        let mut total = 0usize;
+        walk(source, "", 0, &mut total, &mut files);
         return install_files(dir, &id, files);
     }
     let buf = fs::read(source).map_err(|e| e.to_string())?;

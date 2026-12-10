@@ -14,6 +14,7 @@ import { themeHold, themeChanged, themePause } from '../thememusic.js';
 import { Ripple, DEGREE, rippleSupported, rippleDuration, rippleSpeed, layer, drawCover, loadImage } from './ripple.js';
 
 let launching = false;
+let continuing = false;
 
 const reduced = () => document.body.classList.contains('reduce-motion');
 
@@ -78,6 +79,8 @@ async function bgRipple(pictures, { under = true } = {}) {
     const [a, b] = await pictures(canvas.width, canvas.height);
     r.set(0, a);
     r.set(1, b);
+    if (a instanceof HTMLCanvasElement) a.width = a.height = 0;
+    if (b instanceof HTMLCanvasElement) b.width = b.height = 0;
     return r;
   } catch {
     r.destroy();
@@ -188,56 +191,63 @@ async function launchEndPicture(game, w, hh) {
  * stays until the launcher is behind the game.
  */
 export async function continueGame(game, { from = null } = {}) {
-  if (!game) return;
+  if (!game || continuing || launching) return;
+  continuing = true;
   sfx.select();
   let wave = null;
   let rip = null;
   const app = document.getElementById('app');
-  if (from && !reduced()) {
-    // The game's own screen as it is now (its window, captured) is what waves
-    // in, as on a PS5; its launch art if there's no picture of it.
-    const frame = api.gameFrame ? await Promise.race([api.gameFrame(game.id).catch(() => null), sleep(800).then(() => null)]) : null;
-    // The PS5's ripple: Home's background giving way to the game's screen.
-    rip = await bgRipple(async (w, hh) => {
-      const old = homePicture(w, hh);
-      return [await old, (frame && (await framePicture(frame, w, hh))) || (await artPicture(game, w, hh))];
-    });
-    if (rip) {
-      const el = h('div', { class: 'overlay launch-overlay resume ripple' }, ...(frame ? [] : launchArt(game, null, { bg: false })));
-      app.classList.add('launching');
-      wave = mountOverlay(el, () => true, { closeDelay: 700 });
-      rip.play({ origin: rippleOrigin(from, rip.canvas.getBoundingClientRect()), degree: DEGREE.normal, kind: 'game' });
-      // The game comes in front once the ripple has all but landed (98 % of
-      // the way, 70 % of its time): it looks the same, so the change can't be seen.
-      await sleep(0.7 * rippleDuration(DEGREE.normal, 'game') * rippleSpeed());
-    } else {
-      if (frame) {
-        const img = new Image();
-        img.src = frame;
-        await img.decode().catch(() => {});
-      }
-      const art = frame ? [h('div', { class: 'launch-frame', style: { backgroundImage: `url("${frame}")` } })] : launchArt(game);
-      const el = h('div', { class: 'overlay launch-overlay resume' }, ...art);
-      wavePoint(el, from);
-      app.classList.add('launching');
-      wave = mountOverlay(el, () => true, { closeDelay: 700 });
-      // With the game's picture the wave plays out (0.667 s) before the game
-      // comes in front: it looks the same, so the change can't be seen.
-      await sleep(frame ? 700 : 450);
-    }
-  }
-  let ok = false;
   try {
-    const r = await api.continueGame(game.id);
-    ok = !!(r && r.continued);
-  } catch {}
-  if (!ok) pushNotification({ error: true, title: game.name, body: "Can't switch to the game window.", icon: 'info', kind: 'game', gameId: game.id });
-  if (wave) {
-    // Gone once the game is in front (the launcher minimizes 0.3 s after).
-    await sleep(ok ? 900 : 0);
-    app.classList.remove('launching');
-    wave.close();
-    rippleOut(rip, 700);
+    if (from && !reduced()) {
+      // The game's own screen as it is now (its window, captured) is what waves
+      // in, as on a PS5; its launch art if there's no picture of it.
+      const frame = api.gameFrame ? await Promise.race([api.gameFrame(game.id).catch(() => null), sleep(800).then(() => null)]) : null;
+      // The PS5's ripple: Home's background giving way to the game's screen.
+      rip = await bgRipple(async (w, hh) => {
+        const old = homePicture(w, hh);
+        return [await old, (frame && (await framePicture(frame, w, hh))) || (await artPicture(game, w, hh))];
+      });
+      if (rip) {
+        const el = h('div', { class: 'overlay launch-overlay resume ripple' }, ...(frame ? [] : launchArt(game, null, { bg: false })));
+        app.classList.add('launching');
+        wave = mountOverlay(el, () => true, { closeDelay: 700 });
+        rip.play({ origin: rippleOrigin(from, rip.canvas.getBoundingClientRect()), degree: DEGREE.normal, kind: 'game' });
+        // The game comes in front once the ripple has all but landed (98 % of
+        // the way, 70 % of its time): it looks the same, so the change can't be seen.
+        await sleep(0.7 * rippleDuration(DEGREE.normal, 'game') * rippleSpeed());
+      } else {
+        if (frame) {
+          const img = new Image();
+          img.src = frame;
+          await img.decode().catch(() => {});
+        }
+        const art = frame ? [h('div', { class: 'launch-frame', style: { backgroundImage: `url("${frame}")` } })] : launchArt(game);
+        const el = h('div', { class: 'overlay launch-overlay resume' }, ...art);
+        wavePoint(el, from);
+        app.classList.add('launching');
+        wave = mountOverlay(el, () => true, { closeDelay: 700 });
+        // With the game's picture the wave plays out (0.667 s) before the game
+        // comes in front: it looks the same, so the change can't be seen.
+        await sleep(frame ? 700 : 450);
+      }
+    }
+    let ok = false;
+    try {
+      const r = await api.continueGame(game.id);
+      ok = !!(r && r.continued);
+    } catch {}
+    if (!ok) pushNotification({ error: true, title: game.name, body: "Can't switch to the game window.", icon: 'info', kind: 'game', gameId: game.id });
+    if (wave) {
+      // Gone once the game is in front (the launcher minimizes 0.3 s after).
+      await sleep(ok ? 900 : 0);
+    }
+  } finally {
+    if (wave) {
+      app.classList.remove('launching');
+      wave.close();
+      rippleOut(rip, 700);
+    }
+    continuing = false;
   }
 }
 
@@ -434,7 +444,7 @@ ${t('You’ll lose any unsaved progress.')}`,
       if (action === 'back') dismiss();
       return true;
     },
-    { closeDelay: 700 }
+    { closeDelay: 700, onClose: () => dismiss() }
   );
   const shown = watchGameShown(game.id);
   try {
@@ -575,7 +585,7 @@ async function gameOptionsMenu(game, anchor, { extra = [] } = {}) {
   items.push({
     label: 'Pause in Menus',
     icon: 'pause',
-    hint: PAUSE_MODES.find((m) => m.value === pauseMode).label,
+    hint: (PAUSE_MODES.find((m) => m.value === pauseMode) || PAUSE_MODES[0]).label,
     submenu: true,
     run: async () => {
       const choice = await optionsMenu({
@@ -609,7 +619,7 @@ async function gameOptionsMenu(game, anchor, { extra = [] } = {}) {
     items.push({
       label: 'Launch Method',
       icon: 'play',
-      hint: LAUNCH_MODES.find((m) => m.value === launchMode).label,
+      hint: (LAUNCH_MODES.find((m) => m.value === launchMode) || LAUNCH_MODES[0]).label,
       submenu: true,
       run: async () => {
         const choice = await optionsMenu({
@@ -755,7 +765,7 @@ export function emulationName(value) {
 }
 
 export function controllerModeLabel(game) {
-  return CONTROLLER_MODES.find((m) => m.value === (game.controllerMode || 'virtual')).label;
+  return (CONTROLLER_MODES.find((m) => m.value === (game.controllerMode || 'virtual')) || CONTROLLER_MODES[0]).label;
 }
 
 /** The game's own emulated controller, or "Default (…)" when it follows the setting. */

@@ -144,7 +144,7 @@ export function lightBackground() {
   const px = image.data;
   for (let k = 3; k < px.length; k += 4) px[k] = 255;
   let raf = 0;
-  let last = 0;
+  let timer = 0;
   let running = false;
 
   const draw = (t) => {
@@ -160,15 +160,29 @@ export function lightBackground() {
     ctx.putImageData(image, 0, 0);
   };
 
+  const FRAME = 1000 / FPS;
   const frame = (now) => {
     raf = 0;
-    if (!running) return;
-    if (now - last >= 1000 / FPS - 4) {
-      last = now;
-      draw(now / 1000);
-    }
-    raf = requestAnimationFrame(frame);
+    if (!running || document.hidden) return;
+    draw(now / 1000);
+    timer = setTimeout(() => {
+      timer = 0;
+      if (running && !document.hidden && !raf) raf = requestAnimationFrame(frame);
+    }, FRAME - 6);
   };
+
+  const cancel = () => {
+    if (raf) cancelAnimationFrame(raf);
+    raf = 0;
+    clearTimeout(timer);
+    timer = 0;
+  };
+
+  const onVis = () => {
+    if (document.hidden) cancel();
+    else if (running && !raf && !timer) raf = requestAnimationFrame(frame);
+  };
+  document.addEventListener('visibilitychange', onVis);
 
   return {
     el,
@@ -176,13 +190,18 @@ export function lightBackground() {
     start() {
       const still = document.body.classList.contains('reduce-motion');
       running = !still;
-      if (still) draw(0);
-      else if (!raf) raf = requestAnimationFrame(frame);
+      if (still) {
+        cancel();
+        draw(0);
+      } else if (!document.hidden && !raf && !timer) raf = requestAnimationFrame(frame);
     },
     stop() {
       running = false;
-      if (raf) cancelAnimationFrame(raf);
-      raf = 0;
+      cancel();
+    },
+    destroy() {
+      this.stop();
+      document.removeEventListener('visibilitychange', onVis);
     },
   };
 }
