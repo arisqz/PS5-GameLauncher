@@ -1,0 +1,103 @@
+REVIEW NOTE
+The changelog below describes the separate Enhanced Windows build. This PR
+contains source only: it keeps the upstream updater and does not include an
+EXE or bundled audio. The review guide documents how to reproduce the
+optional audio locally. Results for the separate Windows build are not a
+Windows test of this PR merged into current main.
+
+PS5 GameLauncher Custom Edition
+Windows changelog compared with the original 2.0.0 release
+
+1. LANGUAGES AND SETTINGS
+- The interface now supports 15 languages: English, German, Spanish, Portuguese,
+  French, Turkish, Arabic, Hindi, Simplified Chinese, Japanese, Korean,
+  Russian, Italian, Indonesian, and Polish.
+- The language check covers 1,765 interface strings and their placeholders.
+  New translations are machine-assisted and have not all been reviewed by
+  native speakers. Game titles and text from external services are unchanged.
+- Related settings are grouped together. Clock, controller shortcuts, linked
+  platforms, achievements, and backups are in their relevant menus.
+- Visual and performance settings and per-game profiles can be backed up and
+  restored as JSON. Saves, account credentials, and media are not included.
+- The upstream auto-updater is disabled so it does not overwrite this build.
+
+2. APPEARANCE AND ORBIT GLOW 2.0
+- Button, tab, game card, and background transitions are smoother. The smooth
+  transitions option uses lighter crossfades for artwork.
+- Glow, switch sparks, dynamic background lighting, and an optional glass
+  theme are configurable. A live editor lets you adjust the accent, menu,
+  and focus colors and preview effect intensity.
+- Silent local MP4 and WebM wallpapers can be used in supported menus.
+- Orbit Glow 2.0 runs in the top menu and in-game Home bar. The Search icon
+  follows the actual outline of the magnifying glass, including its handle.
+- Particles follow icon corners without bunching into a solid line. They
+  settle faster on the next shape, with a tighter orbit around menu text.
+- Mouse and controller focus changes use a comet-like trail. Older sparks
+  spread out, shrink, and fade along the route the light traveled.
+- The effect samples the color directly behind the light. It can move between
+  different colors in the same image with a smooth blend instead of jumping
+  to a new color. Particle brightness is stronger in the top menu, and the
+  in-game Home bar glow has a larger boost.
+- The effect adapts particle count and drawing rate to the selected mode and
+  device load. Reduced-motion and performance settings are respected.
+
+3. GAME TRAILERS
+- Each game can use automatic search, a YouTube link, a local MP4/WebM file,
+  or no trailer. Quality, volume, start delay, and hardware video decoding
+  can be adjusted.
+- Trailer downloads show their progress, support retries, and can be
+  downloaded again. The cache can be inspected and cleared.
+- Trailers can skip black opening frames or use a manually selected start
+  and end. The selected section can be previewed and looped without changing
+  the source video.
+- Ready trailers crossfade when switching games. Opening the three-dot menu
+  next to Play freezes the current frame; closing it resumes from that point.
+- For heavy game trailers, Balanced mode makes a lighter H.264 playback copy
+  at up to 720p and Performance mode at up to 540p. Both cap the copy at
+  30 FPS and a lower bitrate. The first preparation can take time; later
+  plays reuse the copy. Quality mode uses the original video, and the source
+  file is not overwritten. This applies to game trailers, not menu wallpapers.
+
+Performance warning: Adding background videos can increase system load and
+cause stuttering, especially with high-resolution, high-frame-rate, or
+high-bitrate files. If game trailers stutter, try Balanced or Performance
+mode. If a video wallpaper stutters, use a lighter file or turn it off.
+
+4. GAME LAUNCHING AND THE IN-GAME HOME BAR
+- The transitions into a game, back to the launcher, and into Resume are
+  smoother. The launcher waits for the game window to come forward before
+  minimizing, and controller focus is restored more reliably on return.
+- Borderless windowed mode is the default for new and existing games without
+  a specific display setting. Manual selections are preserved, but some
+  games and stores do not honor launch arguments.
+- The in-game Home bar slides into view. Dimming spans the screen along the
+  bottom, then softens toward the sides and fades upward. Its glow is
+  brighter, and the effect does not sample the game's picture.
+- If the launcher is set to minimize or close on game launch, its main
+  effects run only when it is visible, focused, and fullscreen. Minimizing
+  pauses the current effects and trailer position. Closing still exits the
+  launcher. The Leave Open mode is unchanged.
+- Game start, game exit, and playtime notifications are off by default.
+  They can be turned on without changing other notifications.
+
+5. SOUND, PERFORMANCE, AND PACKAGE
+- Existing Windows sounds are preserved. There are 10 additional navigation
+  sounds and six additional menu tracks. The Windows navigation sound
+  remains the default.
+- Menu music and trailer audio have adjustable fade transitions. The Windows
+  package includes the original startup chime, sign-in music, and Home
+  transition cue. The startup animation runs by default when the application
+  is opened in a new process.
+- Performance, Balanced, and Quality modes control background render
+  resolution and animation work. These controls do not change the physical
+  refresh rate of the monitor.
+- The carousel updates visible cards and their nearest neighbors. The first
+  game's still background is prepared ahead of time and reused when
+  returning to the card from either direction.
+- The portable Windows x64 ZIP includes the launcher, FFmpeg tools, and
+  startup audio. A separate audio download is not needed.
+
+VERIFICATION
+The Windows x64 build succeeded and 16 automated checks passed. These covered
+language files, focus transitions, trailer playback behavior, and video
+conversion. Frame-rate improvements on a specific PC were not measured.
