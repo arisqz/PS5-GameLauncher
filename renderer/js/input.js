@@ -342,11 +342,11 @@ function currentPressed(pad) {
  */
 let slowPoll = 0;
 function pollAgain(focused) {
-  if (focused) requestAnimationFrame(poll);
+  if (focused) (window.launcherInputFrame || requestAnimationFrame)(poll);
   else if (!slowPoll) {
     slowPoll = setTimeout(() => {
       slowPoll = 0;
-      requestAnimationFrame(poll);
+      (window.launcherInputFrame || requestAnimationFrame)(poll);
     }, 250);
   }
 }
@@ -354,7 +354,7 @@ function pollNow() {
   if (!slowPoll) return;
   clearTimeout(slowPoll);
   slowPoll = 0;
-  requestAnimationFrame(poll);
+  (window.launcherInputFrame || requestAnimationFrame)(poll);
 }
 window.addEventListener('focus', pollNow);
 // A web page in the launcher (the setup's SteamGridDB view) has the focus.
@@ -383,7 +383,7 @@ function poll(now) {
   // is still held when we get focus back must not count as a new press.
   // A web page in the launcher (the setup's SteamGridDB view) can have the
   // focus without the launcher losing it.
-  const focused = document.hasFocus() || (document.activeElement && document.activeElement.tagName === 'WEBVIEW' && state.window.focused !== false);
+  const focused = state.window.focused !== false && !document.hidden && (document.hasFocus() || (!!window.__TAURI__ && state.window.focused === true) || document.activeElement?.tagName === 'WEBVIEW');
   if (!focused || !hadFocus) {
     held.clear();
     for (const pad of pads) if (pad && pad.connected) prevButtons.set(pad.index, currentPressed(pad));
@@ -439,7 +439,7 @@ function poll(now) {
       fireRepeat(a);
     }
   }
-  requestAnimationFrame(poll);
+  (window.launcherInputFrame || requestAnimationFrame)(poll);
 }
 
 /*
@@ -461,7 +461,7 @@ export function useGamepadApi() {
     prevButtons.delete(e.gamepad.index);
     emit('gamepad', { connected: false, pad: e.gamepad, kind: kindOf(e.gamepad) });
   });
-  requestAnimationFrame(poll);
+  (window.launcherInputFrame || requestAnimationFrame)(poll);
 }
 
 export function connectedPads() {

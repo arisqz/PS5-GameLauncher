@@ -74,6 +74,14 @@ pub async fn launch_game(app: &AppHandle, sys: &Arc<SystemBridge>, g: &Value, pr
         let args = format!("{} {launch_args}", d["args"].as_str().unwrap_or("")).trim().to_string();
         l = json!({ "type": "exe", "target": d["target"], "args": args, "cwd": d["cwd"] });
     }
+    // Executables and Steam accept arguments. Package/URI launches keep their
+    // store-specific path; the game can still choose whether to honor the hint.
+    let display_choice = g["customProfile"]["gameDisplayMode"].as_str();
+    if l["type"] == "exe" {
+        l["args"] = json!(crate::display_mode::with_display_mode(l["args"].as_str().unwrap_or(""), display_choice));
+    }
+    let combined_args = crate::display_mode::with_display_mode(launch_args, display_choice);
+    let launch_args = combined_args.as_str();
     let target = l["target"].as_str().unwrap_or("").to_string();
     let helper = sys.available();
     match l["type"].as_str().unwrap_or("") {

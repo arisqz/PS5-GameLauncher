@@ -1,0 +1,19 @@
+/* Rev6: clear, neutral glass with a shaped optical rim; no live blur in game overlay. */
+.rev6-trailer-status{position:absolute;right:4%;bottom:17%;z-index:8;max-width:42%;display:flex;flex-direction:column;gap:.5rem;padding:.7rem 1rem;color:white;background:rgba(12,14,19,.76);border:1px solid #ffffff24;border-radius:.9rem;font-size:1.15rem;pointer-events:none;box-shadow:0 5px 20px #0004;}
+.rev6-trailer-status progress{width:12rem;height:.35rem;accent-color:white;}
+html[data-glass=on]{--g6:var(--rev5-glass,1);--g6-panel:linear-gradient(145deg,rgb(255 255 255 / calc(.13 * var(--g6))),transparent 38%,rgb(255 255 255 / calc(.045 * var(--g6))) 70%,rgb(255 255 255 / calc(.11 * var(--g6)))),rgb(22 23 28 / calc(.78 - .56 * var(--g6)));--g6-pill:linear-gradient(145deg,rgb(255 255 255 / calc(.17 * var(--g6))),rgb(255 255 255 / .015) 48%,rgb(255 255 255 / calc(.09 * var(--g6)))),rgb(19 20 24 / calc(.48 - .31 * var(--g6)));--g6-rim:inset 0 1px 1px rgb(255 255 255 / calc(.64 * var(--g6))),inset 1px 0 1px rgb(255 255 255 / calc(.18 * var(--g6))),inset 0 -1px 1px rgb(255 255 255 / calc(.32 * var(--g6))),inset 0 0 7px rgb(255 255 255 / calc(.10 * var(--g6))),0 5px 15px #0003;}
+html[data-glass=on] body :is(.dialog,.ss-panel,.fp-panel,.psel-panel,.pom-box,.toast,.qm-panel,.qm-bar,.osk,.sp-pricebox,.search-field){background:var(--g6-panel);box-shadow:var(--g6-rim);border-color:#ffffff30;}
+html[data-glass=on] body :is(.hub-btn,.ga-btn,.dlg-btn,.qm-btn,.qp-btn,.cb-btn,.fp-btn,.lib-tab,.ga-tab,.tb-tab,.ss-tab,.switch,.gb-pill,.gb-sq){background:var(--g6-pill);box-shadow:var(--g6-rim);border-color:#ffffff26;}
+html[data-glass=on] body :is(.set-item,.set-root-item,.set-nav-item,.pom-item,.qp-row,.osk-key).focused{background:linear-gradient(120deg,#ffffff26,#ffffff09 55%,#ffffff18);box-shadow:var(--g6-rim);}
+html[data-glass=on] body .switch.on,html[data-glass=on] body:not(.reduce-motion) .settings-view .switch.on{background:linear-gradient(150deg,rgb(var(--accent) / .55),rgb(var(--accent) / .17));box-shadow:var(--g6-rim);}
+html[data-glass=on] body .switch i,html[data-glass=on] body .switch.on i{border:1px solid #ffffff55;background:radial-gradient(ellipse at 28% 16%,#fff9,transparent 48%),linear-gradient(155deg,#ffffff42,#ffffff16 60%,#fff5);box-shadow:inset 0 1px 2px #fffc,inset 0 -1px 2px #ffffff66,0 3px 9px #0005;}
+html[data-glass=on] body .switch.on i{background:radial-gradient(ellipse at 24% 14%,#fffd,transparent 46%),linear-gradient(150deg,#ffffffa0,#ffffff45);}
+html[data-glass=on] body .switch.on i::after{background:#111d;}
+html[data-glass=on]:not(.overlay-mode):not([data-performance=performance]) body :is(.dialog,.ss-panel,.fp-panel,.psel-panel,.pom-box,.toast,.search-field,.sp-pricebox){backdrop-filter:blur(calc(8px * var(--g6))) saturate(1.25);}
+html[data-glass=on]:not(.overlay-mode):not([data-performance=performance]) body :is(.switch,.hub-btn,.ga-btn,.dlg-btn,.lib-tab,.ga-tab,.tb-tab){backdrop-filter:blur(calc(2px * var(--g6))) saturate(1.18);}
+@supports (backdrop-filter:url('#rev4-glass-lens')){
+ html[data-glass=on]:not(.overlay-mode):not([data-performance=performance]) body :is(.switch,.hub-btn,.ga-btn,.dlg-btn,.lib-tab,.ga-tab,.tb-tab){backdrop-filter:blur(calc(1.5px * var(--g6))) saturate(1.18) url('#rev4-glass-lens');}
+ html[data-glass=on]:not(.overlay-mode)[data-performance=quality] body :is(.dialog,.ss-panel,.fp-panel,.psel-panel,.pom-box){backdrop-filter:blur(calc(7px * var(--g6))) saturate(1.25) url('#rev4-glass-lens');}
+}
+html[data-glass=on][data-effects=on]:not([data-performance=performance]) body:not(.reduce-motion) .switch i{transition:transform .42s cubic-bezier(.18,1.35,.32,1),background .25s,box-shadow .25s;}
+html[data-glass=on][data-effects=on]:not([data-performance=performance]) body:not(.reduce-motion) :is(.hub-btn,.ga-btn,.dlg-btn,.lib-tab,.ga-tab,.tb-tab):active{transform:scale(.96);}

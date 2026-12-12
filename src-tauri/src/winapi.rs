@@ -644,3 +644,58 @@ pub fn window_pid(h: isize) -> u32 {
     }
     pid
 }
+
+/// Read the foreground monitor directly, without queuing a helper request.
+pub fn window_monitor(h: isize) -> (i32, i32, i32, i32) {
+    let mut r = RECT::default();
+    #[link(name="user32")] extern "system" { fn GetWindowRect(h:isize,r:*mut RECT)->i32; }
+    if h != 0 && unsafe { GetWindowRect(h, &mut r) } != 0 {
+        monitor_rect(r.left, r.top, r.right-r.left, r.bottom-r.top)
+    } else { monitor_rect(0,0,1,1) }
+}
+
+/// Enumerate visible, unowned top-level windows belonging to a monitored game
+/// or its descendants. Never select an unrelated foreground application.
+pub fn game_window_candidates(pid: u32) -> Vec<isize> {
+    use std::collections::HashSet;
+    #[link(name="user32")]
+    extern "system" {
+        fn EnumWindows(cb: unsafe extern "system" fn(isize,isize)->i32, data:isize)->i32;
+        fn GetWindow(h:isize, cmd:u32)->isize;
+        fn GetWindowLongW(h:isize, idx:i32)->i32;
+        fn GetWindowRect(h:isize, r:*mut RECT)->i32;
+    }
+    struct Search { pids: HashSet<u32>, windows: Vec<(i64,isize)> }
+    unsafe extern "system" fn visit(h:isize, data:isize)->i32 {
+        let s=&mut *(data as *mut Search);
+        if !s.pids.contains(&window_pid(h)) || !is_visible(h) || GetWindow(h,4)!=0 || GetWindowLongW(h,-20)&0x80!=0 { return 1; }
+        let mut r=RECT::default();
+        if GetWindowRect(h,&mut r)!=0 {
+            let area=i64::from((r.right-r.left).max(0))*i64::from((r.bottom-r.top).max(0));
+            if area>=16000 || is_iconic(h) { s.windows.push((area,h)); }
+        }
+        1
+    }
+    let procs=processes();
+    let mut pids=HashSet::from([pid]);
+    loop { let before=pids.len(); for (child,parent,_) in &procs { if pids.contains(parent) {pids.insert(*child);} } if before==pids.len(){break;} }
+    pids.remove(&std::process::id());
+    let mut s=Search{pids,windows:Vec::new()};
+    unsafe { EnumWindows(visit, &mut s as *mut Search as isize); }
+    s.windows.sort_unstable_by(|a,b| b.0.cmp(&a.0));
+    s.windows.into_iter().map(|(_,h)|h).collect()
+}
+
+/// First attempt from the foreground-owning launcher process itself. The
+/// helper is only needed if Windows rejects this request.
+pub fn activate_window(h:isize) -> bool {
+    #[link(name="user32")]
+    extern "system" { fn IsWindow(h:isize)->i32; fn ShowWindowAsync(h:isize,cmd:i32)->i32; fn SetForegroundWindow(h:isize)->i32; }
+    if h==0 || unsafe { IsWindow(h) }==0 {return false;}
+    unsafe {
+        if is_iconic(h) { ShowWindowAsync(h,9); }
+        else if !is_visible(h) { ShowWindowAsync(h,5); }
+        SetForegroundWindow(h);
+    }
+    foreground_hwnd()==h && !is_iconic(h)
+}

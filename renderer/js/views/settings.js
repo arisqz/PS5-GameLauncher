@@ -9,6 +9,7 @@ import { mouseActive } from '../input.js';
 import { FocusList } from '../ui/overlay.js';
 import { hideRing, showRing } from '../ui/focusfx.js';
 import { buildSchema } from './settingsSchema.js';
+import { resolveSettingsRoute } from './settingsRoutes.js';
 import { rowHtml, activateRow } from '../ui/rows.js';
 import { loadVolume, loadBrightness, loadNightLight, loadHdr } from '../system.js';
 import { settingsLight } from '../ui/ps5light.js';
@@ -27,6 +28,7 @@ export class SettingsView {
     this.schema = buildSchema(router);
     this.build();
     const rerender = () => this.active && this.mode === 'page' && this.renderList(true);
+    on('update', () => this.active && this.cat && this.cat.id === 'system' && rerender());
     on('settings', rerender);
     on('settings', () => this.active && this.light.start()); // Reduce Motion stills it
     on('games', rerender);
@@ -48,8 +50,7 @@ export class SettingsView {
     on('btscan', () => this.active && this.cat && this.cat.id === 'bluetooth' && rerender());
     on('discord', () => this.active && this.cat && this.cat.id === 'users' && rerender());
     on('steamfriends', () => this.active && this.cat && this.cat.id === 'users' && rerender());
-    on('update', () => this.active && this.cat && this.cat.id === 'system' && rerender());
-    on('ytdlp', () => this.active && this.cat && this.cat.id === 'sound' && rerender());
+    on('ytdlp', () => this.active && this.cat && ['sound','home'].includes(this.cat.id) && rerender());
   }
 
   build() {
@@ -326,7 +327,13 @@ export class SettingsView {
       } else {
         if (d.type !== 'step') {
           const html = this.itemHtml(d);
-          if (el._html !== html) el.innerHTML = html;
+          if (el._html !== html) {
+            const oldSwitch=el.querySelector('.switch');
+            const temp=document.createElement('div'); temp.innerHTML=html;
+            const nextSwitch=temp.querySelector('.switch');
+            if(oldSwitch && nextSwitch && el._html?.replace(/class="switch(?: on)?"/g,'class="switch"')===html.replace(/class="switch(?: on)?"/g,'class="switch"')) oldSwitch.classList.toggle('on',nextSwitch.classList.contains('on'));
+            else el.innerHTML=html;
+          }
           el._html = html;
         }
         el.classList.toggle('danger', !!d.danger);
@@ -481,6 +488,7 @@ export class SettingsView {
     this.active = true;
     this.light.start();
     if (dir === 'forward' && !params.category) this.mode = 'root';
+    params = resolveSettingsRoute(params);
     if (params.category) {
       const i = this.schema.findIndex((c) => c.id === params.category);
       if (i >= 0) {

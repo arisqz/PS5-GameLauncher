@@ -8,14 +8,57 @@ import { mountOverlay } from './overlay.js';
 import { startUpdate, startInstall } from './downloads.js';
 import { t } from '../i18n.js';
 import { deleteGame, offersDelete } from '../views/storage.js';
-import { pickImage, pickAudio, showGameLocation } from './filebrowser.js';
+import { pickImage, pickAudio, showGameLocation, browseFiles } from './filebrowser.js';
 import { steamGridDBPicker } from './steamgriddb.js';
 import { themeHold, themeChanged, themePause } from '../thememusic.js';
+import { trailerChanged, trailerInfo } from '../trailers.js';
+import { trimTrailer } from './rev9trim.js';
+import { editGameProfile } from '../rev5settings.js';
 import { Ripple, DEGREE, rippleSupported, rippleDuration, rippleSpeed, layer, drawCover, loadImage } from './ripple.js';
 
 let launching = false;
 
-const reduced = () => document.body.classList.contains('reduce-motion');
+const reduced = () => document.body.classList.contains('reduce-motion') || !!window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+const fastSwitch = () => !reduced() && !state.settings.maxPerformance && state.settings.seamlessSwitch !== false;
+
+// mountOverlay adds .open on frame two; let the opened layer paint before
+// handoff. Hidden/clamped WebViews have a short, bounded fallback.
+export function waitForHandoffPaint(ms=85){
+  return new Promise(resolve=>{
+    let pending=0,count=0,complete=false;
+    function finish(){if(complete)return;complete=true;clearTimeout(timer);if(pending)cancelAnimationFrame(pending);resolve();}
+    function frame(){if(++count>=3){finish();return;}pending=requestAnimationFrame(frame);}
+    const timer=setTimeout(finish,ms);
+    pending=requestAnimationFrame(frame);
+  });
+}
+let fastArrival=null;
+export function revealLauncherSurface(app,{wait=null,cover=null,passive=false}={}){
+  fastArrival?.();
+  let ended=false,released=false,guard=0,raf=0;
+  const cleanup=()=>{
+    if(ended)return;ended=true;clearTimeout(guard);if(raf)cancelAnimationFrame(raf);
+    cover?.remove();
+    if(fastArrival===cleanup){fastArrival=null;app.classList.remove('rev16-arrive','rev16-arrive-open','rev16-arrive-passive');}
+  };
+  fastArrival=cleanup;
+  app.classList.add('rev16-arrive');
+  app.classList.toggle('rev16-arrive-passive',passive);
+  const release=()=>{
+    if(ended||released)return;released=true;
+    app.classList.add('rev16-arrive-open');
+    cover?.classList.add('rev16-arrival-out');
+    clearTimeout(guard);guard=setTimeout(cleanup,420);
+  };
+  guard=setTimeout(release,500);
+  const paint=()=>{if(!ended&&!released)raf=requestAnimationFrame(()=>{if(!ended&&!released)raf=requestAnimationFrame(release);});};
+  if(wait)Promise.resolve(wait).then(paint,paint);else paint();
+  return cleanup;
+}
+export function softReturnFromGame(){
+  if(!fastSwitch()||launching||fastArrival||document.querySelector('.arrive-overlay,.bg-ripple.over'))return;
+  const app=document.getElementById('app');if(app)revealLauncherSurface(app,{passive:true});
+}
 
 /** The launch screen's art: the game's background (unless the ripple draws it), a shade, its logo (or name). */
 function launchArt(game, status, { bg = true } = {}) {
@@ -188,56 +231,27 @@ async function launchEndPicture(game, w, hh) {
  * stays until the launcher is behind the game.
  */
 export async function continueGame(game, { from = null } = {}) {
-  if (!game) return;
+  if (!game || launching) return;
+  launching = true;
   sfx.select();
-  let wave = null;
-  let rip = null;
+  themeHold(true);
   const app = document.getElementById('app');
-  if (from && !reduced()) {
-    // The game's own screen as it is now (its window, captured) is what waves
-    // in, as on a PS5; its launch art if there's no picture of it.
-    const frame = api.gameFrame ? await Promise.race([api.gameFrame(game.id).catch(() => null), sleep(800).then(() => null)]) : null;
-    // The PS5's ripple: Home's background giving way to the game's screen.
-    rip = await bgRipple(async (w, hh) => {
-      const old = homePicture(w, hh);
-      return [await old, (frame && (await framePicture(frame, w, hh))) || (await artPicture(game, w, hh))];
-    });
-    if (rip) {
-      const el = h('div', { class: 'overlay launch-overlay resume ripple' }, ...(frame ? [] : launchArt(game, null, { bg: false })));
-      app.classList.add('launching');
-      wave = mountOverlay(el, () => true, { closeDelay: 700 });
-      rip.play({ origin: rippleOrigin(from, rip.canvas.getBoundingClientRect()), degree: DEGREE.normal, kind: 'game' });
-      // The game comes in front once the ripple has all but landed (98 % of
-      // the way, 70 % of its time): it looks the same, so the change can't be seen.
-      await sleep(0.7 * rippleDuration(DEGREE.normal, 'game') * rippleSpeed());
-    } else {
-      if (frame) {
-        const img = new Image();
-        img.src = frame;
-        await img.decode().catch(() => {});
-      }
-      const art = frame ? [h('div', { class: 'launch-frame', style: { backgroundImage: `url("${frame}")` } })] : launchArt(game);
-      const el = h('div', { class: 'overlay launch-overlay resume' }, ...art);
-      wavePoint(el, from);
-      app.classList.add('launching');
-      wave = mountOverlay(el, () => true, { closeDelay: 700 });
-      // With the game's picture the wave plays out (0.667 s) before the game
-      // comes in front: it looks the same, so the change can't be seen.
-      await sleep(frame ? 700 : 450);
-    }
-  }
-  let ok = false;
+  let wave = null;
   try {
+    if (fastSwitch()) {
+      const el = h('div', { class: 'overlay launch-overlay resume rev5-handoff rev16-switch' }, ...launchArt(game));
+      app.classList.add('launching');
+      wave = mountOverlay(el, () => true, { closeDelay: 240 });
+      // Do not capture a minimized game or compile a shader while switching.
+      await waitForHandoffPaint();
+    }
     const r = await api.continueGame(game.id);
-    ok = !!(r && r.continued);
-  } catch {}
-  if (!ok) pushNotification({ error: true, title: game.name, body: "Can't switch to the game window.", icon: 'info', kind: 'game', gameId: game.id });
-  if (wave) {
-    // Gone once the game is in front (the launcher minimizes 0.3 s after).
-    await sleep(ok ? 900 : 0);
+    if (!r?.continued) pushNotification({ error:true,title:game.name,body:"Can't switch to the game window.",icon:'info',kind:'game',gameId:game.id });
+  } catch {
+    pushNotification({error:true,title:game.name,body:"Can't switch to the game window.",icon:'info',kind:'game',gameId:game.id});
+  } finally {
     app.classList.remove('launching');
-    wave.close();
-    rippleOut(rip, 700);
+    wave?.close(); launching=false;themeHold(false);
   }
 }
 
@@ -253,16 +267,24 @@ export async function continueGame(game, { from = null } = {}) {
  * or the tile; the CSS overlay is then only its cover until it's ready.
  */
 export function arriveFromGame(game, { closed = false, to = null, from = null, frame = null, wait = null, under = false } = {}) {
-  if (reduced()) return;
+  if (reduced() || state.settings.seamlessSwitch === false) return;
   const app = document.getElementById('app');
+  if(state.settings.maxPerformance)return;
+  fastArrival?.();
+  if(state.settings.performanceMode!=='quality'){
+    const art=closed||!game?[]:frame?[h('div',{class:'arrive-frame',style:{backgroundImage:`url("${frame}")`}})]:launchArt(game);
+    const cover=under?null:h('div',{class:'arrive-overlay rev16-arrival-cover','aria-hidden':'true'},...art);
+    if(cover)document.getElementById('overlays').append(cover);
+    return revealLauncherSurface(app,{wait,cover});
+  }
   if (under) return arriveUnder(app, wait);
   const gone = closed || !game;
   const out = !gone && !!from;
-  const ripple = !gone && rippleSupported();
+  const ripple = !gone && state.settings.performanceMode === "quality" && rippleSupported();
   // From the in-game menu: the game's own picture (its window, captured as
   // the menu went), else its launch art.
   const art = gone ? [] : frame ? [h('div', { class: 'arrive-frame', style: { backgroundImage: `url("${frame}")` } })] : launchArt(game);
-  const el = h('div', { class: `arrive-overlay${gone ? ' closed' : ''}${out ? ' out' : ''}${wait || ripple ? ' hold' : ''}`, 'aria-hidden': 'true' }, ...art);
+  const el = h('div', { class: `arrive-overlay${gone ? ' closed' : ''}${out ? ' out' : ''}${wait || ripple ? ' hold' : ''}${state.settings.performanceMode !== 'quality' ? ' rev5-fast-arrive' : ''}`, 'aria-hidden': 'true' }, ...art);
   if (out) {
     // A wave out of the button pressed in the in-game menu (`from`: fractions of the screen).
     el.style.setProperty('--lx', `${from.x * window.innerWidth}px`);
@@ -397,11 +419,18 @@ ${t('You’ll lose any unsaved progress.')}`,
   // The PS5's ripple draws the game's picture (under the page, which fades
   // above it), then its slow zoom; this overlay only adds the shade, the logo
   // and "Starting…". Without WebGL2, the CSS wave and art.
-  const ripple = !reduced() && rippleSupported();
+  const cinematic = (game.customProfile?.cinematicLaunch ?? state.settings.cinematicLaunch) !== false && !reduced() && (game.customProfile?.performanceMode ?? state.settings.performanceMode) !== "performance";
+  const compositor = fastSwitch() && (game.customProfile?.performanceMode ?? state.settings.performanceMode) !== 'quality';
+  const ripple = !compositor && !cinematic && !reduced() && rippleSupported();
   const status = h('div', { class: 'launch-status' }, h('div', { class: 'spinner' }), h('span', { text: t('Starting…') }));
-  const el = h('div', { class: `overlay launch-overlay${ripple ? ' ripple' : ''}` }, ...launchArt(game, status, { bg: !ripple }));
+  const el = h('div', { class: `overlay launch-overlay${ripple ? ' ripple' : ''}${cinematic ? ' rev5-cinematic' : ''}${compositor ? ' rev16-switch' : ''}` }, ...launchArt(game, status, { bg: !ripple }));
   // Where it comes from: the middle of what was pressed (else the screen's).
-  wavePoint(el, from);
+  if(!compositor)wavePoint(el, from);
+  if(cinematic && !compositor && from?.isConnected){const r=from.getBoundingClientRect();const cover=artUrl(game,'grid') || artUrl(game,'hero');if(cover && r.width>4 && r.height>4){
+    const img=h('img',{class:'rev5-launch-card',src:cover,alt:''});
+    for(const [key,value] of Object.entries({x:r.x+'px',y:r.y+'px',w:r.width+'px',h:r.height+'px',dx:(innerWidth/2-r.x-r.width/2)+'px',dy:(innerHeight/2-r.y-r.height/2)+'px',scale:String(Math.max(innerWidth/r.width,innerHeight/r.height))}))img.style.setProperty('--rev5-card-'+key,value);
+    el.append(img);
+  }}
   let rip = null;
   let ended = false;
   if (ripple) {
@@ -426,19 +455,20 @@ ${t('You’ll lose any unsaved progress.')}`,
   app.classList.add('launching');
   // The launch screen stays up until the game's window is on screen (the
   // launcher then minimizes behind it). Back dismisses it early.
-  let dismiss = null;
+  let dismiss = null, cancelledBeforeLaunch=false;
   const dismissed = new Promise((r) => (dismiss = r));
   const ctl = mountOverlay(
     el,
     (action) => {
-      if (action === 'back') dismiss();
+      if (action === 'back') {cancelledBeforeLaunch=true;dismiss();}
       return true;
     },
-    { closeDelay: 700 }
+    { closeDelay: compositor ? 240 : 700 }
   );
   const shown = watchGameShown(game.id);
   try {
-    await sleep(650);
+    if(!reduced()&&!state.settings.maxPerformance)await waitForHandoffPaint();
+    if(cancelledBeforeLaunch)return;
     await api.launch(game.id);
     const how = await Promise.race([shown.promise.then(() => 'shown'), dismissed.then(() => 'back'), sleep(120000).then(() => 'timeout')]);
     if (how !== 'shown') api.launchCancel().catch(() => {});
@@ -530,6 +560,45 @@ async function chooseThemeMusic(game, anchor) {
   themeChanged(id);
 }
 
+async function chooseTrailer(game, anchor) {
+  const info=trailerInfo(game.id);
+  const choice = await optionsMenu({title:'Background Trailer',anchor,items:[
+    {value:'auto',label:'Find Automatically',checked:!game.trailer},
+    {value:'youtube',label:'YouTube Link…',checked:game.trailer?.mode==='youtube'},
+    {value:'file',label:'Choose MP4 or WebM…',checked:game.trailer?.mode==='file'},
+    {value:'trim',label:t('Trim Trailer…') + (game.trailerTrim ? ` (${game.trailerTrim.start}s – ${game.trailerTrim.end ?? '∞'}s)` : '')},
+    {value:'resetTrim',label:'Reset Trailer Trim',disabled:!game.trailerTrim},
+    {value:'redownload',label:t('Download Trailer Again') + (info ? ` (${info.width} × ${info.height})` : ''),disabled:['file','off'].includes(game.trailer?.mode)},
+    {value:'off',label:'Off for This Game',checked:game.trailer?.mode==='off'}]});
+  if(!choice)return;
+  if(['trim','resetTrim','redownload'].includes(choice.value)){
+    let patch;
+    if(choice.value==='redownload') patch={trailerRevision:Date.now()};
+    else if(choice.value==='resetTrim') patch={trailerTrim:null};
+    else {
+      const trim=await trimTrailer(game,info);if(!trim)return;
+      patch={trailerTrim:trim};
+    }
+    await api.updateGame(game.id,patch); const g=findGame(game.id); if(g)Object.assign(g,patch); trailerChanged();return;
+  }
+  let pick=null;
+  if(choice.value==='youtube'){
+    const v=await textDialog({title:'YouTube Link…',placeholder:'https://www.youtube.com/watch?v=…'});if(!v)return;
+    let id=v.trim();try{const u=new URL(id);if(u.hostname==='youtu.be')id=u.pathname.slice(1);else if(['youtube.com','www.youtube.com','m.youtube.com'].includes(u.hostname))id=u.searchParams.get('v')||u.pathname.split('/').pop();}catch{}
+    if(!/^[A-Za-z0-9_-]{11}$/.test(id)){pushNotification({title:'Background Trailer',body:t('Invalid YouTube link'),icon:'bell'});return;}
+    const y=await api.ytdlpState().catch(()=>null);
+    if (!y?.installed) {
+      if (!(await confirmDialog({title:'Download yt-dlp?',message:'YouTube trailers require yt-dlp. Local video files do not require it.',confirmLabel:'Download'}))) return;
+      try { await api.ytdlpInstall(); } catch (err) { pushNotification({title:'Can’t download yt-dlp',body:String(err.message||err),icon:'bell'}); return; }
+    }
+    pick={mode:'youtube',id};
+  } else if(choice.value==='file'){
+    const file=await browseFiles({title:'Choose MP4 or WebM…',exts:['mp4','webm'],key:'trailer'});if(!file)return;
+    pick={mode:'file',path:Array.isArray(file)?file[0]:file};
+  }else if(choice.value==='off')pick={mode:'off'};
+  await api.updateGame(game.id,{trailer:pick,trailerTrim:null}); const g=findGame(game.id);if(g){g.trailer=pick;g.trailerTrim=null;}trailerChanged();
+}
+
 /**
  * Show the options menu for a game ("…" / the Options button). Its theme
  * music pauses while the menu (or anything opened from it) is up.
@@ -563,7 +632,9 @@ async function gameOptionsMenu(game, anchor, { extra = [] } = {}) {
       icon: game.favorite ? 'starFill' : 'star',
       run: () => api.updateGame(id, { favorite: !game.favorite }),
     },
+    { label: 'Game Profile', icon: 'settings', submenu:true, run:()=>editGameProfile(game,anchor) },
     { label: 'Change Artwork', icon: 'image', submenu: true, run: () => changeArtwork(game, anchor) },
+    api.trailerFind && { label:'Background Trailer',icon:'image',submenu:true,run:()=>chooseTrailer(game,anchor) },
     { label: 'Theme Music', icon: 'music', hint: themeMusicLabel(game), submenu: true, run: () => chooseThemeMusic(game, anchor) },
   ];
   const PAUSE_MODES = [
@@ -573,7 +644,7 @@ async function gameOptionsMenu(game, anchor, { extra = [] } = {}) {
   ];
   const pauseMode = game.pauseMode || 'auto';
   items.push({
-    label: 'Pause in Menus',
+    label: 'Quick Resume (Pause in Menus)',
     icon: 'pause',
     hint: PAUSE_MODES.find((m) => m.value === pauseMode).label,
     submenu: true,

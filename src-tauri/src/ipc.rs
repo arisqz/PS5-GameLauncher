@@ -136,6 +136,35 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
         "info:get" => Ok(info(&app)),
         "gpu:getPreference" => crate::gpu::gpu_preference(None),
         "gpu:setPreference" => crate::gpu::gpu_preference(Some(&arg(&args, 0))),
+        "rev5:wallpaper" => {
+            let src = std::path::PathBuf::from(arg_str(&args, 0));
+            let ext = src.extension().and_then(|v| v.to_str()).unwrap_or("").to_ascii_lowercase();
+            if !["mp4", "webm"].contains(&ext.as_str()) { return Err("Choose an MP4 or WebM video.".into()); }
+            let m = tokio::fs::metadata(&src).await.map_err(|e| e.to_string())?;
+            if !m.is_file() || m.len() == 0 || m.len() > 500 * 1024 * 1024 { return Err("Choose an MP4 or WebM under 500 MB.".into()); }
+            let dir = l.dirs.art.join("custom-wallpaper");
+            tokio::fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
+            let name = format!("wallpaper-{}.{}", now_ms(), ext);
+            let dest = dir.join(&name);
+            tokio::fs::copy(&src, &dest).await.map_err(|e| e.to_string())?;
+            Ok(json!(name))
+        }
+        "rev5:backupWrite" => {
+            let dir = std::path::PathBuf::from(arg_str(&args, 0));
+            let data = arg_str(&args, 1);
+            if data.len() > 2 * 1024 * 1024 || !dir.is_dir() { return Err("Invalid backup folder or data.".into()); }
+            let v: Value = serde_json::from_str(&data).map_err(|e| e.to_string())?;
+            if v["format"] != "PS5GL-settings-v1" { return Err("Invalid Settings Backup".into()); }
+            let path = dir.join(format!("PS5GL-settings-{}.json", now_ms()));
+            tokio::fs::write(&path, data).await.map_err(|e| e.to_string())?;
+            Ok(json!(path.to_string_lossy()))
+        }
+        "rev5:backupRead" => {
+            let path = std::path::PathBuf::from(arg_str(&args, 0));
+            let m = tokio::fs::metadata(&path).await.map_err(|e| e.to_string())?;
+            if !m.is_file() || m.len() > 2 * 1024 * 1024 || !path.extension().and_then(|v| v.to_str()).is_some_and(|s| s.eq_ignore_ascii_case("json")) { return Err("Invalid Settings Backup".into()); }
+            Ok(json!(tokio::fs::read_to_string(&path).await.map_err(|e| e.to_string())?))
+        }
         "settings:set" => {
             let patch = arg(&args, 0);
             let (prev, saved) = {
@@ -152,6 +181,7 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
                 }
             }
             let has = |k: &str| patch.get(k).is_some();
+            if has("trailerQuality") { crate::trailer::schedule_cleanup(&app); }
             if has("captureDir") {
                 crate::protocol::remap_folders(&app);
             }
@@ -183,7 +213,9 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             if let Some(fs) = patch.get("fullscreen") {
                 if let Some(w) = app.get_webview_window("main") {
                     let _ = w.set_fullscreen(truthy(fs));
-                    send(&app, "window:state", json!({ "fullscreen": truthy(fs), "focused": games::main_focused(&app) }));
+                    let mut snapshot = games::window_state(&app);
+                    snapshot["fullscreen"] = json!(truthy(fs));
+                    send(&app, "window:state", snapshot);
                 }
             }
             if let Some(on) = patch.get("launchAtStartup") {
@@ -268,10 +300,13 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             } else if patch.get("padEmulation").is_some() {
                 controller::apply_emulation(&app);
             }
+            if patch.get("pauseMode").is_some() { games::schedule_pause(&app); }
+            if ["trailer","trailerRevision","customProfile","name"].iter().any(|k|patch.get(*k).is_some()) { crate::trailer::schedule_cleanup(&app); }
             Ok(r)
         }
         "game:remove" => {
             library::remove(&app, &arg_str(&args, 0));
+            crate::trailer::schedule_cleanup(&app);
             Ok(Value::Null)
         }
         "game:refreshArt" => {
@@ -291,6 +326,11 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             Ok(library::set_match(&app, &arg_str(&args, 0), appid).await)
         }
         // Game theme music: what plays for a game, and videos to choose from.
+        "trailer:find" => crate::trailer::find(&app, &arg_str(&args, 0), &arg_str(&args, 1)).await,
+        "trailer:cached" => crate::trailer::cached(&app),
+        "trailer:cacheList" => crate::trailer::cache_list(&app),
+        "trailer:cacheDelete" => crate::trailer::cache_delete(&app, arg(&args,0).as_str().map(str::to_string)).await,
+        "trailer:cancel" => { crate::trailer::cancel(&arg_str(&args,0)); Ok(Value::Null) },
         "theme:find" => {
             let g = library::find(&app, &arg_str(&args, 0)).unwrap_or(Value::Null);
             Ok(thememusic::find(&app, &g).await.map(|t| json!({ "key": t["key"], "source": t["source"], "title": t["title"], "channel": t["channel"] })).unwrap_or(Value::Null))
@@ -495,7 +535,7 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             // the wave back to Home starts from it. Our window shows it and plays
             // the wave over the launcher (overlay::left); should it not answer,
             // the launcher gets the picture and plays the wave itself.
-            let frame = games::menu_frame(&app, game).await;
+            let frame = if crate::setting(&app, "fastQuickMenu") != false { None } else { games::menu_frame(&app, game).await };
             let covered = match &frame {
                 Some(f) => overlay::cover(&app, f, &nav["from"]).await,
                 None => false,
@@ -898,7 +938,9 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
                 "toggleFullscreen" => {
                     let fs = !w.is_fullscreen().unwrap_or(false);
                     let _ = w.set_fullscreen(fs);
-                    send(&app, "window:state", json!({ "fullscreen": fs, "focused": games::main_focused(&app) }));
+                    let mut snapshot = games::window_state(&app);
+                    snapshot["fullscreen"] = json!(fs);
+                    send(&app, "window:state", snapshot);
                     return Ok(json!({ "fullscreen": fs }));
                 }
                 _ => {}

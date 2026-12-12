@@ -1,0 +1,34 @@
+/* Rev4: event-driven sparkle and light layers. Only opacity and transform move. */
+.rev4-effect { position:fixed; z-index:10000; pointer-events:none; transform:translate(-50%,-50%); border-radius:1.4rem; }
+.rev4-focus,.rev4-press { background: radial-gradient(ellipse at 50% 40%,rgb(var(--accent) / .18),transparent 68%); animation:rev4Light .38s ease-out both; }
+.rev4-press { box-shadow:inset 0 0 1.2rem rgb(var(--accent) / .52),0 0 1.2rem rgb(var(--accent) / .16); animation-duration:.46s; }
+.rev4-spark { overflow:visible; }
+.rev4-spark i { position:absolute; width:7px; height:2px; border-radius:50%; background:#fff; box-shadow:0 0 5px 1px rgb(var(--accent) / .95); animation:rev4Spark .46s cubic-bezier(.15,.8,.35,1) var(--delay) both; }
+@keyframes rev4Light { from{opacity:0;transform:translate(-50%,-50%) scale(.93)} 25%{opacity:1} to{opacity:0;transform:translate(-50%,-50%) scale(1.045)} }
+@keyframes rev4Spark { 0%{opacity:0;transform:rotate(var(--rot)) scale(.2)} 16%{opacity:1} 100%{opacity:0;transform:translate(var(--dx),var(--dy)) rotate(var(--rot)) scale(.25)} }
+html[data-glow="on"][data-effects="on"]:not([data-performance="performance"]) body:not(.reduce-motion) :is(.hub-btn,.ga-btn,.qm-btn,.dlg-btn,.set-nav-item,.lib-tab,.tb-tab,.qp-btn).focused { text-shadow:0 0 .7rem rgb(var(--accent) / .55); }
+/* Liquid Glass: translucent material, edge reflections, one backdrop per
+   panel. Do not put a costly live blur on each card or in the game overlay.
+   Chromium supports SVG backdrop displacement on some GPU configurations.
+   Standard blur and layered highlights are the fallback. */
+html[data-glass="on"] { --rev4-glass:linear-gradient(160deg,rgba(245,250,255,.20),rgba(120,149,190,.09) 37%,rgba(13,20,36,.26) 76%,rgba(230,245,255,.11)),rgba(13,20,35,.36); --rev4-edge:inset 0 1px 1px rgba(255,255,255,.52),inset 0 -1px 1px rgba(214,233,255,.22),inset 1px 0 1px rgba(255,255,255,.12),0 .7rem 2.1rem rgba(0,0,0,.22); }
+html[data-glass="on"] body :is(.dialog,.ss-panel,.fp-panel,.psel-panel,.pom-box,.toast,.qm-panel,.qm-panel:not(.gamebase),.qm-bar,.osk,.sp-pricebox,.search-field) { background:var(--rev4-glass); box-shadow:var(--rev4-edge); border-color:rgba(235,245,255,.24); }
+html[data-glass="on"] body :is(.hub-btn,.ga-btn,.dlg-btn,.qm-btn,.qp-btn,.cb-btn,.fp-btn,.lib-tab,.ga-tab,.tb-tab,.ss-tab,.switch,.gb-pill,.gb-sq) { background:var(--rev4-glass); box-shadow:var(--rev4-edge); }
+html[data-glass="on"] body :is(.set-item,.set-root-item,.set-nav-item,.pom-item,.qp-row,.osk-key).focused { background:linear-gradient(120deg,rgba(245,250,255,.22),rgba(150,180,220,.07),rgba(245,250,255,.10)); box-shadow:var(--rev4-edge); }
+html[data-glass="on"] body :is(.tile,.qm-card,.hub-card,.ss-card,.ga-tile).focused { box-shadow:inset 0 1px 1px rgba(255,255,255,.65),0 0 0 1px rgba(225,240,255,.30),0 .8rem 2.4rem rgba(0,0,0,.35); }
+html[data-glass="on"] body .switch { background:linear-gradient(145deg,rgba(245,250,255,.18),rgba(25,35,55,.34)); }
+html[data-glass="on"] body .switch.on { background:linear-gradient(145deg,rgb(var(--accent) / .60),rgb(var(--accent) / .24)); }
+html[data-glass="on"] body .switch i { background:linear-gradient(145deg,rgba(255,255,255,.82),rgba(205,225,250,.36)); border-color:rgba(255,255,255,.52); box-shadow:inset 0 1px 1px #fff8,0 2px 5px #0004; }
+html[data-glass="on"] body .switch.on i { background:linear-gradient(145deg,#fff,rgba(220,237,255,.76)); }
+/* No backdrop sampling in the separate transparent Windows overlay or in
+   Performance mode; OS/game pixels are not available to WebView's backdrop. */
+html[data-glass="on"]:not(.overlay-mode):not([data-performance="performance"]) body :is(.dialog,.ss-panel,.fp-panel,.psel-panel,.pom-box,.toast,.search-field,.sp-pricebox) { backdrop-filter:blur(15px) saturate(1.35); -webkit-backdrop-filter:blur(15px) saturate(1.35); }
+html[data-glass="on"]:not(.overlay-mode)[data-performance="quality"] body :is(.switch,.hub-btn,.ga-btn,.dlg-btn) { backdrop-filter:blur(5px) saturate(1.3); }
+@supports (backdrop-filter: url("#rev4-glass-lens")) {
+  html[data-glass="on"]:not(.overlay-mode)[data-performance="quality"] body :is(.switch,.hub-btn,.ga-btn,.dlg-btn) { backdrop-filter:blur(5px) saturate(1.3) url("#rev4-glass-lens"); }
+}
+html[data-glass="on"][data-effects="on"]:not([data-performance="performance"]) body:not(.reduce-motion) :is(.switch,.hub-btn,.ga-btn,.dlg-btn,.lib-tab,.ga-tab,.tb-tab) { transition-property:background,transform,opacity,color; transition-duration:.22s; transition-timing-function:cubic-bezier(.2,.8,.2,1); }
+html[data-glass="on"][data-effects="on"]:not([data-performance="performance"]) body:not(.reduce-motion) .switch i { transition:transform .36s cubic-bezier(.2,1.28,.34,1),background .20s; }
+html[data-glass="on"][data-effects="on"]:not([data-performance="performance"]) body:not(.reduce-motion) :is(.hub-btn,.ga-btn,.dlg-btn,.lib-tab,.ga-tab,.tb-tab):active { transform:scale(.96); }
+html[data-effects="off"] .rev4-effect,html[data-performance="performance"] .rev4-effect,html[data-effects-sleeping="yes"] .rev4-effect,body.reduce-motion .rev4-effect { display:none; }
+@media(prefers-reduced-motion:reduce) { .rev4-effect{display:none!important} html[data-glass="on"] body .switch i {transition:none} }

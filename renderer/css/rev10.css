@@ -1,0 +1,78 @@
+/* Rev10: bounded travelling light, compositor-only game row & warm in-game bar. */
+.rev10-comet{position:fixed;z-index:250;pointer-events:none;border-radius:50%;background:radial-gradient(ellipse at 50% 50%,#fff 0%,rgb(255 255 255 / .95) 9%,rgb(var(--accent) / .82) 22%,rgb(var(--accent) / .34) 45%,transparent 75%);will-change:transform,opacity;}
+.rev10-comet::after{content:"";position:absolute;inset:18% -32%;border-radius:50%;background:radial-gradient(ellipse at center,rgb(var(--accent) / .6),transparent 70%);transform:translateX(calc(-18% * var(--direction,1)));}
+html[data-focus-travel=off] .rev10-comet,html[data-max-performance=on] .rev10-comet,body.reduce-motion .rev10-comet{display:none!important;}
+/* Moving all covers with transform, with a static focus rim instead of animated paint work. */
+html[data-smooth-transitions=on]:not([data-max-performance=on]) body:not(.reduce-motion) .carousel .tile{transition:transform .52s cubic-bezier(.22,.68,.25,1),opacity .27s ease;}
+html[data-smooth-transitions=on] .carousel .tile-inner{transition:none;box-shadow:0 .65rem 1.5rem #0004;}
+html[data-smooth-transitions=on] .carousel .tile.sel .tile-inner{box-shadow:0 .65rem 1.5rem #0004;}
+html[data-smooth-transitions=on] .carousel .tile.fx::before{background:none!important;mask:none!important;-webkit-mask:none!important;padding:0!important;border:.22rem solid rgba(255,255,255,.93);box-shadow:none;opacity:0;transition:opacity .23s ease!important;}
+html[data-smooth-transitions=on] .carousel .tile.fx.focused::before{opacity:1!important;}
+html[data-smooth-transitions=on] .carousel .tile.fx::after{display:none!important;}
+html[data-smooth-transitions=on] .carousel .tile.off{will-change:auto;}
+html[data-smooth-transitions=on] .home-view .hub-main{will-change:opacity,transform;}
+/* The game still shows through the medium-opacity gradient. No per-frame gradient/blur redraw. */
+html.overlay-mode .qm.in-game.parked{visibility:hidden!important;pointer-events:none!important;}
+html.overlay-mode body .qm.in-game .qm-bar{background:linear-gradient(180deg,rgba(10,12,18,0) 0%,rgba(10,12,18,.42) 38%,rgba(10,12,18,.63) 100%)!important;box-shadow:none!important;filter:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;transform:translate3d(0,3.2rem,0);opacity:0;will-change:transform,opacity;transition:transform .40s cubic-bezier(.22,.72,.22,1),opacity .30s ease-out!important;}
+html.overlay-mode body .qm.in-game.open .qm-bar{transform:translate3d(0,0,0);opacity:1;}
+html.overlay-mode body .qm.in-game.closing .qm-bar{transform:translate3d(0,2.5rem,0);opacity:0;transition:transform .30s ease-in,opacity .24s ease-in!important;}
+html.overlay-mode .qm.in-game .qm-hints{bottom:1.1rem;right:5rem;}
+html.overlay-mode .qm.in-game:not(.customizing) .qm-btn{background:none!important;box-shadow:none!important;filter:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;text-shadow:none!important;color:rgba(255,255,255,.85);transition:transform .30s cubic-bezier(.22,.72,.25,1),opacity .20s ease!important;}
+html.overlay-mode .qm.in-game:not(.customizing) .qm-btn.focused{color:#fff;transform:scale(1.08);}
+html.overlay-mode .qm.in-game:not(.customizing) .qm-btn::before,html.overlay-mode .qm.in-game:not(.customizing) .qm-btn::after{display:none!important;}
+html.overlay-mode .qm.in-game .qm-label{transition:transform .24s cubic-bezier(.22,.72,.25,1),opacity .22s ease!important;text-shadow:0 1px 4px #0009;}
+.rev10-bar-halo{position:absolute;left:0;top:0;width:6.6rem;height:6.6rem;border-radius:50%;pointer-events:none;border:1.5px solid #fffe;background:radial-gradient(circle,#ffffff32 0%,#ffffff10 55%,#ffffff26 100%);box-shadow:0 0 .9rem #ffffff40;transform:translate3d(calc(var(--rev10-bar-index,0) * 11rem),0,0);transition:transform .32s cubic-bezier(.22,.72,.22,1),opacity .18s ease;will-change:transform,opacity;}
+.rev10-bar-halo.hidden,.qm.customizing .rev10-bar-halo{opacity:0;}
+.rev10-bar-halo.instant{transition:none!important;}
+html[data-max-performance=on] body .qm.in-game .qm-bar,html[data-max-performance=on] .rev10-bar-halo,body.reduce-motion .qm.in-game .qm-bar,body.reduce-motion .rev10-bar-halo,body.reduce-motion .qm.in-game .qm-btn,body.reduce-motion .qm.in-game .qm-label{transition:none!important;}
+
+
+
+/* Rev14: a single transparent canvas under the real text and icons. */
+.rev12-light-layer{position:absolute;inset:0;pointer-events:none;z-index:0;visibility:hidden;}
+.rev12-light-layer.visible{visibility:visible;}
+.rev14-particles{position:absolute;left:-48px;top:-48px;width:calc(100% + 96px);height:calc(100% + 96px);pointer-events:none;}
+.topbar .tb-tabs,.topbar .tb-right{position:relative;z-index:1;}
+.topbar .tb-icon.rev14-lit:not(.tb-profile){background:transparent!important;color:#fff!important;box-shadow:none!important;}
+.topbar .tb-tab.rev14-lit{color:#fff;text-shadow:0 1px 3px #07111e,0 0 4px #07111e;}
+.topbar .tb-icon.rev14-lit svg{filter:drop-shadow(0 0 1px #07111e);}
+html[data-focus-travel=off] .rev12-light-layer,html[data-max-performance=on] .rev12-light-layer,html[data-effects=off] .rev12-light-layer,html[data-glow=off] .rev12-light-layer,html[data-performance=performance] .rev12-light-layer,body.reduce-motion .rev12-light-layer{display:none!important;}
+@media(prefers-reduced-motion:reduce){.rev12-light-layer{display:none!important;}}
+
+/* Rev15: quick, compositor-only releases of focus and control-center motion.
+   Quality mode can retain the longer transitions; reduced motion stays disabled. */
+html[data-performance=balanced][data-smooth-transitions=on]:not([data-max-performance=on]) body:not(.reduce-motion) .carousel .tile {
+  transition:transform .36s cubic-bezier(.18,.76,.22,1),opacity .20s ease;
+}
+html.overlay-mode[data-fast-quick=on][data-performance=balanced]:not([data-max-performance=on]) body:not(.reduce-motion) .qm.in-game.open .qm-bar {
+  transition:transform .29s cubic-bezier(.18,.76,.22,1),opacity .21s ease-out!important;
+}
+html.overlay-mode .qm.in-game.parked :is(.qm-shade,.qm-top,.qm-bar,.qm-card,.qm-hints,.rev10-bar-halo) {will-change:auto;}
+
+/* Freeze the decoded frame without fading to the underlying cover while options are open. */
+.custom-trailer.show.rev15-menu-paused.rev9-ending {opacity:1;scale:1;}
+
+/* Home bar: one bottom-aligned shade, including when no subpanel is open.
+   Precomputed gradients and an opacity-only transition avoid backdrop blur. */
+html.overlay-mode .qm.in-game .qm-shade {
+  background:linear-gradient(to bottom,transparent 44%,rgb(0 0 0 / .10) 60%,rgb(0 0 0 / .36) 75%,rgb(0 0 0 / .61) 89%,rgb(0 0 0 / .47) 100%);
+  mask-image:linear-gradient(to right,rgb(0 0 0 / .56) 0%,#000 16%,#000 84%,rgb(0 0 0 / .56) 100%);
+  transition:opacity .24s cubic-bezier(.2,.75,.25,1);
+}
+html.overlay-mode .qm.in-game.open .qm-shade {opacity:1;}
+html.overlay-mode .qm.in-game.closing .qm-shade {opacity:0;}
+html.overlay-mode body .qm.in-game .qm-bar {
+  background:transparent!important;
+}
+html.overlay-mode[data-smooth-transitions=on]:not([data-max-performance=on]) body:not(.reduce-motion) .qm.in-game.open .qm-bar {
+  transition:transform .28s cubic-bezier(.14,.79,.22,1),opacity .21s ease-out!important;
+}
+html.overlay-mode body .qm.in-game .qm-bar-row .rev12-light-layer {z-index:1;}
+html.overlay-mode body .qm.in-game .qm-bar-row .qm-btn {z-index:2;}
+html.overlay-mode .qm.in-game .rev16-energy-active .rev10-bar-halo {opacity:0;}
+html.overlay-mode .qm.in-game:not(.open) .rev12-light-layer {visibility:hidden;}
+html.overlay-mode body.reduce-motion .qm.in-game .qm-shade {transition:none;}
+@media(prefers-reduced-motion:reduce){
+  html.overlay-mode body .qm.in-game .qm-shade,
+  html.overlay-mode body .qm.in-game .qm-bar {transition:none!important;}
+}

@@ -114,6 +114,7 @@ const DEFAULT_SETTINGS = {
   notif_party: 'always',
   notif_controller: 'always',
   notif_game: 'always',
+  gameSessionNotifications: false,
   notif_trophy: 'always',
   notif_library: 'notInGame',
   notif_system: 'always',

@@ -10,7 +10,6 @@ let sfxBus = null;
 let reverb = null;
 let enabled = true;
 let volume = 0.6;
-
 /**
  * The audio graph mixes at the output device's rate, and every decoded sound is
  * kept at it. A device set to 96 or 192 kHz made that 2-4 times the memory
@@ -195,6 +194,7 @@ const PACK_SOUNDS = {
 
 let pack = null; // { id, files: Set, ignore: Set, mappings, buffers: Map, gain }
 let music = null; // { id, buffer, loop, gain }
+let soundPackRequest=0;
 // 'boot' while the boot screens are up, 'home' from Home on. own: the boot
 // screens play the PS5's own onboarding track whatever music is chosen, even
 // with the menu music off (the cold boot: nobody is signed in yet on a PS5).
@@ -230,6 +230,7 @@ async function loadBuffer(id, file) {
  * onSounds: called once the sound theme is in, before the music loads.
  */
 export async function setSoundPacks(list, soundId, musicId, onSounds = () => {}) {
+  const request=++soundPackRequest;
   const find = (id) => (id && list.find((p) => p.id === id)) || null;
   const sp = find(soundId);
   if (!sp) pack = null;
@@ -239,18 +240,20 @@ export async function setSoundPacks(list, soundId, musicId, onSounds = () => {})
     for (const names of Object.values(PACK_SOUNDS)) for (const f of names) if (next.files.has(f)) wanted.add(f);
     for (const arr of Object.values(next.mappings)) if (Array.isArray(arr)) arr.forEach((f) => next.files.has(f) && wanted.add(f));
     await Promise.all([...wanted].map((f) => loadBuffer(sp.id, f).then((b) => next.buffers.set(f, b)).catch(() => {})));
-    pack = next;
+    if(request===soundPackRequest)pack=next;
   }
   await loadPs5Fallback();
   onSounds();
+  if(request!==soundPackRequest)return {sound:!!pack,music:!!music};
   const mp = find(musicId);
   const musicFile = mp && (mp.musicFile || mp.files.find((f) => /^menu_music\./i.test(f)));
   if (!musicFile) music = null;
   else if (!music || music.id !== mp.id) {
     try {
-      music = { id: mp.id, buffer: await loadBuffer(mp.id, musicFile), loop: mp.loop || null, gain: dbToGain(mp.gainDb) };
+      const buffer=await loadBuffer(mp.id,musicFile);
+      if(request===soundPackRequest)music={id:mp.id,buffer,loop:mp.loop||null,gain:dbToGain(mp.gainDb)};
     } catch {
-      music = null;
+      if(request===soundPackRequest)music=null;
     }
   }
   // (The PS5's music on the boot screens: its onboarding track there.)
@@ -259,13 +262,15 @@ export async function setSoundPacks(list, soundId, musicId, onSounds = () => {})
 }
 
 async function loadPs5Fallback() {
-  const m = await ps5Sounds();
+  const [m, boot] = await ps5BootSounds();
   await Promise.all(
     Object.entries(PS5_FALLBACK).map(async ([key, file]) => {
       if (packHas(key)) return ps5Fallback.delete(key);
-      if (ps5Fallback.has(key) || !m || !m.ui.includes(file)) return;
+      if (ps5Fallback.has(key)) return;
+      const sidecar = key === 'home' && boot?.boot?.home === file;
+      if (!m?.ui?.includes(file) && !sidecar) return;
       const buffer = await loadBuffer('builtin:ps5', file).catch(() => null);
-      if (buffer) ps5Fallback.set(key, { buffer, gain: dbToGain(m.uiGainDb) });
+      if (buffer) ps5Fallback.set(key, { buffer, gain: dbToGain(m?.uiGainDb ?? boot?.uiGainDb) });
     })
   );
 }
@@ -281,22 +286,43 @@ function playBuffer(buffer, gain, delay = 0) {
   src.start(c.currentTime + delay);
 }
 
+async function loadLooseBootAudio(stem) {
+  for (const ext of ['ogg', 'wav']) {
+    const buffer = await loadBuffer('builtin:ps5', stem + '.' + ext).catch(() => null);
+    if (buffer) return buffer;
+  }
+  return null;
+}
+
+let ps5BootMeta = null;
+function ps5BootSounds() {
+  if (!ps5BootMeta) ps5BootMeta = fetch('sounds/ps5/boot-pack.json')
+    .then(r => r.ok ? r.json() : null).catch(() => null);
+  return Promise.all([ps5Sounds(), ps5BootMeta]);
+}
+
 function loadPs5Boot() {
   if (!ps5BootLoad) {
     const box = (ps5Boot = { chime: null, chimeGain: 1, track: null });
-    const meta = ps5Sounds();
+    let chime, track;
     ps5BootLoad = {
-      chime: meta.then(async (m) => {
-        if (!m || !m.boot || !m.boot.cold) return;
-        box.chime = await loadBuffer('builtin:ps5', m.boot.cold).catch(() => null);
-        box.chimeGain = dbToGain(m.uiGainDb);
-      }),
-      track: meta.then(async (m) => {
-        const t = m && m.music && m.music.onboarding;
-        if (!t) return;
-        const buffer = await loadBuffer('builtin:ps5', t.file).catch(() => null);
-        if (buffer) box.track = { loop: t, gain: dbToGain(t.gainDb), buffer };
-      }),
+      get chime() {
+        return chime ??= ps5BootSounds().then(async ([full, boot]) => {
+          const m = boot?.boot?.cold ? boot : full;
+          const name = m?.boot?.cold;
+          box.chime = (name ? await loadBuffer('builtin:ps5', name).catch(() => null) : null)
+            || await loadLooseBootAudio('sfx_coldboot');
+          box.chimeGain = dbToGain(m?.uiGainDb);
+        });
+      },
+      get track() {
+        return track ??= ps5BootSounds().then(async ([full, boot]) => {
+          const t = boot?.music?.onboarding || full?.music?.onboarding;
+          const buffer = (t?.file ? await loadBuffer('builtin:ps5', t.file).catch(() => null) : null)
+            || await loadLooseBootAudio('bgm_onboarding');
+          if (buffer) box.track = { loop: t || null, gain: dbToGain(t?.gainDb), buffer };
+        });
+      },
     };
   }
   return ps5BootLoad;
@@ -522,6 +548,13 @@ export const sfx = {
   initialBoot() {
     if (!enabled || packSound('initialBoot')) return;
     this.boot();
+  },
+  startup(initial = false) {
+    if (!enabled) return;
+    const chime = ps5Boot?.chime;
+    if (chime) playBuffer(chime, ps5Boot.chimeGain);
+    else if (initial) this.initialBoot();
+    else this.boot();
   },
   // The cold boot: the PS5's own chime whatever the sound theme, when this PC
   // has it (ps5ChimeReady), else the theme's start-up sound; `delay` s from now.
@@ -839,6 +872,7 @@ const THEME_FADE_IN = 1.6;
 const THEME_FADE_OUT = 0.9;
 const THEME_LOOP_FADE = 2.5; // the song crossfades into its own start where it loops
 const THEME_MAX = 120; // s of a song played before it goes round again
+let outgoingThemes = new Set();
 let theme = null; // { key, url, out, timer, voices: [{ el, src, g }] }
 let onThemeLost = null;
 
@@ -846,13 +880,13 @@ let onThemeLost = null;
  * Fade a theme in (and keep it looping); whatever played before fades out.
  * url: the song (a blob: URL). offset: where to start (picking up after a pause).
  */
-export function playTheme(key, url, vol, { offset = 0, fadeIn = THEME_FADE_IN } = {}) {
+export function playTheme(key, url, vol, { offset = 0, fadeIn = THEME_FADE_IN, fadeOut = THEME_FADE_OUT } = {}) {
   const c = ensure();
   if (theme && theme.key === key) {
     theme.out.gain.setTargetAtTime(vol, c.currentTime, 0.3);
     return;
   }
-  stopTheme();
+  stopTheme(fadeOut);
   const out = c.createGain();
   out.gain.value = vol;
   out.connect(master);
@@ -887,6 +921,7 @@ function themeVoice(th, offset, fadeIn) {
       th.timer = setTimeout(() => {
         if (theme !== th || ctx !== c) return;
         fadeVoice(v, xf);
+        setTimeout(()=>{th.voices=th.voices.filter(x=>x!==v);},xf*1000+150);
         themeVoice(th, 0, xf);
       }, Math.max(0, (end - from - xf) * 1000));
     },
@@ -926,6 +961,7 @@ export function pauseTheme() {
 export function stopTheme(fade = THEME_FADE_OUT) {
   const th = theme;
   theme = null;
+  if(fade===0){for(const old of outgoingThemes){old.voices.forEach(dropVoice);try{old.out.disconnect();}catch{}}outgoingThemes.clear();}
   if (!th) return;
   clearTimeout(th.timer);
   if (!ctx) return th.voices.forEach(dropVoice);
@@ -933,7 +969,9 @@ export function stopTheme(fade = THEME_FADE_OUT) {
   th.out.gain.cancelScheduledValues(t);
   th.out.gain.setValueAtTime(th.out.gain.value, t);
   th.out.gain.linearRampToValueAtTime(0, t + fade);
-  setTimeout(() => th.voices.forEach(dropVoice), fade * 1000 + 100);
+  if(fade===0){th.voices.forEach(dropVoice);try{th.out.disconnect();}catch{};return;}
+  outgoingThemes.add(th);
+  setTimeout(() => { if(!outgoingThemes.delete(th))return;th.voices.forEach(dropVoice); try { th.out.disconnect(); } catch {} }, fade * 1000 + 100);
 }
 
 export function setThemeVolume(vol) {

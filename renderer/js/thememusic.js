@@ -6,6 +6,8 @@
 // while it plays.
 
 import { api, state, on, emit } from './state.js';
+import { trailerFocus, trailerConditions, trailerHold, trailerPause } from './trailers.js';
+let trailerAudible = false;
 import { playTheme, stopTheme, pauseTheme, setThemeVolume, setThemeLostHandler } from './sound.js';
 
 const SETTLE = 600; // ms a game stays selected before its music is even looked up (scrolling past costs nothing)
@@ -25,11 +27,13 @@ let paused = 0; // a game's options menu is open (counts nested ones)
 let resume = null; // { req, key, offset }: where the paused theme was
 let active = false;
 let activeTimer = null;
+let fadeWait = null;
 
+const fadeSeconds = () => state.settings.audioCrossfade !== false ? Math.max(0,Math.min(2,Number(state.settings.crossfadeMs??500)/1000 || 0)) : 0;
 const volume = () => ((state.settings.themeMusicVolume ?? 50) / 100) * 0.8;
 
 function allowed() {
-  return ready && !held && !otherMedia && state.settings.themeMusic === true && state.window.focused !== false && !state.asleep && state.running.size === 0;
+  return ready && !held && !trailerAudible && !otherMedia && state.settings.themeMusic === true && state.window.focused !== false && !state.asleep && state.running.size === 0;
 }
 
 /**
@@ -105,26 +109,33 @@ function setActive(on) {
   if (on) {
     if (!active) emit('theme-music', (active = true));
   } else {
-    activeTimer = setTimeout(() => active && emit('theme-music', (active = false)), LINGER);
+    activeTimer = setTimeout(() => !trailerAudible && active && emit('theme-music', (active = false)), LINGER);
   }
 }
 
 function update(delay = SETTLE) {
   const req = allowed() ? request() : null;
   const key = req && req.key;
-  if (key && (key === playing || key === pending)) return;
+  if (key && key === playing) { if(pending){++job;clearTimeout(timer);clearTimeout(fadeWait);pending=null;}return; }
+  if (key && key === pending) return;
   // Whatever was starting is out of date now, even if its download is still running.
   const my = ++job;
   clearTimeout(timer);
+  clearTimeout(fadeWait);
   pending = null;
   if (playing) {
     // An options menu opened over it: remember where it was, and keep the menu music waiting.
     if (paused && !preview && playing.startsWith('g:')) resume = { req: playing, key: playingKey, offset: pauseTheme() };
-    else {
-      stopTheme();
+    else if (req && allowed() && !paused && fadeSeconds()>0) {
+      // Keep the current song only briefly while the next one loads. When the
+      // new song is ready, playTheme crossfades the two voices.
+      fadeWait=setTimeout(()=>{if(my===job){stopTheme(fadeSeconds());setActive(false);playing=playingKey=null;}}, 1800);
+    } else {
+      stopTheme(trailerAudible || !allowed() ? 0 : fadeSeconds());
       setActive(false);
+      playing = playingKey = null;
     }
-    playing = playingKey = null;
+    if(paused && !preview){playing=playingKey=null;}
   }
   if (!req) {
     // Nothing paused to come back to any more (the menu closed elsewhere): the menu music may play.
@@ -149,9 +160,10 @@ function update(delay = SETTLE) {
     const a = await load(req);
     if (my !== job) return;
     pending = null;
-    if (!a || !allowed()) return;
+    if (!a || !allowed()) { clearTimeout(fadeWait);stopTheme(allowed()?fadeSeconds():0);playing=playingKey=null;setActive(false);return; }
+    clearTimeout(fadeWait);
     setActive(true);
-    playTheme(a.key, a.url, volume(), back && back.key === a.key ? { offset: back.offset, fadeIn: 0.5 } : {});
+    playTheme(a.key, a.url, volume(), {offset:back && back.key===a.key ? back.offset : 0,fadeIn:fadeSeconds(),fadeOut:fadeSeconds()});
     playing = key;
     playingKey = a.key;
   }, back ? 120 : delay);
@@ -159,9 +171,11 @@ function update(delay = SETTLE) {
 
 /** The game selected on Home or in a game hub (null: none). */
 export function themeFocus(game) {
+  trailerFocus(game);
   const id = game ? game.id : null;
   if (id === wanted) return;
   wanted = id;
+  state.rev5SelectedGame=id;emit("rev5-profile",id);
   update();
 }
 
@@ -175,7 +189,7 @@ export function themePreview(track) {
 export function themeChanged(id) {
   if (id !== wanted) return;
   if (playing === `g:${id}`) {
-    stopTheme();
+    stopTheme(fadeSeconds());
     playing = playingKey = null;
   }
   if (resume && resume.req === `g:${id}`) resume = null;
@@ -187,12 +201,14 @@ export function themeChanged(id) {
 /** A game is starting: the music fades out (and stays off while it runs). */
 export function themeHold(on) {
   held = !!on;
+  trailerHold(held);
   update();
 }
 
 /** A game's options menu is open: its theme pauses, and picks up where it was once the menu closes. */
 export function themePause(on) {
   paused = Math.max(0, paused + (on ? 1 : -1));
+  trailerPause(paused > 0);
   update();
 }
 
@@ -207,6 +223,7 @@ export function themeNow() {
 
 /** From app.js: past the welcome screen, and whether another app plays media. */
 export function setThemeConditions(c) {
+  trailerConditions(c);
   if (c.ready === ready && c.otherMedia === otherMedia) return;
   ready = !!c.ready;
   otherMedia = !!c.otherMedia;
@@ -217,6 +234,7 @@ on('settings', (k) => {
   if (k === 'themeMusicVolume' || k === null) setThemeVolume(volume());
   update();
 });
+on('trailer-audio', (v) => { trailerAudible = v; if (v) { stopTheme(0); } update(); if (v) setActive(true); else if (!playing) setActive(false); });
 on('window', () => update());
 on('running', () => update());
 on('sleep', () => update());

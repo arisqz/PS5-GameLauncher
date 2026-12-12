@@ -46,13 +46,13 @@ export async function runBoot({ welcome, setHandler, intro, setup = null, quiet 
   // (A new install's first start: the cold boot, then the setup from its
   // language step, as a new PS5's first boot. Its particles are the setup's.)
   const stage = new BootStage({ rays: true, particles: setup ? 'spread' : 'bottom', coldBoot }).mount();
-  // The PS5's start-up sounds: its cold boot's (the PS5's own, whatever the
-  // sound theme), else its first boot's (with the setup) or the theme's. The
+  // Use the PS5's full local start-up chime when available, otherwise the
+  // setup or selected theme sound. The
   // cold boot's comes 1.45 s in (the user, by ear against the PS5,
   // 2026-12-05); its music is timed from it.
   const chimeDelay = coldBoot ? 1.45 : 0;
   const chimeAt = performance.now() + chimeDelay * 1000;
-  if (!quiet) coldBoot ? sfx.coldBoot(chimeDelay) : setup ? sfx.initialBoot() : sfx.boot();
+  if (!quiet) coldBoot ? sfx.coldBoot(chimeDelay) : sfx.startup(Boolean(setup));
   setHandler(() => {});
   if (coldBoot) await new ColdBoot(stage, setHandler, music, chimeAt).run();
   if (setup) {

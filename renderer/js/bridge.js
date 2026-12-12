@@ -61,6 +61,9 @@
     getState: 'state:get',
     getInfo: 'info:get',
     setSettings: 'settings:set',
+    rev5Wallpaper: 'rev5:wallpaper',
+    rev5BackupWrite: 'rev5:backupWrite',
+    rev5BackupRead: 'rev5:backupRead',
     getGpuPreference: 'gpu:getPreference',
     setGpuPreference: 'gpu:setPreference',
 
@@ -79,6 +82,11 @@
     setMatch: 'game:setMatch',
     customArt: 'game:customArt',
     themeFind: 'theme:find',
+    trailerFind: 'trailer:find',
+    trailerCancel: 'trailer:cancel',
+    trailerCached: 'trailer:cached',
+    trailerCacheList: 'trailer:cacheList',
+    trailerCacheDelete: 'trailer:cacheDelete',
     themeAudio: 'theme:audio',
     themeCandidates: 'theme:candidates',
     themeTrackAudio: 'theme:trackAudio',
@@ -216,7 +224,7 @@
     debugOpenFolder: 'debug:openFolder',
   };
 
-  const EVENTS = ['library:changed', 'scan:progress', 'notify', 'game:exited', 'game:running', 'window:state', 'settings:changed', 'discord:state', 'steamfriends:state', 'achievements:changed', 'update:state', 'ytdlp:state', 'theme:fetch', 'navigate', 'pad:action', 'pad:stick', 'overlay:open', 'overlay:close', 'overlay:hidden', 'overlay:cover', 'overlay:reveal', 'overlay:toast', 'game:started', 'discord:message', 'discord:chat', 'passthrough:state', 'dualsense:state', 'storage:changed', 'capture:state', 'capture:saved', 'app:sleep', 'downloads:state', 'debug:sample'];
+  const EVENTS = ['library:changed', 'scan:progress', 'notify', 'game:exited', 'game:running', 'window:state', 'settings:changed', 'discord:state', 'steamfriends:state', 'achievements:changed', 'update:state', 'ytdlp:state', 'trailer:status', 'theme:fetch', 'navigate', 'pad:action', 'pad:stick', 'overlay:open', 'overlay:close', 'overlay:hidden', 'overlay:cover', 'overlay:reveal', 'overlay:toast', 'game:started', 'discord:message', 'discord:chat', 'passthrough:state', 'dualsense:state', 'storage:changed', 'capture:state', 'capture:saved', 'app:sleep', 'downloads:state', 'debug:sample'];
 
   // Answers that are raw bytes (theme music audio): an ArrayBuffer, or null.
   const BINARY = new Set(['theme:audio', 'theme:trackAudio']);
@@ -301,19 +309,37 @@
   {
     const nativeRaf = window.requestAnimationFrame.bind(window);
     const nativeCaf = window.cancelAnimationFrame.bind(window);
+    window.launcherInputFrame = nativeRaf;
     const realHidden = Object.getOwnPropertyDescriptor(Document.prototype, 'hidden').get;
     const realState = Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState').get;
     let out = false;
     let held = new Map(); // id (negative) -> callback
     let lastId = 0;
+    const pendingFrames = new Map();
+    let framePump = 0, lastFrame = 0;
+    function schedule() { if (!framePump && !out && pendingFrames.size) framePump = nativeRaf(tick); }
+    function tick(now) {
+      framePump = 0;
+      if (out) return;
+      const interval = window.launcherFrameMs || 0;
+      if (!interval || now - lastFrame >= interval - 0.6) {
+        lastFrame = interval ? now - Math.max(0, (now - lastFrame) % interval) : now;
+        const batch = [...pendingFrames];
+        for (const [id, cb] of batch) {
+          if (!pendingFrames.delete(id)) continue;
+          try { cb(now); } catch (e) { setTimeout(() => { throw e; }, 0); }
+        }
+      }
+      schedule();
+    }
     window.requestAnimationFrame = (cb) => {
-      if (!out) return nativeRaf(cb);
-      lastId -= 1;
-      held.set(lastId, cb);
-      return lastId;
+      const id = --lastId;
+      if (out) held.set(id, cb);
+      else { pendingFrames.set(id, cb); schedule(); }
+      return id;
     };
     window.cancelAnimationFrame = (id) => {
-      if (id < 0) held.delete(id);
+      if (id < 0) { held.delete(id); pendingFrames.delete(id); }
       else nativeCaf(id);
     };
     Object.defineProperty(document, 'hidden', { configurable: true, get: () => out || realHidden.call(document) });
@@ -352,6 +378,7 @@
       const was = document.hidden;
       if (out === !!e.payload) return;
       out = !!e.payload;
+      if (!out) schedule();
       if (out) {
         // Only when the page reads controllers anyway: asking starts Chromium's
         // reading, which the launcher avoids with controller passthrough.
@@ -364,9 +391,9 @@
       } else quietUntil = performance.now() + 2000;
       for (const [type, , opts, wrapped] of padListeners) (out ? removeListener : addListener)(type, wrapped, opts);
       if (!out) {
-        const waiting = [...held.values()];
-        held = new Map();
-        for (const cb of waiting) nativeRaf(cb);
+        for (const [id, cb] of held) pendingFrames.set(id, cb);
+        held.clear();
+        schedule();
       }
       if (document.hidden !== was) document.dispatchEvent(new Event('visibilitychange'));
     });

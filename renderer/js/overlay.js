@@ -16,6 +16,8 @@ import { setLanguage, language } from './i18n.js';
 import { toast } from './ui/toast.js';
 import { openCaptureBar } from './ui/capturebar.js';
 import { applyAppearance } from './appearance.js';
+import { applyRenderSettings } from './customRender.js';
+import { installEffects, pulseConfirm, syncEffects } from './customEffects.js';
 import { Ripple, DEGREE, rippleSupported, rippleMask, layer, drawCover } from './ui/ripple.js';
 
 const router = {
@@ -28,8 +30,10 @@ let packsKey = null;
 
 function applySettings() {
   const s = state.settings;
+  applyRenderSettings(s);
   document.documentElement.style.setProperty('--ui-scale', String((s.uiScale || 100) / 100));
-  document.body.classList.toggle('reduce-motion', !!s.reduceMotion);
+  document.body.classList.toggle('reduce-motion', !!s.reduceMotion || !!s.maxPerformance);
+  syncEffects();
   document.documentElement.classList.toggle('font-sst', s.font === 'sst');
   applyAppearance();
   configureSound(s);
@@ -53,12 +57,13 @@ function updateClock() {
 async function main() {
   await loadState();
   const lang = state.settings.language || 'auto';
-  setLanguage(lang);
+  await setLanguage(lang);
   // The launcher changed the language: rebuild this window too.
   on('settings', () => (state.settings.language || 'auto') !== lang && location.reload());
   loadDiscord();
   loadFriends();
   applySettings();
+  installEffects();
   startDebug('overlay');
   // Controller input comes from the native helper (the browser only sees
   // gamepads while this window is focused, which a game may not allow).
@@ -83,6 +88,7 @@ async function main() {
       else api.overlayClosed();
       return;
     }
+    if (action === 'confirm' && !meta?.repeat) pulseConfirm();
     const o = topOverlay();
     if (o) o.handle(action, meta);
   });
@@ -115,9 +121,11 @@ async function main() {
   api.on('passthrough:state', setPassthrough);
   api.passthroughStatus().then(setPassthrough).catch(() => {});
   initDualsense();
-  watchFocusRings();
+  // Static CSS focus ring in fast mode; richer rings return after restart.
+  if (state.settings.fastQuickMenu === false) watchFocusRings();
   // In-game sleep: close the audio output until the next menu or notification.
-  on('sleep', (asleep) => asleep && resetAudio());
+  on('sleep', (asleep) => asleep && state.settings.warmOverlay === false && resetAudio());
+  if (state.settings.warmOverlay !== false) unlockAudio();
   // Going to the launcher with the game's picture: it goes under our closing
   // menu (the game as it is, frozen), so the launcher coming up behind this
   // window never shows through. Once it has drawn Home, this window plays the
@@ -129,9 +137,11 @@ async function main() {
   let cover = null;
   let rip = null;
   let from = null;
-  let revealing = null;
+  let revealing = null,coverRevision=0;
+  const reduced=()=>document.body.classList.contains('reduce-motion')||matchMedia('(prefers-reduced-motion: reduce)').matches;
   const remnants = () => [...document.body.children].filter((el) => el !== cover && el.tagName !== 'SCRIPT');
   const uncover = () => {
+    ++coverRevision;
     if (rip) rip.destroy();
     rip = null;
     if (cover) cover.remove();
@@ -148,11 +158,19 @@ async function main() {
     uncover();
     const src = c && c.frame;
     from = (c && c.from) || null;
-    if (!src) return;
-    const img = new Image();
-    img.src = src;
-    await img.decode().catch(() => {});
-    if (rippleSupported() && !document.body.classList.contains('reduce-motion')) {
+    const rev=coverRevision;
+    const covered=()=>{if(rev===coverRevision)api.overlayCovered().catch(()=>{});};
+    if(!src||reduced()){covered();return;}
+    const img=new Image();
+    img.src=src;
+    // Do not let a stale screenshot appear over a newer transition or a
+    // closed overlay. A late decode does not block the native handoff.
+    let timer;
+    const ready=await Promise.race([img.decode().then(()=>true,()=>false),new Promise(r=>{timer=setTimeout(()=>r(false),150);})]);
+    clearTimeout(timer);
+    if(rev!==coverRevision)return;
+    if(!ready){covered();return;}
+    if(state.settings.performanceMode==='quality'&&rippleSupported()){
       const canvas = document.createElement('canvas');
       canvas.className = 'ov-cover';
       document.body.prepend(canvas);
@@ -176,15 +194,29 @@ async function main() {
       cover = img;
       document.body.prepend(img);
     }
-    requestAnimationFrame(() => requestAnimationFrame(() => api.overlayCovered()));
+    let sent=false,fallback=0;
+    const done=()=>{if(sent)return;sent=true;clearTimeout(fallback);covered();};
+    fallback=setTimeout(done,70);
+    requestAnimationFrame(()=>requestAnimationFrame(done));
   });
   api.on('overlay:reveal', () => {
+    const rev=++coverRevision;
+    clearTimeout(revealing);
     const left = () => {
-      if (!revealing) return;
+      if (rev!==coverRevision||!revealing) return;
       clearTimeout(revealing);
       revealing = null;
       api.overlayLeft().catch(() => {});
     };
+    if(!cover||reduced()){revealing=setTimeout(left,0);return;}
+    // Balanced uses a single already-decoded frame and opacity, not an
+    // animated full-screen mask on multiple WebView layers.
+    if(state.settings.performanceMode!=='quality'){
+      revealing=setTimeout(left,360);
+      const motion=cover.animate?.([{opacity:1},{opacity:0}],{duration:265,easing:'cubic-bezier(.21,.76,.27,1)',fill:'forwards'});
+      motion?.finished.then(left,()=>{});
+      return;
+    }
     const b = document.body;
     const p = from || { x: 0.5, y: 0.5 };
     if (rip) {

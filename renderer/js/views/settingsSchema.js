@@ -1,14 +1,16 @@
+import { openThemeEditor, openTrailerCache } from '../rev8settings.js';
+import { pickWallpaper, exportBackup, importBackup } from '../rev5settings.js';
 // Declarative settings tree: categories → sections → items.
 
 import { api, state, refreshInfo, pushNotification, setSetting, isInstalled } from '../state.js';
 import { fmtBytes, escapeHtml } from '../util.js';
 import { confirmDialog, optionsMenu, infoDialog } from '../ui/dialogs.js';
-import { update, loadUpdate, checkUpdate, downloadUpdate, installUpdate, updateStatus } from '../updates.js';
 import { ytdlp, loadYtdlp } from '../thememusic.js';
 import { AVATARS } from '../ui/avatar.js';
 import { guideCategory } from './guide.js';
 import { openSoundStore } from './soundstore.js';
 import { withBuiltinPacks } from '../sound.js';
+import { update, loadUpdate, checkUpdate, downloadUpdate, installUpdate, updateStatus } from '../updates.js';
 import { exploreBackgroundList } from '../ps5media.js';
 import { APPEARANCES, appearance, designBannerOn } from '../appearance.js';
 import { openGallery } from './gallery.js';
@@ -304,6 +306,20 @@ function updateItems() {
   }
   items.push(onOff('autoUpdateCheck', 'Check for Updates Automatically', 'The launcher will regularly check for the latest version, and let you know when an update is available.'));
   return items;
+}
+
+/** Local backup actions. */
+function versionAndBackupItems() {
+  return [
+    { type: 'info', label: 'Current Version', value: state.info.version || '2.0.0' },
+    state.info.electron ? { type: 'info', label: 'Electron', value: state.info.electron } : null,
+    state.info.chrome ? { type: 'info', label: 'Chromium', value: state.info.chrome } : null,
+    state.info.platform ? { type: 'info', label: 'System', value: state.info.platform } : null,
+    { type: 'header', label: 'Settings Backup' },
+    { type: 'action', label: 'Export Settings Backup', run: exportBackup },
+    { type: 'action', label: 'Restore Settings Backup', run: importBackup, desc: 'Visual and performance preferences and matching game profiles only.' },
+    { type: 'note', label: 'Game artwork and details are provided by Steam and (optionally) SteamGridDB. This launcher is not affiliated with Sony Interactive Entertainment or Valve.' },
+  ].filter(Boolean);
 }
 
 function steamFriendsItems() {
@@ -668,7 +684,7 @@ const NOTIFY_KINDS = [
   { id: 'discord', label: 'Discord Messages', icon: 'party' },
   { id: 'party', label: 'Party and Voice Chat', icon: 'mic' },
   { id: 'controller', label: 'Controllers', icon: 'gamepad' },
-  { id: 'game', label: 'Game Sessions', icon: 'play' },
+  { id: 'game', label: 'Game Alerts', icon: 'play' },
   { id: 'trophy', label: 'Achievements', icon: 'trophy' },
   { id: 'capture', label: 'Captures', icon: 'fCaptures' },
   { id: 'downloads', label: 'Downloads', icon: 'download' },
@@ -801,6 +817,11 @@ function notificationsCategory() {
         items: () => [
           onOff('notifPopups', 'Allow Pop-Up Notifications', 'Show notifications in pop-ups when they arrive.'),
           onOff('notifPreview', 'Show Preview', 'Show a preview of notification details in pop-ups.'),
+          {
+            ...onOff('gameSessionNotifications', 'Game Start and End Notifications', 'Notify when a game starts or a session ends. Errors and downloads are not affected.'),
+            get: () => state.settings.gameSessionNotifications === true,
+            set: enabled => setSetting('gameSessionNotifications', enabled === true),
+          },
           {
             type: 'choice',
             key: 'notifDuration',
@@ -1004,6 +1025,10 @@ export function buildSchema(router) {
                 { value: 'off', label: 'Black' },
               ],
             },
+
+            onOff('wallpaperEnabled','Animated Wallpaper','Play a muted local video behind menus without game artwork.'),
+            {type:'action',label:'Choose Wallpaper Video',run:pickWallpaper},
+            {type:'action',label:'Remove Wallpaper',run:async()=>{await setSetting('wallpaperEnabled',false);await setSetting('wallpaperFile','');}},
             onOff('heroMotion', 'Slow Zoom on Game Art', 'Slowly zoom in on the selected game’s art on the home screen.'),
             // The PS5's Welcome Hub backgrounds, when this copy has them (scripts/ps5-backgrounds.js).
             ...(exploreBackgroundList().length
@@ -1020,8 +1045,28 @@ export function buildSchema(router) {
           ],
         },
         {
+          label: 'Game Background Trailers',
+          onEnter: () => loadYtdlp(),
+          items: () => [
+            onOff('trailerEnabled','Game Background Trailers','Play a trailer behind the selected game.'),
+            {type:'action',label:'Trailer Cache Manager',run:openTrailerCache,desc:'Inspect cached videos and free disk space without deleting originals.'},
+            onOff('trailerAuto','Find Trailers Automatically','Look for matching YouTube trailers for games automatically.'),
+            onOff('trailerPrefetch','Download Missing Trailers in Background','Check the entire library and download only missing trailers, one at a time while the launcher is idle.'),
+            {type:'choice',key:'trailerQuality',label:'Trailer Quality',desc:'Independent of performance mode. Higher quality uses more disk space.',options:[...['360','480','720','1080','1440','2160'].map(v=>({value:v,label:`${v}p`})),{value:'best',label:'Best Available'}]},
+            onOff('trailerInstantPreview','Instant Trailer Preview','Play a compatible preview while the full-quality video downloads.'),
+            onOff('trailerSkipBlack','Skip Black Trailer Intro','Automatically skip black frames at the start. A custom trim overrides this.'),
+            onOff('audioCrossfade','Audio Crossfade','Smooth theme and trailer audio transitions.'),
+            {type:'range',key:'crossfadeMs',label:'Crossfade Duration',min:0,max:2000,step:100,unit:'ms'},
+            {type:'range',key:'trailerVolume',label:'Trailer Volume',min:0,max:100,step:5,unit:'%',desc:'Game music waits while an audible trailer is playing.'},
+            {type:'range',key:'trailerDelay',label:'Trailer Delay',min:0,max:10000,step:250,unit:'ms',desc:'Wait after selecting a game before starting its trailer.'},
+            {type:'info',label:'yt-dlp',value:ytdlp.state?.installed ? ytdlp.state.version || 'Installed' : 'Not installed'},
+            !ytdlp.state?.installed ? {type:'action',label:'Download yt-dlp',icon:'download',disabled:!!ytdlp.state?.installing,run:async()=>{if(await confirmDialog({title:'Download yt-dlp?',message:'YouTube trailers require yt-dlp. Local video files do not require it.',confirmLabel:'Download'})) await downloadYtdlp();}} : null,
+            {type:'note',label:'Choose a local MP4/WebM or a YouTube link in each game’s Options › Background Trailer.'},
+          ],
+        },
+        {
           label: 'Clock',
-          items: () => [onOff('showClock', 'Show Clock', 'Show the time at the top right of the home screen.'), onOff('clock24', '24-Hour Clock', 'Show the time in 24-hour format.')],
+          items: () => [onOff('showClock' , 'Show Clock', 'Show the time at the top right of the home screen.'), onOff('clock24', '24-Hour Clock', 'Show the time in 24-hour format.')],
         },
       ],
     },
@@ -1118,13 +1163,9 @@ export function buildSchema(router) {
               ? null
               : { type: 'toggle', icon: 'nightLight', label: 'Night Light', desc: 'Show warmer colors on your display to reduce blue light.', get: () => !!sys.nightLight, set: (v) => setNightLight(v) },
             onOff('fullscreen', 'Full Screen', 'Press F11 at any time to toggle full screen.'),
-            onOff('hardwareAcceleration', 'Hardware Acceleration', 'Use GPU acceleration when available. Fully close and reopen the launcher after changing this setting.'),
-            {
-              type: 'action',
-              label: 'Launcher GPU',
-              run: chooseLauncherGpu,
-              desc: 'Fully close and reopen the launcher after changing Hardware Acceleration or Launcher GPU. Windows selects the adapter for each GPU preference.',
-            },
+            { type: 'choice', key: 'launcherResolution', label: 'Launcher Render Resolution', desc: 'Internal background and artwork resolution, not the Windows display mode.', options: [{value:'auto', label:'Automatic'}, ...[360,480,720,900,1080,1440,2160,2880,4320].filter(h => h <= screen.height * (devicePixelRatio || 1)).map(h => ({value:String(h), label:`${h}p`}))] },
+            { type: 'choice', key: 'launcherHz', label: 'Launcher Animation Rate', desc: 'JavaScript animation ceiling; actual presentation remains synchronized to the monitor.', options: ['auto','30','60','90','120','144','165','200','240','infinite'].map(v=>({value:v,label:v==='auto'?'Automatic':v==='infinite'?'Unlimited':`${v} Hz`})) },
+            { type: 'text', label: 'Custom Animation Rate', get: () => /^\d+$/.test(String(state.settings.launcherHz)) ? String(state.settings.launcherHz) : '', set: v => setSetting('launcherHz', /^\d+$/.test(v) && Number(v)>=1 && Number(v)<=1000 ? v : 'auto'), placeholder:'1–1000 Hz' },
             {
               type: 'choice',
               key: 'uiScale',
@@ -1134,8 +1175,45 @@ export function buildSchema(router) {
           ],
         },
         {
+          label: 'Resource Saving',
+          items: () => [
+            onOff('maxPerformance','Maximum Performance','Temporarily disable optional videos, advanced effects and motion without changing your saved preferences.'),
+            { type: 'choice', key:'performanceMode', label:'Performance Mode', desc:'Performance reduces background resolution and limits automatic animation rate. Balanced keeps motion fluid. Quality preserves full artwork quality.', options:[{value:'performance',label:'Performance'},{value:'balanced',label:'Balanced'},{value:'quality',label:'Quality'}] },
+            onOff('gameResourceSaving','Reduce Resource Use While Gaming','Stop optional video and audio downloads and idle work while a game is running. The quick menu stays warm if enabled.'),
+            onOff('trailerHardwareAcceleration','Hardware Video Decoding','Use hardware video decoding when available. Restart the launcher to apply. Requires Hardware Acceleration.'),
+            onOff('fastQuickMenu','Lightweight Quick Menu','Simplifies in-game entrance and focus effects to reduce frame hitches. Restart to apply focus ring changes.'),
+            onOff('shaderPrewarming','Effect Prewarming','Prepare a small set of effects once when the launcher is idle. Skipped during gameplay.'),
+            onOff('warmOverlay','Keep Quick Menu Warm','Uses more idle memory to reduce in-game animation stutter.'),
+            onOff('hardwareAcceleration', 'Hardware Acceleration', 'Use GPU acceleration when available. Fully close and reopen the launcher after changing this setting.'),
+            {
+              type: 'action',
+              label: 'Launcher GPU',
+              run: chooseLauncherGpu,
+              desc: 'Fully close and reopen the launcher after changing Hardware Acceleration or Launcher GPU. Windows selects the adapter for each GPU preference.',
+            },
+          ],
+        },
+        {
           label: 'Motion',
-          items: () => [onOff('reduceMotion', 'Reduce Motion')],
+          items: () => [
+            onOff('interfaceEffects','Enhanced Interface Animations','Smooth switches, buttons and page transitions. Automatically reduced in Performance mode.'),
+            onOff('smoothTransitions','Smooth Connected Transitions'),
+            onOff('motionPolish','Extra Motion Effects','Adds lightweight press and dialog transitions when enhanced animations are enabled.'),
+            onOff('focusTravel','Travelling Focus Light'),
+            onOff('adaptiveLightTone','Automatic Focus Light Color','Match the travelling light to the background color. Brightness and icon motion adapt automatically even when this is off.'),
+            {type:'range',key:'focusTrailMs',label:'Focus Light Trail Duration',min:150,max:1800,step:50,unit:'ms',desc:'Set how slowly the glow follows and fades from the previous icon.'},
+            onOff('glowEffects','Glow and Light Effects','Short light pulses on focused cards, menu items and buttons. Disabled in Performance mode.'),
+            onOff('sparkEffects','Switch Spark Effects','Show a brief spark burst when a switch is turned on. Disabled in Performance mode.'),
+            onOff('liquidGlass','Liquid Glass Theme','Apply translucent glass, reflections and supported background refraction across the launcher. Not a Windows system theme.'),
+            onOff('dynamicLighting','Dynamic Lighting','Sample video colors for ambient light. Pauses during gameplay and in Performance mode.'),
+            {type:'choice',key:'lightingIntensity',label:'Lighting Intensity',desc:'Automatic adjusts intensity to the performance mode.',options:[{value:'auto',label:'Automatic'},...Array.from({length:21},(_,i)=>({value:i*5,label:`${i*5}%`}))]},
+            {type:'choice',key:'glowIntensity',label:'Glow Intensity',desc:'Automatic adjusts intensity to the performance mode.',options:[{value:'auto',label:'Automatic'},...Array.from({length:21},(_,i)=>({value:i*5,label:`${i*5}%`}))]},
+            {type:'choice',key:'sparkIntensity',label:'Spark Intensity',desc:'Automatic adjusts intensity to the performance mode.',options:[{value:'auto',label:'Automatic'},...Array.from({length:21},(_,i)=>({value:i*5,label:`${i*5}%`}))]},
+            {type:'choice',key:'glassIntensity',label:'Glass Intensity',desc:'Automatic adjusts intensity to the performance mode.',options:[{value:'auto',label:'Automatic'},...Array.from({length:21},(_,i)=>({value:i*5,label:`${i*5}%`}))]},
+            onOff('cinematicLaunch','Cinematic Game Launch','Zoom from the selected game cover to the launch screen.'),
+            onOff('seamlessSwitch','Seamless Game Switching','Use lightweight game handoff animations and avoid expensive captures.'),
+            onOff('reduceMotion', 'Reduce Motion'),
+          ],
         },
       ],
     },
@@ -1210,6 +1288,7 @@ export function buildSchema(router) {
       desc: 'Startup and game launch behaviour',
       sections: [
         { label: 'System Software', items: updateItems, onEnter: () => loadUpdate() },
+        { label: 'Version and Backup', items: versionAndBackupItems },
         {
           label: 'Language and Font',
           items: () => [
@@ -1237,6 +1316,7 @@ export function buildSchema(router) {
           // As on the PS5 (System › Appearance), but the sounds stay separate: Sound › Sound Effects.
           label: 'Appearance',
           items: () => [
+            {type:'action',label:'Live Theme Editor',run:openThemeEditor,desc:'Preview custom colors and effect intensities before saving.'},
             {
               type: 'choice',
               key: 'appearance',
@@ -1259,6 +1339,7 @@ export function buildSchema(router) {
           items: () => [
             onOff('launchAtStartup', 'Start with Windows', 'Start the launcher when you sign in to Windows.'),
             onOff('coldBoot', 'Cold Boot Animation', 'When Windows starts the launcher, play the PS5’s start-up: its particles and light, then “Press the PS button on your controller.” Opening the launcher yourself goes straight in.'),
+            onOff('coldBootEveryStart', 'Play Boot Animation Every Start'),
             onOff('welcomeScreen', 'Show Welcome Screen', 'Choose a user each time the launcher starts.'),
             { type: 'action', icon: 'restart', label: 'Run Setup Again', run: async () => (await import('./setup.js')).runSetup() },
           ],
@@ -1268,7 +1349,7 @@ export function buildSchema(router) {
           items: () => [
             onOff('overlay', 'Quick Menu Over Games', 'Press the Guide / PS button while playing to open the quick menu on top of the game. It is a separate window, so nothing is injected into the game. It shows over borderless and most full-screen games; games running in exclusive full screen may minimize while it is open.'),
             onOff('overlayHotkey', 'Keyboard Shortcut (Ctrl+Alt+Home)', 'Ctrl+Alt+Home works as the PS button, and Ctrl+Alt+End as the Create button.'),
-            onOff('pauseGames', 'Pause Game While Menus Are Open', 'Pausing keeps your button presses from reaching the game while the quick menu or home screen is in front. Games with anti-cheat are never paused (nothing touches them), and neither are games connected to a server, since pausing would disconnect them. Change it per game in its Options › Pause in Menus.'),
+            onOff('pauseGames', 'Quick Resume (Pause in Menus)', 'Pausing keeps your button presses from reaching the game while the quick menu or home screen is in front. Games with anti-cheat are never paused (nothing touches them), and neither are games connected to a server, since pausing would disconnect them. Change it per game in its Options › Pause in Menus.'),
             {
               type: 'toggle',
               label: 'Block Controller in Games While Menus Are Open',
@@ -1400,31 +1481,27 @@ export function buildSchema(router) {
         },
       ],
     },
-    {
-      id: 'about',
-      label: 'About',
-      icon: 'fAbout',
-      desc: 'Version information',
-      sections: [
-        {
-          label: 'Software',
-          items: () => [
-            { type: 'info', label: 'PS5 Game Launcher', value: state.info.version },
-            { type: 'info', label: 'Electron', value: state.info.electron },
-            { type: 'info', label: 'Chromium', value: state.info.chrome },
-            { type: 'info', label: 'System', value: state.info.platform },
-            { type: 'note', label: 'Game artwork and details are provided by Steam and (optionally) SteamGridDB. This launcher is not affiliated with Sony Interactive Entertainment or Valve.' },
-          ],
-        },
-      ],
-    },
+
   ];
+  // Put read-only reference rows next to their related controls rather than
+  // requiring separate left-navigation pages. These sources have no lifecycle hooks.
+  const mergeSection = (id,target,source) => {
+    const category=cats.find(c=>c.id===id);
+    const to=category.sections.find(s=>s.label===target),from=category.sections.find(s=>s.label===source);
+    const items=to.items, more=from.items;
+    to.items=()=>[...items(),{type:'header',label:source},...more()];
+    category.sections=category.sections.filter(s=>s!==from);
+  };
+  mergeSection('home','Layout','Clock');
+  mergeSection('accessories','Controllers','Shortcuts');
+  mergeSection('users','Profile','Linked Platforms');
+  mergeSection('users','Steam Friends','Achievements');
   // The console's order (its Settings app: Guide & Tips, Accessibility,
   // Network, Users and Accounts, Family, System, Storage, Sound, Screen and
   // Video, Accessories, Saved Data and Game/App Settings, Notifications,
   // Captures and Broadcasts). The launcher's own go where they fit: Bluetooth
-  // with Accessories, Library and Home Screen in the games' place, About last.
-  const order = ['guide', 'users', 'system', 'storage', 'sound', 'screen', 'accessories', 'bluetooth', 'library', 'home', 'notifications', 'captures', 'about'];
+  // with Accessories and Library and Home Screen in the games' place.
+  const order = ['guide', 'users', 'system', 'storage', 'sound', 'screen', 'accessories', 'bluetooth', 'library', 'home', 'notifications', 'captures'];
   return order.map((id) => cats.find((c) => c.id === id)).filter(Boolean);
 }
 

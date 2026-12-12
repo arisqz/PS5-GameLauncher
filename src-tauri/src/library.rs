@@ -106,6 +106,7 @@ fn on_library_changed(app: &AppHandle, list: &[Value]) {
         return;
     }
     let st = launcher(app).settings.lock().unwrap().data.clone();
+    // Trailers are discovered on selection, so an unrelated download cannot block playback.
     if st["themeMusic"] == true && st["themeMusicNewGames"] != false && launcher(app).ytdlp.installed() {
         thememusic::fetch_new(app, fresh);
     }
@@ -378,7 +379,7 @@ fn merge(app: &AppHandle, settings: &Value, found: Vec<Value>) -> Vec<Value> {
             // Already in the library as a shortcut to the emulator: keep its history.
             let old = if s(r, "source") == "emulator" { list.iter().find(|o| rom_shortcut(o) == Some(fi)).cloned() } else { None };
             if let (Some(old), Some(m)) = (&old, ng.as_object_mut()) {
-                for k in ["addedAt", "lastPlayed", "playtime", "launchCount", "favorite", "hidden", "pauseMode", "controllerMode", "padEmulation"] {
+                for k in ["addedAt", "lastPlayed", "playtime", "launchCount", "favorite", "hidden", "pauseMode", "controllerMode", "padEmulation", "trailer", "trailerTrim", "trailerRevision", "customProfile"] {
                     if let Some(v) = old.get(k) {
                         m.insert(k.into(), v.clone());
                     }
@@ -851,6 +852,31 @@ pub fn update(app: &AppHandle, id: &str, patch: &Value) -> Value {
         if p.contains_key("padEmulation") && !g.get("padEmulation").and_then(|v| v.as_str()).is_some_and(|m| ["dualsense", "dualshock4", "xbox360"].contains(&m)) {
             g.remove("padEmulation");
         }
+        if let Some(profile) = p.get("customProfile") {
+            let mut safe = serde_json::Map::new();
+            if let Some(v) = profile["trailerQuality"].as_str().filter(|v| ["360","480","720","1080","1440","2160","best"].contains(v)) { safe.insert("trailerQuality".into(), json!(v)); }
+            if let Some(v) = profile["trailerVolume"].as_u64().filter(|v| *v <= 100) { safe.insert("trailerVolume".into(), json!(v)); }
+            if let Some(v) = profile["performanceMode"].as_str().filter(|v| ["performance","balanced","quality"].contains(v)) { safe.insert("performanceMode".into(), json!(v)); }
+            if let Some(v) = profile["launcherResolution"].as_str().filter(|v| ["auto","360","480","720","900","1080","1440","2160","2880","4320"].contains(v)) { safe.insert("launcherResolution".into(), json!(v)); }
+            if let Some(v) = profile["launcherHz"].as_str().filter(|v| ["auto","infinite"].contains(v) || v.parse::<u32>().is_ok_and(|hz| (1..=1000).contains(&hz))) { safe.insert("launcherHz".into(), json!(v)); }
+            if let Some(v) = profile["gameDisplayMode"].as_str().filter(|v| ["default","borderless","fullscreen"].contains(v)) { safe.insert("gameDisplayMode".into(), json!(v)); }
+            if let Some(v) = profile["cinematicLaunch"].as_bool() { safe.insert("cinematicLaunch".into(), json!(v)); }
+            if safe.is_empty() { g.remove("customProfile"); } else { g.insert("customProfile".into(), Value::Object(safe)); }
+        }
+        if let Some(tr) = p.get("trailer") {
+            if let Some(c) = crate::trailer::sanitize(tr) { g.insert("trailer".into(), c); }
+            else { g.remove("trailer"); }
+        }
+        if let Some(tr) = p.get("trailerTrim") {
+            if tr.is_null() { g.remove("trailerTrim"); }
+            else if let Some(start) = tr["start"].as_f64().filter(|v| (0.0..=300.0).contains(v)) {
+                let end = tr["end"].as_f64().filter(|v| *v > start && *v <= 300.0);
+                let intro=tr["intro"].as_str().filter(|s| ["none","fade","zoom"].contains(s)).unwrap_or("fade");
+                let outro=tr["outro"].as_str().filter(|s| ["none","fade","zoom"].contains(s)).unwrap_or("none");
+                g.insert("trailerTrim".into(), json!({"start":start,"end":end,"intro":intro,"outro":outro}));
+            }
+        }
+        if let Some(n) = p.get("trailerRevision").and_then(Value::as_u64) { g.insert("trailerRevision".into(), json!(n)); }
         if let Some(tm) = p.get("themeMusic") {
             // Options › Theme Music: off, a chosen track or file; nothing = found automatically.
             match thememusic::sanitize_choice(tm) {

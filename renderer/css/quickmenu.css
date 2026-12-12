@@ -2396,3 +2396,9 @@ html.font-sst .qm-panel:not(.gamebase) .qp-section {
   width: 3.9rem;
   height: 3.9rem;
 }
+
+/* Custom: compositor-friendly entrance above a running game. */
+.qm.in-game .qm-shade, .qm.in-game .qm-top, .qm.in-game .qm-bar, .qm.in-game .qm-card.anim, .qm.in-game .qm-hints { will-change: opacity, transform; }
+.qm.in-game:not(.open) .qm-card, .qm.in-game:not(.open) .qc-img { transition: none; }
+.qm.in-game .qm-card.anim { animation-delay: 0s !important; }
+.qm.in-game .qm-card { contain: layout style; }

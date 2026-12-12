@@ -7,6 +7,7 @@ import { state, on, emit, homeGames, gamesIn, artUrl, sourceLabel, api } from '.
 import { sfx } from '../sound.js';
 import { rumble, mouseActive } from '../input.js';
 import { FocusList } from '../ui/overlay.js';
+import { TopGlow } from '../ui/topglow.js';
 import { heroBg } from '../ui/herobg.js';
 import { tileArt, specialArt } from '../ui/tiles.js';
 import { HubPanel, warmLogos } from '../ui/gamehub.js';
@@ -19,6 +20,7 @@ import { sys, watchMedia, pollMedia, appName } from '../system.js';
 import { t } from '../i18n.js';
 import { addGameFolder } from '../ui/filebrowser.js';
 import { themeFocus } from '../thememusic.js';
+import { trailerFocus } from '../trailers.js';
 import { exploreBackground } from '../ps5media.js';
 import { designArt, designBannerOn } from '../appearance.js';
 import { storeFeatured, heroOf } from './store.js';
@@ -139,12 +141,12 @@ export class HomeView {
     const tab = (id, name) =>
       h('button', { class: 'tb-tab fx', dataset: { tab: id }, 'aria-label': name }, h('span', { class: 'tb-tab-name', text: name }), h('span', { class: 'tb-tab-name sel', text: name, 'aria-hidden': 'true' }));
     this.tabs = [tab('game', t('Games')), tab('media', t('Media'))];
-    this.searchBtn = h('button', { class: 'tb-icon fx', html: icon('tbSearch'), title: 'Search' });
+    this.searchBtn = h('button', { class: 'tb-icon fx', html: icon('tbSearch'), dataset: {orbitShape: 'search'}, title: 'Search' });
     this.settingsBtn = h('button', { class: 'tb-icon fx', html: icon('tbSettings'), title: 'Settings' });
     this.profileBtn = h('button', { class: 'tb-icon tb-profile fx', title: 'Profile' });
     this.clockEl = h('div', { class: 'tb-clock', dataset: { clock: '' } });
     this.topItems = [...this.tabs, this.searchBtn, this.settingsBtn, this.profileBtn];
-    this.topNav = new FocusList(this.topItems);
+    this.topNav = new FocusList(this.topItems,{onChange:()=>this.travelFocus()});
     this.topNav.blur();
     this.topItems.forEach((el, i) => {
       el.addEventListener('mouseenter', () => mouseActive() && this.focusZone('top', i, true));
@@ -160,6 +162,7 @@ export class HomeView {
       h('nav', { class: 'tb-tabs' }, ...this.tabs),
       h('div', { class: 'tb-right' }, this.searchBtn, this.settingsBtn, this.profileBtn, this.clockEl)
     );
+    this.topGlowEffect = new TopGlow(this);
 
     this.carousel = h('div', { class: 'carousel' });
     this.titleEl = h('div', { class: 'tile-title' });
@@ -302,6 +305,7 @@ export class HomeView {
     // The logos of the games on Home, decoded ahead (selecting one then doesn't wait for it).
     warmLogos(this.items.filter((i) => i.game).map((i) => artUrl(i.game, 'logo')));
     this.warmTiles();
+    this.prewarmFirstGame();
     this.profileBtn.innerHTML = `${avatarHtml('tb-avatar')}<i class="tb-online"></i>`;
   }
 
@@ -369,6 +373,18 @@ export class HomeView {
     idle(next);
   }
 
+  prewarmFirstGame() {
+    if (!this.active || this.tab !== 'game') return;
+    const first = this.items.find(item => item.type === 'game');
+    const url = first ? artUrl(first.game, 'hero') : null;
+    const request = this.firstCoverWarm = {};
+    const run = () => {
+      if (this.active && this.tab === 'game' && this.firstCoverWarm === request) heroBg.warmFirstHome(url);
+    };
+    if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(run, {timeout: 450});
+    else setTimeout(run, 80);
+  }
+
   onTileClick(el) {
     const i = el._index;
     if (i === this.sel && this.zone === 'carousel') {
@@ -380,27 +396,38 @@ export class HomeView {
   }
 
   layout(instant = false) {
-    const k = SMALL / BIG;
-    this.items.forEach((it, i) => {
-      const el = this.tileEls.get(it.key);
-      if (!el) return;
-      if (instant) el.style.transition = 'none';
-      let x;
-      let s = k;
-      if (i === this.sel) {
-        x = ANCHOR;
-        s = 1;
-      } else if (i > this.sel) x = ANCHOR + BIG + SEL_GAP + (i - this.sel - 1) * (SMALL + GAP);
-      else x = ANCHOR - SEL_GAP - SMALL - (this.sel - i - 1) * (SMALL + GAP);
-      el.style.transform = `translate3d(${x}rem,0,0) scale(${s})`;
-      el.classList.toggle('sel', i === this.sel);
-      el.classList.toggle('off', x < -SMALL || x > 260);
-      el.classList.toggle('before', i < this.sel);
-    });
-    if (instant) {
-      // Commit final positions before playing the shared tab-entry animation.
+    const prior=this.layoutSel, full=this.layoutMap!==this.tileEls||prior==null;
+    instant=instant||(!full&&Math.abs(prior-this.sel)>3);
+    const step=SMALL+GAP, scale=SMALL/BIG, touched=[];
+    // Keep 2 prepositioned tiles past each old clipping boundary. Repeated
+    // controller moves do not touch or promote every cover in a large library.
+    const left=Math.floor((ANCHOR-SEL_GAP)/step)+3;
+    const right=Math.floor((260-ANCHOR-BIG-SEL_GAP)/step)+3;
+    const visibleRange=center=>[Math.max(0,center-left),Math.min(this.items.length-1,center+right)];
+    const update=i=>{
+      const el=this.tileEls.get(this.items[i].key);
+      if(!el)return;
+      const d=i-this.sel;
+      const x=d===0?ANCHOR:d>0?ANCHOR+BIG+SEL_GAP+(d-1)*step:ANCHOR-SEL_GAP-SMALL-(-d-1)*step;
+      const off=x < -SMALL || x > 260, transform=`translate3d(${x}rem,0,0) scale(${d===0?1:scale})`;
+      if(instant&&el.style.transition!=='none'){el.style.transition='none';touched.push(el);}
+      if(el._rev9Transform!==transform){el.style.transform=transform;el._rev9Transform=transform;}
+      if(el._rev15Off!==off){el.classList.toggle('off',off);el._rev15Off=off;}
+      if(el._rev15Selected!==(d===0)){el.classList.toggle('sel',d===0);el._rev15Selected=d===0;}
+      if(el._rev15Before!==(d<0)){el.classList.toggle('before',d<0);el._rev15Before=d<0;}
+    };
+    if(full){for(let i=0;i<this.items.length;i++)update(i);}
+    else{
+      const [a,b]=visibleRange(prior),[c,d]=visibleRange(this.sel);
+      // Disjoint ranges on a jump: skip the entire hidden gap.
+      if(b<c||d<a){for(let i=a;i<=b;i++)update(i);for(let i=c;i<=d;i++)update(i);}
+      else for(let i=Math.min(a,c);i<=Math.max(b,d);i++)update(i);
+    }
+    this.layoutMap=this.tileEls;this.layoutSel=this.sel;
+    if(touched.length){
+      // One reflow only for explicit non-animated tab/boot setup.
       void this.carousel.offsetWidth;
-      this.tileEls.forEach((el) => (el.style.transition = ''));
+      for(const el of touched)el.style.transition='';
     }
   }
 
@@ -424,7 +451,11 @@ export class HomeView {
             ? appName(sys.media && sys.media.app)
             : t({ library: 'Game Library', explore: 'Explore', store: 'Steam Store', add: 'Add Games', 'media-empty': 'Media' }[it.type] || '');
     }
-    if (animate) replayClass(this.titleEl, 'swap');
+    if(animate){
+      this.rev10TitleAnim?.cancel();this.titleEl.classList.remove('swap');
+      if(!document.body.classList.contains('reduce-motion')&&document.documentElement.dataset.maxPerformance!=='on'&&document.documentElement.dataset.smoothTransitions==='on')this.rev10TitleAnim=this.titleEl.animate([{opacity:.5,translate:'.55rem 0'},{opacity:1,translate:'0 0'}],{duration:300,easing:'cubic-bezier(.18,.78,.25,1)'});
+      else if(!document.body.classList.contains('reduce-motion'))replayClass(this.titleEl,'swap');
+    }
   }
 
   updateHero() {
@@ -458,7 +489,8 @@ export class HomeView {
       return;
     }
     const url = it && it.type === 'game' ? artUrl(it.game, 'hero') : null;
-    heroBg.set(url, { dir });
+    const firstHome = this.tab === 'game' && !!url && it === this.items.find(item => item.type === 'game');
+    heroBg.set(url, { dir, firstHome, stillSelected: firstHome ? () => this.active && this.items[this.sel]?.key === it.key && artUrl(this.items[this.sel].game, 'hero') === url : null });
   }
 
   /* ---------------------------------------------------------------- */
@@ -474,6 +506,7 @@ export class HomeView {
     this.layout();
     this.updateTitle();
     const cur = this.items[i];
+    trailerFocus(cur.type==='game'?cur.game:null);
     this.hub.setItem(cur);
     this.hubKey = cur.key;
     this.syncLibrary();
@@ -545,14 +578,16 @@ export class HomeView {
     this.restoreFocusVisual();
   }
 
+  travelFocus() { this.topGlowEffect?.focus(); }
   restoreFocusVisual() {
     const z = this.zone;
+    if(z!=='top' && !mouseActive())this.topGlowEffect?.hide();
     this.topNav.blur();
     this.hub.actions.blur();
     this.hub.cardNav.blur();
     if (this.hub.explore) this.hub.explore.blur();
-    this.tileEls.forEach((el) => el.classList.remove('focused'));
-    if (z === 'top') this.topNav.refocus();
+    this.tileEls.forEach((el) => {if(el.classList.contains('focused') && (z!=='carousel'||el!==this.tileEls.get(this.items[this.sel]?.key)))el.classList.remove('focused');});
+    if (z === 'top') {this.topNav.refocus();this.travelFocus();}
     else if (z === 'carousel') {
       const el = this.tileEls.get(this.items[this.sel]?.key);
       if (el) el.classList.add('focused');
@@ -930,10 +965,13 @@ export class HomeView {
     this.syncLibrary();
     this.restoreFocusVisual();
     this.updateHero();
+    this.prewarmFirstGame();
   }
 
   hide() {
     this.active = false;
+    this.firstCoverWarm = null;
+    this.topGlowEffect?.hide(true);
     this.syncMediaWatch();
     heroBg.deep(false);
     themeFocus(null);

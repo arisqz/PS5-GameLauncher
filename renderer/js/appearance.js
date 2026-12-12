@@ -13,6 +13,7 @@
 // the PS5; designFocus colours those too.
 // Interface sounds stay as chosen in Sound › Sound Effects.
 
+import { applyCustomTheme } from './rev8theme.js';
 import { state, emit } from './state.js';
 import { setLightTheme } from './ui/ps5light.js';
 
@@ -71,4 +72,5 @@ export function applyAppearance() {
   if (state.settings && state.settings.designFocus) root.dataset.designUi = '';
   else delete root.dataset.designUi;
   setLightTheme(APPEARANCES.find((a) => a.value === id).light);
+  applyCustomTheme(state.settings.customTheme);
 }

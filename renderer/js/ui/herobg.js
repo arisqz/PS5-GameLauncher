@@ -1,6 +1,8 @@
 // Full-screen hero artwork with cross-fades and tint extraction.
 
 import { background } from '../background.js';
+import { state,on } from '../state.js';
+import {managedLauncherEffects,launcherEffectsAllowed} from '../effectsLifecycle.js';
 import { preparePicture } from './pictures.js';
 import { Ps5Particles } from './ps5particles.js';
 import { drawCover } from './ripple.js';
@@ -12,7 +14,9 @@ let current = null;
 let currentBlur = false;
 let token = 0;
 const tintCache = new Map();
+const sceneCache = new Map();
 const appEl = document.getElementById('app');
+const canPlay=()=>!managedLauncherEffects(state)||launcherEffectsAllowed(state,document.hidden);
 
 // The colour is read from a 24 × 12 copy made off the main thread: drawing the
 // full picture (3840 × 1240 for a Steam hero) onto a canvas decoded it right
@@ -64,7 +68,7 @@ function load(url) {
 
 /** The picture as a canvas at about the screen's size (it drifts at up to 1.09×, so a little more). */
 async function heroCanvas(img) {
-  const want = Math.round(Math.min(img.naturalWidth, window.innerWidth * Math.min(window.devicePixelRatio || 1, 2) * 1.12));
+  const want = Math.round(Math.min(img.naturalWidth, window.innerWidth * Math.min(window.devicePixelRatio || 1, 2) * 1.12 * (window.launcherRenderScale || 1)));
   const h = Math.max(1, Math.round((img.naturalHeight * want) / img.naturalWidth));
   const c = document.createElement('canvas');
   c.className = 'hero-img';
@@ -80,6 +84,42 @@ async function heroCanvas(img) {
     img.alt = '';
     return img;
   }
+}
+
+// Keep only the first game's ready-to-display backdrop. The versioned URL
+// changes when artwork is replaced; the output size follows render settings.
+const heroWidth = () => Math.max(1, Math.round(window.innerWidth * Math.min(window.devicePixelRatio || 1, 2) * 1.12 * (window.launcherRenderScale || 1)));
+let firstHomePicture = null;
+function prepareHeroCanvas(url, width, wanted = () => true) {
+  return preparePicture(url, { width, tint: !tintCache.has(url), atlas:true }).then(ready => {
+    if (!ready) return null;
+    if (!wanted()) { ready.bmp.close(); return null; }
+    if (ready.tint !== undefined) tintCache.set(url, ready.tint);
+    if (ready.sceneRgb) sceneCache.set(url, ready.sceneRgb);
+    const pic = document.createElement('canvas');
+    pic.className = 'hero-img';
+    pic.sceneAtlas=ready.sceneAtlas;
+    pic.width = ready.bmp.width;
+    pic.height = ready.bmp.height;
+    try {
+      const transfer = pic.getContext('bitmaprenderer');
+      if (transfer) transfer.transferFromImageBitmap(ready.bmp);
+      else pic.getContext('2d').drawImage(ready.bmp, 0, 0);
+    } finally { ready.bmp.close(); }
+    return pic;
+  }).catch(() => null);
+}
+function warmFirstHomePicture(url) {
+  const width = heroWidth();
+  if (firstHomePicture?.url === url && firstHomePicture.width === width) return firstHomePicture;
+  const entry = {url, width, ready: null};
+  entry.ready = prepareHeroCanvas(url, width, () => entry === firstHomePicture);
+  firstHomePicture = entry;
+  return entry;
+}
+// Let the carousel's transform paint before forcing the next hero layer.
+function afterCarouselPaint() {
+  return new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
 }
 
 /*
@@ -197,12 +237,15 @@ function show(pic, url, my, { blur, still, dir = 0 }) {
     wipeQueued = { pic, go: () => my === token && show(pic, url, my, { blur, still, dir }) };
     return;
   }
+  // Rapid re-selection may already be showing the warmed first picture.
+  if (layers[active].firstElementChild === pic && layers[active].classList.contains('show')) return;
   const tint = tintCache.get(url);
+  const scene=sceneCache.get(url);if(scene)pic.dataset.sceneRgb=scene;else if(tint)pic.dataset.sceneRgb=tint.split(",").map(n=>Math.min(255,Math.round(Number(n)/.38))).join(" ");
   if (tint) appEl.style.setProperty('--tint', tint);
 
   const next = layers[active ^ 1];
   const prev = layers[active];
-  const wipe = !!dir && prev.classList.contains('show') && root.classList.contains('has-image') && !document.body.classList.contains('reduce-motion');
+  const wipe = document.documentElement.dataset.smoothTransitions !== 'on' && document.documentElement.dataset.performance !== 'balanced' && document.documentElement.dataset.performance !== 'performance' && !!dir && prev.classList.contains('show') && root.classList.contains('has-image') && !document.body.classList.contains('reduce-motion');
   next.querySelectorAll('video').forEach(stopVideo);
   next.replaceChildren(pic);
   // Keep each image's treatment through its entire fade, including hide().
@@ -218,6 +261,7 @@ function show(pic, url, my, { blur, still, dir = 0 }) {
   if (!still) next.classList.add('drifting');
   if (!wipe) prev.classList.remove('show');
   active ^= 1;
+  if(managedLauncherEffects(state))pauseHidden();
   root.classList.add('has-image');
   // The canvas is fully covered once the fade finishes (and a video left behind stops).
   setTimeout(() => {
@@ -239,12 +283,15 @@ function loadVideo(url, poster) {
   v.src = url;
   return new Promise((resolve) => {
     const done = () => {
-      v.play().catch(() => {});
+      clearTimeout(timer);
+      v.removeEventListener('canplay',done);
+      v.removeEventListener('error',done);
+      if(canPlay())v.play().catch(() => {});
       resolve(v);
     };
-    v.addEventListener('canplay', done, { once: true });
-    v.addEventListener('error', done, { once: true });
-    setTimeout(done, 1500);
+    v.addEventListener('canplay',done,{once:true});
+    v.addEventListener('error',done,{once:true});
+    const timer=setTimeout(done,1500);
   });
 }
 
@@ -257,7 +304,11 @@ function stopVideo(v) {
 // Videos in a layer that isn't showing hold their decoder: paused (and played
 // again when their layer shows).
 function pauseHidden() {
-  layers.forEach((l, i) => l.querySelectorAll('video').forEach((v) => (i === active && l.classList.contains('show') ? v.play().catch(() => {}) : v.pause())));
+  const live=canPlay();
+  layers.forEach((l,i)=>l.querySelectorAll('video').forEach(v=>{
+    if(live&&i===active&&l.classList.contains('show')){if(v.paused)v.play().catch(()=>{});}
+    else if(!v.paused)v.pause();
+  }));
 }
 
 /*
@@ -290,7 +341,7 @@ function showStage(on) {
   stageOn = on;
   clearTimeout(stageTimer);
   if (on) {
-    stage.particles.start();
+    if(canPlay())stage.particles.start();
     requestAnimationFrame(() => stageOn && stage.el.classList.add('show'));
     // Once it covers the screen the theme's canvas can rest.
     stageTimer = setTimeout(() => stageOn && background.setVisible(false), 900);
@@ -301,7 +352,23 @@ function showStage(on) {
   }
 }
 
+let previouslyManaged=false;
+function syncHeroMotion(){
+  const managed=managedLauncherEffects(state);
+  if(!managed&&!previouslyManaged)return;
+  previouslyManaged=managed;
+  pauseHidden();
+  if(!stage)return;
+  if(stageOn&&canPlay())stage.particles.start();else stage.particles.stop();
+}
+for(const event of ['settings','window','sleep'])on(event,syncHeroMotion);
+document.addEventListener('visibilitychange',syncHeroMotion);
+
 export const heroBg = {
+  warmFirstHome(url) {
+    if (!url) { firstHomePicture = null; return; }
+    if (!document.hidden && !state.asleep && canPlay()) warmFirstHomePicture(url);
+  },
   /** Home's Explore without a PS5 background: the welcome screen's stage (see showStage). */
   stage(on) {
     if (!on) return showStage(false);
@@ -315,7 +382,7 @@ export const heroBg = {
    * backgrounds stand still). dir: Home's sideways move, wiped in as the PS5
    * does (see startWipe).
    */
-  async set(url, { blur = false, video = false, poster = null, still = false, keepStage = false, dir = 0 } = {}) {
+  async set(url, { blur = false, video = false, poster = null, still = false, keepStage = false, dir = 0, firstHome = false, stillSelected = null } = {}) {
     blur = !!blur;
     if (!keepStage) showStage(false);
     if (url === current && blur === currentBlur) return;
@@ -337,6 +404,7 @@ export const heroBg = {
         const ready = await preparePicture(poster, { width: 64, tint: true });
         if (ready) {
           tintCache.set(url, ready.tint);
+          if(ready.sceneRgb)sceneCache.set(url,ready.sceneRgb);
           ready.bmp.close();
         }
         if (my !== token) return stopVideo(v);
@@ -352,22 +420,18 @@ export const heroBg = {
     // its tint read there; here only the finished bitmap is shown. (Done
     // here, it was decoded twice and scaled on the main thread: a 40-55 ms
     // frame after every move on Home.) The way below is the fallback.
-    let pic = null;
-    const ready = await preparePicture(url, { width: window.innerWidth * Math.min(window.devicePixelRatio || 1, 2) * 1.12, tint: !tintCache.has(url) });
-    if (my !== token) {
-      if (ready) ready.bmp.close();
-      return;
-    }
-    if (ready) {
-      if (ready.tint !== undefined) tintCache.set(url, ready.tint);
-      pic = document.createElement('canvas');
-      pic.className = 'hero-img';
-      pic.width = ready.bmp.width;
-      pic.height = ready.bmp.height;
-      pic.getContext('bitmaprenderer').transferFromImageBitmap(ready.bmp);
-    } else {
+    const entry = firstHome ? warmFirstHomePicture(url) : null;
+    const wanted = () => {
+      if (my !== token) return false;
+      if (!stillSelected || stillSelected()) return true;
+      current = null; // A canceled, never-presented URL must remain retryable.
+      return false;
+    };
+    let pic = await (entry ? entry.ready : prepareHeroCanvas(url, heroWidth(), wanted));
+    if (!wanted()) return;
+    if (!pic) {
       const img = await load(url);
-      if (my !== token) return;
+      if (!wanted()) return;
       if (!img) {
         cancelWipe();
         layers.forEach((l) => l.classList.remove('show'));
@@ -376,10 +440,13 @@ export const heroBg = {
         return;
       }
       if (!tintCache.has(url)) tintCache.set(url, await extractTint(img));
-      if (my !== token) return;
+      if (!wanted()) return;
       pic = await heroCanvas(img);
-      if (my !== token) return;
+      if (!wanted()) return;
+      if (entry && firstHomePicture === entry) entry.ready = Promise.resolve(pic);
     }
+    if (firstHome && dir) await afterCarouselPaint();
+    if (!wanted()) return;
     show(pic, url, my, { blur, still, dir });
   },
   /**

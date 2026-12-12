@@ -428,13 +428,16 @@ export function ps5LightBackground({ className = 'set-bg', entry = null } = {}) 
   let last = 0;
   let running = false;
   let box = null;
+  let lastScale = 0;
   const ro = new ResizeObserver(([e]) => (box = e.contentRect));
   ro.observe(el);
 
   const draw = (dt, still) => {
     if (gl.isContextLost()) return;
+    const scale = window.launcherRenderScale || 1;
+    if (lastScale !== scale) { lastScale = scale; box = el.getBoundingClientRect(); }
     if (box) {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = Math.min(window.devicePixelRatio || 1, 2) * scale;
       const w = Math.max(2, Math.round(box.width * dpr));
       const h = Math.max(2, Math.round(box.height * dpr));
       box = null;

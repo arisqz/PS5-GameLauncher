@@ -232,6 +232,7 @@ pub fn fetch_new(app: &AppHandle, games: Vec<Value>) {
     tauri::async_runtime::spawn(async move {
         let _turn = tm(&app).new_queue.lock().await;
         for g in games {
+            if crate::setting(&app, "gameResourceSaving") != false && !launcher(&app).monitor.is_empty() { break; }
             if let Some(tr) = find(&app, &g).await {
                 if tr["source"] == "youtube" {
                     download(&app, tr["id"].as_str().unwrap_or(""), false).await;
@@ -239,6 +240,14 @@ pub fn fetch_new(app: &AppHandle, games: Vec<Value>) {
             }
         }
     });
+}
+
+/// Stop optional background audio downloads on entering a game, not the game itself.
+pub fn stop_for_game(app: &AppHandle) {
+    stop_fetch(app);
+    for (_, stop) in tm(app).downloads.lock().unwrap().values() {
+        stop.store(true, Ordering::SeqCst);
+    }
 }
 
 pub fn stop_fetch(app: &AppHandle) {
@@ -400,6 +409,7 @@ fn cached(dir: &Path, id: &str) -> Option<PathBuf> {
 
 /// The video's audio in the cache (downloaded first if needed): its path.
 async fn download(app: &AppHandle, id: &str, preview: bool) -> Option<PathBuf> {
+    if crate::setting(app, "gameResourceSaving") != false && !launcher(app).monitor.is_empty() { return cached(&tm(app).cache_dir, id); }
     let t = tm(app);
     let (job, stop, fresh) = {
         let mut d = t.downloads.lock().unwrap();

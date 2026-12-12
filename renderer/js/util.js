@@ -14,6 +14,7 @@ export function h(tag, props = {}, ...children) {
     if (k === 'class') el.className = v;
     else if (k === 'html') el.innerHTML = v;
     else if (k === 'text') el.textContent = v;
+    else if (k === 'title' || k === 'placeholder') el.setAttribute(k,t(v));
     else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
     else if (k === 'dataset') Object.assign(el.dataset, v);
     else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2), v);
@@ -23,6 +24,7 @@ export function h(tag, props = {}, ...children) {
     if (c === null || c === undefined || c === false) continue;
     el.append(c instanceof Node ? c : document.createTextNode(String(c)));
   }
+  if (language() === 'ar' && typeof props?.text === 'string' && !el.hasAttribute('dir') && /[\u0600-\u06ff]/.test(props.text)) el.dir = 'auto';
   return el;
 }
 

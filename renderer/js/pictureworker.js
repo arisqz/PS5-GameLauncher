@@ -27,11 +27,13 @@ async function tintOf(bmp) {
     n += w;
   }
   const k = 0.38;
-  return `${Math.round((r / n) * k)}, ${Math.round((g / n) * k)}, ${Math.round((b / n) * k)}`;
+  let tr=0,tg=0,tb=0,tw=0;
+  for(let i=0;i<24*4*4;i+=4){const w=1+(Math.max(d[i],d[i+1],d[i+2])-Math.min(d[i],d[i+1],d[i+2]))/255;tr+=d[i]*w;tg+=d[i+1]*w;tb+=d[i+2]*w;tw+=w;}
+  return {tint:`${Math.round((r / n) * k)}, ${Math.round((g / n) * k)}, ${Math.round((b / n) * k)}`,sceneRgb:[tr/tw,tg/tw,tb/tw].map(Math.round).join(' ')};
 }
 
 self.onmessage = async (e) => {
-  const { id, url, width, cover, contain, tint } = e.data;
+  const { id, url, width, cover, contain, tint, atlas } = e.data;
   try {
     // A file WebView2 won't serve from a mapped folder: through the app
     // protocol instead (as bridge.js does for pictures on the page).
@@ -60,6 +62,12 @@ self.onmessage = async (e) => {
       full.close();
     }
     const colour = tint ? await tintOf(bmp).catch(() => null) : undefined;
+    let sceneAtlas;
+    if(atlas)try{
+      const w=16,h=9,c=new OffscreenCanvas(w,h),ctx=c.getContext('2d',{willReadFrequently:true});
+      ctx.drawImage(bmp,0,0,w,h);
+      sceneAtlas={w,h,sw:bmp.width,sh:bmp.height,data:ctx.getImageData(0,0,w,h).data};
+    }catch{/* an ordinary tint is still available */}
     // Onto the GPU here (an accelerated canvas): handed over as is, the
     // page kept the pixels in its own memory (2 × 10.6 MB for the hero).
     let out = bmp;
@@ -71,7 +79,7 @@ self.onmessage = async (e) => {
     } catch {
       out = bmp;
     }
-    self.postMessage({ id, bmp: out, tint: colour }, [out]);
+    self.postMessage({ id, bmp: out, tint: colour===null?null:colour?.tint, sceneRgb:colour?.sceneRgb,sceneAtlas }, sceneAtlas?[out,sceneAtlas.data.buffer]:[out]);
   } catch (err) {
     self.postMessage({ id, error: String((err && err.message) || err) });
   }

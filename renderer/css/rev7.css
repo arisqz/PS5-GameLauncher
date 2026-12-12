@@ -1,0 +1,19 @@
+/* Rev7: low-cost compositor-only quick center entrance and optional UI polish. */
+html.overlay-mode[data-fast-quick=on] .qm.in-game .qm-cards {opacity:0; transform:translateY(1.8rem); transition:opacity .20s ease-out,transform .24s cubic-bezier(.2,.7,.2,1); will-change:transform,opacity;}
+html.overlay-mode[data-fast-quick=on] .qm.in-game.open:not(.panel-open) .qm-cards {opacity:1;transform:translateY(0);}
+html.overlay-mode[data-fast-quick=on] .qm.in-game .qm-card.anim {animation:none!important;}
+html.overlay-mode[data-fast-quick=on] .qm.in-game .qm-card,html.overlay-mode[data-fast-quick=on] .qm.in-game .qc-img {transition-property:opacity,transform;}
+html.overlay-mode[data-fast-quick=on] .qm.in-game :is(.qm-card,.qm-bar,.qm-btn,.qm-panel,.qcm-blur) {backdrop-filter:none!important;-webkit-backdrop-filter:none!important;}
+html.overlay-mode[data-fast-quick=on] .qm.in-game .qcm-blur {filter:none!important;opacity:.22;}
+html.overlay-mode[data-fast-quick=on] .qm.in-game .qm-bar {transition:transform .24s cubic-bezier(.2,.7,.2,1);}
+html.overlay-mode[data-fast-quick=on] .qm.in-game .qm-card {will-change:auto;}
+html[data-effects=on][data-motion-polish=on]:not([data-performance=performance]) body:not(.reduce-motion) :is(.hub-btn,.ga-btn,.dlg-btn,.lib-tab,.ga-tab,.tb-tab,.fp-btn,.qp-btn):active {scale:.965;transition:scale .14s ease-out;}
+html[data-effects=on][data-motion-polish=on]:not([data-performance=performance]) body:not(.reduce-motion) :is(.hub-btn,.ga-btn,.dlg-btn,.lib-tab,.ga-tab,.tb-tab,.fp-btn,.qp-btn) {transition:scale .19s cubic-bezier(.22,.8,.25,1),opacity .18s ease-out;}
+html[data-effects=on][data-motion-polish=on]:not([data-performance=performance]) body:not(.reduce-motion) .toast.in {animation:rev7-toast .28s cubic-bezier(.2,.8,.2,1);}
+@keyframes rev7-toast {from {opacity:0;translate:0 -.8rem;} to {opacity:1;translate:0 0;}}
+@media(prefers-reduced-motion:reduce){html[data-motion-polish=on] body :is(.hub-btn,.ga-btn,.dlg-btn,.lib-tab,.ga-tab,.tb-tab,.fp-btn,.qp-btn,.toast){animation:none!important;transition:none!important;scale:1!important;}}
+
+html[data-effects=on][data-motion-polish=on]:not([data-performance=performance]) body:not(.reduce-motion) .dialog-overlay.open .dialog {transition:transform .30s cubic-bezier(.18,.8,.3,1.08);}
+html[data-effects=on][data-motion-polish=on]:not([data-performance=performance]) body:not(.reduce-motion) .dialog-overlay:not(.open) .dialog {transform:translateY(1.3rem) scale(.965);}
+html[data-effects=on][data-motion-polish=on]:not([data-performance=performance]) body:not(.reduce-motion) .switch i {transition:transform .30s cubic-bezier(.2,1.25,.4,1),background .18s ease;}
+html.overlay-mode[data-fast-quick=on] body.reduce-motion .qm.in-game :is(.qm-cards,.qm-bar,.qm-card) {transition:none!important;animation:none!important;}

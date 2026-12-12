@@ -217,6 +217,10 @@ fn js_runtime_args() -> Vec<String> {
 
 /// Run yt-dlp; its output. `cancel`: set to stop it.
 pub async fn run(app: &AppHandle, args: &[String], timeout_ms: u64, cancel: Option<std::sync::Arc<AtomicBool>>) -> Result<String, String> {
+    run_progress(app,args,timeout_ms,cancel,None).await
+}
+
+pub async fn run_progress(app: &AppHandle, args: &[String], timeout_ms: u64, cancel: Option<std::sync::Arc<AtomicBool>>, progress: Option<&(dyn Fn(&str) + Send + Sync)>) -> Result<String,String> {
     let me = y(app);
     if !me.installed() {
         return Err("yt-dlp isn’t installed.".into());
@@ -227,15 +231,31 @@ pub async fn run(app: &AppHandle, args: &[String], timeout_ms: u64, cancel: Opti
     let mut cmd = tokio::process::Command::new(&me.exe);
     cmd.args(&all).creation_flags(CREATE_NO_WINDOW).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     crate::jsruntime::ytdlp_env(app, &mut cmd);
-    let child = cmd.spawn().map_err(|e| e.to_string())?;
-    let wait = child.wait_with_output();
+    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+    let stdout = child.stdout.take().ok_or("Missing stdout")?;
+    let mut stderr = child.stderr.take().ok_or("Missing stderr")?;
+    let wait = async {
+        let read_stdout = async {
+            let mut lines = BufReader::new(stdout).lines();
+            let mut out = String::new();
+            while let Some(line) = lines.next_line().await? {
+                if let Some(cb) = progress { cb(&line); }
+                if !line.starts_with("PS5GL_PROGRESS:") { out.push_str(&line); out.push('\n'); }
+            }
+            Ok::<_,std::io::Error>(out)
+        };
+        let read_stderr = async { let mut out=Vec::new(); stderr.read_to_end(&mut out).await?; Ok::<_,std::io::Error>(out) };
+        let (status, stdout, stderr) = tokio::try_join!(child.wait(),read_stdout,read_stderr)?;
+        Ok::<_,std::io::Error>(std::process::Output{status,stdout:stdout.into_bytes(),stderr})
+    };
     tokio::pin!(wait);
     let deadline = tokio::time::sleep(Duration::from_millis(timeout_ms));
     tokio::pin!(deadline);
     let out = loop {
         tokio::select! {
             r = &mut wait => break r.map_err(|e| e.to_string())?,
-            _ = &mut deadline => return Err(format!("yt-dlp ended with code {}", "null")),
+            _ = &mut deadline => return Err("yt-dlp timed out.".into()),
             _ = tokio::time::sleep(Duration::from_millis(200)), if cancel.is_some() => {
                 if cancel.as_ref().is_some_and(|c| c.load(Ordering::SeqCst)) {
                     return Err("Stopped.".into());

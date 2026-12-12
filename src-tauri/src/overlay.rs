@@ -19,6 +19,7 @@ const LABEL: &str = "overlay";
 #[derive(Default)]
 pub struct OverlayState {
     visible: AtomicBool,
+    opened_at: AtomicI64,
     /// 'menu' (quick menu) or 'capture' (capture menu, never pauses the game)
     mode: Mutex<String>,
     prev_foreground: Mutex<Option<i64>>,
@@ -48,6 +49,10 @@ fn mode_now(app: &AppHandle) -> String {
 
 pub fn visible(app: &AppHandle) -> bool {
     state(app).visible.load(Ordering::SeqCst)
+}
+
+pub fn opening(app: &AppHandle) -> bool {
+    visible(app) && now_ms() - state(app).opened_at.load(Ordering::SeqCst) < 550
 }
 
 pub fn toast_shown(app: &AppHandle) -> bool {
@@ -141,7 +146,7 @@ fn awake_window(win: &WebviewWindow, on: bool) {
         let _ = w.controller().SetIsVisible(on);
     });
     if on {
-        crate::webview2::memory_low(win, false);
+        if crate::setting(win.app_handle(), "warmOverlay") == false { crate::webview2::memory_low(win, false); }
         return;
     }
     // Frozen a moment later, once the closing sound has played: frozen at
@@ -153,9 +158,11 @@ fn awake_window(win: &WebviewWindow, on: bool) {
         if st.sleep_gen.load(Ordering::SeqCst) != gen {
             return; // shown again meanwhile
         }
-        crate::webview2::memory_low(&w, true);
-        if st.ready.load(Ordering::SeqCst) {
-            crate::webview2::suspend(&w);
+        // Custom: keep the overlay's renderer and decoded assets warm. The
+        // hidden controller still stops rendering; no TrySuspend/cache purge.
+        if crate::setting(w.app_handle(), "warmOverlay") == false {
+            crate::webview2::memory_low(&w, true);
+            if st.ready.load(Ordering::SeqCst) { crate::webview2::suspend(&w); }
         }
     });
 }
@@ -175,21 +182,16 @@ fn awake(app: &AppHandle, on: bool) {
 }
 
 /// The monitor of the current foreground window (the game), else the primary.
-async fn target_rect(app: &AppHandle) -> ((i32, i32, i32, i32), Option<i64>) {
-    let fg = launcher(app).system.foreground().await;
-    let n = |v: &Value, k: &str| crate::util::num(&v[k]) as i32;
-    match fg {
-        Some(f) if n(&f, "w") > 0 => (winapi::monitor_rect(n(&f, "x"), n(&f, "y"), n(&f, "w"), n(&f, "h")), f["hwnd"].as_i64().filter(|h| *h != 0)),
-        Some(f) => (winapi::monitor_rect(0, 0, 1, 1), f["hwnd"].as_i64().filter(|h| *h != 0)),
-        None => (winapi::monitor_rect(0, 0, 1, 1), None),
-    }
+async fn target_rect(_app: &AppHandle) -> ((i32, i32, i32, i32), Option<i64>) {
+    let h=winapi::foreground_hwnd();
+    (winapi::window_monitor(h), (h!=0).then_some(h as i64))
 }
 
 /// A notification over the game: the window is shown without focus and lets
 /// every click through, so the game keeps running as before.
 pub async fn popup(app: &AppHandle, n: Value) {
     let Some(win) = window(app).await else { return };
-    games::set_sleep(app, false);
+    if crate::setting(app, "warmOverlay") == false { games::set_sleep(app, false); }
     awake(app, true);
     send_to(app, LABEL, "overlay:toast", n.clone());
     let o = state(app);
@@ -239,11 +241,12 @@ pub async fn show(app: &AppHandle, info: Value) {
     let Some(win) = window(app).await else { return };
     let l = launcher(app);
     let o = state(app);
-    if o.visible.load(Ordering::SeqCst) {
+    if o.visible.swap(true, Ordering::SeqCst) {
         return;
     }
+    o.opened_at.store(now_ms(), Ordering::SeqCst);
     *o.mode.lock().unwrap() = info["mode"].as_str().filter(|m| !m.is_empty()).unwrap_or("menu").to_string();
-    games::set_sleep(app, false);
+    if crate::setting(app, "warmOverlay") == false { games::set_sleep(app, false); }
     awake(app, true);
     o.hide_gen.fetch_add(1, Ordering::SeqCst);
     o.toast_gen.fetch_add(1, Ordering::SeqCst);
@@ -251,13 +254,12 @@ pub async fn show(app: &AppHandle, info: Value) {
     let _ = win.set_ignore_cursor_events(false);
     o.leaving.store(false, Ordering::SeqCst);
     o.covered.store(false, Ordering::SeqCst);
-    o.visible.store(true, Ordering::SeqCst);
     let (rect, prev) = target_rect(app).await;
     *o.prev_foreground.lock().unwrap() = prev;
     send_to(app, LABEL, "overlay:open", info);
     let hwnd = games::hwnd_of(&win);
     winapi::show_topmost_at(hwnd, rect);
-    winapi::move_top(hwnd);
+    let _ = winapi::activate_window(hwnd);
     {
         let sys = l.system.clone();
         tauri::async_runtime::spawn(async move { sys.set_pad_forward(true).await });
@@ -266,7 +268,7 @@ pub async fn show(app: &AppHandle, info: Value) {
     // Ready to take the game's picture (Home's wave starts from it): the
     // capture device is made once, here, rather than when Home is pressed.
     // (A moment later: not while the menu's opening frames are drawn.)
-    if mode_now(app) != "capture" {
+    if mode_now(app) != "capture" && crate::setting(app, "fastQuickMenu") == false {
         let sys = l.system.clone();
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(Duration::from_millis(800)).await;
@@ -276,10 +278,11 @@ pub async fn show(app: &AppHandle, info: Value) {
     // Take focus so the game stops reacting to input while the menu is open
     // (games read the controller only while they are the foreground window).
     // Fullscreen games sometimes take it straight back, so keep claiming it.
-    if !l.system.focus_window(hwnd).await {
+    if winapi::foreground_hwnd() != hwnd && !l.system.focus_window(hwnd).await {
         let _ = win.set_focus();
     }
     page_focus(&win);
+    if !visible(app) || o.leaving.load(Ordering::SeqCst) { return; }
     let token = o.focus_gen.fetch_add(1, Ordering::SeqCst) + 1;
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -289,9 +292,9 @@ pub async fn show(app: &AppHandle, info: Value) {
             if !visible(&app) || state(&app).focus_gen.load(Ordering::SeqCst) != token {
                 return;
             }
-            let fg = l.system.foreground().await;
-            if visible(&app) && fg.is_some_and(|f| f["hwnd"].as_i64() != Some(hwnd as i64)) {
-                l.system.focus_window(hwnd).await;
+            if visible(&app) && !state(&app).leaving.load(Ordering::SeqCst) && winapi::foreground_hwnd() != hwnd {
+                if !winapi::activate_window(hwnd) { l.system.focus_window(hwnd).await; }
+                if !visible(&app) || state(&app).focus_gen.load(Ordering::SeqCst) != token { return; }
                 winapi::move_top(hwnd);
                 if let Some(w) = app.get_webview_window(LABEL) {
                     page_focus(&w);
@@ -426,10 +429,12 @@ pub async fn hide_now(app: &AppHandle, restore_focus: bool) {
     }
     // Resume a paused game before it gets focus back.
     on_visibility(app, false).await;
-    let prev = o.prev_foreground.lock().unwrap().take();
+    // Keep the original game HWND when navigating to Home. Continue uses it
+    // later, only after validating it against the running game.
     if restore_focus {
+        let prev = o.prev_foreground.lock().unwrap().take();
         if let Some(h) = prev {
-            l.system.focus_window(h as isize).await;
+            if !winapi::activate_window(h as isize) { l.system.focus_window(h as isize).await; }
         }
     }
 }
@@ -448,7 +453,13 @@ async fn on_visibility(app: &AppHandle, shown: bool) {
     crate::controller::update_passthrough_mute(app);
     games::update_sleep(app);
     if shown {
-        games::schedule_pause(app);
+        // Let the menu draw before process suspension / network enumeration.
+        let app = app.clone();
+        let gen = state(&app).hide_gen.load(Ordering::SeqCst);
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(900)).await;
+            if visible(&app) && state(&app).hide_gen.load(Ordering::SeqCst)==gen { games::schedule_pause(&app); }
+        });
     } else {
         games::update_pause(app).await;
     }

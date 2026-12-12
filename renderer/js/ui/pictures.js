@@ -71,10 +71,10 @@ function pump() {
  * `contain` ([w, h] device pixels); null when it can't be done here (the
  * caller falls back), 'skipped' when `wanted()` said no before it started.
  */
-export function preparePicture(url, { width = 0, cover = null, contain = null, tint = false, wanted = null } = {}) {
+export function preparePicture(url, { width = 0, cover = null, contain = null, tint = false, atlas = false, wanted = null } = {}) {
   if (!ok || broken) return Promise.resolve(null);
   return new Promise((resolve) => {
-    queue.push({ msg: { id: ++nextId, url: new URL(url, location.href).href, width, cover, contain, tint }, resolve, wanted });
+    queue.push({ msg: { id: ++nextId, url: new URL(url, location.href).href, width, cover, contain, tint, atlas }, resolve, wanted });
     pump();
   });
 }

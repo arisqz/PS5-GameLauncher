@@ -171,8 +171,10 @@ export class HubPanel {
     this.el.classList.toggle('explore-on', item.type === 'explore');
     if (animate) {
       this.main.classList.remove('enter');
-      void this.main.offsetWidth;
-      this.main.classList.add('enter');
+      this.rev10Entrance?.cancel();
+      if(!document.body.classList.contains('reduce-motion')&&document.documentElement.dataset.maxPerformance!=='on'&&document.documentElement.dataset.smoothTransitions==='on'){
+        this.rev10Entrance=this.main.animate([{opacity:.55,transform:'translate3d(0,.65rem,0)'},{opacity:1,transform:'translate3d(0,0,0)'}],{duration:320,easing:'cubic-bezier(.2,.72,.25,1)'});
+      }else if(!document.body.classList.contains('reduce-motion'))this.main.classList.add('enter');
     }
     this.renderActions(keepAction);
     this.renderCards(sameItem);
@@ -192,7 +194,7 @@ export class HubPanel {
       h(
         'div',
         { class: 'hub-stats' },
-        running ? h('div', { class: 'pill running', html: `<i class="dot"></i>Running` }) : null,
+        running ? h('div', { class: 'pill running', html: `<i class="dot"></i>${t("Running")}` }) : null,
         isInstalled(g) ? null : h('div', { class: 'pill', html: `${icon('download')}<span>${escapeHtml(t('Not installed'))}</span>` }),
         pt ? h('div', { class: 'pill hub-pt', html: `${icon('clock')}<span>${fmtPlaytime(pt)}</span>` }) : null
       )

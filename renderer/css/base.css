@@ -1190,3 +1190,31 @@ body.reduce-motion .pulse > i::after {
   33.333% { inset: calc(var(--fx-at-y) + var(--fx-press-in)) calc(var(--fx-at-x) + var(--fx-press-in)); animation-timing-function: linear(0 0%, 0.1898 4.17%, 0.3466 8.33%, 0.4755 12.5%, 0.5811 16.67%, 0.6671 20.83%, 0.7369 25%, 0.7933 29.17%, 0.8385 33.33%, 0.8746 37.5%, 0.9033 41.67%, 0.9259 45.83%, 0.9437 50%, 0.9575 54.17%, 0.9682 58.33%, 0.9764 62.5%, 0.9827 66.67%, 0.9874 70.83%, 0.9909 75%, 0.9935 79.17%, 0.9954 83.33%, 0.9968 87.5%, 0.9978 91.67%, 0.9985 95.83%, 1 100%); }
   100% { inset: var(--fx-at-y) var(--fx-at-x); }
 }
+
+.custom-trailer { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; opacity:0; transition:opacity .28s ease; z-index:1; pointer-events:none; }
+.custom-trailer.show {opacity:1;}
+.hero-scrim {z-index:2;}
+html[data-performance="performance"] .hero-layer {transition-duration:.25s;}
+html[data-performance="balanced"] .hero-layer {transition-duration:.4s;}
+
+/* Rev3: compositor-friendly effects; opt-out and reduced-motion respected. */
+html[data-effects="on"]:not([data-performance="performance"]) body:not(.reduce-motion) .settings-view .switch i {
+  transition: transform .32s cubic-bezier(.22,1.4,.36,1), background .2s ease, border-color .2s ease;
+}
+html[data-effects="on"]:not([data-performance="performance"]) body:not(.reduce-motion) .settings-view .switch.on {background: rgb(var(--accent) / .46);}
+html[data-effects="on"]:not([data-performance="performance"]) body:not(.reduce-motion) .settings-view .switch i::after {transition:opacity .22s ease,transform .28s cubic-bezier(.22,1.4,.36,1);transform:scale(.65);}
+html[data-effects="on"]:not([data-performance="performance"]) body:not(.reduce-motion) .settings-view .switch.on i::after {transform:scale(1);}
+html[data-effects="on"]:not([data-performance="performance"]) body:not(.reduce-motion) .settings-view .set-item:active .si-head,
+html[data-effects="on"]:not([data-performance="performance"]) body:not(.reduce-motion) .settings-view .set-root-item:active .sri-icon {animation: rev3Press .23s ease-out;}
+@keyframes rev3Press {0%{transform:scale(1)} 40%{transform:scale(.98)} 100%{transform:scale(1)}}
+html[data-effects="on"]:not([data-performance="performance"]) body:not(.reduce-motion) .settings-view .set-list.swap > :nth-child(-n+5) {animation:rev3RowIn .25s cubic-bezier(.2,.75,.3,1) both;}
+html[data-effects="on"]:not([data-performance="performance"]) body:not(.reduce-motion) .settings-view .set-list.swap > :nth-child(2) {animation-delay:20ms;}
+html[data-effects="on"]:not([data-performance="performance"]) body:not(.reduce-motion) .settings-view .set-list.swap > :nth-child(3) {animation-delay:40ms;}
+html[data-effects="on"]:not([data-performance="performance"]) body:not(.reduce-motion) .settings-view .set-list.swap > :nth-child(4) {animation-delay:60ms;}
+html[data-effects="on"]:not([data-performance="performance"]) body:not(.reduce-motion) .settings-view .set-list.swap > :nth-child(5) {animation-delay:80ms;}
+@keyframes rev3RowIn {from{opacity:0;transform:translateY(.65rem)}to{opacity:1;transform:translateY(0)}}
+html[data-effects="on"]:not([data-performance="performance"]) body:not(.reduce-motion) .custom-trailer {transition:opacity .45s cubic-bezier(.2,.7,.2,1);}
+
+html[data-effects="on"]:not([data-performance="performance"]) body:not(.reduce-motion) .home-view .tile {transition-timing-function:cubic-bezier(.18,.8,.25,1),ease-out;}
+html[data-effects="on"]:not([data-performance="performance"]) body:not(.reduce-motion) .pom-item:active .pom-label {animation:rev3Press .23s ease-out;}
+html[data-effects="on"]:not([data-performance="performance"]) body:not(.reduce-motion) .pom-box .pom-list:first-child > :nth-child(-n+4) .pom-label {animation:rev3RowIn .24s ease-out both;}

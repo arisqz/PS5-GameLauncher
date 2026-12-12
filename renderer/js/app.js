@@ -1,5 +1,8 @@
+import { installPrewarming } from './rev8.js';
+import { launcherEffectsAllowed, managedLauncherEffects } from './effectsLifecycle.js';
 import { $, h, sleep } from './util.js';
 import { state, on, emit, loadState, api, pushNotification, setSetting } from './state.js';
+import { installGameSessionNotifications } from './gameSessionNotifications.js';
 import { setHandler, externalAction, externalStick, setGamepadPolling, setGamepadProbe, useGamepadApi } from './input.js';
 import { sfx, configureSound, setAmbient, setMusicScene, ps5BootMusic, ps5ChimeReady, fadeOutMusic, unlockAudio, resetAudio, setSoundPacks, withBuiltinPacks } from './sound.js';
 import { themeActive, setThemeConditions } from './thememusic.js';
@@ -8,9 +11,9 @@ import { heroBg } from './ui/herobg.js';
 import { prepareBackgroundLight } from './ui/ps5light.js';
 import { applyAppearance } from './appearance.js';
 import { topOverlay, initFocusWave } from './ui/overlay.js';
-import { arriveFromGame } from './ui/gameactions.js';
+import { arriveFromGame, softReturnFromGame, waitForHandoffPaint } from './ui/gameactions.js';
 import { initToasts, padStatus, holdProgress, releaseProgress } from './ui/toast.js';
-import { watchFocusRings, pressRing } from './ui/focusfx.js';
+import { watchFocusRings, pressRing, setFocusRingsParked } from './ui/focusfx.js';
 import { HomeView } from './views/home.js';
 import { LibraryView } from './views/library.js';
 import { SettingsView } from './views/settings.js';
@@ -22,6 +25,9 @@ import { openSearch } from './views/search.js';
 import { GalleryView } from './views/gallery.js';
 import { StoreView, StoreAppView } from './views/store.js';
 import { runBoot } from './views/boot.js';
+import { applyRenderSettings } from './customRender.js';
+import { installRev5 } from './rev5.js';
+import { installEffects, pulseConfirm, setEffectsSleeping, syncEffects } from './customEffects.js';
 import { watchWake } from './power.js';
 import { runSetup, setupResume } from './views/setup.js';
 import { startHitchLog } from './perflog.js';
@@ -97,6 +103,7 @@ function transition(from, to, params, dir) {
   if (!to.usesHero) heroBg.hide();
   background.setVisible(to.usesCanvas !== false);
   to.show(params, dir);
+  window.dispatchEvent(new Event("rev5-route"));
 }
 
 /* ------------------------------------------------------------------ */
@@ -159,7 +166,7 @@ function homeMusic() {
 
 function updateAmbient() {
   const s = state.settings;
-  const focused = (ambientReady || bootMusic) && state.window.focused !== false;
+  const focused = (ambientReady || bootMusic) && state.window.focused !== false && !state.asleep;
   // (The cold boot's own music plays even with the menu music off.)
   const own = bootMusic && !ambientReady && ps5BootMusic();
   const want = focused && (!!s.ambient || own);
@@ -209,8 +216,18 @@ async function applySoundPacks(force = false) {
 }
 on('soundpacks', () => applySoundPacks(true));
 
+function profileRenderSettings(){
+  const p=state.games.find(g=>g.id===state.rev5SelectedGame)?.customProfile||{};
+  const s={...state.settings};
+  for(const k of ['performanceMode','launcherResolution','launcherHz'])if(p[k]!==undefined)s[k]=p[k];
+  applyRenderSettings(s);
+}
+let renderProfileTimer;
+const scheduleProfileRender=()=>{clearTimeout(renderProfileTimer);renderProfileTimer=setTimeout(profileRenderSettings,180);};
+on('rev5-profile',scheduleProfileRender);on('games',scheduleProfileRender);
 function applySettings() {
   const s = state.settings;
+  profileRenderSettings();
   // A new language rebuilds the whole interface: reload, then come back to
   // the Language setting (without the welcome screen).
   if (appliedLanguage !== null && (s.language || 'auto') !== appliedLanguage) {
@@ -223,13 +240,14 @@ function applySettings() {
     return;
   }
   document.documentElement.style.setProperty('--ui-scale', String((s.uiScale || 100) / 100));
-  document.body.classList.toggle('reduce-motion', !!s.reduceMotion);
+  document.body.classList.toggle('reduce-motion', !!s.reduceMotion || !!s.maxPerformance);
+  syncEffects();
   document.documentElement.classList.toggle('font-sst', s.font === 'sst');
   applyAppearance();
   configureSound(s);
   applySoundPacks();
   updateAmbient();
-  background.setMode(s.reduceMotion && s.background === 'animated' ? 'static' : s.background);
+  background.setMode((s.reduceMotion || s.maxPerformance) && s.background === 'animated' ? 'static' : s.background);
   heroBg.setMotion(s.heroMotion !== false && !s.reduceMotion);
   updateClocks();
 }
@@ -267,11 +285,30 @@ function warmAudio(tries = 0) {
   }, { timeout: 1500 });
 }
 
+let returnCandidate=false,returnFallback=0;
+function syncLauncherEffects(){
+  const gated=managedLauncherEffects(state)&&!launcherEffectsAllowed(state,document.hidden);
+  const root=document.documentElement;
+  if(gated&&!root.classList.contains('rev18-effects-paused')){
+    for(const el of document.querySelectorAll('.fx-wave'))el.remove();
+  }
+  root.classList.toggle('rev18-effects-paused',gated);
+  setFocusRingsParked(gated);
+  setEffectsSleeping(gated||(!managedLauncherEffects(state)&&!!state.asleep));
+}
 function applyWindow() {
   // Back from a game (or anything else that kept the launcher in the background
   // for a while): start with a fresh audio output.
-  if (state.window.focused === false) awaySince = awaySince || Date.now();
-  else if (awaySince) {
+  if (state.window.focused === false) {
+    clearTimeout(returnFallback);
+    awaySince=awaySince||Date.now();
+    returnCandidate ||= state.running.size>0;
+  } else if (awaySince) {
+    if(returnCandidate&&state.running.size&&Date.now()-awaySince>150){
+      clearTimeout(returnFallback);
+      returnFallback=setTimeout(()=>{if(!booting&&state.window.focused!==false)softReturnFromGame();},75);
+    }
+    returnCandidate=false;
     if (Date.now() - awaySince > 5000) {
       resetAudio();
       warmAudio();
@@ -298,7 +335,7 @@ async function main() {
   // With controller passthrough the helper brings the controller's presses (see input.js).
   if (!state.settings.controllerPassthrough) useGamepadApi();
   appliedLanguage = state.settings.language || 'auto';
-  setLanguage(appliedLanguage);
+  await setLanguage(appliedLanguage);
   let reopen = null;
   try {
     reopen = JSON.parse(sessionStorage.getItem('reopen') || 'null');
@@ -308,7 +345,10 @@ async function main() {
   loadFriends();
   applySettings();
   applyWindow();
+  syncLauncherEffects();
   background.init();
+  installRev5();
+  installPrewarming();
   watchFocusRings();
   initToasts();
   initFocusWave();
@@ -337,7 +377,7 @@ async function main() {
     }
     unlockAudio();
     // ✕ on what's focused: its ring answers the press, as on the PS5.
-    if (action === 'confirm' && !(meta && meta.repeat)) pressRing();
+    if (action === 'confirm' && !(meta && meta.repeat)) { pressRing(); pulseConfirm(); }
     if (action === 'guide') {
       quick.toggle();
       return;
@@ -354,8 +394,13 @@ async function main() {
 
   on('settings', applySettings);
   on('window', applyWindow);
+  on('running',()=>{if(state.window.focused===false&&state.running.size)returnCandidate=true;});
   on('theme-music', updateAmbient);
   // In-game sleep: close the audio output (the next sound opens a fresh one).
+  installEffects();
+  syncLauncherEffects();
+  for(const event of ['sleep','window','settings'])on(event,syncLauncherEffects);
+  document.addEventListener('visibilitychange',syncLauncherEffects);
   on('sleep', (asleep) => (asleep ? resetAudio() : warmAudio()));
   on('clock', updateClocks);
   setInterval(updateClocks, 5000);
@@ -420,6 +465,7 @@ async function main() {
   on('game-exited', (e) => (lastExit = { id: e.id, at: Date.now() }));
   api.on('navigate', (nav) => {
     if (!nav || booting) return;
+    clearTimeout(returnFallback);
     const exited = lastExit && Date.now() - lastExit.at < 6000 ? lastExit.id : null;
     const playing = [...state.running].find((id) => id !== exited) || null;
     const gameId = exited || playing;
@@ -437,7 +483,7 @@ async function main() {
     // From the in-game menu: it stays over us until this is drawn, then goes
     // (and the wave starts once it has).
     const revealed = nav.fromOverlay && api.launcherDrawn
-      ? new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))).then(() =>
+      ? waitForHandoffPaint().then(() =>
           // (Its window is gone within a few ms of being told; the call itself
           // returns later, after the game's resumed.)
           Promise.race([api.launcherDrawn().catch(() => {}), new Promise((r) => setTimeout(r, 40))])
@@ -454,11 +500,7 @@ async function main() {
     }
   });
 
-  on('game-exited', (e) => {
-    const g = state.games.find((x) => x.id === e.id);
-    if (!g || e.shortLived) return;
-    pushNotification({ title: g.name, body: e.minutes ? t(e.minutes === 1 ? 'You played for 1 minute.' : 'You played for {n} minutes.', { n: e.minutes }) : 'Session ended.', icon: 'gamepad', kind: 'game', gameId: g.id });
-  });
+  installGameSessionNotifications({ state, on, pushNotification, t });
   on('gamepad', (e) => controllerNotice(e));
 
   setupDragDrop();
@@ -484,7 +526,7 @@ async function main() {
   // into the setup's language step as a new PS5's first boot does, or the
   // first start after updating from an older version. Once per window.
   const introDue = (Number(state.settings.introSeen) || 0) < INTRO;
-  const coldBoot = (!!state.info.autostart || introDue) && state.settings.coldBoot !== false && !reopen && !sessionStorage.getItem('coldBooted');
+  const coldBoot = (state.settings.coldBootEveryStart !== false || !!state.info.autostart || introDue) && state.settings.coldBoot !== false && !reopen && !sessionStorage.getItem('coldBooted');
   if (coldBoot) {
     sessionStorage.setItem('coldBooted', '1');
     if (introDue) setSetting('introSeen', INTRO);
@@ -511,7 +553,7 @@ async function main() {
   // The start-up chime (the theme's, or the PS5's own for the cold boot) is
   // ready first: the cold boot's music is timed from it. The screen stays
   // blank meanwhile (a moment, 2 s at most).
-  if (resumeSetup === null) await Promise.race([Promise.all([soundsLoading, coldBoot && ps5ChimeReady()]), sleep(2000)]);
+  if (resumeSetup === null) await Promise.race([Promise.all([soundsLoading, !reopen && state.settings.uiSounds !== false && ps5ChimeReady()]), sleep(2000)]);
   // The home screen is drawn behind the stage before its intro, so the intro
   // doesn't wait for it (css/boot.css): once the welcome screen has come in,
   // or at once when the intro follows in a moment.
@@ -531,7 +573,7 @@ async function main() {
     welcome,
     coldBoot,
     whatsNew,
-    quiet: resumeSetup !== null,
+    quiet: !!reopen,
     setup: needSetup ? (stage) => runSetup({ stage, start: resumeSetup || 0 }) : null,
     setHandler: (fn) => {
       bootHandler = fn;

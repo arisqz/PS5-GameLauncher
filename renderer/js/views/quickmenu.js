@@ -6,6 +6,7 @@ import { state, on, api, artUrl, sortGames, gamesIn, setSetting, lastActive, emi
 import { sfx } from '../sound.js';
 import { mouseActive, connectedPads } from '../input.js';
 import { mountOverlay, FocusList, topOverlay } from '../ui/overlay.js';
+import { QuickBarLight } from '../ui/quickbar-light.js';
 import { confirmDialog, sliderDialog, optionsMenu, textDialog } from '../ui/dialogs.js';
 import { party, discordCmd, discordConnect, statusText, inCall, conversations, discordGuilds, discordVoiceChannels, discordDirectChats, joinVoice } from '../discord.js';
 import { steam, loadFriends, openFriend, friendsList, onlineCount, presenceText } from '../steamfriends.js';
@@ -188,7 +189,7 @@ export class QuickMenu {
       setTimeout(() => !this.ctl && pollMedia(), 2500);
       document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && !this.ctl && pollMedia());
     }
-    on('running', () => this.ctl && !this.customizing && !this.panel && this.refreshBar());
+    on('running', () => {if(this.ctl&&!this.customizing&&!this.panel)this.refreshBar();else if(this.overlay&&!this.ctl){clearTimeout(this.rewarmTimer);this.rewarmTimer=setTimeout(()=>{if(!this.ctl)this.prewarm().catch(()=>{});},1200);}});
     on('settings', (k) => (k === null || k === 'qmHidden') && this.ctl && !this.customizing && !this.panel && this.refreshBar());
     on('notifications', () => this.ctl && this.updateBadge());
     // Per-game settings (controller) changed from a menu: show them in the open panel.
@@ -261,7 +262,7 @@ export class QuickMenu {
     }
     this.ctl.close();
     this.ctl = null;
-    if (this.onClosed) setTimeout(this.onClosed, 340);
+    if (this.onClosed && !quiet) {clearTimeout(this.closedTimer);this.closedTimer=setTimeout(()=>{if(!this.ctl)this.onClosed?.();}, 360);}
   }
 
   /* ---------------------------------------------------------------- */
@@ -331,10 +332,13 @@ export class QuickMenu {
       );
       return el;
     });
+    this.barLight?.destroy();
+    this.barLight=null;
     this.barRow.replaceChildren(...barEls);
     this.updateBattery();
     const idx = Math.max(0, keepId ? this.items.findIndex((x) => x.id === keepId) : 0);
-    this.barNav = new FocusList(barEls, { index: idx });
+    this.barNav = new FocusList(barEls, { index: idx, onChange:()=>this.moveBarFocus() });
+    if(this.overlay){this.installBarLight();this.moveBarFocus(true);}
     if (this.el) {
       this.updateBadge();
       this.updateEq();
@@ -343,10 +347,31 @@ export class QuickMenu {
     }
   }
 
+  installBarLight(){
+    if(this.barLight||!this.overlay||!this.barRow)return;
+    const row=this.barRow;
+    this.barLight=new QuickBarLight(row,{
+      settings:state,on,isActive:()=>!!this.ctl&&this.el!==this.prewarming&&topOverlay()===this.ctl&&
+        this.zone==='bar'&&!this.panel&&!this.customizing,
+    });
+  }
+
+  moveBarFocus(instant=false){
+    if(!this.overlay||!this.barRow||!this.barNav?.current)return;
+    let halo=this.barRow.querySelector('.rev10-bar-halo');
+    if(!halo){halo=h('i',{class:'rev10-bar-halo','aria-hidden':'true'});this.barRow.prepend(halo);instant=true;}
+    const active=this.zone==='bar'&&!this.panel&&!this.customizing;
+    this.barLight?.focus(active?this.barNav.current:null);
+    const i=String(this.barNav.index);
+    if(halo.style.getPropertyValue('--rev10-bar-index')!==i)halo.style.setProperty('--rev10-bar-index',i);
+    halo.classList.toggle('hidden',!active);
+    if(instant){halo.classList.add('instant');requestAnimationFrame(()=>halo.classList.remove('instant'));}
+  }
+
   refreshBar() {
-    const ids = this.barItems().map((x) => x.id).join(',');
-    if (ids === this.items.map((x) => x.id).join(',')) return;
-    this.items = this.barItems();
+    const next=this.barItems();const key=x=>`${x.id}:${x.game?.id||''}:${x.game?.artVersion||''}:${x.label}`;
+    if (next.map(key).join('|') === this.items.map(key).join('|')) return;
+    this.items = next;this.rev10BarKey=next.map(key).join('|');
     this.renderBar();
   }
 
@@ -417,6 +442,7 @@ export class QuickMenu {
   }
 
   cardDefs() {
+    if(this.overlay)return [];
     const games = gamesIn('game').filter(isInstalled);
     const cards = [];
     const playing = currentGame();
@@ -533,6 +559,7 @@ export class QuickMenu {
 
   renderCards(animate) {
     // animate: the menu is opening (everything built afresh).
+    if(this.overlay){this.cards=[];this.cardRow.replaceChildren();this.cardNav=new FocusList([]);this.cardSig="rev9-bar-only";return;}
     const fresh = animate;
     const keep = this.cardNav ? this.cardNav.index : 0;
     const wasFocused = this.zone === 'cards';
@@ -649,6 +676,7 @@ export class QuickMenu {
   }
 
   cardSignature() {
+    if(this.overlay)return "rev9-bar-only";
     const m = sys.media;
     const st = party.state;
     const p = inCall() ? `${st.channel.id}|${st.members.map((x) => `${x.id}${x.speaking ? '*' : ''}`).join(',')}` : 'no-party';
@@ -657,25 +685,41 @@ export class QuickMenu {
 
   /** quiet: no sound (prewarm). */
   open({ quiet = false } = {}) {
+    clearTimeout(this.closedTimer);
     if (!quiet) sfx.menuIn();
     this.zone = 'bar';
     this.panel = null;
     this.cardNav = null;
-    this.unwatch = watchMedia();
-    loadVolume();
-    loadOutputs();
-    loadInputs();
-    // Warm up the slower panels so they usually open fully populated.
-    loadBluetooth();
-    loadNightLight();
-    loadHdr();
-    if (sys.displays === null) loadBrightness();
+    const refresh = () => {
+      if(this.unwatch)this.unwatch();
+      this.unwatch = watchMedia();
+      loadVolume(); loadOutputs(); loadInputs(); loadBluetooth();
+      loadNightLight(); loadHdr();
+      if (sys.displays === null) loadBrightness();
+    };
+    if (this.overlay && !quiet) {
+      // Let the entrance compositor animation finish before native queries.
+      clearTimeout(this.openRefresh);
+      this.openRefresh = setTimeout(() => { if (this.ctl) refresh(); }, 900);
+    } else if (!quiet) refresh();
 
-    this.cardRow = h('div', { class: 'qm-cards' });
+    const nextItems=this.barItems();
+    const barKey=nextItems.map(it=>`${it.id}:${it.game?.id||''}:${it.game?.artVersion||''}:${it.label}`).join('|');
+    const reuse=this.overlay && this.el && this.rev10BarKey===barKey;
+    this.customizing=false;
+    if(reuse){
+      this.el.classList.remove('prewarm','panel-open','customizing');
+      if(this.panelHost.firstChild)this.panelHost.replaceChildren();this.barNav.set(0,{silent:true});this.items=nextItems;
+      this.cards=[];this.cardNav=new FocusList([]);this.cardSig="rev9-bar-only";
+    }else{
+      if(this.overlay&&this.el){this.barLight?.destroy();this.barLight=null;this.el.remove();}
+    this.cardRow = this.overlay && this.cardRow ? this.cardRow : h('div', { class: 'qm-cards' });
+    this.cardNav = null;
+    this.cardRow.classList.remove('active');
 
     // Bar
     this.customizing = false;
-    this.items = this.barItems();
+    this.items = nextItems;
     this.barNav = null;
     this.el = null;
     this.barRow = h('div', { class: 'qm-bar-row' });
@@ -687,8 +731,8 @@ export class QuickMenu {
     // A 30th Anniversary design's art (System › Appearance), as the PS5's
     // control center has it: a corner behind the clock, top right, at its own
     // size, and a band across the bottom behind the cards and the bar.
-    const top = designArt('top');
-    const bottom = designArt('bottom');
+    const top = this.overlay ? null : designArt('top');
+    const bottom = this.overlay ? null : designArt('bottom');
     this.el = h(
       'div',
       { class: `overlay qm${this.overlay ? ' in-game' : ''}${bottom ? ' has-art' : ''}` },
@@ -705,7 +749,9 @@ export class QuickMenu {
     this.el.addEventListener('click', (e) => {
       if (e.target === this.el || e.target.classList.contains('qm-shade')) this.close();
     });
-    this.renderCards(true);
+      this.rev10BarKey=barKey;
+    }
+    if(!reuse)this.renderCards(!this.overlay || state.settings.fastQuickMenu === false);
     this.ticker = setInterval(() => this.tickProgress(), 500);
     // The Friends tab stays current while it is on screen (main asks Steam at most every 30 s).
     this.friendsTicker = setInterval(() => {
@@ -715,8 +761,11 @@ export class QuickMenu {
     this.ctl = mountOverlay(this.el, (a) => this.handle(a), {
       dimApp: true,
       closeDelay: 340,
+      retain: this.overlay,
       onClose: () => {
         this.ctl = null;
+        this.barLight?.stop();
+        clearTimeout(this.openRefresh);
         clearInterval(this.ticker);
         clearInterval(this.friendsTicker);
         if (this.unwatch) this.unwatch();
@@ -726,7 +775,8 @@ export class QuickMenu {
     this.updateBadge();
     this.updateEq();
     this.updatePartyIcon();
-    emit('clock');
+    if(this.overlay){this.updateBattery();this.moveBarFocus(true);}
+    else emit('clock');
     this.applyFocus();
   }
 
@@ -744,13 +794,15 @@ export class QuickMenu {
     const el = this.el;
     el.classList.add('prewarm');
     this.prewarming = el;
+    this.barLight?.stop();
     try {
       await document.fonts.ready;
       el.getBoundingClientRect();
       await Promise.all([...el.querySelectorAll('img')].map((i) => i.decode().catch(() => {})));
       el.getBoundingClientRect();
+      if(this.prewarming===el)this.barLight?.prime(this.barNav?.els||[]);
     } finally {
-      this.endPrewarm();
+      if(this.prewarming===el)this.endPrewarm();
     }
   }
 
@@ -765,7 +817,7 @@ export class QuickMenu {
       this.close({ quiet: true });
       this.onClosed = cb;
     }
-    el.remove();
+    if(this.overlay)el.classList.add('parked');else el.remove();
   }
 
   updateBadge() {
@@ -845,6 +897,7 @@ export class QuickMenu {
       this.hints.style.top = `${y + card.offsetHeight + 2.4 * u}px`;
       return;
     }
+    if(this.overlay)return;
     requestAnimationFrame(() => {
       const last = this.barNav && this.barNav.els[this.barNav.els.length - 1];
       if (!last || !this.hints.isConnected) return;
@@ -892,9 +945,9 @@ export class QuickMenu {
     // The focus left the slider being moved (the mouse, say): it's done.
     if (this.adjusting && !(this.zone === 'panel' && this.panel && this.panel.nav.current === this.adjusting)) this.endAdjust(true);
     this.layoutCards();
-    this.cardNav && this.cardNav.blur();
-    this.barNav.blur();
-    if (this.panel) this.panel.nav.blur();
+    if(this.zone!=='cards')this.cardNav?.blur();
+    if(this.zone!=='bar')this.barNav.blur();
+    if(this.zone!=='panel')this.panel?.nav.blur();
     if (this.panel && this.panel.rail) this.panel.rail.forEach((el, i) => el.classList.toggle('focused', this.zone === 'rail' && i === this.panel.railIndex));
     if (this.zone === 'cards' && this.cardNav) this.cardNav.refocus();
     else if (this.zone === 'bar') this.barNav.refocus();
@@ -903,6 +956,7 @@ export class QuickMenu {
       this.scrollToRow(this.panel.nav.current);
     }
     this.barNav.els.forEach((el, i) => el.classList.toggle('active', !!this.panel && i === this.panel.index));
+    this.moveBarFocus();
     if (this.panel) this.panel.nav.els.forEach((el) => this.renderRow(el));
   }
 
@@ -1139,7 +1193,12 @@ export class QuickMenu {
     // Only touch the DOM when something changed, so focus animations keep running.
     const put = (html) => {
       if (el._html !== html) {
+        const old = el._html;
         el._html = html;
+        if (r.type === 'toggle' && old && old.replace(/class="switch(?: on)?"/g,'class="switch"') === html.replace(/class="switch(?: on)?"/g,'class="switch"')) {
+          const sw = el.querySelector('.switch');
+          if (sw) { sw.classList.toggle('on',html.includes('class="switch on"')); return; }
+        }
         // Playback updates can arrive during the press animation. Keep the
         // button nodes alive while updating their icons and focus state.
         if (r.type === 'buttons' && !r.search && el.querySelector('.qp-btns')) {

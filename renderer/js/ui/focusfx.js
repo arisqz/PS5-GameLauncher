@@ -325,6 +325,7 @@ function dropRules(el, rules) {
 /* ---- Press ------------------------------------------------------------ */
 /** The PS5's press effect on what's focused (the line: base.css .fx-press, 0.3 s in, 0.6 s out; the area here). */
 export function pressRing() {
+  if(ringsParked)return;
   const now = performance.now();
   for (const el of document.querySelectorAll(ACTIVE)) {
     const st = active.get(el);
@@ -405,6 +406,7 @@ function screenBox(el) {
 /* ---- The stretch (a ghost of the ring, as it goes) ---------------------- */
 const ghosts = new Set();
 function ghost(el, st) {
+  if(ringsParked)return;
   if (document.body.classList.contains('reduce-motion')) return;
   const box = st.box && recentPress(st, 1) ? st.box : screenBox(el);
   if (!(box.w > 0 && box.h > 0)) return;
@@ -534,6 +536,7 @@ function drawArea(el, st, now, t, th) {
 }
 
 /* ---- The loop --------------------------------------------------------- */
+let ringsParked=false;
 function stop(el) {
   const st = active.get(el);
   active.delete(el);
@@ -543,6 +546,7 @@ function stop(el) {
 function tick(now) {
   raf = 0;
   timer = 0;
+  if(ringsParked)return;
   const still = document.body.classList.contains('reduce-motion');
   const t = now / 1000;
   const th = themeColor(now);
@@ -596,7 +600,7 @@ function tick(now) {
 }
 
 function kick() {
-  if ((active.size || ghosts.size) && !raf && !timer) raf = requestAnimationFrame(tick);
+  if (!ringsParked && (active.size || ghosts.size) && !raf && !timer) raf = requestAnimationFrame(tick);
 }
 
 function start(el) {
@@ -651,13 +655,30 @@ function leave(el) {
 
 function look(el, starts, leaves) {
   if (!el.classList) return;
+  if(el.closest?.(".carousel") && document.documentElement.dataset.smoothTransitions==="on"){if(active.has(el))leaves.add(el);return;}
   if (el.matches(ACTIVE)) starts.add(el);
   else if (active.has(el)) leaves.add(el);
   if (el.classList.contains('focused')) for (const child of el.children) if (child.matches(ACTIVE)) starts.add(child);
 }
 
+export function setFocusRingsParked(parked){
+  if(parked===ringsParked)return;
+  ringsParked=parked;
+  if(parked){
+    cancelAnimationFrame(raf);clearTimeout(timer);raf=timer=0;
+    for(const g of ghosts)g.div.remove();
+    ghosts.clear();
+    return;
+  }
+  for(const el of [...active.keys()])if(!el.isConnected||!el.matches(ACTIVE))stop(el);
+  for(const el of document.querySelectorAll(ACTIVE)){
+    if(!el.closest('.carousel')||document.documentElement.dataset.smoothTransitions!=='on')start(el);
+  }
+  kick();
+}
 export function watchFocusRings() {
   new MutationObserver((records) => {
+    if(ringsParked)return;
     const starts = new Set();
     const leaves = new Set();
     for (const r of records) {

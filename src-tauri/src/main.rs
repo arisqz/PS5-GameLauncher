@@ -6,6 +6,7 @@ mod controller;
 mod data;
 mod debug;
 mod discord;
+mod display_mode;
 mod emulators;
 mod epicdownloads;
 mod encoders;
@@ -34,6 +35,7 @@ mod storage;
 mod store;
 mod system;
 mod thememusic;
+mod trailer;
 mod updater;
 mod util;
 mod vdf;
@@ -95,7 +97,7 @@ pub fn stay_in_app(url: &tauri::Url) -> bool {
 /// takes WebView2 8-20 ms either way, so sound.js builds it ahead of input.)
 static BROWSER_ARGS: OnceLock<String> = OnceLock::new();
 
-fn browser_args_for(hardware_acceleration: bool, debug_mode: bool) -> String {
+fn browser_args_for(hardware_acceleration: bool, video_acceleration: bool, debug_mode: bool) -> String {
     let testing = cfg!(debug_assertions) || std::env::args().any(|x| x == "--remote-debug");
     // Tuning experiments (debug builds or --remote-debug only): more switches.
     let env = |k: &str| if testing { std::env::var(k).ok().filter(|v| !v.is_empty()) } else { None };
@@ -116,6 +118,7 @@ fn browser_args_for(hardware_acceleration: bool, debug_mode: bool) -> String {
         // Settings › Screen › Launcher GPU.
         a.push_str(&gpu::adapter_switch());
     }
+    if !video_acceleration { a.push_str(" --disable-accelerated-video-decode"); }
     // Debug mode (Settings › System › Debug): a troubleshooter can attach, and
     // debug.rs can keep a Chromium trace. Local connections only.
     if testing || debug_mode {
@@ -239,7 +242,7 @@ fn main() {
             library.data[k] = json!([]);
         }
     }
-    let _ = BROWSER_ARGS.set(browser_args_for(settings.data["hardwareAcceleration"] != false, debug::at_start(&settings.data)));
+    let _ = BROWSER_ARGS.set(browser_args_for(settings.data["hardwareAcceleration"] != false, settings.data["trailerHardwareAcceleration"] != false, debug::at_start(&settings.data)));
     let ytdlp = ytdlp::YtDlp::new(&dirs.data);
     // Game theme music starts on when setup installed yt-dlp (its Extras page);
     // otherwise turning it on in Settings downloads yt-dlp first.
@@ -304,6 +307,7 @@ fn main() {
             debug::apply(&handle);
             let l = launcher(&handle);
             library::init(&handle);
+            trailer::schedule_cleanup(&handle);
             thememusic::init(&handle);
             ytdlp::start_updates(&handle);
             // The native helper (controller events go to controller.rs).
@@ -372,7 +376,7 @@ fn main() {
                 epicdownloads::stop();
                 steamfriends::stop(app);
                 achievements::stop(app);
-                tauri::async_runtime::block_on(discord::close(app));
+                tauri::async_runtime::block_on(async { let _ = tokio::time::timeout(std::time::Duration::from_secs(2), discord::close(app)).await; });
                 let _ = l.settings.lock().unwrap().save();
                 let _ = l.library.lock().unwrap().save();
                 // Closing the helper's stdin makes it resume a paused game and exit.

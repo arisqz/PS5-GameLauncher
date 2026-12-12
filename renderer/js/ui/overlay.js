@@ -5,6 +5,7 @@ import { mouseActive, lastMoveAngle } from '../input.js';
 
 const stack = [];
 const root = document.getElementById('overlays');
+const parkTimers = new WeakMap();
 
 export function topOverlay() {
   return stack[stack.length - 1] || null;
@@ -19,7 +20,9 @@ export function overlayCount() {
  * on top. Returns a controller with close(). closeDelay: how long it stays
  * after close() for its way out (a dialog's popup hiding takes 0.3 s).
  */
-export function mountOverlay(el, handle, { onClose, closeDelay = 320, dimApp = false } = {}) {
+export function mountOverlay(el, handle, { onClose, closeDelay = 320, dimApp = false, retain = false } = {}) {
+  clearTimeout(parkTimers.get(el));parkTimers.delete(el);
+  el.classList.remove('parked','closing','open');
   let closed = false;
   const o = {
     el,
@@ -32,7 +35,8 @@ export function mountOverlay(el, handle, { onClose, closeDelay = 320, dimApp = f
       if (i >= 0) stack.splice(i, 1);
       el.classList.remove('open');
       el.classList.add('closing');
-      setTimeout(() => el.remove(), closeDelay);
+      const tid=setTimeout(() => {parkTimers.delete(el);if(retain)el.classList.add('parked');else el.remove();}, closeDelay);
+      parkTimers.set(el,tid);
       syncDim();
       emit('overlay', stack.length);
       onClose && onClose(result);
@@ -41,10 +45,10 @@ export function mountOverlay(el, handle, { onClose, closeDelay = 320, dimApp = f
       return closed;
     },
   };
-  root.append(el);
+  if(el.parentNode!==root)root.append(el);
   stack.push(o);
   syncDim();
-  requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('open')));
+  requestAnimationFrame(() => requestAnimationFrame(() => { if (!closed) el.classList.add('open'); }));
   emit('overlay', stack.length);
   return o;
 }
@@ -123,7 +127,8 @@ function settle(host, frame) {
 
 /** Plays the wave on host (the element that draws the focus ring), travelling at angle (radians, screen axes: 0 = right, PI/2 = down). */
 export function playWave(host, angle) {
-  if (!host || document.body.classList.contains('reduce-motion')) return;
+  if (!host || document.documentElement.classList.contains('rev18-effects-paused') || document.body.classList.contains('reduce-motion') || document.documentElement.dataset.effects === 'off') return;
+  if (document.documentElement.classList.contains('overlay-mode') && document.documentElement.dataset.fastQuick === 'on') return;
   const old = host.querySelector(':scope > .fx-wave');
   if (old) old.remove();
   const w = host.offsetWidth;
@@ -169,7 +174,7 @@ export function playWave(host, angle) {
   // On an item still sliding into place, the light plays where it is going.
   // It keeps its own pace, so a move along a sliding row is as quick as one
   // across it.
-  settle(host, frame);
+  if (!(host.closest(".carousel") && document.documentElement.dataset.smoothTransitions === "on")) settle(host, frame);
   const ms = WAVE_MS;
 
   // It comes in over the near edge, sweeps across and lands on the item,
@@ -349,6 +354,7 @@ function previousOf(el, lost) {
  */
 export function initFocusWave(root = document.body) {
   new MutationObserver((records) => {
+    if(document.documentElement.classList.contains('rev18-effects-paused'))return;
     // Whether each element had .focused before this update (its first record's old value).
     const before = new Map();
     for (const m of records) {
@@ -369,7 +375,7 @@ export function initFocusWave(root = document.body) {
       lastFocus = el;
       if (!prev || pressed === null || mouseActive()) continue;
       const ring = ringOf(el);
-      if (!ring || ring.closest('.no-wave') || /^(INPUT|TEXTAREA|IMG|SELECT)$/.test(ring.tagName)) continue;
+      if (!ring || (ring.closest(".carousel") && document.documentElement.dataset.smoothTransitions==="on") || ring.closest('.no-wave') || /^(INPUT|TEXTAREA|IMG|SELECT)$/.test(ring.tagName)) continue;
       const a = shown(prev);
       const b = shown(el);
       if (!a || !b) continue;

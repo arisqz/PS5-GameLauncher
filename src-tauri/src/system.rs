@@ -341,10 +341,10 @@ impl SystemBridge {
         self.stopped.store(true, Ordering::SeqCst);
         if let Some(mut p) = self.proc.lock().unwrap().take() {
             drop(p.stdin);
-            std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_secs(3));
-                let _ = p.child.kill();
-            });
+            // EOF asks the helper to resume games and undo controller hiding.
+            // A detached kill thread died along with the launcher; forcing a
+            // kill could also strand a suspended game. Allow normal EOF exit.
+            let _ = p.child.try_wait();
         }
     }
 }

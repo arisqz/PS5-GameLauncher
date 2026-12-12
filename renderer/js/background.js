@@ -1,3 +1,8 @@
+import { state, on } from './state.js';
+import {EffectClock,launcherEffectsAllowed,managedLauncherEffects} from './effectsLifecycle.js';
+const active=()=>launcherEffectsAllowed(state,document.hidden);
+const canAnimate=()=>document.documentElement.dataset.rev5Wallpaper!=="on"&&active();
+const clock=new EffectClock();
 // Animated "theme" background: drifting colour fields, silky light ribbons
 // and floating particles. Rendered at reduced resolution for performance.
 
@@ -6,6 +11,7 @@ const ctx = canvas.getContext('2d', { alpha: false });
 
 let mode = 'animated';
 let visible = true;
+let frameMs = 1000 / 30;
 let raf = 0;
 let last = 0;
 let t0 = performance.now();
@@ -23,12 +29,16 @@ const blobs = [
 let particles = [];
 
 function resize() {
-  W = Math.max(2, Math.floor(window.innerWidth * SCALE));
-  H = Math.max(2, Math.floor(window.innerHeight * SCALE));
-  canvas.width = W;
-  canvas.height = H;
-  particles = Array.from({ length: 70 }, () => spawn(true));
-  if (mode !== 'animated') drawFrame(performance.now());
+  const w=Math.max(2,Math.floor(window.innerWidth*SCALE*(window.launcherRenderScale||1)));
+  const h=Math.max(2,Math.floor(window.innerHeight*SCALE*(window.launcherRenderScale||1)));
+  const count=document.documentElement.dataset.performance==='performance'?32:70;
+  if(w===W&&h===H&&particles.length===count)return;
+  const sx=W?w/W:1,sy=H?h/H:1;
+  if(w!==W||h!==H){W=w;H=h;canvas.width=W;canvas.height=H;}
+  particles=particles.slice(0,count);
+  for(const p of particles){p.x*=sx;p.y*=sy;}
+  while(particles.length<count)particles.push(spawn(true));
+  if(mode!=='animated'&&(!managedLauncherEffects(state)||active()))drawFrame(performance.now());
 }
 
 function spawn(anywhere) {
@@ -44,7 +54,7 @@ function spawn(anywhere) {
 }
 
 function drawFrame(now) {
-  const t = (now - t0) / 1000;
+  const t = (clock.visualTime(now) - t0) / 1000;
   // Base gradient
   const g = ctx.createLinearGradient(0, 0, W * 0.4, H);
   g.addColorStop(0, '#070d2a');
@@ -69,11 +79,12 @@ function drawFrame(now) {
 
   // Light ribbons
   ctx.lineWidth = 1;
+  const lines = document.documentElement.dataset.performance === "performance" ? 10 : 18;
   for (let band = 0; band < 2; band++) {
     const baseY = H * (band === 0 ? 0.62 : 0.72);
     const amp = H * (band === 0 ? 0.09 : 0.06);
-    for (let i = 0; i < 18; i++) {
-      const k = i / 18;
+    for (let i = 0; i < lines; i++) {
+      const k = i / lines;
       ctx.strokeStyle = band === 0 ? `rgba(140,190,255,${0.05 + k * 0.05})` : `rgba(190,150,255,${0.04 + k * 0.04})`;
       ctx.beginPath();
       for (let x = 0; x <= W; x += 8) {
@@ -109,9 +120,9 @@ function drawFrame(now) {
 
 function step(now) {
   raf = 0;
-  if (!visible || mode !== 'animated') return;
+  if (!visible || document.hidden || mode !== 'animated' || !canAnimate()) return;
   const dt = Math.min(0.1, (now - last) / 1000);
-  if (now - last >= 32) {
+  if (now - last >= frameMs - 0.5) {
     for (const p of particles) {
       p.y -= p.vy * dt;
       p.x += p.vx * dt;
@@ -123,8 +134,15 @@ function step(now) {
   raf = requestAnimationFrame(step);
 }
 
+function sync(){
+  const now=performance.now();
+  if(managedLauncherEffects(state)&&!active())clock.pause(now);
+  else if(clock.resume(now)&&mode==='static')drawFrame(now);
+  if(canAnimate())kick();
+  else if(raf){cancelAnimationFrame(raf);raf=0;}
+}
 function kick() {
-  if (!raf && visible && mode === 'animated') {
+  if (!raf && visible && !document.hidden && mode === 'animated' && canAnimate()) {
     last = performance.now();
     raf = requestAnimationFrame(step);
   }
@@ -134,12 +152,16 @@ export const background = {
   init() {
     resize();
     window.addEventListener('resize', resize);
-    kick();
+    window.addEventListener('custom-render', () => { frameMs = Math.max(1000 / 60, window.launcherFrameMs || 0); resize(); });
+    document.addEventListener('visibilitychange',sync);
+    window.addEventListener('rev5-wallpaper',sync);
+    for(const event of ['window','running','sleep','settings'])on(event,sync);
+    sync();
   },
   setMode(m) {
     mode = m || 'animated';
     canvas.style.opacity = mode === 'off' ? '0' : '1';
-    if (mode === 'static') drawFrame(performance.now());
+    if(mode==='static'&&(!managedLauncherEffects(state)||active()))drawFrame(performance.now());
     kick();
   },
   setVisible(v) {

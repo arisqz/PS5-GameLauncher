@@ -92,6 +92,7 @@ pub fn on_helper_event(app: &AppHandle, event: &str, msg: Value) {
 
 /// Guide / PS button and Ctrl+Alt+Home.
 pub fn on_guide(app: &AppHandle) {
+    if games::quitting(app) { return; }
     let c = &launcher(app).controller;
     let now = now_ms();
     if now - c.last_guide.load(Ordering::SeqCst) < 250 {
@@ -121,6 +122,7 @@ pub fn on_guide(app: &AppHandle) {
 /// (Save Recent Gameplay, Take Screenshot, Start Recording…). Unlike the
 /// quick menu it never pauses the game.
 pub fn on_share(app: &AppHandle) {
+    if games::quitting(app) { return; }
     let c = &launcher(app).controller;
     let now = now_ms();
     if now - c.last_share.load(Ordering::SeqCst) < 300 {
