@@ -29,6 +29,9 @@ const SOURCES = [
   { value: 'ubisoft', label: 'Ubisoft Connect' },
   { value: 'switch', label: 'Nintendo Switch' },
   { value: 'switch2', label: 'Nintendo Switch 2' },
+  { value: 'playstation', label: 'PlayStation (Emulated)' },
+  { value: 'gcwii', label: 'GameCube and Wii' },
+  { value: 'wiiu', label: 'Wii U' },
   { value: 'pc', label: 'Shortcuts & PC' },
 ];
 // Steam games the account owns but hasn't installed are in the collection too.
@@ -141,6 +144,9 @@ export class LibraryView {
         if (this.source === 'ubisoft') return src === 'UBISOFT';
         if (this.source === 'switch') return src === 'SWITCH';
         if (this.source === 'switch2') return src === 'SWITCH 2';
+        if (this.source === 'playstation') return g.source === 'emulator' && /^ps\d$/.test(g.platform || '');
+        if (this.source === 'gcwii') return g.source === 'emulator' && (g.platform === 'gc' || g.platform === 'wii');
+        if (this.source === 'wiiu') return g.source === 'emulator' && g.platform === 'wiiu';
         return src === 'PC';
       });
     }

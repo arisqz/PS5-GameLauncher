@@ -1,4 +1,4 @@
-// Settings rows (toggle, choice, radio, range, text, action, info, drive, step),
+// Settings rows (toggle, choice, radio, range, text, action, card, info, drive, step),
 // shared by the Settings view and the first-time setup: what a row shows and
 // what pressing it does.
 
@@ -40,6 +40,9 @@ export function rowHtml(d) {
       return `${label}${d.value !== undefined ? `<span class="si-value dim ${d.valueClass || ''}"><bdi>${escapeHtml(t(d.value))}</bdi></span>` : ''}${d.chev === false ? '' : `<span class="si-chev">${icon('chevronRight')}</span>`}`;
     case 'info':
       return `${label}<span class="si-value dim">${escapeHtml(t(d.value ?? ''))}</span>`;
+    // A card that opens a page of its own (an emulator): a badge, a name over a line, a status.
+    case 'card':
+      return `<span class="ec-badge emu-badge ${d.tone || ''}"><b>${escapeHtml(d.badge || '')}</b></span><span class="ec-text"><span class="ec-name">${escapeHtml(t(d.label))}</span><span class="ec-sub">${escapeHtml(t(d.sub || ''))}</span></span><span class="si-value ${d.valueClass || 'dim'}">${escapeHtml(t(d.value ?? ''))}</span><span class="si-chev">${icon('chevronRight')}</span>`;
     case 'drive':
     case 'block':
       return d.html();
@@ -112,6 +115,7 @@ export async function activateRow(d, el, rerender) {
       break;
     }
     case 'action':
+    case 'card':
     case 'drive':
     case 'step':
       if (!d.run) {

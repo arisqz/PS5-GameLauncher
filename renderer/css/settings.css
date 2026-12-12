@@ -628,3 +628,162 @@ html.font-sst .set-header,
 html.font-sst .set-note {
   font-size: 2.25rem;
 }
+
+/* Settings › Library › Emulators ------------------------------------------
+   A card per emulator (rows.js 'card'): the console's badge, the emulator's
+   name over its console, and how many games it has. A card opens the
+   emulator's page (views/emulators.js), zoomed from it as Games and Apps is. */
+.set-item.t-card {
+  min-height: 12.6rem;
+  gap: 2.8rem;
+}
+
+.emu-badge {
+  position: relative;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  color: #fff;
+  text-align: center;
+  line-height: 1.05;
+  letter-spacing: 0.02em;
+  background: linear-gradient(145deg, var(--b1, #3b4252), var(--b2, #151922));
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14), 0 0.6rem 1.8rem rgba(0, 0, 0, 0.35);
+}
+
+/* A soft light from the top left, as on the PS5's console tiles. */
+.emu-badge::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(120% 80% at 18% 0%, rgba(255, 255, 255, 0.26), transparent 58%);
+  pointer-events: none;
+}
+
+.emu-badge b {
+  position: relative;
+  z-index: 1;
+  padding: 0 0.6rem;
+  font-weight: 700;
+}
+
+.emu-badge.ps1 { --b1: #6f8196; --b2: #2a313c; }
+.emu-badge.ps2 { --b1: #2346b8; --b2: #0a1850; }
+.emu-badge.ps3 { --b1: #3a404d; --b2: #0a0c11; }
+.emu-badge.ps4 { --b1: #2275dd; --b2: #0a2c6e; }
+.emu-badge.gc { --b1: #7058cf; --b2: #2a1d5e; }
+.emu-badge.wiiu { --b1: #1db0dc; --b2: #0a4d67; }
+.emu-badge.nx { --b1: #ec1c2c; --b2: #770610; }
+.emu-badge.nx2 { --b1: #c9101f; --b2: #2c070c; }
+
+.ec-badge {
+  flex: none;
+  width: 9.4rem;
+  height: 9.4rem;
+  border-radius: 1.6rem;
+  font-size: 2.2rem;
+}
+
+.ec-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.ec-name {
+  font-size: 2.9rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ec-sub {
+  font-size: 2.1rem;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.si-value.warn {
+  color: #f2c46a;
+}
+
+/* An emulator's page: its badge and status on the left, tabs over its rows. */
+.emu-side {
+  position: absolute;
+  left: 16.8rem;
+  top: 19rem;
+  width: 38rem;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1.8rem;
+}
+
+.emu-badge.big {
+  width: 30rem;
+  height: 30rem;
+  border-radius: 3.2rem;
+  font-size: 5.6rem;
+  margin-bottom: 1.4rem;
+}
+
+.emu-console {
+  font-size: 3.2rem;
+  font-weight: 300;
+}
+
+.emu-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+.emu-chip {
+  font-size: 2rem;
+  padding: 0.7rem 1.6rem;
+  border-radius: 99rem;
+  color: var(--text-2);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.emu-chip.ok {
+  color: #7ee2a0;
+  background: rgba(126, 226, 160, 0.12);
+}
+
+.emu-chip.warn {
+  color: #f2c46a;
+  background: rgba(242, 196, 106, 0.13);
+}
+
+.emu-path {
+  width: 100%;
+  font-size: 1.9rem;
+  color: var(--text-4);
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+
+.emu-tabs {
+  left: 63.7rem;
+  top: 16.2rem;
+}
+
+.emu-list-wrap {
+  position: absolute;
+  left: 63.7rem;
+  right: 16.5rem;
+  top: 27.4rem;
+  bottom: 9rem;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 2rem, #000 calc(100% - 6rem), transparent 100%);
+  mask-image: linear-gradient(180deg, transparent 0, #000 2rem, #000 calc(100% - 6rem), transparent 100%);
+}
+
+.emu-list {
+  padding-top: 1.6rem;
+}

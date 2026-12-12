@@ -644,6 +644,19 @@ pub async fn launch(app: &AppHandle, id: &str) -> Result<Value, String> {
             send(app, "notify", json!({ "title": g["name"], "body": note, "icon": "gamepad", "kind": "game", "gameId": g["id"] }));
         }
     }
+    // The other emulators: the players' controllers, and Kyty's start script.
+    if g["source"] == "emulator" && g["emu"].is_string() {
+        let note = match controller::prepare_emu_launch(app, &g).await {
+            Ok(n) => n,
+            Err(e) => {
+                eprintln!("[emu launch] {e}");
+                Some(e)
+            }
+        };
+        if let Some(note) = note {
+            send(app, "notify", json!({ "title": g["name"], "body": note, "icon": "gamepad", "kind": "game", "gameId": g["id"] }));
+        }
+    }
     {
         // It never showed up: back to the usual controller.
         let app = app.clone();

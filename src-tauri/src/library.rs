@@ -348,6 +348,29 @@ async fn scan_inner(app: &AppHandle, silent: bool) -> Value {
             Err(e) => eprintln!("[scan] {platform} failed {e}"),
         }
     }
+    // The other emulators: PlayStation 1-4, GameCube / Wii, Wii U.
+    for id in crate::emus::IDS {
+        let conf = settings["emulators"][id].clone();
+        if !t(conf.get("exe")) {
+            info.emulators.remove(id);
+            continue;
+        }
+        progress(app, json!({ "active": true, "label": format!("Scanning {} games…", crate::emus::name_of(id)), "current": 0, "total": 0 }));
+        match crate::emus::scan(id, &conf).await {
+            Ok((einfo, games)) => {
+                let v = match einfo {
+                    Some(Value::Object(mut m)) => {
+                        m.insert("count".into(), json!(games.len()));
+                        Value::Object(m)
+                    }
+                    _ => Value::Null,
+                };
+                info.emulators.insert(id.to_string(), v);
+                found.extend(games);
+            }
+            Err(e) => eprintln!("[scan] {id} failed {e}"),
+        }
+    }
     *launcher(app).lib.info.lock().unwrap() = info;
 
     let added = merge(app, &settings, found);
@@ -415,7 +438,7 @@ fn merge(app: &AppHandle, settings: &Value, found: Vec<Value>) -> Vec<Value> {
         if let Some(&i) = index.get(&id) {
             let Some(g) = list[i].as_object_mut() else { continue };
             let own_args = (t(g.get("argsEdited")) && g.get("launch").is_some_and(|l| l["type"] == "exe")).then(|| g["launch"]["args"].clone());
-            for k in ["launch", "direct", "directSafe", "storeId", "altDirs", "path", "folder", "installDir", "exe", "sizeOnDisk", "steamPlaytime", "steamLastPlayed", "installed", "epicInstall", "epicSlug", "legendaryApp", "xboxInstall"] {
+            for k in ["launch", "direct", "directSafe", "storeId", "altDirs", "path", "folder", "installDir", "exe", "sizeOnDisk", "steamPlaytime", "steamLastPlayed", "installed", "epicInstall", "epicSlug", "legendaryApp", "xboxInstall", "emu", "emulator", "platform", "titleId", "localArt", "emuMeta", "eboot"] {
                 if let Some(v) = r.get(k) {
                     g.insert(k.into(), v.clone());
                 }
@@ -728,6 +751,19 @@ async fn fetch_art_for(app: &AppHandle, g: &Value, item: Option<&Value>, force: 
     };
 
     let want = |art: &Map<String, Value>, k: &str| !art.contains_key(k);
+    // The game's own pictures (a PS4 game's icon0.png and pic1.png, a PS3 game's ICON0 and PIC1).
+    if let Some(local) = g.get("localArt").and_then(|a| a.as_object()) {
+        for (k, file) in local {
+            let Some(file) = file.as_str().filter(|f| exists(f)) else { continue };
+            if !ART_KEYS.contains(&k.as_str()) || !want(&art, k) {
+                continue;
+            }
+            let name = format!("{k}{}", crate::util::extname(file));
+            if tokio::fs::copy(file, dir.join(&name)).await.is_ok() {
+                art.insert(k.clone(), json!(name));
+            }
+        }
+    }
     let (hero, logo, capsule, banner) = (order("hero"), order("logo"), order("capsule"), order("banner"));
     let get = |k: &'static str, list: Vec<String>, skip: bool| {
         let dest = dir.join(k);
@@ -822,6 +858,10 @@ async fn fetch_art_for(app: &AppHandle, g: &Value, item: Option<&Value>, force: 
             if !t(g.get("nameLocked")) && t(m.get("title")) {
                 g.insert("name".into(), m["title"].clone());
             }
+            g.insert("meta".into(), m);
+            g.insert("screenshots".into(), json!([]));
+        } else if let Some(m) = g.get("emuMeta").filter(|m| m.is_object()).cloned() {
+            // From the emulator's own game database (DuckStation's: publisher, genre, release date).
             g.insert("meta".into(), m);
             g.insert("screenshots".into(), json!([]));
         } else if !t(g.get("steamAppId")) {

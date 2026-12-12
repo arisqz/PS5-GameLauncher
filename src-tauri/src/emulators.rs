@@ -100,6 +100,11 @@ fn ini_section(text: &str, name: &str) -> HashMap<String, String> {
     out
 }
 
+/// One key of a QSettings .ini section (qt-config.ini), quotes and escapes undone.
+pub(crate) fn qt_ini_get(text: &str, section: &str, key: &str) -> Option<String> {
+    ini_section(text, section).remove(key)
+}
+
 /// What a picked program is: a yuzu-family emulator, where it keeps its
 /// settings (portable or in AppData) and the game folders set in it.
 pub async fn detect_switch(exe: &str) -> Value {
@@ -295,7 +300,7 @@ fn read_package(file: &str) -> Option<(String, bool)> {
 }
 
 /// A game's name from its file name, without the tags around it.
-fn name_from_rom(file: &str) -> String {
+pub(crate) fn name_from_rom(file: &str) -> String {
     static TAGS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[[^\]]*\]|\([^)]*\)|\{[^}]*\}").unwrap());
     static VER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bv\d{3,}\b").unwrap());
     static TAIL_VER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)[_ ]v\d+(\.\d+)+$").unwrap());

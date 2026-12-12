@@ -163,18 +163,25 @@ export function playtimeOf(g) {
   return Math.max(g.steamPlaytime || 0, g.playtime || 0);
 }
 
+// Emulated consoles: the badge on a game, and the console's name.
+const PLATFORM_LABELS = { switch: 'SWITCH', switch2: 'SWITCH 2', ps1: 'PS1', ps2: 'PS2', ps3: 'PS3', ps4: 'PS4', gc: 'GAMECUBE', wii: 'WII', wiiu: 'WII U' };
+const CONSOLE_NAMES = { ps1: 'PlayStation', ps2: 'PlayStation 2', ps3: 'PlayStation 3', ps4: 'PlayStation 4', gc: 'Nintendo GameCube', wii: 'Wii', wiiu: 'Wii U' };
+
 export function sourceLabel(g) {
   if (g.source === 'steam') return 'STEAM';
   if (g.source === 'epic') return 'EPIC';
   if (g.source === 'xbox') return 'XBOX';
   if (g.source === 'ubisoft') return 'UBISOFT';
-  if (g.source === 'emulator') return { switch: 'SWITCH', switch2: 'SWITCH 2' }[g.platform] || 'EMULATOR';
+  if (g.source === 'emulator') return PLATFORM_LABELS[g.platform] || 'EMULATOR';
   if (g.launch && /^steam:/.test(g.launch.target || '')) return 'STEAM';
   return 'PC';
 }
 
 export function sourceName(g) {
-  if (g.source === 'emulator') return t(g.platform === 'switch2' ? 'Nintendo Switch 2 ({emulator})' : 'Nintendo Switch ({emulator})', { emulator: g.emulator || 'Emulator' });
+  if (g.source === 'emulator') {
+    if (g.platform === 'switch' || g.platform === 'switch2') return t(g.platform === 'switch2' ? 'Nintendo Switch 2 ({emulator})' : 'Nintendo Switch ({emulator})', { emulator: g.emulator || 'Emulator' });
+    return t('{console} ({emulator})', { console: t(CONSOLE_NAMES[g.platform] || 'Emulator'), emulator: g.emulator || 'Emulator' });
+  }
   return t({ steam: 'Steam', epic: 'Epic Games', xbox: 'Xbox', ubisoft: 'Ubisoft Connect', folder: 'Shortcut folder', manual: 'Added manually' }[g.source] || 'PC');
 }
 

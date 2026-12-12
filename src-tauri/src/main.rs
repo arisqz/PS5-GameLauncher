@@ -7,6 +7,7 @@ mod data;
 mod debug;
 mod discord;
 mod emulators;
+mod emus;
 mod epicdownloads;
 mod encoders;
 mod files;

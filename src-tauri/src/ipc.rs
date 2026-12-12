@@ -3,7 +3,7 @@
 //! has its counterpart here.
 
 use crate::util::{now_ms, send, truthy};
-use crate::{controller, discord, emulators, files, games, launcher, library, metadata, obs, overlay, setting, sgdb, soundpacks, steamdownloads, steamfriends, storage, thememusic, updater, winapi, ytdlp};
+use crate::{controller, discord, emulators, emus, files, games, launcher, library, metadata, obs, overlay, setting, sgdb, soundpacks, steamdownloads, steamfriends, storage, thememusic, updater, winapi, ytdlp};
 use regex::Regex;
 use serde_json::{json, Value};
 use std::sync::LazyLock;
@@ -75,7 +75,49 @@ async fn emulator_info(app: &AppHandle) -> Value {
         info["players"] = if conf["players"].is_array() { conf["players"].clone() } else { json!([]) };
         out.insert(platform.into(), info);
     }
+    // The other emulators (emus.rs): PlayStation 1-4, GameCube / Wii, Wii U.
+    for id in emus::IDS {
+        let conf = setting(app, "emulators")[id].clone();
+        let exe = conf["exe"].as_str().unwrap_or("").to_string();
+        if exe.is_empty() {
+            out.insert(id.into(), Value::Null);
+            continue;
+        }
+        let mut info = emus::detect(id, &exe).await;
+        let count = library::with_games(app, |games| games.iter().filter(|g| g["source"] == "emulator" && g["emu"] == id).count());
+        info["fullscreen"] = json!(conf["fullscreen"] != false);
+        info["count"] = json!(count);
+        info["players"] = if conf["players"].is_array() { conf["players"].clone() } else { json!([]) };
+        info["dirs"] = if conf["dirs"].is_array() { conf["dirs"].clone() } else { json!([]) };
+        info["opts"] = if conf["opts"].is_object() { conf["opts"].clone() } else { json!({}) };
+        let base = crate::util::basename(&exe);
+        info["running"] = json!(crate::winapi::processes().iter().any(|(_, _, n)| n.eq_ignore_ascii_case(&base)));
+        out.insert(id.into(), info);
+    }
     Value::Object(out)
+}
+
+/// The emulator's settings and saves folder (where its settings files are).
+async fn emulator_user_dir(app: &AppHandle, id: &str) -> Option<(String, String)> {
+    let exe = setting(app, "emulators")[id]["exe"].as_str().unwrap_or("").to_string();
+    if exe.is_empty() {
+        return None;
+    }
+    let info = if emulators::PLATFORMS.contains(&id) { emulators::detect_switch(&exe).await } else { emus::detect(id, &exe).await };
+    info["userDir"].as_str().map(|d| (d.to_string(), exe))
+}
+
+/// Players 1-8 from the renderer: null (as the emulator has it), 'off' or { id, name } of a controller.
+fn players_of(players: &[Value]) -> Value {
+    Value::Array(
+        (0..8)
+            .map(|i| match players.get(i) {
+                Some(p) if p == "off" => json!("off"),
+                Some(p) if truthy(&p["id"]) => json!({ "id": crate::util::js_str(&p["id"]), "name": s_or_empty(&p["name"]) }),
+                _ => Value::Null,
+            })
+            .collect(),
+    )
 }
 
 fn capture_length(s: &Value) -> String {
@@ -442,6 +484,131 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
         // The controllers connected now, for the players' choices.
         "emulators:pads" => Ok(emulators::describe_pads(&l.system.request("gamepads", json!({}), 4000).await.unwrap_or(json!([])))),
         // Set (or change) an emulator: checked first, then its games are scanned in.
+        "emulators:set" if emus::IDS.contains(&arg_str(&args, 0).as_str()) => {
+            let id = arg_str(&args, 0);
+            let conf = arg(&args, 1);
+            let cur = setting(&app, "emulators")[&id].clone();
+            let mut next = if cur.is_object() { cur.clone() } else { json!({}) };
+            if conf.get("exe").is_some() {
+                let exe = emus::resolve_exe(&id, &s_or_empty(&conf["exe"]));
+                let wrong = emus::which(&exe).filter(|w| *w != id);
+                if !std::path::Path::new(&exe).is_file() || wrong.is_some() {
+                    let mut i = emus::detect(&id, &exe).await;
+                    i["count"] = json!(0);
+                    return Ok(json!({ id.clone(): i, "rejected": true }));
+                }
+                next["exe"] = json!(exe);
+            }
+            if conf.get("fullscreen").is_some() {
+                next["fullscreen"] = json!(truthy(&conf["fullscreen"]));
+            }
+            if let Some(players) = conf["players"].as_array() {
+                next["players"] = players_of(players);
+            }
+            if let Some(dirs) = conf["dirs"].as_array() {
+                let mut seen = std::collections::HashSet::new();
+                next["dirs"] = Value::Array(dirs.iter().filter_map(|d| d.as_str()).filter(|d| !d.is_empty() && seen.insert(d.to_lowercase())).map(|d| json!(d)).collect());
+            }
+            if let Some(opts) = conf["opts"].as_object() {
+                if !next["opts"].is_object() {
+                    next["opts"] = json!({});
+                }
+                for (k, v) in opts {
+                    next["opts"][k] = v.clone();
+                }
+            }
+            save_settings(&app, |s| {
+                if !s["emulators"].is_object() {
+                    s["emulators"] = json!({});
+                }
+                s["emulators"][&id] = next;
+            });
+            settings_changed(&app);
+            // A new program, full screen (the games' arguments) or other folders: its games again.
+            if ["exe", "fullscreen", "dirs"].iter().any(|k| conf.get(*k).is_some()) {
+                library::scan(&app, conf.get("exe").is_none()).await;
+            }
+            Ok(emulator_info(&app).await)
+        }
+        // Emulators on the PC, by name, in the usual places and a few folders deep; the
+        // best of each kind is set up when that emulator isn't yet.
+        "emulators:find" => {
+            let found = tauri::async_runtime::spawn_blocking(|| {
+                let mut groups: serde_json::Map<String, Value> = serde_json::Map::new();
+                for exe in emus::find_builds_sync() {
+                    let Some(id) = emus::which_any(&exe) else { continue };
+                    let (score, mtime) = emus::build_score(id, &exe);
+                    let entry = groups.entry(id.to_string()).or_insert_with(|| json!([]));
+                    entry.as_array_mut().unwrap().push(json!({ "exe": exe, "score": score, "mtime": mtime }));
+                }
+                for list in groups.values_mut() {
+                    if let Some(a) = list.as_array_mut() {
+                        a.sort_by(|x, y| (y["score"].as_i64(), y["mtime"].as_u64()).cmp(&(x["score"].as_i64(), x["mtime"].as_u64())));
+                    }
+                }
+                groups
+            })
+            .await
+            .unwrap_or_default();
+            let current = setting(&app, "emulators");
+            let mut imported = Vec::new();
+            for (id, list) in &found {
+                if truthy(&current[id.as_str()]["exe"]) {
+                    continue;
+                }
+                let Some(best) = list.as_array().and_then(|a| a.first()) else { continue };
+                let exe = best["exe"].as_str().unwrap_or("").to_string();
+                // A Switch emulator is only usable once it has its settings (qt-config.ini).
+                if emulators::PLATFORMS.contains(&id.as_str()) && !emulators::detect_switch(&exe).await["userDir"].is_string() {
+                    continue;
+                }
+                save_settings(&app, |s| {
+                    if !s["emulators"].is_object() {
+                        s["emulators"] = json!({});
+                    }
+                    if !s["emulators"][id.as_str()].is_object() {
+                        s["emulators"][id.as_str()] = json!({});
+                    }
+                    s["emulators"][id.as_str()]["exe"] = json!(exe);
+                });
+                imported.push(id.clone());
+            }
+            if !imported.is_empty() {
+                settings_changed(&app);
+                library::scan(&app, true).await;
+            }
+            Ok(json!({ "builds": Value::Object(found), "imported": imported, "info": emulator_info(&app).await }))
+        }
+        // Read or change the emulator's own settings (render scale and so on).
+        "emulators:config" => {
+            let id = arg_str(&args, 0);
+            let ops = arg(&args, 1);
+            let write = truthy(&arg(&args, 2));
+            let Some((dir, exe)) = emulator_user_dir(&app, &id).await else { return Err("Start the emulator once so it makes its settings.".into()) };
+            if write {
+                let base = crate::util::basename(&exe);
+                if crate::winapi::processes().iter().any(|(_, _, n)| n.eq_ignore_ascii_case(&base)) {
+                    return Err("Close the emulator first: it saves its own settings when it closes.".into());
+                }
+            }
+            tauri::async_runtime::spawn_blocking(move || emus::config_sync(&id, &dir, &ops, write)).await.map_err(|e| e.to_string())?
+        }
+        // The emulator's own window (its settings, its own game list).
+        "emulators:open" => {
+            let id = arg_str(&args, 0);
+            let mut exe = setting(&app, "emulators")[&id]["exe"].as_str().unwrap_or("").to_string();
+            if id == "kyty" {
+                let gui = crate::util::join(&[&crate::util::dirname(&exe), "launcher.exe"]);
+                if std::path::Path::new(&gui).is_file() {
+                    exe = gui;
+                }
+            }
+            if exe.is_empty() {
+                return Err("No emulator set up".into());
+            }
+            std::process::Command::new(&exe).current_dir(crate::util::dirname(&exe)).spawn().map_err(|e| e.to_string())?;
+            Ok(json!(true))
+        }
         "emulators:set" => {
             let platform = arg_str(&args, 0);
             let conf = arg(&args, 1);
@@ -454,15 +621,7 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             next["fullscreen"] = json!(if conf.get("fullscreen").is_some() { truthy(&conf["fullscreen"]) } else { cur["fullscreen"] != false });
             // Players 1-8: null (as the emulator has it), 'off' or { id, name } of a controller.
             if let Some(players) = conf["players"].as_array() {
-                next["players"] = Value::Array(
-                    (0..8)
-                        .map(|i| match players.get(i) {
-                            Some(p) if p == "off" => json!("off"),
-                            Some(p) if truthy(&p["id"]) => json!({ "id": crate::util::js_str(&p["id"]), "name": s_or_empty(&p["name"]) }),
-                            _ => Value::Null,
-                        })
-                        .collect(),
-                );
+                next["players"] = players_of(players);
             }
             let store = |app: &AppHandle, next: Value| {
                 save_settings(app, |s| {

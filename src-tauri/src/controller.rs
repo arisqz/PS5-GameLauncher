@@ -4,7 +4,7 @@
 //! libVIIPER), DualSense info, and the Switch emulator's players.
 
 use crate::util::{now_ms, send, send_to, truthy};
-use crate::{emulators, games, launcher, library, obs, overlay, setting};
+use crate::{emulators, emus, games, launcher, library, obs, overlay, setting};
 use serde_json::{json, Value};
 use std::{
     sync::{
@@ -433,6 +433,75 @@ pub async fn apply_switch_players(app: &AppHandle, g: &Value) -> Result<Option<S
         players.insert(n.to_string(), json!({ "guid": guid, "port": port }));
     }
     emulators::write_switch_players(&user_dir, &Value::Object(players)).await?;
+    Ok((missing > 0).then(|| "A player’s controller isn’t connected, so the emulator’s own setting is used for that player.".to_string()))
+}
+
+/// Right before a game of one of the other emulators (emus.rs) starts: Kyty
+/// gets its start script, and the players get the controllers chosen in the
+/// emulator's page, as the emulator will see them (XInput slots, PlayStation
+/// pads by number, SDL's order). Returns a note to show, if any.
+pub async fn prepare_emu_launch(app: &AppHandle, g: &Value) -> Result<Option<String>, String> {
+    let id = g["emu"].as_str().unwrap_or("").to_string();
+    let conf = setting(app, "emulators")[&id].clone();
+    let exe = conf["exe"].as_str().unwrap_or("").to_string();
+    if exe.is_empty() {
+        return Ok(None);
+    }
+    if id == "kyty" {
+        let dir = g["path"].as_str().unwrap_or("").to_string();
+        let (e, c) = (exe.clone(), conf.clone());
+        tauri::async_runtime::spawn_blocking(move || emus::write_kyty_script(&e, &c, &dir)).await.map_err(|e| e.to_string())??;
+    }
+    let max = emus::max_players(&id);
+    let wanted = conf["players"].as_array().cloned().unwrap_or_default();
+    if max == 0 || !wanted.iter().take(max).any(truthy) {
+        return Ok(None);
+    }
+    let info = emus::detect(&id, &exe).await;
+    let Some(user_dir) = info["userDir"].as_str().filter(|d| !d.is_empty()).map(str::to_string) else { return Ok(None) };
+    let base = crate::util::basename(&exe);
+    if crate::winapi::processes().iter().any(|(_, _, n)| n.eq_ignore_ascii_case(&base)) {
+        return Ok(Some("The emulator was already open, so its players weren’t changed.".into()));
+    }
+    let l = launcher(app);
+    let pads = emulators::describe_pads(&l.system.request("gamepads", json!({}), 4000).await.unwrap_or(json!([])));
+    let pads = pads.as_array().cloned().unwrap_or_default();
+    let pass = (truthy(&setting(app, "controllerPassthrough")) && l.controller.enabled.load(Ordering::SeqCst) && g["controllerMode"] != "real").then(|| emulation_for(app));
+    // How the emulator sees each connected pad: with passthrough, Xbox-style pads (and
+    // DualSense pads emulated as an Xbox 360 pad) are the launcher's virtual XInput pads.
+    let seat_of = |i: usize| -> emus::Seat {
+        let is_x = |p: &Value| p["kind"] != "ps" || pass.as_deref() == Some("xbox360");
+        let ps_kind = |p: &Value| -> &'static str {
+            match pass.as_deref() {
+                Some("dualshock4") => "dualshock4",
+                Some(_) => "dualsense",
+                None if matches!(crate::util::num(&p["pid"]) as u64, 0x0ce6 | 0x0df2) => "dualsense",
+                None => "dualshock4",
+            }
+        };
+        let p = &pads[i];
+        let xinput = is_x(p);
+        let kind = if xinput { "" } else { ps_kind(p) };
+        let index = pads[..i].iter().filter(|q| is_x(q) == xinput && (xinput || ps_kind(q) == kind)).count();
+        emus::Seat { xinput, ps: kind, index, sdl: i }
+    };
+    let mut players = Vec::new();
+    let mut missing = 0;
+    for (n, w) in wanted.iter().enumerate().take(max) {
+        if !truthy(w) {
+            continue;
+        }
+        if w == "off" {
+            players.push((n, None));
+            continue;
+        }
+        match pads.iter().position(|p| p["id"] == w["id"]) {
+            Some(i) => players.push((n, Some(seat_of(i)))),
+            None => missing += 1,
+        }
+    }
+    let id2 = id.clone();
+    tauri::async_runtime::spawn_blocking(move || emus::write_players(&id2, &user_dir, &players)).await.map_err(|e| e.to_string())??;
     Ok((missing > 0).then(|| "A player’s controller isn’t connected, so the emulator’s own setting is used for that player.".to_string()))
 }
 
