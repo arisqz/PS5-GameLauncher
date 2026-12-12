@@ -88,10 +88,12 @@ function transition(from, to, params, dir) {
     // morph: the next screen takes over in place (Home's Game Library tile into the library).
     const out = params.morph ? 'anim-morph-out' : dir === 'back' ? 'anim-back-out' : 'anim-out';
     el.classList.add(out);
-    setTimeout(() => el.classList.remove('anim-out', 'anim-back-out', 'anim-morph-out'), 320);
+    clearTimeout(el._outTimer);
+    el._outTimer = setTimeout(() => el.classList.remove('anim-out', 'anim-back-out', 'anim-morph-out'), 320);
   }
   if (!to) return;
   const toEl = to.el;
+  clearTimeout(toEl._outTimer);
   clearTimeout(toEl._inTimer);
   if (toEl._inEnd) {
     toEl.removeEventListener('animationend', toEl._inEnd);
@@ -471,12 +473,13 @@ async function main() {
   on('game-exited', (e) => (lastExit = { id: e.id, at: Date.now() }));
   api.on('navigate', (nav) => {
     if (!nav || booting) return;
-    const exited = lastExit && Date.now() - lastExit.at < 6000 ? lastExit.id : null;
+    // A previous game's exit must not override a new session's Home button.
+    const exited = !nav.fromOverlay && lastExit && Date.now() - lastExit.at < 6000 ? lastExit.id : null;
     const playing = [...state.running].find((id) => id !== exited) || null;
     const gameId = exited || playing;
-    if (exited) lastExit = null;
+    lastExit = null;
     while (topOverlay()) topOverlay().close();
-    if (nav.view === 'home') router.home(nav.params || {});
+    if (nav.view === 'home') router.home({ focusGame: gameId, ...nav.params });
     else if (nav.view === 'search') {
       router.home();
       router.openSearch();

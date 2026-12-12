@@ -15,12 +15,25 @@ let nextId = 0;
 let broken = false;
 let idleTimer = 0;
 
+// All jobs (including other busy workers) must resolve on pool failure,
+// otherwise a tile stays blank or a hero transition waits forever.
+function failPool() {
+  broken = true;
+  clearTimeout(idleTimer);
+  for (const job of queue.splice(0)) job.resolve(null);
+  for (const slot of workers.splice(0)) {
+    slot.job?.resolve(null);
+    slot.job = null;
+    slot.w.terminate();
+  }
+}
+
 function startWorker() {
   const slot = { w: null, job: null };
   try {
     slot.w = new Worker(new URL('../pictureworker.js', import.meta.url));
   } catch {
-    broken = true;
+    failPool();
     return null;
   }
   slot.w.onmessage = (e) => {
@@ -30,15 +43,7 @@ function startWorker() {
     else if (e.data && e.data.bmp) e.data.bmp.close();
     pump();
   };
-  slot.w.onerror = () => {
-    // The worker script can't run here: everything falls back.
-    broken = true;
-    const job = slot.job;
-    slot.job = null;
-    if (job) job.resolve(null);
-    for (const j of queue.splice(0)) j.resolve(null);
-    for (const s of workers.splice(0)) s.w.terminate();
-  };
+  slot.w.onerror = slot.w.onmessageerror = failPool;
   workers.push(slot);
   return slot;
 }
@@ -56,15 +61,19 @@ function pump() {
       continue;
     }
     slot.job = job;
-    slot.w.postMessage(job.msg);
+    try {
+      slot.w.postMessage(job.msg);
+    } catch {
+      failPool();
+    }
   }
   // The workers (their own JavaScript engines, ~10 MB each) go when they've had
   // nothing to do for a while; the next picture starts one again.
-  if (!queue.length && workers.every((s) => !s.job)) {
+  if (workers.length && !queue.length && workers.every((s) => !s.job)) {
     idleTimer = setTimeout(() => {
       if (queue.length || workers.some((s) => s.job)) return;
       for (const s of workers.splice(0)) s.w.terminate();
-    }, 15000);
+    }, 3500);
   }
 }
 
@@ -77,7 +86,10 @@ export function preparePicture(url, { width = 0, cover = null, contain = null, t
   if (!ok || broken) return Promise.resolve(null);
   const resolved = window.appUrl ? window.appUrl(url) : url;
   return new Promise((resolve) => {
-    queue.push({ msg: { id: ++nextId, url: new URL(resolved, location.href).href, width, cover, contain, tint }, resolve, wanted });
+    const job = { msg: { id: ++nextId, url: new URL(resolved, location.href).href, width, cover, contain, tint }, resolve, wanted };
+    // A selected game's full-screen picture takes priority over queued tiles.
+    if (width) queue.unshift(job);
+    else queue.push(job);
     pump();
   });
 }
@@ -90,6 +102,20 @@ export function picturesSupported() {
 // flight, instead of one pair per tile (rebuilding Library/Gallery used to
 // allocate dozens of observers that lingered until GC).
 const tracked = new WeakMap();
+// Re-measure after a window / monitor change. Keep the existing bitmap
+// visible until the replacement is ready, without observing every tile
+// through each focus animation or holding on to discarded elements.
+const rendered = new WeakMap();
+let resizeTimer;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    for (const canvas of document.querySelectorAll('canvas')) {
+      const reload = rendered.get(canvas);
+      if (reload && !tracked.has(canvas)) reload();
+    }
+  }, 250);
+});
 let sharedRo = null;
 let sharedIo = null;
 
@@ -140,7 +166,15 @@ function getIo() {
  * it is on or near the screen. `fallback()` when it can't be done.
  */
 export function fillPicture(canvas, url, { lazy = false, fit = 'cover', margin = 1, fallback = null } = {}) {
-  const st = { near: !lazy, box: null, busy: false, done: false, go: null };
+  const st = { busy: false, size: null };
+  const measure = () => {
+    st.done = false;
+    st.box = null;
+    st.near = !lazy;
+    tracked.set(canvas, st);
+    getRo().observe(canvas);
+    if (lazy) getIo().observe(canvas);
+  };
   const stop = () => {
     tracked.delete(canvas);
     if (sharedRo) sharedRo.unobserve(canvas);
@@ -164,25 +198,38 @@ export function fillPicture(canvas, url, { lazy = false, fit = 'cover', margin =
     st.busy = true;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const size = [Math.max(1, Math.round(st.box.width * dpr * margin)), Math.max(1, Math.round(st.box.height * dpr * margin))];
+    if (st.size && size.every((n, i) => Math.abs(n - st.size[i]) < st.size[i] * 0.1)) {
+      st.busy = false;
+      st.done = true;
+      return stop();
+    }
     preparePicture(url, { [fit === 'contain' ? 'contain' : 'cover']: size, wanted: () => st.near && canvas.isConnected }).then((r) => {
       st.busy = false;
-      if (r === 'skipped') return; // asked again once it's back on screen
-      if (!r) return fail();
+      if (r === 'skipped' && canvas.isConnected) return;
       if (!canvas.isConnected) {
         // Replaced meanwhile (the view was rebuilt).
-        r.bmp.close();
+        if (r && r !== 'skipped') r.bmp.close();
         st.done = true;
         stop();
         return;
+      }
+      if (!r) {
+        if (rendered.has(canvas)) return stop(); // keep the previous size
+        return fail();
+      }
+      const ctx = canvas.getContext('bitmaprenderer');
+      if (!ctx) {
+        r.bmp.close();
+        return fail();
       }
       st.done = true;
       stop();
       canvas.width = r.bmp.width;
       canvas.height = r.bmp.height;
-      canvas.getContext('bitmaprenderer').transferFromImageBitmap(r.bmp);
+      ctx.transferFromImageBitmap(r.bmp);
+      st.size = size;
+      rendered.set(canvas, measure);
     });
   };
-  tracked.set(canvas, st);
-  getRo().observe(canvas);
-  if (lazy) getIo().observe(canvas);
+  measure();
 }

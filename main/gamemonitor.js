@@ -87,6 +87,10 @@ class GameMonitor {
     this.launches.set(id, Date.now());
   }
 
+  forgetLaunch(id) {
+    this.launches.delete(id);
+  }
+
   hasAntiCheat(id) {
     const e = this.index.get(id);
     return !e || e.antiCheat !== false;

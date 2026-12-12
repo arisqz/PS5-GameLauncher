@@ -667,14 +667,44 @@ html.font-sst .set-note {
   font-weight: 700;
 }
 
-.emu-badge.ps1 { --b1: #6f8196; --b2: #2a313c; }
-.emu-badge.ps2 { --b1: #2346b8; --b2: #0a1850; }
-.emu-badge.ps3 { --b1: #3a404d; --b2: #0a0c11; }
+.emu-logo {
+  position: relative;
+  z-index: 1;
+  width: 76%;
+  height: 76%;
+  object-fit: contain;
+  display: block;
+  pointer-events: none;
+  filter: drop-shadow(0 0.4rem 1rem rgba(0, 0, 0, 0.38));
+}
+
+.emu-badge.full-logo .emu-logo {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: none;
+}
+
+/* shadPS4's PNG has rounded corners with a thin transparent margin: bleed slightly to fill the PS5 tile. */
+.emu-badge.full-logo.ps4 .emu-logo {
+  transform: scale(1.08);
+}
+
+/* Subtle glossy highlight stays on top of full-bleed icons for a uniform PS5 tile finish. */
+.emu-badge.has-logo::after {
+  z-index: 2;
+  background: radial-gradient(120% 80% at 18% 0%, rgba(255, 255, 255, 0.18), transparent 56%);
+}
+
+.emu-badge.ps1 { --b1: #4f5c6e; --b2: #1f252e; }
+.emu-badge.ps2 { --b1: #1e347a; --b2: #070e29; }
+.emu-badge.ps3 { --b1: #4f34c9; --b2: #241862; }
 .emu-badge.ps4 { --b1: #2275dd; --b2: #0a2c6e; }
-.emu-badge.gc { --b1: #7058cf; --b2: #2a1d5e; }
-.emu-badge.wiiu { --b1: #1db0dc; --b2: #0a4d67; }
-.emu-badge.nx { --b1: #ec1c2c; --b2: #770610; }
-.emu-badge.nx2 { --b1: #c9101f; --b2: #2c070c; }
+.emu-badge.ps5 { --b1: #3d7fe6; --b2: #122d73; }
+.emu-badge.gc { --b1: #5a44b5; --b2: #1e1447; }
+.emu-badge.wiiu { --b1: #05b8ff; --b2: #0073b8; }
+.emu-badge.nx { --b1: #33202b; --b2: #140c12; }
+.emu-badge.nx2 { --b1: #2c1e2a; --b2: #110b12; }
 
 .ec-badge {
   flex: none;

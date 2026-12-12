@@ -351,12 +351,17 @@ let hadFocus = true;
 let stickPush = 0; // how far the right stick is pushed this poll (squared)
 
 /** Buttons currently held on all pads (used to swallow presses across focus changes). */
-function currentPressed(pad) {
-  const pressed = new Set();
-  pad.buttons.forEach((b, i) => {
+function currentPressed(pad, pressed = new Set()) {
+  pressed.clear();
+  const btns = pad.buttons;
+  for (let i = 0; i < btns.length; i++) {
     const a = BUTTONS[i];
-    if (a && (b.pressed || b.value > 0.6)) pressed.add(a);
-  });
+    if (a && (btns[i].pressed || btns[i].value > 0.6)) pressed.add(a);
+  }
+  // Snapshot stick directions too. A held stick must not move Home on wake.
+  const ax = pad.axes[0] || 0, ay = pad.axes[1] || 0;
+  if (Math.abs(ax) > 0.55 && Math.abs(ax) > Math.abs(ay)) pressed.add(ax < 0 ? 'left' : 'right');
+  else if (Math.abs(ay) > 0.55) pressed.add(ay < 0 ? 'up' : 'down');
   return pressed;
 }
 
@@ -393,20 +398,28 @@ function pollNow() {
   }
   ensurePolling();
 }
+// No animation frame may run between losing focus and coming back.
+function resetHeld() {
+  hadFocus = false;
+  held.clear();
+  if (slowPoll) { clearTimeout(slowPoll); slowPoll = 0; }
+}
+window.addEventListener('blur', resetHeld);
 window.addEventListener('focus', pollNow);
 // A web page in the launcher (the setup's SteamGridDB view) has the focus.
 document.addEventListener('focusin', pollNow);
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) pollNow();
-  else if (slowPoll) { clearTimeout(slowPoll); slowPoll = 0; }
+  else resetHeld();
 });
 on('sleep', (asleep) => {
   if (!asleep) pollNow();
-  else if (slowPoll) { clearTimeout(slowPoll); slowPoll = 0; }
+  else resetHeld();
 });
 
 const activeSet = new Set();
-const EMPTY_SET = new Set();
+// Swap the scratch set with the previous sample instead of allocating at display rate.
+let spareButtons = new Set();
 
 function poll(now) {
   pollScheduled = false;
@@ -417,7 +430,11 @@ function poll(now) {
     if (pads[i] && pads[i].connected) { anyConnected = true; break; }
   }
   connectedCount = anyConnected ? 1 : 0;
-  if (!anyConnected && !probe) return;
+  if (!anyConnected) {
+    held.clear();
+    if (probe) pollAgain(false);
+    return;
+  }
   if (!pollPads) {
     if (probe && document.hasFocus()) {
       for (let pi = 0; pi < pads.length; pi++) {
@@ -455,18 +472,9 @@ function poll(now) {
   for (let pi = 0; pi < pads.length; pi++) {
     const pad = pads[pi];
     if (!pad || !pad.connected) continue;
-    let prev = prevButtons.get(pad.index);
-    if (!prev) { prev = new Set(); prevButtons.set(pad.index, prev); }
-    const pressed = new Set();
-    const btns = pad.buttons;
-    for (let bi = 0; bi < btns.length; bi++) {
-      const a = BUTTONS[bi];
-      if (a && (btns[bi].pressed || btns[bi].value > 0.6)) pressed.add(a);
-    }
-    const axes = pad.axes;
-    const ax = axes[0] || 0, ay = axes[1] || 0, rx = axes[2] || 0, ry = axes[3] || 0;
-    if (Math.abs(ax) > 0.55 && Math.abs(ax) > Math.abs(ay)) pressed.add(ax < 0 ? 'left' : 'right');
-    else if (Math.abs(ay) > 0.55) pressed.add(ay < 0 ? 'up' : 'down');
+    const prev = prevButtons.get(pad.index) || new Set();
+    const pressed = currentPressed(pad, spareButtons);
+    const rx = pad.axes[2] || 0, ry = pad.axes[3] || 0;
     // The right stick of the pad pushed furthest.
     const rMag2 = rx * rx + ry * ry;
     if (rMag2 > 0.15 * 0.15 && rMag2 >= stickPush) {
@@ -488,6 +496,7 @@ function poll(now) {
       activeSet.add(a);
     }
     prevButtons.set(pad.index, pressed);
+    spareButtons = prev;
   }
   // Let go on every pad: the pointer stops.
   if (!stickPush && stick.at && (stick.x || stick.y) && performance.now() - stick.at > 50) externalStick(0, 0);

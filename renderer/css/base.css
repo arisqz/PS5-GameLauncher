@@ -34,7 +34,7 @@
 /* ------------------------------------------------------------------ */
 :root {
   --ui-scale: 1;
-  --font: "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", "SF Pro Display", system-ui, sans-serif;
+  --font: "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "SF Pro Display", system-ui, sans-serif;
   --text: #ffffff;
   --text-2: rgba(255, 255, 255, 0.72);
   --text-3: rgba(255, 255, 255, 0.5);
@@ -1050,7 +1050,7 @@ html.windowed .boot {
 }
 
 html.font-sst {
-  --font: "SST UI", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --font: "SST UI", "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
   /* Secondary text. The PS5's code says white at 72%, but Windows draws SST
      about a fifth heavier than the PS5 does (stroke 3.2 px against 2.7 px on
      the same letters, measured on the user's two Sound screenshots), and at

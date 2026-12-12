@@ -356,8 +356,8 @@ export async function closeRunningGame(game, { ask = true } = {}) {
 }
 
 /**
- * Resolves when the main process reports the game's window is up, or the
- * launcher has been in the background for a while. cancel() stops watching.
+ * Dismiss Starting when the game shows or exits. The host can keep watching
+ * for a delayed handoff without blocking the UI for its whole grace period.
  */
 function watchGameShown(id) {
   let resolve;
@@ -365,7 +365,18 @@ function watchGameShown(id) {
   // The main process decides (it ignores anti-cheat splash windows), so
   // losing focus to a splash doesn't end the Starting… screen.
   const offStarted = api.on('game:started', (e) => e && e.id === id && done());
+  let exitTimer;
+  const offExit = on('game-exited', (e) => {
+    if (e.id !== id) return;
+    clearTimeout(exitTimer);
+    // Allow two startup polls (450 ms each) for a replacement process.
+    exitTimer = setTimeout(() => {
+      if (!state.running.has(id)) done();
+    }, 1000);
+  });
   function done() {
+    clearTimeout(exitTimer);
+    offExit();
     offStarted();
     resolve();
   }
@@ -377,7 +388,7 @@ function watchGameShown(id) {
  * Game button…): the launch screen fades in out of it.
  */
 export async function launchGame(game, { from = null } = {}) {
-  if (!game || launching) return;
+  if (!game || launching || continuing) return;
   // Owned on Steam but not on this PC: download it instead.
   if (!isInstalled(game)) return startInstall(game);
   if (state.running.has(game.id)) return continueGame(game, { from });
@@ -447,15 +458,26 @@ ${t('You’ll lose any unsaved progress.')}`,
     { closeDelay: 700, onClose: () => dismiss() }
   );
   const shown = watchGameShown(game.id);
+  let timeout;
   try {
     await sleep(650);
-    await api.launch(game.id);
-    const how = await Promise.race([shown.promise.then(() => 'shown'), dismissed.then(() => 'back'), sleep(120000).then(() => 'timeout')]);
+    const result = await api.launch(game.id);
+    // The monitor can find an already-running game during the ripple. In
+    // that case the host switches to it and never sends game:started.
+    if (result && typeof result.continued === 'boolean') {
+      if (!result.continued) throw new Error(t("Can't switch to the game window."));
+      return;
+    }
+    const expired = new Promise((resolve) => {
+      timeout = setTimeout(() => resolve('timeout'), 120000);
+    });
+    const how = await Promise.race([shown.promise.then(() => 'shown'), dismissed.then(() => 'back'), expired]);
     if (how !== 'shown') api.launchCancel().catch(() => {});
   } catch (err) {
     sfx.error();
     pushNotification({ error: true, title: t("Can't start {name}", { name: game.name }), body: String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), icon: 'info', kind: 'game', template: 'A', gameId: game.id });
   } finally {
+    clearTimeout(timeout);
     shown.cancel();
     app.classList.remove('launching');
     ctl.close();

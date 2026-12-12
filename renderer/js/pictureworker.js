@@ -35,6 +35,23 @@ async function tintOf(bmp) {
   return `${Math.round((r / n) * k)}, ${Math.round((g / n) * k)}, ${Math.round((b / n) * k)}`;
 }
 
+// A Response.blob() can keep an entire scroll's encoded art in the browser
+// process until the worker is collected. Stream common formats straight to
+// the decoder and resize the frame before handing it to the page.
+async function decode(res) {
+  const type = (res.headers.get('content-type') || '').split(';')[0].toLowerCase();
+  if (typeof ImageDecoder !== 'function' || !res.body || !/^image\/(jpeg|png|webp)$/.test(type)) {
+    return createImageBitmap(await res.blob());
+  }
+  const decoder = new ImageDecoder({ type, data: res.body, preferAnimation: false });
+  try {
+    const { image } = await decoder.decode({ frameIndex: 0 });
+    return image;
+  } finally {
+    decoder.close();
+  }
+}
+
 self.onmessage = async (e) => {
   const { id, url, width, cover, contain, tint } = e.data;
   try {
@@ -48,21 +65,30 @@ self.onmessage = async (e) => {
     });
     if (alt && !(res && res.ok)) res = await fetch(alt);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    let full = await createImageBitmap(await res.blob());
+    let full = await decode(res);
     let bmp = null;
     try {
       // width: about that wide; cover: [w, h] just big enough to fill that box;
       // contain: [w, h] as big as fits in it. Never larger than the picture is.
+      // VideoFrame (streaming decoder) or ImageBitmap (fallback).
+      const fw = full.displayWidth || full.width;
+      const fh = full.displayHeight || full.height;
       let scale = width
-        ? width / full.width
+        ? width / fw
         : cover
-          ? Math.max(cover[0] / full.width, cover[1] / full.height)
-          : Math.min(contain[0] / full.width, contain[1] / full.height);
+          ? Math.max(cover[0] / fw, cover[1] / fh)
+          : Math.min(contain[0] / fw, contain[1] / fh);
       scale = Math.min(1, scale);
-      if (scale < 1) {
-        const w = Math.max(1, Math.round(full.width * scale));
-        const h = Math.max(1, Math.round(full.height * scale));
-        bmp = await createImageBitmap(full, { resizeWidth: w, resizeHeight: h, resizeQuality: 'high' });
+      // All cover art is horizontally centered. A wide hero behind a
+      // square logo tile only needs the middle third of its pixels.
+      const crop = cover ? Math.min(fw, Math.max(1, Math.round(fh * cover[0] / cover[1]))) : fw;
+      if (scale < 1 || full.displayWidth || crop < fw) {
+        const w = Math.max(1, Math.round(crop * scale));
+        const h = Math.max(1, Math.round(fh * scale));
+        const options = { resizeWidth: w, resizeHeight: h, resizeQuality: 'high' };
+        bmp = crop < fw
+          ? await createImageBitmap(full, Math.floor((fw - crop) / 2), 0, crop, fh, options)
+          : await createImageBitmap(full, options);
         full.close();
         full = null;
       } else {

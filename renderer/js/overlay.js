@@ -86,6 +86,7 @@ async function main() {
 
   // The capture menu (Create button) is the other thing this window shows.
   let capture = null;
+  let captureTimer;
   const closeCapture = () => {
     if (capture) capture.close();
     else api.overlayClosed();
@@ -129,6 +130,9 @@ async function main() {
   };
 
   api.on('overlay:open', (info) => {
+    clearTimeout(captureTimer);
+    clearTimeout(quick.closedTimer);
+    quick.endPrewarm();
     if (info && info.backdrop) showBackdrop(info.backdrop);
     else dropBackdrop();
     if (info && info.mode === 'capture') {
@@ -139,13 +143,12 @@ async function main() {
           onClosed: () => {
             capture = null;
             // After the closing animation, like the quick menu.
-            setTimeout(() => !quick.ctl && !capture && api.overlayClosed(), 280);
+            captureTimer = setTimeout(() => !quick.ctl && !capture && api.overlayClosed(), 280);
           },
         });
       }
       return;
     }
-    quick.endPrewarm();
     if (!quick.ctl) quick.open();
     startClock();
   });
@@ -288,6 +291,9 @@ async function main() {
     dropBackdrop();
     if (capture) capture.close();
     if (quick.ctl) quick.close({ quiet: true });
+    // Already hidden by the host. A delayed close would dismiss a newly opened menu.
+    clearTimeout(captureTimer);
+    clearTimeout(quick.closedTimer);
   });
   api.on('overlay:close', () => {
     if (capture) closeCapture();

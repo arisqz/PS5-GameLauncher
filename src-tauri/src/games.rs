@@ -500,6 +500,7 @@ pub async fn show_launcher(app: &AppHandle, nav: Option<Value>) {
     if !launcher(app).system.focus_window(h).await {
         let _ = win.set_focus();
     }
+    crate::webview2::focus_page(&win);
     if let Some(nav) = nav {
         send(app, "navigate", nav);
     }
@@ -533,6 +534,7 @@ pub fn on_ended(app: &AppHandle, id: &str, minutes: i64) {
         l.games.launch_ended_at.store(now_ms(), Ordering::SeqCst);
         set_cover(app, false);
     }
+    controller::clear_launching(app, id);
     if minutes > 0 {
         library::add_playtime(app, id, minutes);
     }
@@ -665,13 +667,19 @@ pub async fn launch(app: &AppHandle, id: &str) -> Result<Value, String> {
             controller::apply_emulation(&app);
         });
     }
-    library::note_launch(app, id);
-    let g = library::find(app, id).unwrap_or(Value::Null);
     let prefer_direct = truthy(&setting(app, "preferDirect"));
     // Play time, "running" state and returning to the launcher are handled by
     // the game monitor, which also sees games started through Steam / Epic.
-    let result = crate::launcher::launch_game(app, &l.system, &g, prefer_direct).await?;
-    library::save(app); // a direct start may have remembered the game's executable
+    let result = match crate::launcher::launch_game(app, &l.system, &g, prefer_direct).await {
+        Ok(v) => v,
+        Err(e) => {
+            l.monitor.forget_launch(id);
+            controller::clear_launching(app, id);
+            return Err(e);
+        }
+    };
+    // Only a successful handoff counts as a play. This also saves a newly found direct target.
+    library::note_launch(app, id);
     monitor::poke(app, 300);
     let app2 = app.clone();
     let id2 = id.to_string();
@@ -862,6 +870,9 @@ pub async fn close(app: &AppHandle, id: &str, from_overlay: bool) -> bool {
         let h = main_hwnd(app);
         if h != 0 {
             l.system.focus_window(h).await;
+            if let Some(win) = main_window(app) {
+                crate::webview2::focus_page(&win);
+            }
         }
     }
     let r = monitor::close(app, id).await;

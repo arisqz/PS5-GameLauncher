@@ -41,8 +41,13 @@ export function rowHtml(d) {
     case 'info':
       return `${label}<span class="si-value dim">${escapeHtml(t(d.value ?? ''))}</span>`;
     // A card that opens a page of its own (an emulator): a badge, a name over a line, a status.
-    case 'card':
-      return `<span class="ec-badge emu-badge ${d.tone || ''}"><b>${escapeHtml(d.badge || '')}</b></span><span class="ec-text"><span class="ec-name">${escapeHtml(t(d.label))}</span><span class="ec-sub">${escapeHtml(t(d.sub || ''))}</span></span><span class="si-value ${d.valueClass || 'dim'}">${escapeHtml(t(d.value ?? ''))}</span><span class="si-chev">${icon('chevronRight')}</span>`;
+    case 'card': {
+      const logoCls = d.logo ? (d.fullLogo ? ' has-logo full-logo' : ' has-logo') : '';
+      const badgeInner = d.logo
+        ? `<img class="emu-logo" src="${escapeHtml(d.logo)}" alt="${escapeHtml(d.badge || d.label || '')}" decoding="async">`
+        : `<b>${escapeHtml(d.badge || '')}</b>`;
+      return `<span class="ec-badge emu-badge ${d.tone || ''}${logoCls}">${badgeInner}</span><span class="ec-text"><span class="ec-name">${escapeHtml(t(d.label))}</span><span class="ec-sub">${escapeHtml(t(d.sub || ''))}</span></span><span class="si-value ${d.valueClass || 'dim'}">${escapeHtml(t(d.value ?? ''))}</span><span class="si-chev">${icon('chevronRight')}</span>`;
+    }
     case 'drive':
     case 'block':
       return d.html();

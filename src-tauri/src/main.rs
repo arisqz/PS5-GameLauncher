@@ -109,6 +109,9 @@ fn browser_args_for(hardware_acceleration: bool, debug_mode: bool) -> String {
         disable.push_str(&x);
     }
     let mut a = format!("--disable-features={disable} --enable-features=NetworkServiceInProcess2 --autoplay-policy=no-user-gesture-required");
+    // Prefer a smaller V8 heap to retaining the high-water mark of long
+    // Library scrolls. Leave the compositor and image caches alone on wake.
+    a.push_str(" --js-flags=--optimize-for-size");
     if let Some(x) = env("PS5GL_BROWSER_ARGS") {
         a.push(' ');
         a.push_str(&x);

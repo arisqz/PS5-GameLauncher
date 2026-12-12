@@ -470,6 +470,7 @@ function start() {
       achievements.onRunning(list);
     },
     onEnded: (id, minutes) => {
+      if (launchingPad?.id === id) launchingPad = null;
       // It quit while still starting: stop keeping the launcher on top for it. The
       // watch itself goes on for a moment, in case a launcher process handed over.
       if (launchWatchId === id) {
@@ -1224,14 +1225,24 @@ function start() {
       if (note) send('notify', { title: g.name, body: note, icon: 'gamepad', kind: 'game', gameId: g.id });
     }
     setTimeout(applyEmulation, 91000); // it never showed up: back to the usual controller
-    g.lastPlayed = Date.now();
-    g.launchCount = (g.launchCount || 0) + 1;
-    library.save();
     const s = settings.data;
     // Play time, "running" state and returning to the launcher are handled by
     // the game monitor, which also sees games started through Steam / Epic.
-    const result = await launchGame(g, () => monitor.poke(300), { system, preferDirect: !!s.preferDirect });
-    library.save(); // a direct start may have remembered the game's executable
+    let result;
+    try {
+      result = await launchGame(g, () => monitor.poke(300), { system, preferDirect: !!s.preferDirect });
+    } catch (err) {
+      monitor.forgetLaunch(id);
+      if (launchingPad?.id === id) launchingPad = null;
+      applyEmulation();
+      throw err;
+    }
+    const started = library.find(id);
+    if (started) {
+      started.lastPlayed = Date.now();
+      started.launchCount = (started.launchCount || 0) + 1;
+      library.save();
+    }
     monitor.poke(300);
     whenGameShows(id, () => {
       send('game:started', { id });

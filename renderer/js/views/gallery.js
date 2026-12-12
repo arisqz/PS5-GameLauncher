@@ -228,8 +228,8 @@ export class GalleryView {
     releaseMedia(this.grid);
     this.grid.replaceChildren(...this.tileEls);
     clearTimeout(this.staggerTimer);
+    this.grid.classList.remove('stagger');
     if (!keep) {
-      this.grid.classList.remove('stagger');
       void this.grid.offsetWidth;
       this.grid.classList.add('stagger');
       this.staggerTimer = setTimeout(() => this.grid.classList.remove('stagger'), 750);
@@ -633,6 +633,9 @@ export class GalleryView {
       if (this.active) return;
       releaseMedia(this.grid);
       this.grid.replaceChildren();
+      // Keep selection for Back without retaining the detached media tree.
+      this.tileEls = [];
+      if (this.gridNav) this.gridNav.els = [];
     }, 350);
   }
 }

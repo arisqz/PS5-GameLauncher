@@ -1,5 +1,5 @@
 //! The emulators beside the Switch ones (emulators.rs): DuckStation (PS1),
-//! PCSX2 (PS2), RPCS3 (PS3), shadPS4 and Kyty (PS4), Dolphin (GameCube and
+//! PCSX2 (PS2), RPCS3 (PS3), shadPS4 (PS4), Kyty (PS5), Dolphin (GameCube and
 //! Wii) and Cemu (Wii U). The user picks each one's program (or the launcher
 //! finds it on the PC); its games come from the game folders set in the
 //! emulator itself plus folders added in the launcher, and join the library.
@@ -24,8 +24,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// The emulators, in the order their games are scanned (shadPS4 before Kyty:
-/// a PS4 game both can run belongs to shadPS4).
+/// The emulators, in the order their games are scanned.
 pub const IDS: [&str; 7] = ["duckstation", "pcsx2", "rpcs3", "shadps4", "kyty", "dolphin", "cemu"];
 
 pub fn name_of(id: &str) -> &'static str {
@@ -47,7 +46,8 @@ pub fn platform_of(id: &str) -> &'static str {
         "duckstation" => "ps1",
         "pcsx2" => "ps2",
         "rpcs3" => "ps3",
-        "shadps4" | "kyty" => "ps4",
+        "shadps4" => "ps4",
+        "kyty" => "ps5",
         "dolphin" => "gc",
         "cemu" => "wiiu",
         _ => "",

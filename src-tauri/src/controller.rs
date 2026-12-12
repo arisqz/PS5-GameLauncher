@@ -219,6 +219,17 @@ pub fn note_launching(app: &AppHandle, id: &str) {
     *launcher(app).controller.launching_pad.lock().unwrap() = Some((id.to_string(), now_ms() + 90000));
 }
 
+/// Drop a failed or finished game's override during the 90 s startup grace period.
+pub fn clear_launching(app: &AppHandle, id: &str) {
+    let l = launcher(app);
+    let mut pad = l.controller.launching_pad.lock().unwrap();
+    if pad.as_ref().is_some_and(|(game, _)| game == id) {
+        *pad = None;
+        drop(pad);
+        apply_emulation(app);
+    }
+}
+
 pub fn apply_emulation(app: &AppHandle) {
     let l = launcher(app);
     let mode = emulation_for(app);

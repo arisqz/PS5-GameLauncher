@@ -58,7 +58,11 @@ export class LibraryView {
     this.installFilter = 'all';
     this.zone = 'grid';
     this.games = [];
+    this.artwork = new Map();
     this.build();
+    new ResizeObserver(() => {
+      if (this.active) this.scrollToFocus(true);
+    }).observe(this.gridWrap);
     on('games', () => this.active && this.render(true));
     on('running', () => this.active && this.render(true));
     on('downloads', () => this.active && updateTileDownloads(this.grid));
@@ -153,18 +157,28 @@ export class LibraryView {
     return sortGames(list, this.sort);
   }
 
-  render(keep = false) {
-    clearTimeout(this.artworkTimer);
+  render(keep = false, entering = false) {
     const prevId = keep && this.games[this.gridIndex] ? this.games[this.gridIndex].id : null;
     const list = this.list();
-    const sig = `${this.tab}|${this.sort}|${this.source}|${this.installFilter}|${state.settings.tileStyle}|` + list.map((g) => `${g.id}:${g.artVersion}:${g.name}:${g.favorite}:${isRunning(g)}:${isInstalled(g)}`).join(',');
-    if (keep && sig === this.renderSig) return;
-    this.renderSig = sig;
+    const showHidden = this.tab === 'hidden' || state.games.some((g) => g.hidden);
+    const sig = `${this.tab}|${showHidden}|${this.sort}|${this.source}|${this.installFilter}|${state.settings.tileStyle}|` + list.map((g) => `${g.id}:${g.artVersion}:${g.name}:${g.favorite}:${isRunning(g)}:${isInstalled(g)}`).join(',');
     this.games = list;
+    if (keep && sig === this.renderSig) {
+      // The grid can be reused, but the settings, play time and downloads
+      // behind its buttons may have changed while a game page was open.
+      updateTileDownloads(this.grid);
+      if (entering) {
+        this.scrollToFocus(true);
+        this.applyZone();
+      }
+      return;
+    }
+    this.renderSig = sig;
+    this.dropArtwork();
 
     this.tabEls.forEach((el, i) => {
       el.classList.toggle('active', TABS[i].key === this.tab);
-      if (TABS[i].key === 'hidden') el.style.display = state.games.some((g) => g.hidden) || this.tab === 'hidden' ? '' : 'none';
+      if (TABS[i].key === 'hidden') el.style.display = showHidden ? '' : 'none';
     });
     this.filterBtn.classList.toggle('filtered', this.source !== 'all' || this.installFilter !== 'all');
 
@@ -177,7 +191,7 @@ export class LibraryView {
           onclick: () => {
             this.setZone('grid', null, true);
             this.gridNav.set(i);
-            this.openGame(g);
+            this.openGame(this.games[i]);
           },
           onmouseenter: () => {
             if (mouseActive()) {
@@ -189,7 +203,6 @@ export class LibraryView {
         h(
           'div',
           { class: 'lt-art' },
-          tileArt(g),
           h(
             'div',
             { class: 'lt-info' },
@@ -277,12 +290,7 @@ export class LibraryView {
     const row = Math.floor(this.gridNav.index / COLS);
     const rowH = el.offsetHeight + parseFloat(getComputedStyle(this.grid).rowGap || 0);
     const offset = row > 0 ? this.tileEls[(row - 1) * COLS].offsetTop - this.countEl.offsetTop : 0;
-    // Avoid eagerly starting downloads for every row passed during rapid input.
-    clearTimeout(this.artworkTimer);
-    if (instant) this.loadArtworkNearRow(row, rowH);
-    else this.artworkTimer = setTimeout(() => {
-      if (this.active) this.loadArtworkNearRow(row, rowH);
-    }, 140);
+    this.loadArtworkNearRow(row, rowH);
     if (instant) this.grid.style.transition = 'none';
     this.grid.style.transform = `translateY(${-offset}px)`;
     this.el.classList.toggle('grid-scrolled', offset > 0);
@@ -292,19 +300,34 @@ export class LibraryView {
     }
   }
 
+  // Keep the buttons for navigation, but only keep pixels around the visible
+  // rows. Preload the destination before its transform, including a row either
+  // side. The outgoing covers stay through the half-second scroll animation.
   loadArtworkNearRow(row, rowH) {
-    if (rowH <= 0) return;
-    // The grid scrolls via transforms, not native scrolling. Start requests for
-    // its destination explicitly so lazy images cannot wait for a hover/repaint.
-    // Include one row on either side, without eagerly loading the whole library.
-    const firstVisible = Math.max(0, row - 1);
-    const visibleRows = Math.max(1, Math.ceil(this.gridWrap.clientHeight / rowH));
-    const start = Math.max(0, firstVisible - 1) * COLS;
-    const end = Math.min(this.tileEls.length, (firstVisible + visibleRows + 1) * COLS);
+    if (!(rowH > 0)) return;
+    const first = Math.max(0, row - 1);
+    const rows = Math.max(1, Math.ceil(this.gridWrap.clientHeight / rowH));
+    const start = Math.max(0, first - 1) * COLS;
+    const end = Math.min(this.tileEls.length, (first + rows + 1) * COLS);
+    // Holding Down may never let the idle cleanup fire. Keep a little
+    // extra runway behind the current scroll, even in a very large library.
+    this.dropArtwork(start - 4 * COLS, end + 4 * COLS);
     for (let i = start; i < end; i++) {
-      for (const image of this.tileEls[i].querySelectorAll('img[loading="lazy"]')) {
-        image.loading = 'eager';
-      }
+      if (this.artwork.has(i)) continue;
+      const art = tileArt(this.games[i], undefined, false);
+      this.tileEls[i].querySelector('.lt-art').prepend(art);
+      this.artwork.set(i, art);
+    }
+    this.artworkTimer = setTimeout(() => this.dropArtwork(start, end), 650);
+  }
+
+  dropArtwork(start = 0, end = 0) {
+    clearTimeout(this.artworkTimer);
+    for (const [i, art] of this.artwork) {
+      if (i >= start && i < end) continue;
+      art.remove();
+      for (const c of art.querySelectorAll('canvas')) c.width = c.height = 0;
+      this.artwork.delete(i);
     }
   }
 
@@ -540,7 +563,8 @@ export class LibraryView {
 
   /** What Home shows under its Game Library tile: this view's first covers, as it will open. */
   preview(n = 10) {
-    return { games: this.list('game').slice(0, n), total: this.list('game').length, sort: this.sortLabel() };
+    const games = this.list('game');
+    return { games: games.slice(0, n), total: games.length, sort: this.sortLabel() };
   }
 
   /**
@@ -609,16 +633,15 @@ export class LibraryView {
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 10;
     anims.push(this.gridWrap.animate([{ transform: 'none' }, { transform: `translateY(${11.2 * rem}px)` }], { duration: ms, easing: ease, fill: 'forwards' }));
     for (const node of [this.filterBtn, this.el.querySelector('.lib-tabs')]) anims.push(node.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 100, easing: 'linear', fill: 'forwards' }));
-    setTimeout(() => {
-      this.router.back({ morph: true, fromLibrary: true });
-      setTimeout(() => {
-        anims.forEach((a) => a.cancel());
-        this.exiting = false;
-      }, 200);
+    this.exitAnimations = anims;
+    this.exitTimer = setTimeout(() => {
+      // Another view may already have taken over during the reverse animation.
+      if (this.active) this.router.back({ morph: true, fromLibrary: true });
     }, ms);
   }
 
   show(params = {}, dir) {
+    this.finishExit();
     // From Home's tile: no screen change (see playEntry); set before anything measures.
     if (params.fromHome) this.el.classList.add('from-home');
     // Opened some other way: Up from the tabs has no tile to go back to.
@@ -634,12 +657,25 @@ export class LibraryView {
       this.zone = 'grid';
       this.gridNav = null;
     }
-    this.render(keep);
+    clearTimeout(this.artworkTimer);
+    this.render(keep, true);
     if (params.fromHome) this.playEntry(params.fromHome);
   }
 
+  finishExit() {
+    clearTimeout(this.exitTimer);
+    this.exitAnimations?.forEach((a) => a.cancel());
+    this.exitAnimations = null;
+    this.exiting = false;
+  }
+
   hide() {
+    clearTimeout(this.entryTimer);
+    this.el.classList.remove('from-home');
+    clearTimeout(this.exitTimer);
+    if (this.exiting) this.exitTimer = setTimeout(() => this.finishExit(), 200);
     clearTimeout(this.artworkTimer);
+    this.artworkTimer = setTimeout(() => this.dropArtwork(), 500);
     this.active = false;
   }
 }

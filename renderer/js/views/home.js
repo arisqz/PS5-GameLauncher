@@ -267,19 +267,18 @@ export class HomeView {
     // The library preview follows the games (a new sort, artwork).
     if (this.items[this.sel]?.type === 'library') this.renderLibraryPreview();
     if (!force && sig === this.sig) {
+      // Keep game objects current even when Explore or Library has focus.
+      // Preserve special tile identity for the pending Store preview.
+      this.items = items.map((item, i) => item.game ? item : this.items[i]);
       // Data may still have changed (playtime etc.) — refresh hub quietly.
       const cur = this.items[this.sel];
       if (cur && cur.game) {
-        const fresh = items.find((i) => i.key === cur.key);
-        if (fresh) {
-          this.items = items;
-          const g = fresh.game;
-          const hubSig = JSON.stringify([g.name, g.meta, g.art, g.artVersion, g.playtime, g.steamPlaytime, g.lastPlayed, g.steamLastPlayed, g.launchCount, g.favorite, isRunning(g)]);
-          if (hubSig !== this.hubSig) {
-            this.hubSig = hubSig;
-            this.hub.setItem(fresh, { animate: false });
-            this.restoreFocusVisual();
-          }
+        const g = cur.game;
+        const hubSig = JSON.stringify([g.name, g.meta, g.art, g.artVersion, g.playtime, g.steamPlaytime, g.lastPlayed, g.steamLastPlayed, g.launchCount, g.favorite, isRunning(g)]);
+        if (hubSig !== this.hubSig) {
+          this.hubSig = hubSig;
+          this.hub.setItem(cur, { animate: false });
+          this.restoreFocusVisual();
         }
       }
       return;

@@ -15,6 +15,16 @@ pub fn tune<R: Runtime>(win: &WebviewWindow<R>, app_region: bool) {
     let _ = win.with_webview(move |w| unsafe { apply(&w.controller(), app_region) });
 }
 
+/// Restoring a native window doesn't always give keyboard focus to its page.
+pub fn focus_page(win: &WebviewWindow) {
+    let hwnd = crate::games::hwnd_of(win);
+    let _ = win.with_webview(move |w| unsafe {
+        if hwnd != 0 && crate::winapi::foreground_hwnd() == hwnd {
+            let _ = w.controller().MoveFocus(webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+        }
+    });
+}
+
 unsafe fn apply(controller: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller, app_region: bool) {
     let Ok(core) = controller.CoreWebView2() else { return };
     let Ok(settings) = core.Settings() else { return };

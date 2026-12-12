@@ -265,6 +265,10 @@ impl GameMonitor {
         self.state.lock().unwrap().launches.insert(id.to_string(), now_ms());
     }
 
+    pub fn forget_launch(&self, id: &str) {
+        self.state.lock().unwrap().launches.remove(id);
+    }
+
     /// Unknown games count as having anti-cheat (never paused).
     pub fn has_anti_cheat(&self, id: &str) -> bool {
         self.state.lock().unwrap().index.get(id).is_none_or(|e| e.anti_cheat)

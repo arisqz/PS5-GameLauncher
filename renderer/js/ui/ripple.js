@@ -346,7 +346,7 @@ export class Ripple {
       let t = 1000 / 60;
       let splashT = -1;
       const tick = (now) => {
-        const dt = Math.min(100, now - last) * this.rate;
+        const dt = Math.max(0, Math.min(100, now - last)) * this.rate;
         last = now;
         if (splashT < 0) {
           const p = Math.min(1, t / dur);
@@ -363,7 +363,12 @@ export class Ripple {
           if (splashT >= 12000) return (this.raf = 0);
           splashT += dt;
         }
-        this.raf = requestAnimationFrame(tick);
+        // Keep the short ripple at display rate. The slow 12 s zoom only
+        // needs about 60 draws/s, even while a game starts on a 360 Hz PC.
+        if (splashT < 0) this.raf = requestAnimationFrame(tick);
+        else this.splashTimer = setTimeout(() => {
+          this.raf = requestAnimationFrame(tick);
+        }, 15);
       };
       this.raf = requestAnimationFrame(tick);
       this.done = resolve;
@@ -376,6 +381,7 @@ export class Ripple {
   }
 
   stop() {
+    clearTimeout(this.splashTimer);
     if (this.raf) cancelAnimationFrame(this.raf);
     this.raf = 0;
     this.rate = 1;

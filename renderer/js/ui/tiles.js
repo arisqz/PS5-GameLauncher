@@ -93,10 +93,10 @@ function img(src, cls) {
  * 1.2 s at a time (debug mode). `margin`: art shown scaled up (focus, the
  * composite's zoom) keeps its sharpness. Without workers, the <img> above.
  */
-function art(src, cls, { fit = 'cover', margin = 1.1 } = {}) {
+function art(src, cls, { fit = 'cover', margin = 1.1, lazy = true } = {}) {
   if (!picturesSupported()) return img(src, cls);
   const c = h('canvas', { class: cls });
-  fillPicture(c, src, { lazy: true, fit, margin, fallback: () => c.parentNode && c.replaceWith(img(src, cls)) });
+  fillPicture(c, src, { lazy, fit, margin, fallback: () => c.parentNode && c.replaceWith(img(src, cls)) });
   return c;
 }
 
@@ -115,7 +115,7 @@ export function placeholder(game) {
 }
 
 /** Build the artwork element for a game tile according to the tile style. */
-export function tileArt(game, style = state.settings.tileStyle || 'auto') {
+export function tileArt(game, style = state.settings.tileStyle || 'auto', lazy = true) {
   const grid = artUrl(game, 'grid');
   const hero = artUrl(game, 'hero');
   const logo = artUrl(game, 'logo');
@@ -123,8 +123,8 @@ export function tileArt(game, style = state.settings.tileStyle || 'auto') {
   const banner = artUrl(game, 'banner');
 
   const composite = () =>
-    hero && logo ? h('div', { class: 'tile-art composite' }, art(hero, 'ta-bg', { margin: 1.27 }), h('div', { class: 'ta-shade' }), art(logo, 'ta-logo', { fit: 'contain' })) : null;
-  const cover = (src, pos = 'center') => (src ? h('div', { class: `tile-art cover pos-${pos}` }, art(src, 'ta-img')) : null);
+    hero && logo ? h('div', { class: 'tile-art composite' }, art(hero, 'ta-bg', { margin: 1.27, lazy }), h('div', { class: 'ta-shade' }), art(logo, 'ta-logo', { fit: 'contain', lazy })) : null;
+  const cover = (src, pos = 'center') => (src ? h('div', { class: `tile-art cover pos-${pos}` }, art(src, 'ta-img', { lazy })) : null);
 
   const orders = {
     auto: [() => (grid ? cover(grid) : null), composite, () => cover(capsule, 'top'), () => cover(banner), () => cover(hero)],

@@ -56,6 +56,9 @@ fn steam_lang(code: &str) -> &'static str {
         "fr" => "french",
         "es" => "spanish",
         "pt" => "brazilian",
+        "ru" => "russian",
+        "vi" => "vietnamese",
+        "zh" => "schinese",
         _ => "english",
     }
 }

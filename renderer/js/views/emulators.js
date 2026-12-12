@@ -1,4 +1,4 @@
-// Settings › Library › Emulators: a card for each emulator (PlayStation 1-4,
+// Settings › Library › Emulators: a card for each emulator (PlayStation 1-5,
 // GameCube / Wii, Wii U, Switch and Switch 2). A card opens the emulator's
 // own page, with tabs: Overview (its program, system files), Graphics (render
 // scale and the like, written to the emulator's own settings), Controls (which
@@ -27,19 +27,20 @@ const errText = (err) => String((err && err.message) || err).replace(/^Error inv
  * settings in qt-config.ini). players: how many the launcher sets up.
  */
 export const EMULATORS = [
-  { id: 'duckstation', name: 'DuckStation', console: 'PlayStation', badge: 'PS1', tone: 'ps1', family: 'PlayStation', players: 2, url: 'https://www.duckstation.org/', formats: '.cue/.bin, .chd, .pbp, .m3u, .iso, .ecm' },
-  { id: 'pcsx2', name: 'PCSX2', console: 'PlayStation 2', badge: 'PS2', tone: 'ps2', family: 'PlayStation', players: 2, url: 'https://pcsx2.net/', formats: '.iso, .chd, .cso, .zso, .gz, .bin/.cue, .elf' },
-  { id: 'rpcs3', name: 'RPCS3', console: 'PlayStation 3', badge: 'PS3', tone: 'ps3', family: 'PlayStation', players: 4, url: 'https://rpcs3.net/', formats: 'Game folders (PS3_GAME, or installed with USRDIR) and games installed in RPCS3' },
-  { id: 'shadps4', name: 'shadPS4', console: 'PlayStation 4', badge: 'PS4', tone: 'ps4', family: 'PlayStation', players: 0, url: 'https://shadps4.net/', formats: 'Game folders (eboot.bin with sce_sys\\param.sfo)' },
-  { id: 'kyty', name: 'Kyty', console: 'PlayStation 4', badge: 'PS4', tone: 'ps4', family: 'PlayStation', players: 0, url: 'https://github.com/InoriRus/Kyty', formats: 'Game folders (eboot.bin with sce_sys\\param.sfo)' },
-  { id: 'dolphin', name: 'Dolphin', console: 'GameCube and Wii', badge: 'GC · Wii', tone: 'gc', family: 'Nintendo', players: 4, url: 'https://dolphin-emu.org/', formats: '.iso, .rvz, .wbfs, .ciso, .gcz, .wia, .gcm, .dol, .elf, .wad' },
-  { id: 'cemu', name: 'Cemu', console: 'Wii U', badge: 'Wii U', tone: 'wiiu', family: 'Nintendo', players: 0, url: 'https://cemu.info/', formats: '.wua, .wud, .wux, .rpx, game folders (code, content, meta) and games installed in Cemu' },
+  { id: 'duckstation', name: 'DuckStation', console: 'PlayStation', badge: 'PS1', tone: 'ps1', logo: 'media/emulators/duckstation.png', family: 'PlayStation', players: 2, url: 'https://www.duckstation.org/', formats: '.cue/.bin, .chd, .pbp, .m3u, .iso, .ecm' },
+  { id: 'pcsx2', name: 'PCSX2', console: 'PlayStation 2', badge: 'PS2', tone: 'ps2', logo: 'media/emulators/pcsx2.png', family: 'PlayStation', players: 2, url: 'https://pcsx2.net/', formats: '.iso, .chd, .cso, .zso, .gz, .bin/.cue, .elf' },
+  { id: 'rpcs3', name: 'RPCS3', console: 'PlayStation 3', badge: 'PS3', tone: 'ps3', logo: 'media/emulators/rpcs3.svg', fullLogo: true, family: 'PlayStation', players: 4, url: 'https://rpcs3.net/', formats: 'Game folders (PS3_GAME, or installed with USRDIR) and games installed in RPCS3' },
+  { id: 'shadps4', name: 'shadPS4', console: 'PlayStation 4', badge: 'PS4', tone: 'ps4', logo: 'media/emulators/shadps4.png', fullLogo: true, family: 'PlayStation', players: 0, url: 'https://shadps4.net/', formats: 'Game folders (eboot.bin with sce_sys\\param.sfo)' },
+  { id: 'kyty', name: 'Kyty', console: 'PlayStation 5', badge: 'PS5', tone: 'ps5', logo: 'media/emulators/kyty.svg', fullLogo: true, family: 'PlayStation', players: 0, url: 'https://github.com/InoriRus/Kyty', formats: 'Game folders (eboot.bin with sce_sys\\param.sfo)' },
+  { id: 'dolphin', name: 'Dolphin', console: 'GameCube and Wii', badge: 'GC · Wii', tone: 'gc', logo: 'media/emulators/dolphin.svg', family: 'Nintendo', players: 4, url: 'https://dolphin-emu.org/', formats: '.iso, .rvz, .wbfs, .ciso, .gcz, .wia, .gcm, .dol, .elf, .wad' },
+  { id: 'cemu', name: 'Cemu', console: 'Wii U', badge: 'Wii U', tone: 'wiiu', logo: 'media/emulators/cemu.svg', fullLogo: true, family: 'Nintendo', players: 0, url: 'https://cemu.info/', formats: '.wua, .wud, .wux, .rpx, game folders (code, content, meta) and games installed in Cemu' },
   {
     id: 'switch',
     name: 'Switch Emulator',
     console: 'Nintendo Switch',
     badge: 'Switch',
     tone: 'nx',
+    logo: 'media/emulators/switch.png',
     family: 'Nintendo',
     players: 8,
     yuzu: true,
@@ -51,6 +52,7 @@ export const EMULATORS = [
     console: 'Nintendo Switch 2',
     badge: 'Switch 2',
     tone: 'nx2',
+    logo: 'media/emulators/switch2.png',
     family: 'Nintendo',
     players: 8,
     yuzu: true,
@@ -600,6 +602,8 @@ function cardRow(e) {
     sub,
     badge: e.badge,
     tone: e.tone,
+    logo: e.logo,
+    fullLogo: !!e.fullLogo,
     value: s.text,
     valueClass: s.cls,
     run: (el) => openEmulatorPage(e.id, { from: el }),
@@ -670,7 +674,10 @@ export function openEmulatorPage(id, { from = null } = {}) {
   let swapTimer = 0;
 
   const title = h('div', { class: 'sel-title ga-title', text: e.yuzu ? t(e.console) : e.name });
-  const badge = h('div', { class: `emu-badge big ${e.tone}`, html: `<b>${escapeHtml(e.badge)}</b>` });
+  const badge = h('div', {
+    class: `emu-badge big ${e.tone}${e.logo ? (e.fullLogo ? ' has-logo full-logo' : ' has-logo') : ''}`,
+    html: e.logo ? `<img class="emu-logo" src="${escapeHtml(e.logo)}" alt="${escapeHtml(e.badge)}" decoding="async">` : `<b>${escapeHtml(e.badge)}</b>`,
+  });
   const heroName = h('div', { class: 'emu-console' });
   const chips = h('div', { class: 'emu-chips' });
   const heroPath = h('div', { class: 'emu-path' });
@@ -942,7 +949,6 @@ export function openEmulatorPage(id, { from = null } = {}) {
           : t('Games in folders set in {name} come in too. What it reads: {formats}.', { name: e.name, formats: e.formats }),
       },
     ];
-    if (id === 'kyty' && infoOf('shadps4')) rows.push({ type: 'note', label: 'A PS4 game that shadPS4 has too is in the library once, and starts with shadPS4.' });
     if (games.length) {
       rows.push({ type: 'header', label: 'Games' });
       for (const g of games.slice(0, 200)) rows.push({ type: 'info', label: g.name, value: (g.titleId || '').toUpperCase() });

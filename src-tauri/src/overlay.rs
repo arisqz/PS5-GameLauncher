@@ -191,14 +191,6 @@ fn awake_window(win: &WebviewWindow, on: bool) {
     });
 }
 
-/// The keyboard to the page: the window in front isn't enough for WebView2
-/// (Electron's focus() did both).
-fn page_focus(win: &WebviewWindow) {
-    let _ = win.with_webview(|w| unsafe {
-        let _ = w.controller().MoveFocus(webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
-    });
-}
-
 fn awake(app: &AppHandle, on: bool) {
     if let Some(w) = app.get_webview_window(LABEL) {
         awake_window(&w, on);
@@ -232,6 +224,9 @@ pub async fn popup(app: &AppHandle, n: Value) {
     }
     if !o.toast_shown.load(Ordering::SeqCst) {
         let (rect, _) = target_rect(app).await;
+        if visible(app) {
+            return; // the menu took over while the helper was answering
+        }
         let _ = win.set_ignore_cursor_events(true);
         winapi::show_topmost_at(games::hwnd_of(&win), rect);
         o.toast_shown.store(true, Ordering::SeqCst);
@@ -270,9 +265,13 @@ pub async fn show(app: &AppHandle, info: Value) {
     let Some(win) = window(app).await else { return };
     let l = launcher(app);
     let o = state(app);
-    if o.visible.load(Ordering::SeqCst) {
+    if o.visible.swap(true, Ordering::SeqCst) {
         return;
     }
+    // A close, a game exit or navigation can arrive during any helper call.
+    // An older show must never bring a hidden window back or reclaim focus.
+    let token = o.focus_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    let current = || visible(app) && o.focus_gen.load(Ordering::SeqCst) == token;
     *o.mode.lock().unwrap() = info["mode"].as_str().filter(|m| !m.is_empty()).unwrap_or("menu").to_string();
     games::set_sleep(app, false);
     awake(app, true);
@@ -282,8 +281,10 @@ pub async fn show(app: &AppHandle, info: Value) {
     let _ = win.set_ignore_cursor_events(false);
     o.leaving.store(false, Ordering::SeqCst);
     o.covered.store(false, Ordering::SeqCst);
-    o.visible.store(true, Ordering::SeqCst);
     let (mut rect, mut prev) = target_rect(app).await;
+    if !current() {
+        return;
+    }
     let hwnd = games::hwnd_of(&win);
     // Opened again while an exclusive-fullscreen game is still on its way
     // back from the last menu (this window may still be up, and the game not
@@ -332,6 +333,9 @@ pub async fn show(app: &AppHandle, info: Value) {
         } else {
             None
         };
+        if !current() {
+            return;
+        }
         if let Some(f) = &fresh {
             *o.picture.lock().unwrap() = Some((g, f.clone()));
         }
@@ -350,6 +354,9 @@ pub async fn show(app: &AppHandle, info: Value) {
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
+    }
+    if !current() {
+        return;
     }
     winapi::show_topmost_at(hwnd, rect);
     winapi::move_top(hwnd);
@@ -371,11 +378,14 @@ pub async fn show(app: &AppHandle, info: Value) {
     // Take focus so the game stops reacting to input while the menu is open
     // (games read the controller only while they are the foreground window).
     // Fullscreen games sometimes take it straight back, so keep claiming it.
-    if !l.system.focus_window(hwnd).await {
+    let focused = l.system.focus_window(hwnd).await;
+    if !current() {
+        return;
+    }
+    if !focused {
         let _ = win.set_focus();
     }
-    page_focus(&win);
-    let token = o.focus_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    crate::webview2::focus_page(&win);
     if exclusive {
         let app = app.clone();
         tauri::async_runtime::spawn(async move { keep_game_down(&app, token).await });
@@ -389,11 +399,14 @@ pub async fn show(app: &AppHandle, info: Value) {
                 return;
             }
             let fg = l.system.foreground().await;
-            if visible(&app) && fg.is_some_and(|f| f["hwnd"].as_i64() != Some(hwnd as i64)) {
+            if visible(&app) && state(&app).focus_gen.load(Ordering::SeqCst) == token && fg.is_some_and(|f| f["hwnd"].as_i64() != Some(hwnd as i64)) {
                 l.system.focus_window(hwnd).await;
+                if state(&app).focus_gen.load(Ordering::SeqCst) != token {
+                    return;
+                }
                 winapi::move_top(hwnd);
                 if let Some(w) = app.get_webview_window(LABEL) {
-                    page_focus(&w);
+                    crate::webview2::focus_page(&w);
                 }
             }
         }
@@ -532,7 +545,7 @@ pub fn release_focus(app: &AppHandle) {
 
 /// Ask the overlay page to play its closing animation (it calls hide_now after).
 pub fn request_close(app: &AppHandle) {
-    if !visible(app) {
+    if !visible(app) || leaving(app) {
         return;
     }
     send_to(app, LABEL, "overlay:close", Value::Null);
@@ -549,13 +562,14 @@ pub fn request_close(app: &AppHandle) {
 pub async fn hide_now(app: &AppHandle, restore_focus: bool) {
     let l = launcher(app);
     let o = state(app);
+    // A late second "closed" must not invalidate an exclusive return already in progress.
+    if !o.visible.swap(false, Ordering::SeqCst) {
+        return;
+    }
     let gen = o.hide_gen.fetch_add(1, Ordering::SeqCst) + 1;
     o.leaving.store(false, Ordering::SeqCst);
     o.covered.store(false, Ordering::SeqCst);
     let Some(win) = app.get_webview_window(LABEL) else { return };
-    if !o.visible.swap(false, Ordering::SeqCst) {
-        return;
-    }
     o.focus_gen.fetch_add(1, Ordering::SeqCst);
     {
         let sys = l.system.clone();
@@ -572,6 +586,9 @@ pub async fn hide_now(app: &AppHandle, restore_focus: bool) {
         o.returned_at.store(now_ms(), Ordering::SeqCst);
         // Resume a paused game before it gets focus back.
         on_visibility(app, false).await;
+        if o.hide_gen.load(Ordering::SeqCst) != gen {
+            return;
+        }
         l.system.focus_window_onto(g as isize, rect).await;
         for _ in 0..30 {
             if winapi::foreground_hwnd() == g as isize && !winapi::is_iconic(g as isize) {
@@ -612,9 +629,9 @@ pub async fn hide_now(app: &AppHandle, restore_focus: bool) {
         awake(app, false);
     }
     // Resume a paused game before it gets focus back.
-    on_visibility(app, false).await;
     let prev = o.prev_foreground.lock().unwrap().take().filter(|h| *h as isize != games::hwnd_of(&win));
-    if restore_focus {
+    on_visibility(app, false).await;
+    if restore_focus && o.hide_gen.load(Ordering::SeqCst) == gen {
         if let Some(h) = prev {
             l.system.focus_window(h as isize).await;
         }

@@ -37,7 +37,7 @@ import { t, language } from '../i18n.js';
 /* Data                                                                */
 /* ------------------------------------------------------------------ */
 
-const STEAM_LANG = { de: 'german', fr: 'french', es: 'spanish', pt: 'brazilian' };
+const STEAM_LANG = { de: 'german', fr: 'french', es: 'spanish', pt: 'brazilian', ru: 'russian', vi: 'vietnamese', zh: 'schinese' };
 const lang = () => STEAM_LANG[language()] || 'english';
 const errText = (e) => String((e && e.message) || e || '').replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 

@@ -11,6 +11,17 @@ const layers = [...root.querySelectorAll('.hero-layer')];
 let active = 0;
 let current = null;
 let currentBlur = false;
+let currentImage = null;
+let resizeTimer;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    if (!current || !currentImage || state.asleep) return;
+    const width = window.innerWidth * (window.devicePixelRatio || 1);
+    if (Math.abs(width - currentImage.width) < currentImage.width * 0.1) return;
+    heroBg.set(current, { blur: currentBlur, still: currentImage.still, resize: true });
+  }, 250);
+});
 let token = 0;
 const tintCache = new Map();
 // The picture's colour, on the scrim that uses it: set on #app (inherited) it
@@ -210,7 +221,7 @@ function show(pic, url, my, { blur, still, dir = 0 }) {
   if (wipeRun) {
     wipeRun.rate = 2;
     if (wipeQueued && wipeQueued.pic !== pic) releasePic(wipeQueued.pic);
-    wipeQueued = { pic, go: () => my === token && show(pic, url, my, { blur, still, dir }) };
+    wipeQueued = { pic, go: () => my === token ? show(pic, url, my, { blur, still, dir }) : releasePic(pic) };
     return;
   }
   const tint = tintCache.get(url);
@@ -288,6 +299,7 @@ function releasePic(el) {
 }
 
 function clearLayer(l) {
+  l.classList.remove('drifting');
   l.querySelectorAll('video').forEach(stopVideo);
   l.querySelectorAll('canvas').forEach((c) => {
     c.width = 0;
@@ -369,10 +381,11 @@ export const heroBg = {
    * backgrounds stand still). dir: Home's sideways move, wiped in as the PS5
    * does (see startWipe).
    */
-  async set(url, { blur = false, video = false, poster = null, still = false, keepStage = false, dir = 0 } = {}) {
+  async set(url, { blur = false, video = false, poster = null, still = false, keepStage = false, dir = 0, resize = false } = {}) {
     blur = !!blur;
     if (!keepStage) showStage(false);
-    if (url === current && blur === currentBlur) return;
+    if (!resize && url === current && blur === currentBlur) return;
+    currentImage = url && !video ? { still, width: window.innerWidth * (window.devicePixelRatio || 1) } : null;
     current = url;
     currentBlur = blur;
     const my = ++token;
@@ -410,9 +423,9 @@ export const heroBg = {
     // here, it was decoded twice and scaled on the main thread: a 40-55 ms
     // frame after every move on Home.) The way below is the fallback.
     let pic = null;
-    const ready = await preparePicture(url, { width: window.innerWidth * Math.min(window.devicePixelRatio || 1, 2) * 1.12, tint: !tintCache.has(url) });
+    const ready = await preparePicture(url, { width: window.innerWidth * Math.min(window.devicePixelRatio || 1, 2) * 1.12, tint: !tintCache.has(url), wanted: () => my === token });
     if (my !== token) {
-      if (ready) ready.bmp.close();
+      if (ready && ready !== 'skipped') ready.bmp.close();
       return;
     }
     if (ready) {
@@ -426,10 +439,16 @@ export const heroBg = {
       const img = await load(url);
       if (my !== token) return;
       if (!img) {
+        if (resize) return;
+        // A missing file must neither pin the old bitmap nor prevent a retry.
+        current = null;
         cancelWipe();
         layers.forEach((l) => l.classList.remove('show'));
         root.classList.remove('has-image');
         background.setVisible(true);
+        setTimeout(() => {
+          if (my === token) layers.forEach(clearLayer);
+        }, 900);
         return;
       }
       if (!tintCache.has(url)) tintCache.set(url, await extractTint(img));

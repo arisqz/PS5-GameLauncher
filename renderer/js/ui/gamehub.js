@@ -10,6 +10,7 @@ import { launchGame, gameOptions, isRunning } from './gameactions.js';
 import { addGameFolder, addGameFiles, showGameLocation } from './filebrowser.js';
 import { screenshotViewer, infoDialog } from './dialogs.js';
 import { tileArt } from './tiles.js';
+import { preparePicture } from './pictures.js';
 import { sliderHtml, setSlider, dragSlider } from './slider.js';
 import { sys, mediaCommand, mediaPosition, seekLocal, selectSession, appName, fmtTime } from '../system.js';
 import { t, language } from '../i18n.js';
@@ -31,7 +32,11 @@ const decodedLogos = new Map(); // url → Promise<ImageBitmap | null>
 
 function decodeLogo(url) {
   let p = decodedLogos.get(url);
-  if (!p) {
+  if (p) {
+    // Reusing a logo moves it to the back of the eviction queue.
+    decodedLogos.delete(url);
+    decodedLogos.set(url, p);
+  } else {
     const attempt = (src) => {
       const img = new Image();
       img.src = src;
@@ -45,13 +50,19 @@ function decodeLogo(url) {
         });
       });
     };
-    p = attempt(url).catch(() => {
-      const alt = window.appFallbackUrl ? window.appFallbackUrl(url) : null;
-      return alt ? attempt(alt).catch(() => null) : null;
+    p = preparePicture(url, { contain: [1000, 360] }).then((ready) => {
+      if (ready) return ready.bmp;
+      return attempt(url).catch(() => {
+        const alt = window.appFallbackUrl ? window.appFallbackUrl(url) : null;
+        return alt ? attempt(alt).catch(() => null) : null;
+      });
+    });
+    p.then((bmp) => {
+      if (!bmp && decodedLogos.get(url) === p) decodedLogos.delete(url);
     });
     decodedLogos.set(url, p);
-    // A few dozen at most (about 1.4 MB each).
-    if (decodedLogos.size > 40) {
+    // Room for the default Home row and a few recent game pages.
+    if (decodedLogos.size > 16) {
       const old = decodedLogos.keys().next().value;
       decodedLogos.get(old).then((b) => b && b.close());
       decodedLogos.delete(old);
@@ -74,7 +85,7 @@ on('sleep', (asleep) => {
 function logoImage(url, name) {
   const wrap = h('div', { class: 'hub-logo-slot' });
   decodeLogo(url).then((bmp) => {
-    if (!wrap.parentNode) return;
+    if (!wrap.isConnected) return;
     let el;
     try {
       el = h('canvas', { class: 'hub-logo', title: name });
@@ -90,10 +101,12 @@ function logoImage(url, name) {
 }
 
 /** Decode these logos in idle time, so selecting their games shows them at once. */
+let warmGeneration = 0;
 export function warmLogos(urls) {
-  const todo = urls.filter((u) => u && !decodedLogos.has(u));
+  const generation = ++warmGeneration;
+  const todo = urls.filter(Boolean).slice(0, 12).filter((u) => !decodedLogos.has(u));
   const next = () => {
-    if (state.asleep) return;
+    if (state.asleep || generation !== warmGeneration) return;
     const u = todo.shift();
     if (!u) return;
     decodeLogo(u).finally(() => (window.requestIdleCallback || setTimeout)(next));

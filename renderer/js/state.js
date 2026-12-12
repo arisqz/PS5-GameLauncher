@@ -164,8 +164,8 @@ export function playtimeOf(g) {
 }
 
 // Emulated consoles: the badge on a game, and the console's name.
-const PLATFORM_LABELS = { switch: 'SWITCH', switch2: 'SWITCH 2', ps1: 'PS1', ps2: 'PS2', ps3: 'PS3', ps4: 'PS4', gc: 'GAMECUBE', wii: 'WII', wiiu: 'WII U' };
-const CONSOLE_NAMES = { ps1: 'PlayStation', ps2: 'PlayStation 2', ps3: 'PlayStation 3', ps4: 'PlayStation 4', gc: 'Nintendo GameCube', wii: 'Wii', wiiu: 'Wii U' };
+const PLATFORM_LABELS = { switch: 'SWITCH', switch2: 'SWITCH 2', ps1: 'PS1', ps2: 'PS2', ps3: 'PS3', ps4: 'PS4', ps5: 'PS5', gc: 'GAMECUBE', wii: 'WII', wiiu: 'WII U' };
+const CONSOLE_NAMES = { ps1: 'PlayStation', ps2: 'PlayStation 2', ps3: 'PlayStation 3', ps4: 'PlayStation 4', ps5: 'PlayStation 5', gc: 'Nintendo GameCube', wii: 'Wii', wiiu: 'Wii U' };
 
 export function sourceLabel(g) {
   if (g.source === 'steam') return 'STEAM';

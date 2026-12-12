@@ -190,7 +190,12 @@ export class QuickMenu {
       setTimeout(() => !this.ctl && pollMedia(), 2500);
       document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && !this.ctl && pollMedia());
     }
-    on('running', () => this.ctl && !this.customizing && !this.panel && this.refreshBar());
+    on('running', () => {
+      if (!this.ctl) return;
+      if (this.panelIs('game') && this.panel.item.game?.id !== currentGame()?.id) this.closePanel();
+      if (!this.customizing && !this.panel) this.refreshBar();
+      if (!this.panel) this.renderCards(false);
+    });
     on('settings', (k) => (k === null || k === 'qmHidden') && this.ctl && !this.customizing && !this.panel && this.refreshBar());
     on('notifications', () => this.ctl && this.updateBadge());
     // Per-game settings (controller) changed from a menu: show them in the open panel.
@@ -345,10 +350,11 @@ export class QuickMenu {
   }
 
   refreshBar() {
-    const ids = this.barItems().map((x) => x.id).join(',');
-    if (ids === this.items.map((x) => x.id).join(',')) return;
-    this.items = this.barItems();
-    this.renderBar();
+    const next = this.barItems();
+    if (next.length === this.items.length && next.every((it, i) => it.id === this.items[i].id && it.game?.id === this.items[i].game?.id)) return;
+    const focus = this.items[this.barNav.index]?.id;
+    this.items = next;
+    this.renderBar(focus);
   }
 
   /* ------------------------------ customize ------------------------------ */
@@ -661,7 +667,7 @@ export class QuickMenu {
     const m = sys.media;
     const st = party.state;
     const p = inCall() ? `${st.channel.id}|${st.members.map((x) => `${x.id}${x.speaking ? '*' : ''}`).join(',')}` : 'no-party';
-    return (m && m.active ? `${m.app}|${m.key}|${m.status}|${sys.artKey}` : 'none') + '|' + p + '|' + activeDownloads().map((d) => d.appid).join(',') + '|' + (state.lastCapture ? state.lastCapture.time : '');
+    return (currentGame()?.id || '') + '|' + (m && m.active ? `${m.app}|${m.key}|${m.status}|${sys.artKey}` : 'none') + '|' + p + '|' + activeDownloads().map((d) => d.appid).join(',') + '|' + (state.lastCapture ? state.lastCapture.time : '');
   }
 
   /** quiet: no sound (prewarm). */
@@ -1159,6 +1165,7 @@ export class QuickMenu {
     this.dismissPanelEl(this.panel.el);
     this.panel = null;
     this.zone = 'bar';
+    this.refreshBar();
     sfx.back();
     this.setPanelOpen(false);
     this.applyFocus();
@@ -2447,6 +2454,7 @@ export class QuickMenu {
   closePanelQuiet() {
     this.dismissPanelEl(this.panel.el);
     this.panel = null;
+    if (!this.customizing) this.refreshBar();
     this.setPanelOpen(false);
     this.applyFocus();
   }
