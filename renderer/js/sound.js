@@ -10,6 +10,47 @@ let sfxBus = null;
 let reverb = null;
 let enabled = true;
 let volume = 0.6;
+const EXTRA_AUDIO_PREFIX = 'builtin:extra-audio-';
+const audioAssetUrl = (file) => new URL(`../sounds/generated/${file}`, import.meta.url);
+let availableAudio;
+export function generatedAudioAvailable() {
+  return availableAudio ??= fetch(audioAssetUrl('pack.json')).then((res) => res.ok ? res.json() : null).then((pack) => pack?.version === 1).catch(() => false);
+}
+const EXTRA_MUSIC=[['classic','Classic'],['azure','Azure'],['pulse','Pulse'],['crystal','Crystal'],['retro','Retro'],['minimal','Minimal']];
+export const EXTRA_NAV=[
+  ['windows','Default'],['classic','Classic'],['silk','Silk'],['click','Click'],
+  ['glass','Glass'],['orbit','Orbit'],['console_soft','Console Soft'],
+  ['console_digital','Console Digital'],['velvet','Velvet'],['mist','Mist'],
+  ['ripple','Ripple'],['muted','Muted'],
+];
+const navKeys=new Set(['move','tick','tab','slider','type','kbMove','kbPanel']);
+const navBuffers=new Map();
+let extraNav='windows', lastExtraNav=-Infinity;
+function extraCue(id){
+  if(id==='windows'||id==='muted'||!EXTRA_NAV.some(([key])=>key===id))return null;
+  if(!navBuffers.has(id)){
+    const file=id==='classic'?'classic_select.ogg':`nav_${id}.ogg`;
+    const pending=generatedAudioAvailable().then((available) => available ? loadBuffer(EXTRA_AUDIO_PREFIX+'nav',file) : null).catch(()=>{navBuffers.delete(id);return null;});
+    navBuffers.set(id,pending);
+    pending.then(buffer=>{if(buffer&&navBuffers.get(id)===pending)navBuffers.set(id,buffer);});
+  }
+  return navBuffers.get(id);
+}
+export async function previewExtraNav(id){
+  if(!enabled||!volume)return;
+  const buffer=await extraCue(id);
+  if(buffer&&enabled&&volume&&extraNav===id)playBuffer(buffer,.45);
+}
+function playExtraNav(key){
+  if(!navKeys.has(key)||extraNav==='windows')return false;
+  if(!enabled||!volume||extraNav==='muted')return true;
+  const buffer=navBuffers.get(extraNav);
+  if(!buffer||typeof buffer.then==='function')return false;
+  const now=performance.now();
+  if(now-lastExtraNav>=70){lastExtraNav=now;playBuffer(buffer,.45);}
+  return true;
+}
+
 /**
  * The audio graph mixes at the output device's rate, and every decoded sound is
  * kept at it. A device set to 96 or 192 kHz made that 2-4 times the memory
@@ -214,6 +255,11 @@ const ps5Fallback = new Map();
 async function loadBuffer(id, file) {
   // A release's copy has the PS5's large sounds as Ogg Opus (pack.json's
   // "encoded": WAV name -> file, scripts/release-assets.js).
+  if(id.startsWith(EXTRA_AUDIO_PREFIX)){
+    const res = await fetch(audioAssetUrl(file));
+    if(!res.ok)throw new Error(file);
+    return ensure().decodeAudioData(await res.arrayBuffer());
+  }
   if (id.startsWith('builtin:')) {
     const m = await ps5Sounds();
     if (m && m.encoded && m.encoded[file]) file = m.encoded[file];
@@ -426,7 +472,11 @@ const PS5_THEMES = [
 /** The installed packs, after the PS5's own when this copy has them. */
 export async function withBuiltinPacks(list) {
   const m = await ps5Sounds();
-  if (!m) return list;
+  const extraTracks = (await generatedAudioAvailable() ? EXTRA_MUSIC : []).map(([id,name])=>{
+    const file=`music_${id}.ogg`;
+    return {id:EXTRA_AUDIO_PREFIX+'music-'+id,name:name,author:'Synthesized',builtin:true,music:true,files:[file],musicFile:file,gainDb:-3.74};
+  });
+  if (!m) return [...list,...extraTracks];
   const files = [...m.ui, ...Object.values(m.boot || {})];
   const out = PS5_THEMES.filter(([, , pre]) => !pre || files.includes(`${pre}focus_move.wav`)).map(([id, name, pre]) => ({
     id: `builtin:${id}`,
@@ -441,7 +491,7 @@ export async function withBuiltinPacks(list) {
   }));
   const home = m.music && m.music.home;
   if (home) out.push({ id: PS5_MUSIC, name: 'PlayStation 5', author: 'PS5 system', builtin: true, music: true, files: [home.file], musicFile: home.file, loop: home, gainDb: home.gainDb });
-  return [...out, ...list];
+  return [...out, ...list, ...extraTracks];
 }
 
 let lastMove = 0;
@@ -700,6 +750,7 @@ for (const [key, fn] of Object.entries(sfx)) {
     }
     inSfx++;
     try {
+      if(playExtraNav(key))return;
       return fn.apply(this, args);
     } finally {
       inSfx--;
@@ -712,6 +763,9 @@ export function configureSound(s) {
   configureHaptics(s);
   enabled = uiSounds !== false;
   volume = Math.max(0, Math.min(1, (uiVolume ?? 60) / 100));
+  const next=EXTRA_NAV.some(([id])=>id===s.navigationTone)?s.navigationTone:'windows';
+  if(next!==extraNav){extraNav=next;lastExtraNav=-Infinity;}
+  if(enabled&&volume)extraCue(extraNav);
   if (sfxBus) sfxBus.gain.setTargetAtTime(volume, ctx.currentTime, 0.05);
 }
 

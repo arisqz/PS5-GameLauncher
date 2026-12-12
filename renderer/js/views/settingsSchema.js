@@ -9,7 +9,7 @@ import { ytdlp, loadYtdlp } from '../thememusic.js';
 import { AVATARS } from '../ui/avatar.js';
 import { guideCategory } from './guide.js';
 import { openSoundStore } from './soundstore.js';
-import { withBuiltinPacks } from '../sound.js';
+import { withBuiltinPacks, EXTRA_NAV, previewExtraNav, generatedAudioAvailable } from '../sound.js';
 import { update, loadUpdate, checkUpdate, downloadUpdate, installUpdate, updateStatus } from '../updates.js';
 import { exploreBackgroundList } from '../ps5media.js';
 import { APPEARANCES, appearance, designBannerOn } from '../appearance.js';
@@ -540,6 +540,22 @@ function packChoiceItems(kind) {
   const items = music
     ? [onOff('ambient', 'Home Screen Music', 'Play background music while you’re in the launcher.'), { type: 'range', key: 'ambientVolume', label: 'Music Volume', min: 0, max: 100, step: 5, unit: '%' }]
     : [onOff('uiSounds', 'Sound Effects', 'Play sounds when you move around and select items.'), { type: 'range', key: 'uiVolume', label: 'Interface Volume', min: 0, max: 100, step: 5, unit: '%' }];
+  if(!music){
+    const currentNav=()=>EXTRA_NAV.find(([id])=>id===state.settings.navigationTone)||EXTRA_NAV[0];
+    items.push({
+      type:'action',icon:'volume',label:'Navigation Sound',value:currentNav()[1],
+      run:async el=>{
+        const choices = (await generatedAudioAvailable()) ? EXTRA_NAV : EXTRA_NAV.filter(([id]) => id === "windows" || id === "muted");
+        const [current]=currentNav();
+        const choice=await optionsMenu({title:'Navigation Sound',anchor:el,
+          index:Math.max(0, choices.findIndex(([id])=>id===current)),
+          items:choices.map(([id,label])=>({id,label,checked:id===current}))});
+        if(!choice)return;
+        if(choice.id!==current)await setSetting('navigationTone',choice.id);
+        await previewExtraNav(choice.id);
+      },
+    });
+  }
   if (packList === null) {
     items.push({ type: 'header', label: 'Looking for sound themes', busy: true });
     return items;

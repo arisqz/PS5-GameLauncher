@@ -106,6 +106,7 @@ const DEFAULT_SETTINGS = {
   // Sound themes (deckthemes.com audio packs): installed pack ids, or null for the built-in sounds
   soundPack: null,
   musicPack: null,
+  navigationTone: 'windows',
   // Notifications
   notifPopups: true,
   notifPreview: true,

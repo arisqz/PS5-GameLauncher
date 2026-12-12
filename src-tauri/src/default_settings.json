@@ -55,6 +55,7 @@
   "designBanner": true,
   "soundPack": null,
   "musicPack": null,
+  "navigationTone": "windows",
   "notifPopups": true,
   "notifPreview": true,
   "notifDuration": "default",
