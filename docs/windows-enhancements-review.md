@@ -20,16 +20,18 @@ Windows runtime testing before merging.
   15 UI languages (native review needed for new translations), theme music
   crossfades, and optional menu audio.
 
-## Optional locally generated menu audio
+## Included synthesized menu audio
 
-Use Python 3 with NumPy and SciPy, plus FFmpeg with libvorbis on PATH:
+Six background tracks and ten navigation sounds are included under
+renderer/sounds/generated. Existing sounds are still the default. To verify
+the published sounds without replacing them, use Python 3 with NumPy and
+SciPy plus FFmpeg with libvorbis on PATH:
 
-    python scripts/generate-menu-audio.py
+    python scripts/generate-menu-audio.py --output regenerated-menu-audio
 
 The script synthesizes six background tracks and ten navigation tones, then
-writes a local manifest. No downloaded or recorded audio is required. Run it
-before building if you want those sounds in a local build. The existing sounds
-remain the default. Generated audio files are not tracked by Git.
+writes a local manifest. No downloaded or recorded audio is required.
+Use a separate directory, as shown, for reproduction checks.
 
 ## Optional original startup audio
 
@@ -42,3 +44,9 @@ upstream Releases page and the folder containing the built launcher:
 This verifies the ZIP hash and copies only the three startup files and the
 original loop and gain metadata. It does not fetch, embed, or redistribute
 the original system audio.
+
+## Updates
+
+The official updater and release source are unchanged. Automatic update
+checks default to on for new profiles. Existing installations keep their
+saved setting; change it under Settings > System > System Software.

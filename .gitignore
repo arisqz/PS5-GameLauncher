@@ -45,6 +45,3 @@ renderer/media/ps5boot/
 # Local tools and notes - not published
 simulate/
 docs/ps5-parity.md
-
-# Optional synthesized menu audio, generated from source for local testing.
-renderer/sounds/generated/

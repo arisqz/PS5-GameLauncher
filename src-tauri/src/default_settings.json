@@ -33,7 +33,7 @@
   "reduceMotion": false,
   "prompts": "auto",
   "vibration": true,
-  "autoUpdateCheck": false,
+  "autoUpdateCheck": true,
   "steamAchievements": true,
   "launchAtStartup": false,
   "coldBoot": true,

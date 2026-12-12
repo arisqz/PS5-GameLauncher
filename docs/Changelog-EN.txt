@@ -1,9 +1,10 @@
 REVIEW NOTE
-The changelog below describes the separate Enhanced Windows build. This PR
-contains source only: it keeps the upstream updater and does not include an
-EXE or bundled audio. The review guide documents how to reproduce the
-optional audio locally. Results for the separate Windows build are not a
-Windows test of this PR merged into current main.
+The changelog below describes the separate Enhanced Windows build. The PR
+preserves the official updater, with automatic update checks enabled by
+default on new profiles, and includes the optional synthesized menu audio.
+It does not include an EXE or original PS5 audio. The review guide shows
+how to prepare the original startup audio locally. The Windows build
+results below do not cover this PR merged into current main.
 
 PS5 GameLauncher Custom Edition
 Windows changelog compared with the original 2.0.0 release
