@@ -625,16 +625,16 @@ async fn close_pid(app: &AppHandle, id: &str, pid: u32) {
     let t0 = std::time::Instant::now();
     let image = if crate::debug::on() { path_of(app, pid).await } else { String::new() };
     // A paused game can't react to the close request.
-    let _ = sys.request("resume", json!({ "pid": pid }), 8000).await;
-    let asked = sys.request("closeWindows", json!({ "pid": pid }), 8000).await.ok().and_then(|v| v.as_i64());
+    let _ = sys.request("resume", json!({ "pid": pid }), 1500).await;
+    let asked = sys.request("closeWindows", json!({ "pid": pid }), 1500).await.ok().and_then(|v| v.as_i64());
     let gone = || async move {
         tauri::async_runtime::spawn_blocking(move || !crate::winapi::processes().iter().any(|(p, _, _)| *p == pid))
             .await
             .unwrap_or(false)
     };
     let mut closed = false;
-    for _ in 0..10 {
-        tokio::time::sleep(Duration::from_millis(500)).await;
+    for _ in 0..3 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
         if gone().await {
             closed = true;
             break;

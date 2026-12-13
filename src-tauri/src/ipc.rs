@@ -1169,6 +1169,22 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             }
             Ok(json!({ "fullscreen": w.is_fullscreen().unwrap_or(false) }))
         }
+        "display:project" => {
+            use std::os::windows::process::CommandExt;
+            let flag = match arg_str(&args, 0).as_str() {
+                "internal" => "/internal",
+                "external" => "/external",
+                "clone" => "/clone",
+                "extend" => "/extend",
+                _ => return Ok(json!(false)),
+            };
+            let ok = std::process::Command::new("DisplaySwitch.exe")
+                .arg(flag)
+                .creation_flags(0x0800_0000)
+                .spawn()
+                .is_ok();
+            Ok(json!(ok))
+        }
         "power:action" => {
             use std::os::windows::process::CommandExt;
             let run = |cmd: &str, a: &[&str]| {

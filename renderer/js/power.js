@@ -9,7 +9,7 @@
 
 import { api } from './state.js';
 import { confirmDialog } from './ui/dialogs.js';
-import { sfx } from './sound.js';
+import { sfx, themeHold } from './sound.js';
 
 const ask = (title, message, label, fn, quietYes = false) => async () => {
   if (await confirmDialog({ title, message, confirmLabel: label, danger: true, quietYes })) fn();
@@ -41,7 +41,33 @@ export function watchWake(fn) {
 }
 
 /** Asks first, as both Exit Launcher entries do. */
-export const askExit = ask('Exit the launcher?', '', 'Exit', exitLauncher, true);
+async function playPowerVideoAndRun(kind, beforePower) {
+  themeHold(true);
+  const wrap = document.createElement('div');
+  wrap.className = 'ps5-power-video-overlay';
+  const vid = document.createElement('video');
+  vid.src = 'media/ps5boot/shutdown.mp4';
+  vid.autoplay = true;
+  vid.playsInline = true;
+  vid.preload = 'auto';
+  wrap.appendChild(vid);
+  document.body.appendChild(wrap);
+  requestAnimationFrame(() => wrap.classList.add('show'));
+  await new Promise((resolve) => {
+    let done = false;
+    const finish = () => { if (!done) { done = true; resolve(); } };
+    vid.addEventListener('ended', finish, { once: true });
+    vid.addEventListener('error', finish, { once: true });
+    setTimeout(finish, 6500);
+    const p = vid.play();
+    if (p && p.catch) p.catch(() => { vid.muted = true; vid.play().catch(finish); });
+  });
+  try { if (beforePower) beforePower(); } catch {}
+  try { await api.power(kind); } catch {}
+  if (kind === 'sleep') { wrap.remove(); themeHold(false); }
+}
+
+export const askExit = exitLauncher;
 
 /** The options: { id, label, desc, icon, run }. `close` runs first for the quick menu's own close. */
 export function powerOptions({ close = () => {} } = {}) {
@@ -51,28 +77,28 @@ export function powerOptions({ close = () => {} } = {}) {
       icon: 'rest',
       label: 'Enter Sleep Mode',
       desc: 'Pause your games and apps, and pick up where you left off. Don’t unplug the power cord while your PC is asleep.',
-      run: () => (close(), api.power('sleep')),
+      run: () => playPowerVideoAndRun('sleep', close),
     },
     {
       id: 'shutdown',
       icon: 'powerOff',
       label: 'Turn Off PC',
       desc: 'Close all games and apps, and turn off your PC. Select this before unplugging the power cord.',
-      run: ask('Turn off the PC?', 'Unsaved work in other apps will be lost.', 'Turn Off', () => api.power('shutdown')),
+      run: () => playPowerVideoAndRun('shutdown', close),
     },
     {
       id: 'restart',
       icon: 'restart',
       label: 'Restart PC',
       desc: 'Close all games and apps, and restart your PC.',
-      run: ask('Restart the PC?', 'Unsaved work in other apps will be lost.', 'Restart', () => api.power('restart')),
+      run: () => playPowerVideoAndRun('restart', close),
     },
     {
       id: 'exit',
       icon: 'exit',
       label: 'Exit Launcher',
       desc: 'Close the launcher and go back to the Windows desktop.',
-      run: askExit,
+      run: () => (close(), exitLauncher()),
     },
     {
       id: 'minimize',

@@ -1203,3 +1203,55 @@ body.asleep *::after,
   33.333% { inset: calc(var(--fx-at-y) + var(--fx-press-in)) calc(var(--fx-at-x) + var(--fx-press-in)); animation-timing-function: linear(0 0%, 0.1898 4.17%, 0.3466 8.33%, 0.4755 12.5%, 0.5811 16.67%, 0.6671 20.83%, 0.7369 25%, 0.7933 29.17%, 0.8385 33.33%, 0.8746 37.5%, 0.9033 41.67%, 0.9259 45.83%, 0.9437 50%, 0.9575 54.17%, 0.9682 58.33%, 0.9764 62.5%, 0.9827 66.67%, 0.9874 70.83%, 0.9909 75%, 0.9935 79.17%, 0.9954 83.33%, 0.9968 87.5%, 0.9978 91.67%, 0.9985 95.83%, 1 100%); }
   100% { inset: var(--fx-at-y) var(--fx-at-x); }
 }
+
+.ps5-power-video-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  background: #000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+.ps5-power-video-overlay.show {
+  opacity: 1;
+}
+.ps5-power-video-overlay video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+.badge.tt-platform {
+  background: transparent;
+  padding: 0;
+  height: 3.0rem;
+  margin-right: 0.4rem;
+  border-radius: 0.4rem;
+}
+.badge.tt-platform img {
+  height: 100%;
+  width: auto;
+  max-width: 8.5rem;
+  object-fit: contain;
+  display: block;
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.6));
+}
+.lt-badge.lt-platform {
+  background: transparent;
+  padding: 0;
+  height: 2.7rem;
+  margin-right: 0.4rem;
+  display: inline-flex;
+  align-items: center;
+}
+.lt-badge.lt-platform img {
+  height: 100%;
+  width: auto;
+  max-width: 7.5rem;
+  object-fit: contain;
+  display: block;
+  filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.7));
+}

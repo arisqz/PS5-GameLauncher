@@ -2,7 +2,7 @@
 
 import { h, escapeHtml, clamp, timeAgo, bump } from '../util.js';
 import { icon, ps5Icon } from '../icons.js';
-import { state, on, api, artUrl, sortGames, gamesIn, setSetting, lastActive, emit, currentGame, activeDownloads, findGame, isInstalled } from '../state.js';
+import { state, on, api, artUrl, sortGames, gamesIn, setSetting, lastActive, emit, currentGame, activeDownloads, findGame, isInstalled, refreshRunning, setClosing } from '../state.js';
 import { sfx } from '../sound.js';
 import { mouseActive, connectedPads } from '../input.js';
 import { mountOverlay, FocusList, topOverlay } from '../ui/overlay.js';
@@ -2027,24 +2027,31 @@ export class QuickMenu {
   }
 
   async closeGame(g) {
-    const ok = await confirmDialog({ title: t('Close {name}?', { name: g.name }), message: 'You’ll lose any unsaved progress.', confirmLabel: 'Close Game', danger: true });
-    if (!ok) return;
     if (this.overlay) {
-      // The launcher hides this window itself once the home screen is in
-      // front of the game; closing first would hand focus back to the game.
-      // The answer can come late (hidden, this window is frozen until it
-      // shows again), so only this menu closes, never the next one.
       const ctl = this.ctl;
-      try {
-        await api.closeGame(g.id);
-      } catch {}
+      try { await api.closeGame(g.id); } catch {}
+      await refreshRunning();
       if (this.ctl === ctl) this.close();
       return;
     }
     this.close();
+    setClosing(g.id, true);
     try {
-      await api.closeGame(g.id);
-    } catch {}
+      try { await api.closeGame(g.id); } catch {}
+      await refreshRunning();
+      const t0 = performance.now();
+      let nextRetry = t0 + 900;
+      while (state.running.has(g.id) && performance.now() < t0 + 8000) {
+        if (performance.now() >= nextRetry) {
+          try { await api.closeGame(g.id); } catch {}
+          nextRetry = performance.now() + 1500;
+        }
+        await new Promise((r) => setTimeout(r, 60));
+        await refreshRunning();
+      }
+    } finally {
+      setClosing(g.id, false);
+    }
   }
 
   bluetoothPanel() {
@@ -2175,7 +2182,35 @@ export class QuickMenu {
 
   displayPanel() {
     const s = () => state.settings;
-    const rows = [];
+    const rows = [
+      {
+        icon: 'display',
+        label: 'Monitors',
+        chevron: true,
+        value: () => {
+          const m = localStorage.getItem('ps5.displayMode');
+          return { internal: 'PC Screen Only', external: 'Second Screen Only', clone: 'Duplicate', extend: 'Extend' }[m] || '';
+        },
+        run: async (el) => {
+          const modes = [
+            { value: 'internal', label: 'PC Screen Only' },
+            { value: 'external', label: 'Second Screen Only' },
+            { value: 'clone', label: 'Duplicate' },
+            { value: 'extend', label: 'Extend' },
+          ];
+          const cur = localStorage.getItem('ps5.displayMode') || '';
+          const choice = await optionsMenu({
+            title: 'Monitors',
+            anchor: el,
+            index: Math.max(0, modes.findIndex((m) => m.value === cur)),
+            items: modes.map((m) => ({ ...m, checked: m.value === cur })),
+          });
+          if (!choice) return;
+          localStorage.setItem('ps5.displayMode', choice.value);
+          try { await api.displayProject(choice.value); } catch {}
+        },
+      },
+    ];
     if (sys.displays === null) {
       rows.push({ icon: 'sun', label: 'Brightness', value: 'Checking…' });
     } else if (sys.displays.length) {

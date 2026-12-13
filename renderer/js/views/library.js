@@ -3,12 +3,12 @@
 
 import { h, escapeHtml, bump, clamp } from '../util.js';
 import { icon } from '../icons.js';
-import { state, on, gamesIn, sortGames, api, setSetting, sourceLabel, isInstalled } from '../state.js';
+import { state, on, gamesIn, sortGames, api, setSetting, sourceLabel, isInstalled, platformForGame, getCollections, createCollection, deleteCollection, renameCollection } from '../state.js';
 import { sfx } from '../sound.js';
 import { rumble, mouseActive } from '../input.js';
 import { FocusList } from '../ui/overlay.js';
 import { tileArt } from '../ui/tiles.js';
-import { optionsMenu, filterPanel } from '../ui/dialogs.js';
+import { optionsMenu, filterPanel, textDialog, confirmDialog } from '../ui/dialogs.js';
 import { gameOptions, isRunning, launchGame } from '../ui/gameactions.js';
 import { addGamesMenu } from '../ui/gamehub.js';
 import { tileDownload, updateTileDownloads } from '../ui/downloads.js';
@@ -52,10 +52,13 @@ export class LibraryView {
     this.router = router;
     this.name = 'library';
     this.usesHero = false;
-    this.tab = 'game';
+    const savedTab = (() => { try { return localStorage.getItem('ps5.lib.tab') || 'game'; } catch { return 'game'; } })();
+    const savedSrc = (() => { try { return localStorage.getItem('ps5.lib.source') || 'all'; } catch { return 'all'; } })();
+    const savedInst = (() => { try { return localStorage.getItem('ps5.lib.installFilter') || 'all'; } catch { return 'all'; } })();
+    this.tab = savedTab;
     this.sort = SORTS.some((s) => s.value === state.settings.librarySort) ? state.settings.librarySort : 'recent';
-    this.source = 'all';
-    this.installFilter = 'all';
+    this.source = SOURCES.some((s) => s.value === savedSrc) ? savedSrc : 'all';
+    this.installFilter = INSTALL_FILTERS.some((f) => f.value === savedInst) ? savedInst : 'all';
     this.zone = 'grid';
     this.games = [];
     this.artwork = new Map();
@@ -63,26 +66,91 @@ export class LibraryView {
     new ResizeObserver(() => {
       if (this.active) this.scrollToFocus(true);
     }).observe(this.gridWrap);
+    on('collections', () => { this.rebuildTabs(); if (this.active) this.render(true); });
     on('games', () => this.active && this.render(true));
     on('running', () => this.active && this.render(true));
     on('downloads', () => this.active && updateTileDownloads(this.grid));
     on('settings', (k) => (k === 'tileStyle' || k === null) && this.active && this.render(true));
   }
 
-  build() {
-    this.tabEls = TABS.map((tab, i) =>
-      h('button', {
+  allTabs() {
+    return [
+      { key: 'game', label: 'Your Collection' },
+      { key: 'favorites', label: 'Favorites' },
+      { key: 'media', label: 'Media' },
+      ...getCollections().map((c) => ({ key: c.id, label: c.name, raw: true })),
+      { key: 'hidden', label: 'Hidden' },
+      { key: '__create_col__', label: '+ Create Collection', action: true },
+    ];
+  }
+
+  rebuildTabs() {
+    this.tabsList = this.allTabs();
+    if (!this.tabsList.some((x) => !x.action && x.key === this.tab)) this.tab = 'game';
+    this.tabEls = this.tabsList.map((tab, i) => {
+      const lbl = tab.raw ? tab.label : (tab.key === '__create_col__' ? `+ ${t('Create Collection')}` : t(tab.label));
+      return h('button', {
         class: 'lib-tab fx',
-        'aria-label': t(tab.label),
-        html: `<span class="lib-tab-name">${escapeHtml(t(tab.label))}</span><span class="lib-tab-name sel" aria-hidden="true">${escapeHtml(t(tab.label))}</span>`,
+        'aria-label': lbl,
+        html: `<span class="lib-tab-name">${escapeHtml(lbl)}</span><span class="lib-tab-name sel" aria-hidden="true">${escapeHtml(lbl)}</span>`,
         onclick: () => {
+          if (tab.action) { this.promptCreateCollection(); return; }
           this.setZone('tabs', i, true, 'mouse');
-          this.setTab(TABS[i].key);
+          this.setTab(tab.key);
         },
         onmouseenter: () => mouseActive() && this.setZone('tabs', i, true, 'mouse'),
-      })
-    );
+        oncontextmenu: (e) => {
+          if (!tab.key.startsWith('col_')) return;
+          e.preventDefault();
+          this.setZone('tabs', i, true, 'mouse');
+          this.openCollectionMenu(tab.key, e.currentTarget);
+        },
+      });
+    });
     this.tabNav = new FocusList(this.tabEls);
+    if (this.tabsNavEl) this.tabsNavEl.replaceChildren(...this.tabEls);
+  }
+
+  async openCollectionMenu(colId, anchor) {
+    const col = getCollections().find((c) => c.id === colId);
+    if (!col) return;
+    const act = await optionsMenu({
+      title: col.name,
+      anchor,
+      items: [
+        { value: 'rename', label: 'Rename Collection', icon: 'edit' },
+        { value: 'delete', label: 'Delete Collection', icon: 'trash', danger: true },
+      ],
+    });
+    if (!act) return;
+    if (act.value === 'rename') {
+      const nm = await textDialog({ title: 'Rename Collection', value: col.name, capitalize: true });
+      if (nm && nm.trim()) renameCollection(col.id, nm);
+    } else if (act.value === 'delete') {
+      const ok = await confirmDialog({ title: t('Delete {name}?', { name: col.name }), confirmLabel: 'Delete', danger: true });
+      if (ok) {
+        if (this.tab === col.id) this.setTab('game');
+        deleteCollection(col.id);
+      }
+    }
+  }
+
+  async promptCreateCollection() {
+    sfx.select();
+    const name = await textDialog({ title: 'Create Collection', placeholder: t('Collection name'), capitalize: true });
+    if (!name || !name.trim()) return;
+    const col = createCollection(name);
+    if (col) {
+      this.rebuildTabs();
+      this.setTab(col.id);
+      const idx = this.tabsList.findIndex((x) => x.key === col.id);
+      if (idx >= 0) this.tabNav.set(idx, { silent: true });
+    }
+  }
+
+  build() {
+    this.tabsNavEl = h('nav', { class: 'lib-tabs' });
+    this.rebuildTabs();
 
     this.filterBtn = h('button', {
       class: 'lib-filter fx',
@@ -123,7 +191,7 @@ export class LibraryView {
         h('div', { class: 'lib-badge', html: icon('psLibrary') }),
         h('div', { class: 'lib-title', text: t('Game Library') })
       ),
-      h('nav', { class: 'lib-tabs' }, ...this.tabEls),
+      this.tabsNavEl,
       this.filterBtn,
       this.gridWrap,
       this.empty
@@ -137,7 +205,11 @@ export class LibraryView {
     let list;
     if (tab === 'favorites') list = state.games.filter((g) => g.favorite);
     else if (tab === 'hidden') list = state.games.filter((g) => g.hidden);
-    else list = gamesIn(tab);
+    else if (tab && tab.startsWith('col_')) {
+      const col = getCollections().find((c) => c.id === tab);
+      const ids = new Set(col && Array.isArray(col.gameIds) ? col.gameIds : []);
+      list = state.games.filter((g) => ids.has(g.id));
+    } else list = gamesIn(tab);
     if (this.installFilter !== 'all') list = list.filter((g) => isInstalled(g) === (this.installFilter === 'installed'));
     if (this.source !== 'all') {
       list = list.filter((g) => {
@@ -161,7 +233,7 @@ export class LibraryView {
     const prevId = keep && this.games[this.gridIndex] ? this.games[this.gridIndex].id : null;
     const list = this.list();
     const showHidden = this.tab === 'hidden' || state.games.some((g) => g.hidden);
-    const sig = `${this.tab}|${showHidden}|${this.sort}|${this.source}|${this.installFilter}|${state.settings.tileStyle}|` + list.map((g) => `${g.id}:${g.artVersion}:${g.name}:${g.favorite}:${isRunning(g)}:${isInstalled(g)}`).join(',');
+    const sig = `${this.tab}|${showHidden}|${this.sort}|${this.source}|${this.installFilter}|${state.settings.tileStyle}|` + list.map((g) => `${g.id}:${g.artVersion}:${g.name}:${g.favorite}:${isRunning(g)}:${isInstalled(g)}:${platformForGame(g).key}`).join(',');
     this.games = list;
     if (keep && sig === this.renderSig) {
       // The grid can be reused, but the settings, play time and downloads
@@ -176,9 +248,12 @@ export class LibraryView {
     this.renderSig = sig;
     this.dropArtwork();
 
+    const tabsList = this.tabsList || this.allTabs();
     this.tabEls.forEach((el, i) => {
-      el.classList.toggle('active', TABS[i].key === this.tab);
-      if (TABS[i].key === 'hidden') el.style.display = showHidden ? '' : 'none';
+      const tab = tabsList[i];
+      if (!tab) return;
+      el.classList.toggle('active', !tab.action && tab.key === this.tab);
+      if (tab.key === 'hidden') el.style.display = showHidden ? '' : 'none';
     });
     this.filterBtn.classList.toggle('filtered', this.source !== 'all' || this.installFilter !== 'all');
 
@@ -206,7 +281,7 @@ export class LibraryView {
           h(
             'div',
             { class: 'lt-info' },
-            h('span', { class: 'lt-badge', text: sourceLabel(g) }),
+            h('span', { class: 'lt-badge lt-platform', html: `<img src="${platformForGame(g).icon}" alt="${escapeHtml(platformForGame(g).label)}">` }),
             h('span', { class: 'lt-name', text: g.name })
           ),
           g.favorite ? h('div', { class: 'lt-fav', html: icon('starFill') }) : null,
@@ -258,18 +333,21 @@ export class LibraryView {
     }
 
     this.empty.style.display = n ? 'none' : '';
+    const isCol = this.tab && this.tab.startsWith('col_');
     this.empty.innerHTML = n
       ? ''
-      : `<div class="le-icon">${icon(this.tab === 'favorites' ? 'star' : this.tab === 'media' ? 'music' : 'library')}</div>
+      : `<div class="le-icon">${icon(this.tab === 'favorites' ? 'star' : this.tab === 'media' ? 'music' : isCol ? 'folder' : 'library')}</div>
          <div class="le-title">${escapeHtml(t(
-           this.tab === 'favorites' ? 'No favorites yet' : this.tab === 'media' ? 'No media apps' : this.tab === 'hidden' ? 'Nothing hidden' : this.source !== 'all' ? 'No games from this source' : 'Your library is empty'
+           this.tab === 'favorites' ? 'No favorites yet' : this.tab === 'media' ? 'No media apps' : this.tab === 'hidden' ? 'Nothing hidden' : isCol ? 'No games in this collection' : this.source !== 'all' ? 'No games from this source' : 'Your library is empty'
          ))}</div>
          <div class="le-text">${escapeHtml(t(
            this.tab === 'favorites'
              ? 'Press Favorite on any game to pin it here.'
              : this.tab === 'media'
                ? 'Use Options › Move to Media on any entry.'
-               : 'Add a folder of game shortcuts or scan Steam and Epic Games.'
+               : isCol
+                 ? 'Use Options › Add to Collection on any game.'
+                 : 'Add a folder of game shortcuts or scan Steam and Epic Games.'
          ))}</div>`;
     this.scrollToFocus(true);
     this.applyZone();
@@ -333,8 +411,10 @@ export class LibraryView {
 
   /** sound: 'tab' (L1 / R1, a click, as Home's Games / Media), or null when the caller already played one. */
   setTab(key, sound = 'tab') {
+    if (key === '__create_col__') { this.promptCreateCollection(); return; }
     if (key === this.tab) return;
     this.tab = key;
+    try { localStorage.setItem('ps5.lib.tab', key); } catch {}
     if (sound) sfx[sound]();
     this.gridNav = null;
     this.render();
@@ -373,8 +453,9 @@ export class LibraryView {
   }
 
   focusActiveTab() {
+    const tabsList = this.tabsList || this.allTabs();
     this.tabNav.set(
-      TABS.findIndex((t) => t.key === this.tab),
+      Math.max(0, tabsList.findIndex((x) => !x.action && x.key === this.tab)),
       { silent: true }
     );
     this.setZone('tabs');
@@ -440,6 +521,7 @@ export class LibraryView {
             const choice = await optionsMenu({ anchor: el, index: SOURCES.findIndex((s) => s.value === this.source), items: SOURCES.map((s) => ({ ...s, checked: s.value === this.source })) });
             if (choice && choice.value !== this.source) {
               this.source = choice.value;
+              try { localStorage.setItem('ps5.lib.source', this.source); } catch {}
               this.render();
             }
           },
@@ -452,6 +534,7 @@ export class LibraryView {
             const choice = await optionsMenu({ anchor: el, index: INSTALL_FILTERS.findIndex((f) => f.value === this.installFilter), items: INSTALL_FILTERS.map((f) => ({ ...f, checked: f.value === this.installFilter })) });
             if (choice && choice.value !== this.installFilter) {
               this.installFilter = choice.value;
+              try { localStorage.setItem('ps5.lib.installFilter', this.installFilter); } catch {}
               this.render();
             }
           },
@@ -463,11 +546,28 @@ export class LibraryView {
           run: () => {
             this.source = 'all';
             this.installFilter = 'all';
+            try { localStorage.setItem('ps5.lib.source', 'all'); localStorage.setItem('ps5.lib.installFilter', 'all'); } catch {}
             this.render();
           },
         },
         { type: 'divider' },
         { type: 'value', label: 'Add Games', run: (el, close) => addGamesMenu(el, close) },
+        { type: 'value', label: 'Create Collection', run: async (el, close) => { close(); await this.promptCreateCollection(); } },
+        ...(getCollections().length ? [{ type: 'value', label: 'Manage Collections…', run: async (el, close) => {
+          close();
+          const cols = getCollections();
+          const pick = await optionsMenu({ title: 'Manage Collections', anchor: this.filterBtn, items: cols.map((c) => ({ value: c.id, label: c.name })) });
+          if (pick) await this.openCollectionMenu(pick.value, this.filterBtn);
+        } }] : []),
+        ...(this.tab && this.tab.startsWith('col_') ? [
+          { type: 'value', label: 'Rename Collection', run: async (el, close) => {
+            close();
+            const cur = getCollections().find((c) => c.id === this.tab);
+            const nm = await textDialog({ title: 'Rename Collection', value: cur ? cur.name : '', capitalize: true });
+            if (nm && nm.trim()) renameCollection(this.tab, nm);
+          } },
+          { type: 'button', label: 'Delete Collection', run: (el, close) => { const id = this.tab; this.setTab('game'); deleteCollection(id); close(); } },
+        ] : []),
       ],
     });
   }
@@ -477,9 +577,10 @@ export class LibraryView {
     if ((action === 'l1' || action === 'r1') && this.zone === 'tabs' && this.tabsByPad) return true;
     if (action === 'l1' || action === 'r1') {
       const ni = this.visibleTabIndex(action === 'l1' ? -1 : 1);
-      if (ni >= 0 && ni < this.tabEls.length) {
+      const tabsList = this.tabsList || this.allTabs();
+      if (ni >= 0 && ni < this.tabEls.length && !tabsList[ni].action) {
         this.tabNav.set(ni, { silent: true });
-        this.setTab(TABS[ni].key);
+        this.setTab(tabsList[ni].key);
         // Left quietly on the tab row by an empty tab: back to the covers once there are some.
         if (this.zone === 'tabs' && !this.tabsRing && this.games.length) this.setZone('grid', null, true, 'auto');
       } else sfx.bump();
@@ -493,12 +594,21 @@ export class LibraryView {
       }
       if (action === 'left' || action === 'right') {
         const ni = this.visibleTabIndex(action === 'left' ? -1 : 1);
+        const tabsList = this.tabsList || this.allTabs();
         if (ni >= 0 && ni < this.tabEls.length) {
           this.tabNav.set(ni);
           sfx.move();
-          this.setTab(TABS[ni].key, null);
+          if (!tabsList[ni].action) this.setTab(tabsList[ni].key, null);
         } else sfx.bump();
-      } else if (action === 'confirm') this.setTab(TABS[this.tabNav.index].key);
+      } else if (action === 'confirm') {
+        const tabsList = this.tabsList || this.allTabs();
+        const chosen = tabsList[this.tabNav.index];
+        if (chosen) this.setTab(chosen.key);
+      } else if (action === 'options') {
+        const tabsList = this.tabsList || this.allTabs();
+        const chosen = tabsList[this.tabNav.index];
+        if (chosen && chosen.key.startsWith('col_')) this.openCollectionMenu(chosen.key, this.tabNav.current);
+      }
       else if (action === 'down') {
         if (this.games.length) this.setZone('grid');
         else this.setZone('filter');
@@ -648,10 +758,12 @@ export class LibraryView {
     else if (dir !== 'back' && dir !== 'same') this.entryFrom = null;
     this.active = true;
     const keep = dir === 'back' || !!params.keep;
-    if (params.tab && params.tab !== this.tab && TABS.some((tab) => tab.key === params.tab)) this.tab = params.tab;
+    this.rebuildTabs();
+    const tabsList = this.tabsList || this.allTabs();
+    if (params.tab && params.tab !== this.tab && tabsList.some((tab) => !tab.action && tab.key === params.tab)) this.tab = params.tab;
     if (params.sort && SORTS.some((s) => s.value === params.sort)) this.sort = params.sort;
     if (!keep || params.tab) {
-      this.tabNav.set(Math.max(0, TABS.findIndex((tab) => tab.key === this.tab)), { silent: true });
+      this.tabNav.set(Math.max(0, tabsList.findIndex((tab) => !tab.action && tab.key === this.tab)), { silent: true });
     }
     if (!keep) {
       this.zone = 'grid';

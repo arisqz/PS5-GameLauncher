@@ -212,6 +212,45 @@ export class HubPanel {
 
   /* ---------------------------------------------------------------- */
 
+  syncGameInPlace(g) {
+    if (!this.item || this.item.type !== 'game' || !this.item.game || this.item.game.id !== g.id) return false;
+    this.item = { ...this.item, game: g };
+    if (this.dlMode !== 'play') return false;
+    const running = isRunning(g);
+    const stats = this.main.querySelector('.hub-stats');
+    if (stats) {
+      let pill = stats.querySelector('.pill.running');
+      if (running && !pill) stats.prepend(h('div', { class: 'pill running', html: `<i class="dot"></i>${escapeHtml(t('Running'))}` }));
+      else if (!running && pill) pill.remove();
+      const pt = playtimeOf(g);
+      const ptSpan = stats.querySelector('.hub-pt span');
+      if (pt && ptSpan) ptSpan.textContent = fmtPlaytime(pt);
+    }
+    const btn = this.actions && this.actions.els && this.actions.els[0];
+    if (btn) {
+      const label = running ? 'Continue' : 'Play';
+      const text = t(label);
+      const span = btn.querySelector('span');
+      if (span && span.textContent !== text) span.textContent = text;
+      btn.title = text;
+      if (this.actionDefs && this.actionDefs[0]) {
+        this.actionDefs[0].label = label;
+        this.actionDefs[0].run = (el) => launchGame(findGame(g.id) || g, { from: el });
+      }
+    }
+    const prog = this.cardsTrack.querySelector('.card-progress');
+    if (prog) {
+      const pt = playtimeOf(g);
+      const b = prog.querySelectorAll('.stats3 b');
+      if (b.length === 3) {
+        b[0].textContent = pt ? fmtPlaytime(pt) : '—';
+        b[1].textContent = lastActive(g) ? shortAgo(lastActive(g)) : '—';
+        b[2].textContent = String(g.launchCount || 0);
+      }
+    }
+    return true;
+  }
+
   buildGame(g) {
     const logo = artUrl(g, 'logo');
     const desc = (g.meta && g.meta.description) || '';
@@ -224,7 +263,7 @@ export class HubPanel {
       h(
         'div',
         { class: 'hub-stats' },
-        running ? h('div', { class: 'pill running', html: `<i class="dot"></i>Running` }) : null,
+        running ? h('div', { class: 'pill running', html: `<i class="dot"></i>${escapeHtml(t('Running'))}` }) : null,
         isInstalled(g) ? null : h('div', { class: 'pill', html: `${icon('download')}<span>${escapeHtml(t('Not installed'))}</span>` }),
         pt ? h('div', { class: 'pill hub-pt', html: `${icon('clock')}<span>${fmtPlaytime(pt)}</span>` }) : null
       )

@@ -3,7 +3,7 @@
 
 import { h, debounce, bump, replayClass, sleep } from '../util.js';
 import { icon } from '../icons.js';
-import { state, on, emit, homeGames, gamesIn, artUrl, sourceLabel, api } from '../state.js';
+import { state, on, emit, homeGames, gamesIn, artUrl, sourceLabel, api, platformForGame } from '../state.js';
 import { sfx } from '../sound.js';
 import { rumble, mouseActive } from '../input.js';
 import { FocusList } from '../ui/overlay.js';
@@ -261,11 +261,20 @@ export class HomeView {
     const prevKey = selectedKey ?? this.items[this.sel]?.key;
     const items = this.buildItems();
     const sig =
-      items.map((i) => `${i.key}|${i.game ? `${i.game.artVersion}|${i.game.name}|${isRunning(i.game)}` : ''}`).join(',') +
+      items.map((i) => `${i.key}|${i.game ? `${i.game.artVersion}|${i.game.name}` : ''}`).join(',') +
       state.settings.tileStyle +
       (this.tab === 'media' && sys.media && sys.media.active ? `|${sys.media.app}|${sys.media.key}|${sys.artKey}` : '');
     // The library preview follows the games (a new sort, artwork).
     if (this.items[this.sel]?.type === 'library') this.renderLibraryPreview();
+    for (const it of items) {
+      if (!it.game) continue;
+      const el = this.tileEls.get(it.key);
+      if (!el) continue;
+      const on = isRunning(it.game);
+      const badge = el.querySelector('.tile-running');
+      if (on && !badge) el.append(h('div', { class: 'tile-running' }));
+      else if (!on && badge) badge.remove();
+    }
     if (!force && sig === this.sig) {
       // Keep game objects current even when Explore or Library has focus.
       // Preserve special tile identity for the pending Store preview.
@@ -274,11 +283,14 @@ export class HomeView {
       const cur = this.items[this.sel];
       if (cur && cur.game) {
         const g = cur.game;
-        const hubSig = JSON.stringify([g.name, g.meta, g.art, g.artVersion, g.playtime, g.steamPlaytime, g.lastPlayed, g.steamLastPlayed, g.launchCount, g.favorite, isRunning(g)]);
+        const hubSig = JSON.stringify([g.name, g.meta, g.art, g.artVersion, g.favorite, platformForGame(g).key]);
+        this.updateTitle(false);
         if (hubSig !== this.hubSig) {
           this.hubSig = hubSig;
           this.hub.setItem(cur, { animate: false });
           this.restoreFocusVisual();
+        } else {
+          this.hub.syncGameInPlace(g);
         }
       }
       return;
@@ -294,6 +306,7 @@ export class HomeView {
     const cur = this.items[this.sel];
     this.hub.setItem(cur, { animate: cur && cur.key !== this.hubKey });
     this.hubKey = cur && cur.key;
+    this.hubSig = cur && cur.game ? JSON.stringify([cur.game.name, cur.game.meta, cur.game.art, cur.game.artVersion, cur.game.favorite, platformForGame(cur.game).key]) : null;
     if (this.zone === 'cards' && !this.hub.hasCards()) this.zone = 'actions';
     this.syncLibrary();
     this.restoreFocusVisual();
@@ -309,7 +322,7 @@ export class HomeView {
     const frag = document.createDocumentFragment();
     this.items.forEach((it, i) => {
       const sig = it.game
-        ? `${it.game.artVersion}|${it.game.name}|${state.settings.tileStyle}|${isRunning(it.game)}`
+        ? `${it.game.artVersion}|${it.game.name}|${state.settings.tileStyle}`
         : it.type === 'nowplaying'
           ? `np|${sys.artKey}`
           : it.type;
@@ -410,7 +423,10 @@ export class HomeView {
     if (it) {
       // A game: its name alone, as on the PS5 (no store tag).
       // Where it's from, after its name.
-      if (it.type === 'game') html = `<span class="tt-name"></span><span class="badge">${sourceLabel(it.game)}</span>`;
+      if (it.type === 'game') {
+        const plat = platformForGame(it.game);
+        html = `<span class="badge tt-platform"><img class="tt-platform-icon" src="${plat.icon}" alt="${plat.label}"></span><span class="tt-name"></span>`;
+      }
       else if (it.type === 'nowplaying') html = `<span class="badge">${t('NOW PLAYING')}</span><span class="tt-name"></span>`;
       else html = '<span class="tt-name"></span>';
     }
@@ -476,6 +492,7 @@ export class HomeView {
     const cur = this.items[i];
     this.hub.setItem(cur);
     this.hubKey = cur.key;
+    this.hubSig = cur && cur.game ? JSON.stringify([cur.game.name, cur.game.meta, cur.game.art, cur.game.artVersion, cur.game.favorite, platformForGame(cur.game).key]) : null;
     this.syncLibrary();
     this.restoreFocusVisual();
     // The PS5 starts the swap with the move; quick moves after it wait for a pause.

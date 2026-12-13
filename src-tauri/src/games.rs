@@ -870,7 +870,7 @@ pub async fn close(app: &AppHandle, id: &str, from_overlay: bool) -> bool {
         // sat unfocused and fell asleep when a game didn't close).
         overlay::release_focus(app);
         show_launcher(app, Some(json!({ "view": "home" }))).await;
-        tokio::time::sleep(Duration::from_millis(350)).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
         overlay::hide_now(app, false).await;
         let h = main_hwnd(app);
         if h != 0 {

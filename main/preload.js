@@ -156,6 +156,7 @@ contextBridge.exposeInMainWorld('api', {
   debugState: invoke('debug:state'),
   debugOpenFolder: invoke('debug:openFolder'),
   power: invoke('power:action'),
+  displayProject: invoke('display:project'),
 
   pathForFile: (file) => webUtils.getPathForFile(file),
 

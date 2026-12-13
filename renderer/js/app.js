@@ -472,7 +472,7 @@ async function main() {
   let lastExit = null;
   on('game-exited', (e) => (lastExit = { id: e.id, at: Date.now() }));
   api.on('navigate', (nav) => {
-    if (!nav || booting) return;
+    if (!nav || booting || document.getElementById('app')?.classList.contains('launching')) return;
     // A previous game's exit must not override a new session's Home button.
     const exited = !nav.fromOverlay && lastExit && Date.now() - lastExit.at < 6000 ? lastExit.id : null;
     const playing = [...state.running].find((id) => id !== exited) || null;

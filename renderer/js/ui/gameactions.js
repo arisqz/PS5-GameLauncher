@@ -1,7 +1,7 @@
 // Launching games and the per-game options ("…") menu.
 
 import { h, sleep } from '../util.js';
-import { api, on, emit, artUrl, state, findGame, pushNotification, downloadFor, isInstalled } from '../state.js';
+import { api, on, emit, artUrl, state, findGame, pushNotification, downloadFor, isInstalled, refreshRunning, setClosing, PLATFORMS, platformForGame, defaultPlatformKey, gamePlatformOverride, setGamePlatform, getCollections, createCollection, toggleGameInCollection, deleteCollection, renameCollection } from '../state.js';
 import { sfx } from '../sound.js';
 import { optionsMenu, confirmDialog, textDialog, matchDialog, themeTrackDialog } from './dialogs.js';
 import { mountOverlay } from './overlay.js';
@@ -210,6 +210,20 @@ export async function continueGame(game, { from = null } = {}) {
       if (rip) {
         const el = h('div', { class: 'overlay launch-overlay resume ripple' }, ...(frame ? [] : launchArt(game, null, { bg: false })));
         app.classList.add('launching');
+  if (other) {
+    const closed = await closeRunningGame(other);
+    if (!closed) {
+      ended = true;
+      ctl.close({ silent: true });
+      rippleOut(rip);
+      app.classList.remove('launching');
+      launching = false;
+      themeHold(false);
+      pushNotification({ error: true, title: other.name, body: t("The game didn't close, so the new one wasn't started."), icon: 'info', kind: 'game', gameId: other.id });
+      return;
+    }
+    await sleep(120);
+  }
         wave = mountOverlay(el, () => true, { closeDelay: 700 });
         rip.play({ origin: rippleOrigin(from, rip.canvas.getBoundingClientRect()), degree: DEGREE.normal, kind: 'game' });
         // The game comes in front once the ripple has all but landed (98 % of
@@ -237,6 +251,9 @@ export async function continueGame(game, { from = null } = {}) {
       ok = !!(r && r.continued);
     } catch {}
     if (!ok) pushNotification({ error: true, title: game.name, body: "Can't switch to the game window.", icon: 'info', kind: 'game', gameId: game.id });
+  if (ok && state.settings.onLaunch === 'stay' && state.window.fullscreen) {
+    setTimeout(() => api.windowAction('minimize'), 300);
+  }
     if (wave) {
       // Gone once the game is in front (the launcher minimizes 0.3 s after).
       await sleep(ok ? 900 : 0);
@@ -343,16 +360,26 @@ function arriveUnder(app, wait) {
 }
 
 /** Close a running game (asks first). Resolves true once it has closed. */
-export async function closeRunningGame(game, { ask = true } = {}) {
+export async function closeRunningGame(game) {
   if (!game) return false;
-  if (ask) {
-    const ok = await confirmDialog({ title: t('Close {name}?', { name: game.name }), message: 'You’ll lose any unsaved progress.', confirmLabel: 'Close Game', danger: true });
-    if (!ok) return false;
-  }
+  setClosing(game.id, true);
   try {
-    await api.closeGame(game.id);
-  } catch {}
-  return !state.running.has(game.id) || !(await api.gamesRunning()).some((r) => r.id === game.id);
+    try { await api.closeGame(game.id); } catch {}
+    await refreshRunning();
+    const t0 = performance.now();
+    let nextRetry = t0 + 900;
+    while (state.running.has(game.id) && performance.now() < t0 + 8000) {
+      if (performance.now() >= nextRetry) {
+        try { await api.closeGame(game.id); } catch {}
+        nextRetry = performance.now() + 1500;
+      }
+      await sleep(60);
+      await refreshRunning();
+    }
+    return !state.running.has(game.id);
+  } finally {
+    setClosing(game.id, false);
+  }
 }
 
 /**
@@ -392,25 +419,8 @@ export async function launchGame(game, { from = null } = {}) {
   // Owned on Steam but not on this PC: download it instead.
   if (!isInstalled(game)) return startInstall(game);
   if (state.running.has(game.id)) return continueGame(game, { from });
-  // Only one game at a time: offer to close the one that is running.
+  // Only one game at a time: close the running one silently.
   const other = [...state.running].map((id) => findGame(id)).find(Boolean);
-  if (other) {
-    const ok = await confirmDialog({
-      title: t('Close {name}?', { name: other.name }),
-      // (The PS5's words when another streaming game is running.)
-      message: `${t('You’re already playing {name}. Do you want to close it and start {game}?', { name: other.name, game: game.name })}
-${t('You’ll lose any unsaved progress.')}`,
-      confirmLabel: 'Close and Start',
-      cancelLabel: 'Cancel',
-      danger: true,
-    });
-    if (!ok) return;
-    const closed = await closeRunningGame(other, { ask: false });
-    if (!closed) {
-      pushNotification({ error: true, title: other.name, body: "The game didn't close, so the new one wasn't started.", icon: 'info', kind: 'game', gameId: other.id });
-      return;
-    }
-  }
   launching = true;
   sfx.launch();
   themeHold(true);
@@ -461,7 +471,14 @@ ${t('You’ll lose any unsaved progress.')}`,
   let timeout;
   try {
     await sleep(650);
-    const result = await api.launch(game.id);
+    let result;
+    try {
+      result = await api.launch(game.id);
+    } catch (e) {
+      await sleep(200);
+      await refreshRunning();
+      result = await api.launch(game.id);
+    }
     // The monitor can find an already-running game during the ripple. In
     // that case the host switches to it and never sends game:started.
     if (result && typeof result.continued === 'boolean') {
@@ -596,6 +613,8 @@ async function gameOptionsMenu(game, anchor, { extra = [] } = {}) {
       run: () => api.updateGame(id, { favorite: !game.favorite }),
     },
     { label: 'Change Artwork', icon: 'image', submenu: true, run: () => changeArtwork(game, anchor) },
+    { label: 'Platform', icon: 'gamepad', hint: platformForGame(game).label, submenu: true, run: () => pickGamePlatform(game, anchor) },
+    { label: 'Add to Collection', icon: 'folder', submenu: true, run: () => pickGameCollection(game, anchor) },
     { label: 'Theme Music', icon: 'music', hint: themeMusicLabel(game), submenu: true, run: () => chooseThemeMusic(game, anchor) },
   ];
   const PAUSE_MODES = [
@@ -690,6 +709,8 @@ function notInstalledOptions(game, anchor, dl) {
         run: () => api.updateGame(id, { favorite: !game.favorite }),
       },
       { label: 'Change Artwork', icon: 'image', submenu: true, run: () => changeArtwork(game, anchor) },
+      { label: 'Platform', icon: 'gamepad', hint: platformForGame(game).label, submenu: true, run: () => pickGamePlatform(game, anchor) },
+      { label: 'Add to Collection', icon: 'folder', submenu: true, run: () => pickGameCollection(game, anchor) },
       // Steam's: the launcher's own Steam Store page; Epic's: its store in the Epic Games Launcher.
       game.source === 'steam' && game.steamAppId ? { label: 'View in Steam Store', icon: 'bag', run: () => emit('open-store', { appid: String(game.steamAppId) }) } : null,
       game.source === 'epic' && game.epicSlug ? { label: 'View in Epic Games Store', icon: 'external', run: () => api.openExternal(`com.epicgames.launcher://store/p/${encodeURIComponent(game.epicSlug)}`) } : null,
@@ -762,6 +783,71 @@ async function manageGame(game, anchor) {
       },
     ].filter(Boolean),
   });
+}
+
+async function pickGamePlatform(game, anchor) {
+  const defKey = defaultPlatformKey(game);
+  const defPlat = PLATFORMS.find((p) => p.key === defKey) || PLATFORMS[PLATFORMS.length - 1];
+  const cur = gamePlatformOverride(game.id);
+  const choice = await optionsMenu({
+    title: 'Platform',
+    anchor,
+    items: [
+      { value: 'auto', label: t('Automatic ({label})', { label: defPlat.label }), checked: !cur },
+      ...PLATFORMS.map((p) => ({ value: p.key, label: p.label, checked: cur === p.key })),
+    ],
+  });
+  if (choice) setGamePlatform(game.id, choice.value);
+}
+
+async function pickGameCollection(game, anchor) {
+  const cols = getCollections();
+  const choice = await optionsMenu({
+    title: 'Add to Collection',
+    anchor,
+    items: [
+      ...cols.map((c) => ({
+        value: c.id,
+        label: c.name,
+        checked: Array.isArray(c.gameIds) && c.gameIds.includes(game.id),
+      })),
+      cols.length ? { section: true } : null,
+      { value: '__new__', label: 'Create Collection…', icon: 'plus' },
+      cols.length ? { value: '__manage__', label: 'Manage Collections…', icon: 'sliders' } : null,
+    ].filter(Boolean),
+  });
+  if (!choice) return;
+  if (choice.value === '__manage__') {
+    const pick = await optionsMenu({ title: 'Manage Collections', anchor, items: cols.map((c) => ({ value: c.id, label: c.name })) });
+    if (!pick) return;
+    const col = cols.find((c) => c.id === pick.value);
+    if (!col) return;
+    const act = await optionsMenu({
+      title: col.name,
+      anchor,
+      items: [
+        { value: 'rename', label: 'Rename Collection', icon: 'edit' },
+        { value: 'delete', label: 'Delete Collection', icon: 'trash', danger: true },
+      ],
+    });
+    if (act && act.value === 'rename') {
+      const nm = await textDialog({ title: 'Rename Collection', value: col.name, capitalize: true });
+      if (nm && nm.trim()) renameCollection(col.id, nm);
+    } else if (act && act.value === 'delete') {
+      const ok = await confirmDialog({ title: t('Delete {name}?', { name: col.name }), confirmLabel: 'Delete', danger: true });
+      if (ok) deleteCollection(col.id);
+    }
+    return;
+  }
+  if (choice.value === '__new__') {
+    const name = await textDialog({ title: 'Create Collection', placeholder: t('Collection name'), capitalize: true });
+    if (name && name.trim()) {
+      const col = createCollection(name);
+      if (col) toggleGameInCollection(col.id, game.id);
+    }
+    return;
+  }
+  toggleGameInCollection(choice.value, game.id);
 }
 
 export function isRunning(game) {
