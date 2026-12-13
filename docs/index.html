@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="en" data-theme="ps5" data-glyphs="dualsense">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PS5 Game Launcher — Controller-First Windows Game Launcher</title>
+  <meta name="description" content="Turn Windows into a PlayStation 5 console. Real PS5 motion, every PC storefront and emulator in one carousel, in-game quick menu overlay, trophies, and native DualSense & Xbox support. Built in Rust." />
+  <meta property="og:title" content="PS5 Game Launcher for Windows" />
+  <meta property="og:description" content="A controller-first Windows game launcher built in Rust & Tauri with authentic PS5 animations, in-game overlay, trophies, and unified library across Steam, Epic, Xbox, Ubisoft, and 9 emulators." />
+  <meta property="og:image" content="media/screens/home.jpg" />
+  <meta name="theme-color" content="#07090e" />
+  <link rel="icon" type="image/png" href="media/icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Manrope:wght@200;300;400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="site.css" />
+</head>
+<body>
+  <div class="ambient-stage" aria-hidden="true">
+    <div class="ambient-spotlight"></div>
+    <canvas id="particle-canvas"></canvas>
+  </div>
+
+  <header class="topbar">
+    <div class="shell topbar-inner">
+      <a class="brand" href="#top" aria-label="PS5 Game Launcher home">
+        <img src="media/icon.png" alt="" width="28" height="28" class="brand-mark" />
+        <span class="brand-name">PS5 Game Launcher</span>
+        <span class="version-pill" id="nav-version" title="Latest GitHub release">v2.0.1</span>
+      </a>
+
+      <nav class="topnav" aria-label="Primary navigation">
+        <a href="#explorer">Interactive Demo</a>
+        <a href="#stores">Stores &amp; Emulators</a>
+        <a href="#architecture">Built in Rust</a>
+        <a href="#hardware">Controllers &amp; System</a>
+        <a href="#download">Download</a>
+      </nav>
+
+      <div class="topbar-actions">
+        <a class="icon-link" href="https://github.com/arisqz/PS5-GameLauncher" target="_blank" rel="noopener noreferrer" aria-label="GitHub repository">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.16 1.18a10.9 10.9 0 0 1 5.76 0c2.2-1.49 3.16-1.18 3.16-1.18.63 1.58.24 2.75.12 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.39-5.26 5.67.41.36.78 1.06.78 2.14 0 1.55-.01 2.79-.01 3.17 0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+          <span>GitHub</span>
+        </a>
+        <a class="btn btn-primary btn-sm" id="nav-download" href="https://github.com/arisqz/PS5-GameLauncher/releases/latest" target="_blank" rel="noopener noreferrer">
+          Download
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- FIRST VIEWPORT: THE CONSOLE CINEMA STAGE -->
+    <section class="hero">
+      <div class="shell hero-grid">
+        <div class="hero-copy">
+          <h1>Your Windows PC, rebuilt like a PlayStation 5.</h1>
+          <p class="hero-lead">
+            Controller-first from cold boot to in-game overlay. Every Steam, Epic, Xbox, Ubisoft, and emulator title lives in one quiet, Rust-powered carousel with real PS5 animations, trophies, and DualSense feedback.
+          </p>
+
+          <div class="hero-cta">
+            <a class="btn btn-primary btn-lg ps-focus" id="hero-setup-btn" href="https://github.com/arisqz/PS5-GameLauncher/releases/latest" target="_blank" rel="noopener noreferrer">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>
+              <span>Download Setup</span>
+              <span class="btn-meta" id="hero-setup-meta">Windows x64</span>
+            </a>
+            <a class="btn btn-ghost btn-lg" id="hero-zip-btn" href="https://github.com/arisqz/PS5-GameLauncher/releases/latest" target="_blank" rel="noopener noreferrer">
+              <span>Portable Zip</span>
+            </a>
+          </div>
+
+          <div class="hero-facts" aria-label="Key release facts">
+            <span>Windows 10 &amp; 11 (64-bit)</span>
+            <span class="dot" aria-hidden="true"></span>
+            <span>Rust + Tauri 2</span>
+            <span class="dot" aria-hidden="true"></span>
+            <span>Open Source (MIT)</span>
+            <span class="dot" aria-hidden="true"></span>
+            <span id="hero-release-date">Latest via GitHub</span>
+          </div>
+        </div>
+
+        <div class="cinema-frame" id="cinema-frame">
+          <div class="cinema-bezel">
+            <video
+              id="hero-video"
+              class="cinema-video"
+              poster="media/screens/home.jpg"
+              autoplay
+              muted
+              loop
+              playsinline
+              preload="metadata"
+            >
+              <source src="media/launcher-demo-av1.mp4" type='video/mp4; codecs="av01.0.14M.08"' />
+              <source src="media/launcher-demo.mp4" type="video/mp4" />
+            </video>
+
+            <div class="cinema-hud-top">
+              <span class="live-chip" id="video-chip">
+                <span class="live-pulse" aria-hidden="true"></span>
+                <span id="video-chip-text">Real capture · 1440p60</span>
+              </span>
+              <div class="cinema-controls">
+                <button type="button" class="hud-btn" id="video-toggle" aria-label="Pause footage">
+                  <svg id="icon-pause" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+                  <svg id="icon-play" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" hidden><path d="M6 4.5v15l13-7.5-13-7.5Z"/></svg>
+                </button>
+                <button type="button" class="hud-btn" id="video-fs" aria-label="Fullscreen footage">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+                </button>
+              </div>
+            </div>
+
+            <div class="cinema-progress-track" aria-hidden="true">
+              <div class="cinema-progress-fill" id="video-progress"></div>
+            </div>
+          </div>
+
+          <div class="chapter-strip" role="tablist" aria-label="Jump to footage chapter">
+            <button type="button" class="chapter-btn is-active" data-time="0.2" data-end="2.4">
+              <span class="chapter-tc">0:00</span>
+              <span class="chapter-label">Welcome Back</span>
+            </button>
+            <button type="button" class="chapter-btn" data-time="2.5" data-end="6.0">
+              <span class="chapter-tc">0:03</span>
+              <span class="chapter-label">Home Build-In</span>
+            </button>
+            <button type="button" class="chapter-btn" data-time="6.1" data-end="11.7">
+              <span class="chapter-tc">0:06</span>
+              <span class="chapter-label">Carousel &amp; Focus</span>
+            </button>
+            <button type="button" class="chapter-btn" data-time="11.6" data-end="15.5">
+              <span class="chapter-tc">0:12</span>
+              <span class="chapter-label">Game Hub &amp; Trophies</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SIGNATURE INTERACTIVE CONSOLE EXPLORER -->
+    <section class="explorer-section" id="explorer">
+      <div class="shell">
+        <div class="section-head split-head">
+          <div>
+            <h2>Drive the interface right here.</h2>
+            <p class="section-sub">
+              Every frame below is captured straight from PS5 Game Launcher on Windows. Navigate with your mouse, arrow keys, or plug in a DualSense / Xbox controller — this page listens to the Web Gamepad API live.
+            </p>
+          </div>
+
+          <div class="explorer-toolbar">
+            <div class="segmented" role="group" aria-label="Controller button prompts">
+              <button type="button" class="seg-btn is-active" data-set-glyphs="dualsense">DualSense</button>
+              <button type="button" class="seg-btn" data-set-glyphs="xbox">Xbox</button>
+              <button type="button" class="seg-btn" data-set-glyphs="keyboard">Keyboard</button>
+            </div>
+            <div class="gamepad-status" id="gamepad-status" aria-live="polite">
+              <span class="pad-dot" aria-hidden="true"></span>
+              <span id="gamepad-label">No controller connected</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="console-deck" id="console-deck" tabindex="0" aria-label="Interactive PS5 Game Launcher Explorer. Use Left and Right arrow keys to switch screens, F1 for Quick Menu.">
+          <div class="deck-viewport">
+            <div class="deck-screen-wrap">
+              <img id="deck-img-a" class="deck-screen is-visible" src="media/screens/home.jpg" alt="PS5 Game Launcher Home carousel showing Horizon Forbidden West full-bleed background and game tiles" />
+              <img id="deck-img-b" class="deck-screen" src="media/screens/welcome.jpg" alt="" aria-hidden="true" />
+
+              <!-- Interactive Quick Menu overlay simulation using real quick-menu capture -->
+              <div class="deck-qm-layer" id="deck-qm-layer" aria-hidden="true">
+                <img src="media/screens/quick-menu.jpg" alt="In-game Quick Menu overlay showing Spotify, recent games, notifications, and bottom system bar" />
+              </div>
+
+              <!-- Hotspots layer for current screen -->
+              <div class="deck-hotspots" id="deck-hotspots"></div>
+            </div>
+
+            <!-- Screen caption bar below screen (never obscures launcher UI) -->
+            <div class="deck-caption-bar">
+              <div class="deck-caption-copy">
+                <h3 id="deck-title">Home Carousel</h3>
+                <p id="deck-desc">Enlarged active tile with travelling focus light, full-bleed game artwork, logo fade-in, and Play / Options controls.</p>
+              </div>
+              <div class="deck-nav-arrows">
+                <button type="button" class="deck-arrow" id="deck-prev" aria-label="Previous screen">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+                </button>
+                <span class="deck-counter" id="deck-counter">1 / 7</span>
+                <button type="button" class="deck-arrow" id="deck-next" aria-label="Next screen">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+                </button>
+              </div>
+            </div>
+
+            <!-- Interactive PS5-style tile rail -->
+            <div class="deck-rail" id="deck-rail" role="tablist" aria-label="Launcher screens"></div>
+
+            <!-- Interactive console prompt bar + 30th Anniversary ambient theme switcher -->
+            <div class="deck-footer">
+              <div class="prompt-hints" id="prompt-hints">
+                <span class="hint-item"><kbd class="glyph" data-glyph="dpad">← →</kbd> Switch screen</span>
+                <span class="hint-item"><kbd class="glyph" data-glyph="guide">F1</kbd> <button type="button" class="inline-trigger" id="toggle-qm-btn">Toggle Quick Menu</button></span>
+                <span class="hint-item"><kbd class="glyph" data-glyph="confirm">Enter</kbd> <button type="button" class="inline-trigger" id="cycle-hotspot-btn">Inspect detail</button></span>
+              </div>
+
+              <div class="theme-picker" role="group" aria-label="30th Anniversary ambient lighting theme">
+                <span class="theme-picker-label">30th Anniversary Lighting</span>
+                <button type="button" class="swatch is-active" data-set-theme="ps5" title="PS5 Midnight" aria-label="PS5 Midnight theme">PS5</button>
+                <button type="button" class="swatch" data-set-theme="ps1" title="PS1 30th Heritage" aria-label="PS1 Heritage theme">PS1</button>
+                <button type="button" class="swatch" data-set-theme="ps2" title="PS2 Deep Cobalt" aria-label="PS2 Cobalt theme">PS2</button>
+                <button type="button" class="swatch" data-set-theme="ps3" title="PS3 Piano Obsidian" aria-label="PS3 Obsidian theme">PS3</button>
+                <button type="button" class="swatch" data-set-theme="ps4" title="PS4 Classic Blue" aria-label="PS4 Blue theme">PS4</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- CHAPTER 1: STORES & EMULATORS MATRIX -->
+    <section class="feature-band" id="stores">
+      <div class="shell">
+        <div class="section-head">
+          <h2>Every storefront and emulator, one clean launch.</h2>
+          <p class="section-sub">
+            Games are discovered automatically on startup with official artwork, playtime, and trophies — no manual importing required. Select any platform to inspect how the launcher handles it.
+          </p>
+        </div>
+
+        <div class="matrix-layout">
+          <div class="matrix-selector">
+            <div class="matrix-group">
+              <div class="matrix-group-label">PC Storefronts &amp; Local</div>
+              <div class="platform-pills" id="store-pills" role="tablist" aria-label="PC Storefronts"></div>
+            </div>
+            <div class="matrix-group">
+              <div class="matrix-group-label">Supported Emulators (9)</div>
+              <div class="platform-pills" id="emu-pills" role="tablist" aria-label="Emulators"></div>
+            </div>
+          </div>
+
+          <div class="matrix-detail" id="matrix-detail" role="tabpanel" aria-live="polite">
+            <div class="detail-top">
+              <h3 id="detail-name">Steam</h3>
+              <span class="detail-tag" id="detail-tag">Silent Launch + Trophies</span>
+            </div>
+            <p class="detail-body" id="detail-body"></p>
+            <dl class="detail-specs" id="detail-specs"></dl>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- CHAPTER 2: ARCHITECTURE — BUILT IN RUST, SLEEPS IN-GAME -->
+    <section class="feature-band band-alt" id="architecture">
+      <div class="shell arch-grid">
+        <div class="arch-copy">
+          <h2>Built in Rust. Steps aside the instant you play.</h2>
+          <p class="section-sub">
+            Rebuilt from Electron onto Rust and Tauri 2 with Windows WebView2 and a lightweight native C# helper (<code>syshelper.exe</code>). When a game takes focus, the launcher pauses its own UI and trims memory until you press the Guide button or exit back to Home.
+          </p>
+
+          <div class="state-toggle" role="tablist" aria-label="Launcher runtime state">
+            <button type="button" class="state-tab is-active" data-arch-state="home" role="tab" aria-selected="true">On Home Screen</button>
+            <button type="button" class="state-tab" data-arch-state="ingame" role="tab" aria-selected="false">While Playing a Game</button>
+            <button type="button" class="state-tab" data-arch-state="overlay" role="tab" aria-selected="false">In-Game Quick Menu</button>
+          </div>
+
+          <div class="arch-readout" id="arch-readout" aria-live="polite"></div>
+        </div>
+
+        <div class="arch-visual">
+          <figure class="framed-proof">
+            <img src="media/screens/trophies.jpg" alt="Apex Legends Game Hub displaying 75 percent trophy progress and earned badges" loading="lazy" />
+            <figcaption>
+              <strong>Zero DLL injection.</strong> The overlay is a separate transparent window that never attaches to game processes or touches game memory — safe with Easy Anti-Cheat, BattlEye, and EA Javelin.
+            </figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- CHAPTER 3: HARDWARE, CONTROLLERS, DISCORD & WINDOWS CONTROLS -->
+    <section class="feature-band" id="hardware">
+      <div class="shell">
+        <div class="section-head">
+          <h2>Controller-first down to the hardware buttons.</h2>
+          <p class="section-sub">
+            Designed so you never have to reach for a mouse or Alt-Tab out of a game — from DualSense haptics and mute LED sync to monitor brightness over DDC/CI.
+          </p>
+        </div>
+
+        <div class="editorial-rows">
+          <article class="editorial-row">
+            <div class="editorial-media">
+              <img src="media/screens/quick-menu.jpg" alt="Quick Menu with media playback, game cards, and Windows system controls" loading="lazy" />
+            </div>
+            <div class="editorial-text">
+              <h3>DualSense, Xbox &amp; licensed controllers</h3>
+              <p>
+                Feel PS5-style menu haptics on DualSense (set to Light by default, configurable in Settings). Tap the dedicated DualSense Mute button to mute yourself in an active Discord voice call while syncing the physical orange Mute LED. Press Create on DualSense or the dedicated Share button on Xbox and licensed controllers like GameSir to open the Capture Menu in-game.
+              </p>
+              <ul class="fact-list">
+                <li>Instant controller battery pop-up with notification sound right after Home builds in</li>
+                <li>Optional HidHide + VIIPER virtual DualSense passthrough so games ignore menu presses</li>
+                <li>Works seamlessly with keyboard and mouse whenever you prefer</li>
+              </ul>
+            </div>
+          </article>
+
+          <article class="editorial-row is-reversed">
+            <div class="editorial-media">
+              <img src="media/screens/settings.jpg" alt="PS5-style Settings menu for Sound, Screen and Video, Accessories, Bluetooth, and Library" loading="lazy" />
+            </div>
+            <div class="editorial-text">
+              <h3>Windows controls, Discord &amp; 8 languages</h3>
+              <p>
+                Switch audio output devices, adjust DDC/CI monitor brightness, toggle Night Light, pair Bluetooth headsets, control Spotify or browser media, and manage Discord voice parties without leaving the couch.
+              </p>
+              <ul class="fact-list">
+                <li>Trophies for Steam, RPCS3 (offline PS3), shadPS4 (offline PS4), and RetroAchievements (DuckStation, PCSX2, Dolphin)</li>
+                <li>Steam Deck audio pack browser (deckthemes.com) and 30th Anniversary sound themes</li>
+                <li>Available in English, Deutsch, Español, Français, Português, Русский, Tiếng Việt, and 简体中文</li>
+              </ul>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- DOWNLOAD HUB: 100% GITHUB RELEASES -->
+    <section class="download-section" id="download">
+      <div class="shell">
+        <div class="download-panel">
+          <div class="download-intro">
+            <h2>Download from GitHub Releases</h2>
+            <p class="section-sub">
+              Every installer, portable archive, and auto-updater manifest (<code>latest.yml</code>) is published directly on GitHub. Both editions update themselves in-app under <strong>Settings › System › Software Update</strong>.
+            </p>
+            <div class="release-meta-line" id="release-meta-line">
+              <span class="mono" id="dl-version-tag">v2.0.1</span>
+              <span class="dot" aria-hidden="true"></span>
+              <span id="dl-release-date">Latest GitHub Release</span>
+              <span class="dot" aria-hidden="true"></span>
+              <a href="https://github.com/arisqz/PS5-GameLauncher/releases" target="_blank" rel="noopener noreferrer">View all releases &amp; changelog →</a>
+            </div>
+          </div>
+
+          <div class="download-options">
+            <a class="dl-option dl-primary ps-focus" id="dl-setup-card" href="https://github.com/arisqz/PS5-GameLauncher/releases/latest" target="_blank" rel="noopener noreferrer">
+              <div class="dl-option-head">
+                <span class="dl-title">Windows Installer</span>
+                <span class="dl-badge">Recommended</span>
+              </div>
+              <p class="dl-desc">Adds Start Menu &amp; desktop shortcuts, installs WebView2 if needed, and upgrades older installations in place.</p>
+              <div class="dl-foot">
+                <span class="mono" id="dl-setup-file">PS5-Game-Launcher-Setup-2.0.1.exe</span>
+                <span class="dl-size" id="dl-setup-size">GitHub Release</span>
+              </div>
+            </a>
+
+            <a class="dl-option" id="dl-zip-card" href="https://github.com/arisqz/PS5-GameLauncher/releases/latest" target="_blank" rel="noopener noreferrer">
+              <div class="dl-option-head">
+                <span class="dl-title">Portable Archive</span>
+                <span class="dl-badge dl-badge-subtle">No Install</span>
+              </div>
+              <p class="dl-desc">Unzip anywhere and run <code>PS5 Game Launcher.exe</code>. Keeps your library and settings in <code>%APPDATA%\PS5 Game Launcher</code>.</p>
+              <div class="dl-foot">
+                <span class="mono" id="dl-zip-file">PS5-Game-Launcher-2.0.1-win-x64.zip</span>
+                <span class="dl-size" id="dl-zip-size">GitHub Release</span>
+              </div>
+            </a>
+          </div>
+
+          <div class="smartscreen-note">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+            <span>
+              <strong>Windows SmartScreen note:</strong> Community builds are not code-signed. If Windows shows <em>“Windows protected your PC”</em> on first launch, choose <strong>More info › Run anyway</strong>. Source code is 100% open on <a href="https://github.com/arisqz/PS5-GameLauncher" target="_blank" rel="noopener noreferrer">GitHub</a>.
+            </span>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="shell footer-inner">
+      <div class="footer-left">
+        <div class="footer-brand">
+          <img src="media/icon.png" alt="" width="22" height="22" />
+          <span>PS5 Game Launcher</span>
+          <span class="mono footer-license">MIT License</span>
+        </div>
+        <p class="disclaimer">
+          Not affiliated with or endorsed by Sony Interactive Entertainment. “PlayStation” and “PS5” are trademarks of Sony Interactive Entertainment Inc. Game artwork belongs to its respective owners.
+        </p>
+      </div>
+
+      <div class="footer-right">
+        <div class="footer-links">
+          <a href="https://github.com/arisqz/PS5-GameLauncher" target="_blank" rel="noopener noreferrer">GitHub</a>
+          <a href="https://github.com/arisqz/PS5-GameLauncher/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+          <a href="https://github.com/arisqz/PS5-GameLauncher/issues" target="_blank" rel="noopener noreferrer">Report a Bug</a>
+        </div>
+        <div class="support-links">
+          <a href="https://buymeacoffee.com/arisqz" target="_blank" rel="noopener noreferrer" aria-label="Buy Me a Coffee">
+            <img src="support/buymeacoffee.svg" alt="Buy Me a Coffee" height="32" />
+          </a>
+          <a href="https://www.patreon.com/cw/PS5GameLauncher" target="_blank" rel="noopener noreferrer" aria-label="Support on Patreon">
+            <img src="support/patreon.svg" alt="Support on Patreon" height="32" />
+          </a>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <script src="site.js" defer></script>
+</body>
+</html>

@@ -6,7 +6,7 @@ Built with Rust ([Tauri](https://tauri.app) on Windows' WebView2) and plain HTML
 
 > Not affiliated with or endorsed by Sony Interactive Entertainment. "PlayStation" and "PS5" are trademarks of Sony Interactive Entertainment Inc. Game artwork belongs to its respective owners.
 
-
+**[Interactive Website & 1440p60 Demo →](https://arisqz.github.io/PS5-GameLauncher/)**
 
 https://github.com/user-attachments/assets/b1225c41-ed9a-46b6-9e3b-d2af737d7b90
 
