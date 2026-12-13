@@ -43,6 +43,7 @@ renderer/media/ps5focus/
 renderer/media/ps5boot/
 
 # Local tools and notes - not published
+/AGENTS.md
 simulate/
 docs/ps5-parity.md
 

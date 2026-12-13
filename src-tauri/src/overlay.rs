@@ -304,6 +304,15 @@ pub async fn show(app: &AppHandle, info: Value) {
     // looks paused; when the menu closes it goes back onto this monitor.
     let mut info = info;
     let game = prev.filter(|h| *h as isize != hwnd && *h as isize != games::main_hwnd(app));
+    // Also covers games launched outside the UI or with a late window handoff.
+    if let Some(h) = game {
+        if crate::monitor::follow_window(app, h as isize).await {
+            info["running"] = l.monitor.list();
+        }
+        if !current() {
+            return;
+        }
+    }
     let fullscreen_now = game.is_some() && winapi::exclusive_fullscreen();
     let on_its_way = game.is_some() && returning.is_some_and(|(g, _)| Some(g) == game);
     let exclusive = fullscreen_now || on_its_way;

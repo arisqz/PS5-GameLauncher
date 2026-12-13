@@ -221,6 +221,96 @@ fn matches(entry: &Entry, image: &str) -> bool {
     entry.exe.as_deref() == Some(image) || entry.dir.as_deref().is_some_and(|d| image.starts_with(d)) || entry.alt.iter().any(|d| image.starts_with(d.as_str()))
 }
 
+// A bootstrapper can stay alive for the entire game (Longshot.exe, for
+// example). Follow the window owner only if it descends from a process
+// we're already tracking and is a game executable from that same install.
+fn handoff_target(st: &State, pid: u32, image: &str, procs: &[(u32, u32, String)]) -> Option<usize> {
+    if pid == 0 || st.running.iter().any(|(_, r)| r.pid == pid) {
+        return None;
+    }
+    let name = stem(image);
+    let mut child = pid;
+    // Bound the walk even for a stale or cyclic parent chain after PID reuse.
+    for _ in 0..16 {
+        let parent = procs.iter().find(|p| p.0 == child)?.1;
+        if parent == 0 || parent == pid {
+            return None;
+        }
+        if let Some(i) = st.running.iter().position(|(_, r)| r.pid == parent) {
+            let id = &st.running[i].0;
+            let entry = st.index.get(id)?;
+            if !entry.names.contains(&name) || !matches(entry, image) {
+                return None;
+            }
+            if st.index.iter().any(|(other, e)| other != id && e.exe.as_deref() == Some(image)) {
+                return None;
+            }
+            return Some(i);
+        }
+        child = parent;
+    }
+    None
+}
+
+/// Called with the actual game window at launch or just before Quick Access
+/// takes focus. Keep the original session and play time across the handoff.
+pub async fn follow_window(app: &AppHandle, hwnd: isize) -> bool {
+    let pid = crate::winapi::window_pid(hwnd);
+    let m = monitor(app);
+    {
+        let st = m.state.lock().unwrap();
+        if pid == 0 || st.running.is_empty() || st.running.iter().any(|(_, r)| r.pid == pid) {
+            return false;
+        }
+    }
+    // A concurrent tick must not overwrite the new PID with its old snapshot.
+    let Ok(_guard) = tokio::time::timeout(Duration::from_millis(250), m.ticking.lock()).await else { return false };
+    let Ok(image) = tokio::time::timeout(Duration::from_millis(350), path_of(app, pid)).await else { return false };
+    let Ok(procs) = tauri::async_runtime::spawn_blocking(crate::winapi::processes).await else { return false };
+    if !crate::winapi::is_visible(hwnd) || crate::winapi::window_pid(hwnd) != pid {
+        return false;
+    }
+    {
+        let mut st = m.state.lock().unwrap();
+        let Some(i) = handoff_target(&st, pid, &image, &procs) else { return false };
+        let (id, running) = &mut st.running[i];
+        crate::debug::note("gameWindow", json!({ "game": id, "from": running.pid, "pid": pid }));
+        running.pid = pid;
+    }
+    (m.hooks.on_change)(app, m.list());
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn game_window_handoff() {
+        let mut st = State::default();
+        let child = r"c:\games\version\builds\default\longshot-game.exe";
+        st.index.insert("oot".into(), Entry {
+            names: vec!["longshot".into(), "longshot-game".into()],
+            dir: Some("c:\\games\\version\\".into()),
+            exe: Some(r"c:\games\version\longshot.exe".into()),
+            alt: vec![], sig: String::new(), anti_cheat: false,
+        });
+        st.running.push(("oot".into(), Running { pid: 10, since: 123 }));
+        let procs = [(10, 1, "Longshot.exe".into()), (11, 10, "builder.exe".into()), (12, 11, "longshot-game.exe".into())];
+        assert_eq!(handoff_target(&st, 12, child, &procs), Some(0));
+        assert_eq!(handoff_target(&st, 11, r"c:\games\version\builder.exe", &procs), None);
+        assert_eq!(handoff_target(&st, 12, r"c:\games\other\longshot-game.exe", &procs), None);
+        assert_eq!(handoff_target(&st, 12, child, &[(12, 99, "longshot-game.exe".into())]), None);
+        let mut other = st.index["oot"].clone();
+        other.exe = Some(child.into());
+        st.index.insert("other".into(), other);
+        assert_eq!(handoff_target(&st, 12, child, &procs), None);
+        st.index.remove("other");
+        st.running.push(("other".into(), Running { pid: 12, since: 456 }));
+        assert_eq!(handoff_target(&st, 12, child, &procs), None);
+    }
+}
+
 impl GameMonitor {
     pub fn new(hooks: Hooks) -> Self {
         Self { state: Mutex::new(State::default()), ticking: tokio::sync::Mutex::new(()), hooks }

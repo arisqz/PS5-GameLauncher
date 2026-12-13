@@ -838,8 +838,13 @@ fn when_game_shows(app: &AppHandle, id: &str, then: impl FnOnce() + Send + 'stat
                 return;
             }
             if let Some(w) = game {
+                let hwnd = w["hwnd"].as_i64().unwrap_or(0) as isize;
+                monitor::follow_window(&app, hwnd).await;
+                if !current() {
+                    return;
+                }
                 finish(false);
-                l.system.focus_window(w["hwnd"].as_i64().unwrap_or(0) as isize).await;
+                l.system.focus_window(hwnd).await;
                 if let Some(f) = then.take() {
                     f();
                 }
