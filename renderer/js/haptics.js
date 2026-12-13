@@ -11,7 +11,7 @@ import { api } from './state.js';
 import { padHasHaptics } from './input.js';
 
 let on = true;
-let gain = 1; // Vibration Intensity: the PS5's Strong / Medium / Weak
+let gain = 0.3; // Vibration Intensity: the PS5's Strong / Medium / Weak (default: Weak)
 let names = null; // Promise<Set>: the waveforms this copy has
 const sent = new Set(); // waveforms the helper has
 const loading = new Map(); // name -> Promise<base64 PCM>
@@ -21,7 +21,7 @@ const GAINS = { strong: 1, medium: 0.6, weak: 0.3 };
 
 export function configureHaptics({ vibration, vibrationIntensity }) {
   on = vibration !== false;
-  gain = GAINS[vibrationIntensity] ?? 1;
+  gain = GAINS[vibrationIntensity] ?? 0.3;
 }
 
 /** How strong the launcher's own vibration is (0 when it's off). */

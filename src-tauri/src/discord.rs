@@ -593,6 +593,7 @@ pub async fn disconnect(app: &AppHandle) -> Value {
         s.insert("members".into(), json!([]));
         s.insert("voice".into(), Value::Null);
     });
+    crate::controller::set_mute_led(app, false);
     set_status(app, "idle", None);
     discord(app).public_state()
 }
@@ -626,11 +627,17 @@ fn apply_voice_settings(app: &AppHandle, v: &Value) {
     if !v.is_object() {
         return;
     }
+    let muted = v["mute"] == true;
     let vol = |k: &str| v[k]["volume"].as_f64().map(|n| n.round() as i64).unwrap_or(100);
-    let voice = json!({ "mute": v["mute"] == true, "deaf": v["deaf"] == true, "input": vol("input"), "output": vol("output") });
-    discord(app).set(|s| {
-        s.insert("voice".into(), voice);
-    });
+    let voice = json!({ "mute": muted, "deaf": v["deaf"] == true, "input": vol("input"), "output": vol("output") });
+    let in_call = {
+        let mut s = discord(app).state.lock().unwrap();
+        if let Value::Object(m) = &mut *s {
+            m.insert("voice".into(), voice);
+        }
+        !s["channel"].is_null()
+    };
+    crate::controller::set_mute_led(app, in_call && muted);
     push(app);
 }
 
@@ -642,6 +649,7 @@ async fn load_channel(app: &AppHandle) {
             s.insert("channel".into(), Value::Null);
             s.insert("members".into(), json!([]));
         });
+        crate::controller::set_mute_led(app, false);
         push(app);
         return;
     };
@@ -663,10 +671,15 @@ async fn load_channel(app: &AppHandle) {
             .unwrap_or_else(|| "Direct call".into());
         remember_dm(app, &id, &name, known.as_ref().map(|k| k["icon"].clone()).unwrap_or(Value::Null));
     }
-    discord(app).set(|s| {
-        s.insert("channel".into(), channel);
-        s.insert("members".into(), Value::Array(members));
-    });
+    let muted = {
+        let mut s = discord(app).state.lock().unwrap();
+        if let Value::Object(m) = &mut *s {
+            m.insert("channel".into(), channel);
+            m.insert("members".into(), Value::Array(members));
+        }
+        s["voice"]["mute"] == true
+    };
+    crate::controller::set_mute_led(app, muted);
     push(app);
 }
 
@@ -926,6 +939,34 @@ pub fn open_in_discord(app: &AppHandle, channel_id: &str, guild_id: &Value) -> b
 /* Commands                                                       */
 /* -------------------------------------------------------------- */
 
+/// Toggle Discord microphone mute from the DualSense's dedicated Mute button (only while in a voice call).
+pub async fn toggle_mute(app: &AppHandle) {
+    if discord(app).status() != "ready" {
+        return;
+    }
+    let (in_call, cur) = {
+        let s = discord(app).state.lock().unwrap();
+        (!s["channel"].is_null(), s["voice"]["mute"] == true)
+    };
+    if !in_call {
+        return;
+    }
+    let next = !cur;
+    if command(app, "mute", &json!(next), &Value::Null).await.is_ok() {
+        send(
+            app,
+            "notify",
+            json!({
+                "title": if next { "Microphone Muted" } else { "Microphone Unmuted" },
+                "body": "Discord",
+                "icon": if next { "micOff" } else { "mic" },
+                "kind": "party",
+                "template": "A",
+            }),
+        );
+    }
+}
+
 pub async fn command(app: &AppHandle, name: &str, value: &Value, extra: &Value) -> Result<Value, String> {
     if discord(app).status() != "ready" {
         return Err("Not connected to Discord".into());
@@ -950,6 +991,7 @@ pub async fn command(app: &AppHandle, name: &str, value: &Value, extra: &Value) 
                 s.insert("channel".into(), Value::Null);
                 s.insert("members".into(), json!([]));
             });
+            crate::controller::set_mute_led(app, false);
             switch_channel_subs(app, None);
             push(app);
             Ok(json!(true))

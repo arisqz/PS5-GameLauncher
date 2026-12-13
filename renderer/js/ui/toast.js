@@ -182,12 +182,13 @@ export function toast({
  */
 export function padStatus() {
   const s = state.settings;
-  if (s.notifPopups === false || !s.setupDone) return;
-  const pads = state.dualsense.filter((d) => (typeof d.battery === 'number' || d.power === 'full') && ps5Icon(batteryIcon(d)));
-  if (!pads.length) return;
+  if (s.notifPopups === false || !s.setupDone) return false;
+  const pads = state.dualsense.filter((d) => typeof d.battery === 'number' || d.power === 'full');
+  if (!pads.length) return false;
   const view = document.querySelector('.home-view');
-  if (!view || !view.offsetWidth) return;
-  const dev = (p) => `<div class="pad-pop-dev"><span><span class="pad-pop-pad">${ps5Icon('qmPad') || icon('gamepad')}</span><span class="pad-pop-bat">${ps5Icon(batteryIcon(p))}</span></span></div>`;
+  if (!view || !view.offsetWidth) return false;
+  const batGlyph = (p) => ps5Icon(batteryIcon(p)) || icon('gamepad');
+  const dev = (p) => `<div class="pad-pop-dev"><span><span class="pad-pop-pad">${ps5Icon('qmPad') || icon('gamepad')}</span><span class="pad-pop-bat">${batGlyph(p)}</span></span></div>`;
   const lines = [];
   for (let i = 0; i < pads.length; i += 5) lines.push(pads.slice(i, i + 5));
   const tip = pads.map((p) => (typeof p.battery === 'number' ? `${p.battery}% · ${t(powerLabel(p))}` : t(powerLabel(p)))).join('\n');
@@ -198,7 +199,9 @@ export function padStatus() {
     html: lines.map((l) => `<div class="pad-pop-line">${l.map(dev).join('')}</div>`).join(''),
   });
   const slot = mount(el);
+  sfx.notify();
   setTimeout(() => unmount(slot), DURATIONS[s.notifDuration] || DURATIONS.default);
+  return true;
 }
 
 let progressSlot = null;

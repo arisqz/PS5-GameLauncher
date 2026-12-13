@@ -373,8 +373,11 @@ async fn read(app: &AppHandle, app_id: &str, lang: &str, refresh: bool) -> Value
     })
 }
 
-/// achievements:get (appId, { refresh, lang, rarity }).
+/// achievements:get (appId or "game:<id>", { refresh, lang, rarity }).
 pub async fn get(app: &AppHandle, app_id: &str, opts: &Value) -> Result<Value, String> {
+    if let Some(gid) = app_id.strip_prefix("game:") {
+        return crate::emu_achievements::get(app, gid, opts).await;
+    }
     if app_id.is_empty() || !app_id.chars().all(|c| c.is_ascii_digit()) {
         return Err("Not a Steam game.".into());
     }
@@ -403,8 +406,9 @@ pub async fn get(app: &AppHandle, app_id: &str, opts: &Value) -> Result<Value, S
 
 /* Unlocks while a game runs --------------------------------------------- */
 
-/// The monitor's running games changed: watch the Steam ones, stop the rest (after a last look).
+/// The monitor's running games changed: watch the Steam and emulator ones, stop the rest (after a last look).
 pub fn on_running(app: &AppHandle, list: &Value) {
+    crate::emu_achievements::on_running(app, list);
     let mut now: HashMap<String, Value> = HashMap::new();
     for r in list.as_array().cloned().unwrap_or_default() {
         let Some(g) = r["id"].as_str().and_then(|id| library::find(app, id)) else { continue };
@@ -540,6 +544,7 @@ async fn check(app: &AppHandle, app_id: &str, g: &Value, have: &mut HashSet<Stri
 }
 
 pub fn stop(app: &AppHandle) {
+    crate::emu_achievements::stop(app);
     for (_, w) in st(app).watches.lock().unwrap().drain() {
         w.stop.store(true, Ordering::SeqCst);
     }

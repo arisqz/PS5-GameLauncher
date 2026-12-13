@@ -129,7 +129,7 @@ fn is_dir(p: &str) -> bool {
 
 /// The emulator's own folder for settings and saves, and whether it is the
 /// portable one next to the program.
-fn user_dir(id: &str, exe: &str) -> Option<(String, bool)> {
+pub(crate) fn user_dir(id: &str, exe: &str) -> Option<(String, bool)> {
     let dir = dirname(exe);
     let here = |f: &str| is_file(&join(&[&dir, f])) || is_dir(&join(&[&dir, f]));
     let first = |list: Vec<String>| list.into_iter().find(|d| is_dir(d)).map(|d| (d, false));

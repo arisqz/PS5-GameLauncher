@@ -23,6 +23,7 @@ import { loadStorage, loadCaptureSize, storageItems } from './storage.js';
 import { browseFiles, addGameFolder, addGameFiles, showFolder } from '../ui/filebrowser.js';
 import { loadEmulators, emulatorItems } from './emulators.js';
 import { loadEncoders, encoderItems } from './captureEncoders.js';
+import { clearAchievementsCache } from '../ui/achievements.js';
 import {
   sys,
   setVolume,
@@ -404,6 +405,71 @@ function inputItems() {
     })),
     { type: 'note', label: 'This is the Windows default recording device. Voice chat in games and apps that follow the default device switches with it.' },
   ];
+}
+
+/* RetroAchievements (DuckStation, PCSX2, Dolphin) -------------------- */
+let raInfo = { username: '', savedUsername: '', detectedUsername: '', hasKey: false };
+async function loadRa() {
+  if (!api.raState) return;
+  try {
+    raInfo = (await api.raState()) || raInfo;
+    emit('ra');
+  } catch {}
+}
+async function saveRa(patch) {
+  if (!api.raSet) return;
+  try {
+    raInfo = (await api.raSet(patch)) || raInfo;
+    clearAchievementsCache();
+    emit('ra');
+  } catch (err) {
+    pushNotification({ error: true, title: 'RetroAchievements', body: String((err && err.message) || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), icon: 'info', kind: 'system', template: 'A' });
+  }
+}
+function achievementItems() {
+  const items = [
+    onOff('steamAchievements', 'Show Steam Achievements', 'Your progress in Steam games on Home and in the game’s hub, and a pop-up for each one you unlock while you play.'),
+    onOff('emulatorAchievements', 'Show Emulator Achievements', 'Trophies from RPCS3 (PS3) and shadPS4 (PS4) on this PC, plus RetroAchievements for DuckStation (PS1), PCSX2 (PS2) and Dolphin (GameCube / Wii).'),
+    { type: 'header', label: 'RetroAchievements' },
+    {
+      type: 'text',
+      label: 'RetroAchievements Username',
+      placeholder: raInfo.detectedUsername ? `${raInfo.detectedUsername} (detected)` : 'Your RetroAchievements username',
+      desc: 'Automatically read from DuckStation, PCSX2 or Dolphin when signed in there, or enter it here.',
+      get: () => raInfo.username || '',
+      set: (v) => saveRa({ username: v || '' }),
+    },
+    {
+      type: 'text',
+      label: 'RetroAchievements Web API Key',
+      placeholder: 'Paste from retroachievements.org/settings',
+      secret: true,
+      desc: 'Used to fetch achievements and unlock pop-ups for DuckStation, PCSX2 and Dolphin. Stored encrypted on this PC.',
+      get: () => (raInfo.hasKey ? 'saved-secret' : ''),
+      set: (v) => (v ? saveRa({ key: v }) : null),
+    },
+    { type: 'action', icon: 'external', label: 'Open RetroAchievements Settings', run: () => api.openExternal('https://retroachievements.org/settings') },
+  ];
+  if (raInfo.hasKey) {
+    items.push({
+      type: 'action',
+      icon: 'trash',
+      label: 'Remove RetroAchievements Key',
+      danger: true,
+      run: async () => {
+        if (!(await confirmDialog({ title: 'Remove RetroAchievements key?', message: 'Your RetroAchievements username and Web API key are removed from this PC.', confirmLabel: 'Remove', danger: true }))) return;
+        raInfo = (await api.raForget()) || { username: '', savedUsername: '', detectedUsername: '', hasKey: false };
+        clearAchievementsCache();
+        emit('ra');
+      },
+    });
+  }
+  items.push({
+    type: 'note',
+    label:
+      'Steam achievements and RPCS3 / shadPS4 trophies are read locally from this PC with no key needed. For DuckStation, PCSX2 and Dolphin, add your RetroAchievements Web API key above. Choose when pop-ups show in Notifications.',
+  });
+  return items;
 }
 
 /* DualSense info ---------------------------------------------------- */
@@ -1380,17 +1446,7 @@ export function buildSchema(router) {
         },
         { label: 'Discord', items: discordItems, onEnter: () => loadDiscord() },
         { label: 'Steam Friends', items: steamFriendsItems, onEnter: () => loadFriends() },
-        {
-          label: 'Achievements',
-          items: () => [
-            onOff('steamAchievements', 'Show Steam Achievements', 'Your progress in Steam games on Home and in the game’s hub, and a pop-up for each one you unlock while you play.'),
-            {
-              type: 'note',
-              label:
-                'Read from Steam on this PC (the account signed in to Steam). With a Steam Web API key (Steam Friends) they also come from your Steam profile, for games not played on this PC. Choose when the pop-ups show in Notifications.',
-            },
-          ],
-        },
+        { label: 'Achievements', items: achievementItems, onEnter: () => loadRa() },
         {
           label: 'Linked Platforms',
           items: () => [{ type: 'info', label: 'Steam', value: state.info.steam ? state.info.steam.persona || 'Signed in' : 'Not detected' }, ...epicItems(), ...xboxItems()],

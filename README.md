@@ -243,6 +243,10 @@ scripts/
 
 Interface text is written in English in the code and looked up by its English wording in `renderer/js/locales/<code>.js`. Anything without a translation falls back to English. To add a language, copy one of the locale files, translate the values, and add it to `TABLES` and `LANGUAGES` in `renderer/js/i18n.js`.
 
+## Contributing
+
+Pull requests are accepted for **bug fixes only** — no UI changes, visual tweaks, or new UI features. See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a PR.
+
 ## License
 
 [MIT](LICENSE)

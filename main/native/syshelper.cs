@@ -61,7 +61,7 @@ namespace PS5GameLauncher
         {
             "suspend", "resume", "procQos",
             "passthrough", "passthroughMute", "passthroughConfig", "passthroughRate", "padGain",
-            "padForward", "captureButton",
+            "padForward", "captureButton", "padMuteLed",
             "setVolume", "setMute", "setAppVolume", "setAppMute", "setAudioOutput", "setAudioInput",
             "setBrightness", "setNightLight", "setHdr", "fgSet", "focusProc",
         };
@@ -295,6 +295,7 @@ namespace PS5GameLauncher
                 case "padGain": return Passthrough.SetGain(Dbl(req, "value", 1));
                 case "passthroughStatus": return Passthrough.Status();
                 case "dualsenseInfo": return PadInfo.List(Bool(req, "refresh"));
+                case "padMuteLed": return PadInfo.SetMuteLed(Bool(req, "value"));
                 case "gamepads": return Pad.Gamepads();
                 case "padHaptic": return UiHaptics.Play(Str(req, "name"), Str(req, "pcm"), Dbl(req, "gain", 1));
                 case "padHapticStatus": return UiHaptics.Status();
@@ -2873,8 +2874,8 @@ namespace PS5GameLauncher
                 r[33] = r[37] = 0x80;                 // no touches
                 PutU16(r, 26, unchecked((ushort)-8192)); // resting, flat
             }
-            // The PS button stays with the launcher (it opens the quick menu), like on a PS5.
-            r[10] &= 0xFE;
+            // The PS and Mute buttons stay with the launcher (quick menu / Discord mute), like on a PS5.
+            r[10] &= 0xFA;
             // While recording is on, the Create button opens the capture menu instead.
             if (StripCreate) r[9] &= 0xEF;
             return r;
@@ -3340,6 +3341,37 @@ namespace PS5GameLauncher
         {
             Virtual v;
             lock (Gate) return Pads.TryGetValue(path, out v) ? v.Out : null;
+        }
+
+        /// <summary>Send one 47-byte DualSense output payload directly when passthrough isn't holding a writer.</summary>
+        internal static bool SendOutputOnce(string path, bool bluetooth, byte[] p)
+        {
+            try
+            {
+                using (var h = CreateFile(path, 0x40000000, 0x1 | 0x2, IntPtr.Zero, 3, 0, IntPtr.Zero))
+                {
+                    if (h.IsInvalid) return false;
+                    var len = Math.Max(Pad.OutputReportLength(h), bluetooth ? 142 : 48);
+                    var r = new byte[len];
+                    if (!bluetooth)
+                    {
+                        r[0] = 0x02;
+                        Array.Copy(p, 0, r, 1, p.Length);
+                    }
+                    else
+                    {
+                        r[0] = 0x31;
+                        r[1] = 0x00;
+                        r[2] = 0x10;
+                        Array.Copy(p, 0, r, 3, p.Length);
+                        var crc = ~Crc32(r, 0, 74, CrcSeedA2);
+                        r[74] = (byte)crc; r[75] = (byte)(crc >> 8); r[76] = (byte)(crc >> 16); r[77] = (byte)(crc >> 24);
+                    }
+                    int written;
+                    return WriteFile(h, r, r.Length, out written, IntPtr.Zero);
+                }
+            }
+            catch { return false; }
         }
 
         /// <summary>A game streams HD haptics to this real Bluetooth controller right now (UiHaptics mixes into them).</summary>
@@ -5183,10 +5215,10 @@ namespace PS5GameLauncher
     static class Pad
     {
         const int UP = 1, DOWN = 2, LEFT = 4, RIGHT = 8, CONFIRM = 16, BACK = 32, X = 64, Y = 128, OPTIONS = 256, SELECT = 512, L1 = 1024, R1 = 2048, GUIDE = 4096;
-        // The triggers and stick clicks (the on-screen keyboard's shift, Done and symbols).
-        const int L2 = 8192, R2 = 16384, L3 = 32768, R3 = 65536;
-        static readonly int[] Bits = { UP, DOWN, LEFT, RIGHT, CONFIRM, BACK, X, Y, OPTIONS, SELECT, L1, R1, GUIDE, L2, R2, L3, R3 };
-        static readonly string[] Names = { "up", "down", "left", "right", "confirm", "back", "x", "y", "options", "select", "l1", "r1", "guide", "l2", "r2", "l3", "r3" };
+        // The triggers and stick clicks (the on-screen keyboard's shift, Done and symbols), plus DualSense Mute.
+        const int L2 = 8192, R2 = 16384, L3 = 32768, R3 = 65536, MUTE = 131072;
+        static readonly int[] Bits = { UP, DOWN, LEFT, RIGHT, CONFIRM, BACK, X, Y, OPTIONS, SELECT, L1, R1, GUIDE, L2, R2, L3, R3, MUTE };
+        static readonly string[] Names = { "up", "down", "left", "right", "confirm", "back", "x", "y", "options", "select", "l1", "r1", "guide", "l2", "r2", "l3", "r3", "mute" };
 
         public static volatile bool Forward;
         static readonly object Gate = new object();
@@ -5240,6 +5272,7 @@ namespace PS5GameLauncher
                     if ((pressed & bit) != 0)
                     {
                         if (bit == GUIDE) Emit("guide", null, false);
+                        else if (bit == MUTE) Emit("mute", null, false);
                         else
                         {
                             // Create button of a PlayStation controller: the capture menu.
@@ -5328,11 +5361,15 @@ namespace PS5GameLauncher
             try { XboxPads.Start(); } catch { XboxPads.State = "unavailable"; }
         }
 
-        /// <summary>An Xbox controller's Share button (XboxPads): the capture menu, as a DualSense's Create button.</summary>
+        static long lastXboxShare;
+        /// <summary>An Xbox controller's Share button (XboxPads / Raw Input): the capture menu, as a DualSense's Create button.</summary>
         public static void XboxShare()
         {
             lock (Gate)
             {
+                var now = Now();
+                if (now - lastXboxShare < 350) return;
+                lastXboxShare = now;
                 lastKind = "xbox";
                 lastHd = false;
                 Emit("share", null, false);
@@ -5706,7 +5743,7 @@ namespace PS5GameLauncher
         static readonly System.Text.RegularExpressions.Regex PsPad = new System.Text.RegularExpressions.Regex(
             "vid[_&](?:0002)?054c[_&]pid[_&](0ce6|0df2|05c4|09cc|0ba0)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
-        static List<string> HidPaths()
+        internal static List<string> HidPaths()
         {
             var list = new List<string>();
             Guid g;
@@ -5968,6 +6005,8 @@ namespace PS5GameLauncher
             if ((b[b1] & 0x10) != 0) m |= SELECT;   // create / share
             if ((b[b1] & 0x20) != 0) m |= OPTIONS;
             if ((b[b2] & 0x01) != 0) m |= GUIDE;    // PS button
+            // DualSense dedicated Mute button (bit 2 of buttons2 in USB 0x01 and Bluetooth full 0x31 reports).
+            if (dualsense && !(bt && b[0] == 0x01) && (b[b2] & 0x04) != 0) m |= MUTE;
             return m;
         }
     }
@@ -6090,6 +6129,24 @@ namespace PS5GameLauncher
             catch { return null; }
         }
 
+        public static bool SetMuteLed(bool muted)
+        {
+            List<KeyValuePair<string, bool>> targets;
+            lock (Gate) targets = Pads.Values.Select(p => new KeyValuePair<string, bool>(p.Path, p.Bluetooth)).ToList();
+            if (targets.Count == 0) return false;
+            var ok = false;
+            foreach (var t in targets)
+            {
+                var payload = new byte[47];
+                payload[1] = 0x01; // valid_flag1: mic mute LED
+                payload[8] = (byte)(muted ? 1 : 0); // 1 = solid orange, 0 = off
+                var w = Passthrough.WriterFor(t.Key);
+                if (w != null) { w.Post(payload); ok = true; }
+                else if (Passthrough.SendOutputOnce(t.Key, t.Value, payload)) ok = true;
+            }
+            return ok;
+        }
+
         static uint U32(byte[] b, int at) { return (uint)(b[at] | b[at + 1] << 8 | b[at + 2] << 16 | b[at + 3] << 24); }
         static string Version(uint v) { return string.Format("{0}.{1}.{2}", (v >> 24) & 0xFF, (v >> 16) & 0xFF, v & 0xFFFF); }
         static string Ascii(byte[] b, int at, int max)
@@ -6208,6 +6265,8 @@ namespace PS5GameLauncher
         [UnmanagedFunctionPointer(CallingConvention.StdCall)]
         delegate int RegisterSystemButtonCallbackFn(IntPtr self, IntPtr device, uint filter, IntPtr context, StatusCallback cb, out ulong token);
         [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        delegate void SetFocusPolicyFn(IntPtr self, uint policy);
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
         delegate IntPtr GetDeviceInfoFn(IntPtr self);
         [UnmanagedFunctionPointer(CallingConvention.StdCall)]
         delegate uint GetDeviceStatusFn(IntPtr self);
@@ -6219,9 +6278,11 @@ namespace PS5GameLauncher
         [StructLayout(LayoutKind.Sequential)]
         struct BatteryState { public float ChargeRate, MaxChargeRate, RemainingCapacity, FullChargeCapacity; public int Status; }
 
-        // IGameInput: 9 RegisterDeviceCallback, 10 RegisterSystemButtonCallback.
+        // IGameInput: 9 RegisterDeviceCallback, 10 RegisterSystemButtonCallback, 21 SetFocusPolicy.
         // IGameInputDevice: 1 AddRef, 2 Release, 3 GetDeviceInfo, 4 GetDeviceStatus, 5 GetBatteryState.
         const uint KindGamepad = 0x00040000, StatusConnected = 0x1, StatusWireless = 0x80, SystemShare = 0x2;
+        // GameInputEnableBackgroundInput (0x40) | GameInputEnableBackgroundGuideButton (0x80) | GameInputEnableBackgroundShareButton (0x100)
+        const uint FocusBackgroundShare = 0x40 | 0x80 | 0x100;
         // GameInputDeviceInfo (x64): vendorId at 4, productId at 6, displayName at 296.
         const int InfoVendor = 4, InfoProduct = 6, InfoDisplayName = 296;
 
@@ -6251,11 +6312,14 @@ namespace PS5GameLauncher
 
         public static void Start()
         {
+            try { XboxShareRaw.Start(); } catch { }
             new Thread(() =>
             {
                 try
                 {
                     if (GameInputCreate(out input) != 0 || input == IntPtr.Zero) { State = "unavailable"; return; }
+                    // syshelper has no foreground window: ask GameInput to deliver Share button callbacks in the background.
+                    try { Slot<SetFocusPolicyFn>(input, 21)(input, FocusBackgroundShare); } catch { }
                     onDevice = OnDevice;
                     onButton = OnButton;
                     ulong t1, t2;
@@ -6434,6 +6498,236 @@ namespace PS5GameLauncher
                     return m;
                 }).ToList();
             }
+        }
+    }
+
+    /// <summary>
+    /// Catches the Share button on licensed Xbox / XInput controllers (e.g. GameSir
+    /// dongles and Xbox Series over Bluetooth) that expose Share on a composite HID
+    /// Consumer Control (Usage 0x00B2 Record) or composite HID Keyboard (PrintScreen
+    /// / Win+Alt+PrintScreen) interface sharing the controller's VID/PID.
+    /// Strict VID/PID matching against connected gamepads prevents normal keyboards
+    /// from ever triggering this.
+    /// </summary>
+    static class XboxShareRaw
+    {
+        const int WM_INPUT = 0x00FF;
+        const uint RID_INPUT = 0x10000003;
+        const uint RIDI_DEVICENAME = 0x20000007;
+        const uint RIDI_PREPARSEDDATA = 0x20000005;
+        const uint RIDEV_INPUTSINK = 0x00000100;
+        const uint RIM_TYPEKEYBOARD = 1, RIM_TYPEHID = 2;
+        const ushort VK_SNAPSHOT = 0x2C, VK_F12 = 0x7B;
+        const ushort USAGE_PAGE_CONSUMER = 0x000C, USAGE_RECORD = 0x00B2;
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct RAWINPUTDEVICE { public ushort usUsagePage, usUsage; public uint dwFlags; public IntPtr hwndTarget; }
+        [StructLayout(LayoutKind.Sequential)]
+        struct RAWINPUTHEADER { public uint dwType, dwSize; public IntPtr hDevice, wParam; }
+        [StructLayout(LayoutKind.Sequential)]
+        struct RAWKEYBOARD { public ushort MakeCode, Flags, Reserved, VKey; public uint Message, ExtraInformation; }
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct WNDCLASSEX
+        {
+            public int cbSize; public uint style; public WndProc lpfnWndProc; public int cbClsExtra, cbWndExtra;
+            public IntPtr hInstance, hIcon, hCursor, hbrBackground; public string lpszMenuName, lpszClassName; public IntPtr hIconSm;
+        }
+        [StructLayout(LayoutKind.Sequential)]
+        struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam, lParam; public uint time; public int ptX, ptY; }
+
+        delegate IntPtr WndProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+        [DllImport("user32", CharSet = CharSet.Unicode)] static extern ushort RegisterClassEx(ref WNDCLASSEX wc);
+        [DllImport("user32", CharSet = CharSet.Unicode)] static extern IntPtr CreateWindowEx(uint ex, string cls, string title, uint style, int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr inst, IntPtr param);
+        [DllImport("user32")] static extern IntPtr DefWindowProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+        [DllImport("user32")] static extern int GetMessage(out MSG msg, IntPtr hwnd, uint min, uint max);
+        [DllImport("user32")] static extern IntPtr DispatchMessage(ref MSG msg);
+        [DllImport("user32")] static extern bool RegisterRawInputDevices(RAWINPUTDEVICE[] devs, uint count, uint size);
+        [DllImport("user32")] static extern uint GetRawInputData(IntPtr hRawInput, uint uiCommand, byte[] pData, ref uint pcbSize, uint cbSizeHeader);
+        [DllImport("user32", CharSet = CharSet.Unicode)] static extern uint GetRawInputDeviceInfo(IntPtr hDevice, uint uiCommand, IntPtr pData, ref uint pcbSize);
+        [DllImport("kernel32", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);
+        [DllImport("hid.dll")] static extern int HidP_GetUsages(int reportType, ushort usagePage, ushort linkCollection, [Out] ushort[] usageList, ref uint usageLength, IntPtr preparsedData, byte[] report, uint reportLength);
+
+        static WndProc procRef;
+        static readonly System.Text.RegularExpressions.Regex VidPidRx = new System.Text.RegularExpressions.Regex(@"vid_([0-9a-f]{4})&pid_([0-9a-f]{4})", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        static readonly Dictionary<IntPtr, string> DevNames = new Dictionary<IntPtr, string>();
+        static HashSet<string> GamepadVidPids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        static int lastPadScan;
+        static bool prevRecordDown;
+        static bool snapSawDown;
+
+        public static void Start()
+        {
+            new Thread(Run) { IsBackground = true, Name = "xbox-share-raw" }.Start();
+        }
+
+        static void Run()
+        {
+            try
+            {
+                procRef = Proc;
+                var hInst = GetModuleHandle(null);
+                var cls = "PS5GL_XboxShareRaw_" + System.Diagnostics.Process.GetCurrentProcess().Id;
+                var wc = new WNDCLASSEX { cbSize = Marshal.SizeOf(typeof(WNDCLASSEX)), lpfnWndProc = procRef, hInstance = hInst, lpszClassName = cls };
+                RegisterClassEx(ref wc);
+                var hwnd = CreateWindowEx(0, cls, "", 0, 0, 0, 0, 0, (IntPtr)(-3) /* HWND_MESSAGE */, IntPtr.Zero, hInst, IntPtr.Zero);
+                if (hwnd == IntPtr.Zero) return;
+                var rids = new[]
+                {
+                    new RAWINPUTDEVICE { usUsagePage = USAGE_PAGE_CONSUMER, usUsage = 0x0001, dwFlags = RIDEV_INPUTSINK, hwndTarget = hwnd },
+                    new RAWINPUTDEVICE { usUsagePage = 0x0001, usUsage = 0x0006, dwFlags = RIDEV_INPUTSINK, hwndTarget = hwnd },
+                };
+                if (!RegisterRawInputDevices(rids, (uint)rids.Length, (uint)Marshal.SizeOf(typeof(RAWINPUTDEVICE)))) return;
+                MSG m;
+                while (GetMessage(out m, IntPtr.Zero, 0, 0) > 0) DispatchMessage(ref m);
+            }
+            catch { }
+        }
+
+        static string DeviceName(IntPtr hDev)
+        {
+            string cached;
+            if (DevNames.TryGetValue(hDev, out cached)) return cached;
+            uint chars = 0;
+            GetRawInputDeviceInfo(hDev, RIDI_DEVICENAME, IntPtr.Zero, ref chars);
+            if (chars == 0 || chars > 1024) return "";
+            var mem = Marshal.AllocHGlobal((int)chars * 2);
+            try
+            {
+                if (GetRawInputDeviceInfo(hDev, RIDI_DEVICENAME, mem, ref chars) == 0xFFFFFFFF) return "";
+                var name = Marshal.PtrToStringUni(mem) ?? "";
+                if (DevNames.Count > 64) DevNames.Clear();
+                DevNames[hDev] = name;
+                return name;
+            }
+            finally { Marshal.FreeHGlobal(mem); }
+        }
+
+        static bool IsGamepadComposite(string devName)
+        {
+            if (string.IsNullOrEmpty(devName)) return false;
+            var m = VidPidRx.Match(devName);
+            if (!m.Success) return false;
+            // PlayStation controllers are handled by Pad.HidReader.
+            if (m.Groups[1].Value.Equals("054c", StringComparison.OrdinalIgnoreCase)) return false;
+            var vp = m.Value.ToLowerInvariant();
+            var now = Environment.TickCount;
+            if (now - lastPadScan > 5000 || GamepadVidPids.Count == 0)
+            {
+                lastPadScan = now;
+                var next = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                try
+                {
+                    // Any VID/PID that also exposes an XInput (IG_) gamepad interface is a real controller.
+                    foreach (var p in Pad.HidPaths())
+                    {
+                        if (p.IndexOf("&ig_", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                        var pm = VidPidRx.Match(p);
+                        if (pm.Success) next.Add(pm.Value.ToLowerInvariant());
+                    }
+                }
+                catch { }
+                GamepadVidPids = next;
+            }
+            return GamepadVidPids.Contains(vp) || m.Groups[1].Value.Equals("045e", StringComparison.OrdinalIgnoreCase);
+        }
+
+        static bool HasRecordUsage(IntPtr hDev, byte[] report)
+        {
+            uint sz = 0;
+            GetRawInputDeviceInfo(hDev, RIDI_PREPARSEDDATA, IntPtr.Zero, ref sz);
+            if (sz > 0 && sz < 65536)
+            {
+                var pre = Marshal.AllocHGlobal((int)sz);
+                try
+                {
+                    if (GetRawInputDeviceInfo(hDev, RIDI_PREPARSEDDATA, pre, ref sz) != 0xFFFFFFFF)
+                    {
+                        var usages = new ushort[16];
+                        uint count = (uint)usages.Length;
+                        if (HidP_GetUsages(0, USAGE_PAGE_CONSUMER, 0, usages, ref count, pre, report, (uint)report.Length) == 0x00110000)
+                        {
+                            for (int i = 0; i < count; i++) if (usages[i] == USAGE_RECORD) return true;
+                            return false;
+                        }
+                    }
+                }
+                finally { Marshal.FreeHGlobal(pre); }
+            }
+            return false;
+        }
+
+        static IntPtr Proc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
+        {
+            if (msg == WM_INPUT)
+            {
+                try
+                {
+                    uint hdrSz = (uint)Marshal.SizeOf(typeof(RAWINPUTHEADER));
+                    uint sz = 0;
+                    if (GetRawInputData(lParam, RID_INPUT, null, ref sz, hdrSz) == 0 && sz >= hdrSz && sz <= 4096)
+                    {
+                        var buf = new byte[sz];
+                        if (GetRawInputData(lParam, RID_INPUT, buf, ref sz, hdrSz) == sz)
+                        {
+                            var h = GCHandle.Alloc(buf, GCHandleType.Pinned);
+                            RAWINPUTHEADER hdr;
+                            try { hdr = (RAWINPUTHEADER)Marshal.PtrToStructure(h.AddrOfPinnedObject(), typeof(RAWINPUTHEADER)); }
+                            finally { h.Free(); }
+
+                            if (hdr.dwType == RIM_TYPEKEYBOARD && sz >= hdrSz + Marshal.SizeOf(typeof(RAWKEYBOARD)))
+                            {
+                                var kh = GCHandle.Alloc(buf, GCHandleType.Pinned);
+                                RAWKEYBOARD kb;
+                                try { kb = (RAWKEYBOARD)Marshal.PtrToStructure(IntPtr.Add(kh.AddrOfPinnedObject(), (int)hdrSz), typeof(RAWKEYBOARD)); }
+                                finally { kh.Free(); }
+                                bool keyDown = (kb.Flags & 0x01) == 0; // RI_KEY_BREAK == 0x01
+                                if (kb.VKey == VK_SNAPSHOT)
+                                {
+                                    // Windows swallows key-down for Win+Alt+PrintScreen (the Xbox Game Bar
+                                    // shortcut sent by GameSir and similar licensed controllers), delivering
+                                    // only key-up (RI_KEY_BREAK) to Raw Input. Fire on key-down if seen, or
+                                    // on key-up when key-down was swallowed.
+                                    if (keyDown)
+                                    {
+                                        if (IsGamepadComposite(DeviceName(hdr.hDevice))) { snapSawDown = true; Pad.XboxShare(); }
+                                    }
+                                    else if (snapSawDown)
+                                    {
+                                        snapSawDown = false;
+                                    }
+                                    else if (IsGamepadComposite(DeviceName(hdr.hDevice)))
+                                    {
+                                        Pad.XboxShare();
+                                    }
+                                }
+                                else if (keyDown && kb.VKey == VK_F12)
+                                {
+                                    if (IsGamepadComposite(DeviceName(hdr.hDevice))) Pad.XboxShare();
+                                }
+                            }
+                            else if (hdr.dwType == RIM_TYPEHID && sz >= hdrSz + 8)
+                            {
+                                int dwSizeHid = BitConverter.ToInt32(buf, (int)hdrSz);
+                                int dwCount = BitConverter.ToInt32(buf, (int)hdrSz + 4);
+                                if (dwSizeHid > 0 && dwCount > 0 && hdrSz + 8 + dwSizeHid <= sz)
+                                {
+                                    var name = DeviceName(hdr.hDevice);
+                                    if (IsGamepadComposite(name))
+                                    {
+                                        var rep = new byte[dwSizeHid];
+                                        Array.Copy(buf, (int)hdrSz + 8, rep, 0, dwSizeHid);
+                                        var down = HasRecordUsage(hdr.hDevice, rep);
+                                        if (down && !prevRecordDown) Pad.XboxShare();
+                                        prevRecordDown = down;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
+            return DefWindowProc(hwnd, msg, wParam, lParam);
         }
     }
 

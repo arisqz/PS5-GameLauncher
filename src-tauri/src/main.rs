@@ -6,6 +6,7 @@ mod controller;
 mod data;
 mod debug;
 mod discord;
+mod emu_achievements;
 mod emulators;
 mod emus;
 mod epicdownloads;
@@ -68,6 +69,7 @@ pub struct Launcher {
     pub downloads: steamdownloads::Downloads,
     pub friends: steamfriends::SteamFriends,
     pub achievements: achievements::Achievements,
+    pub emu_achievements: emu_achievements::EmuAchievements,
     pub updater: updater::Updater,
     pub ytdlp: ytdlp::YtDlp,
     pub theme: thememusic::ThemeMusic,
@@ -308,6 +310,7 @@ fn main() {
             downloads: steamdownloads::Downloads::new(&dirs.data),
             friends: steamfriends::SteamFriends::new(dirs.data.join("steamfriends.json")),
             achievements: achievements::Achievements::default(),
+            emu_achievements: emu_achievements::EmuAchievements::new(dirs.data.join("ra.json")),
             updater: updater::Updater::default(),
             theme: thememusic::ThemeMusic::new(&dirs.data),
             storage: storage::Storage::new(&dirs.data),

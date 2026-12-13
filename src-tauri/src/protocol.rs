@@ -205,6 +205,13 @@ pub fn handle(app: &AppHandle, req: &Request<Vec<u8>>) -> Res {
             None => status(StatusCode::NOT_FOUND, "not found"),
         };
     }
+    // Local emulator trophy icons (RPCS3 / shadPS4), strictly from the allowlisted map in emu_achievements.rs.
+    if root == "emuicon" {
+        return match crate::emu_achievements::read_icon(app, rel) {
+            Some(bytes) => Response::builder().status(StatusCode::OK).header(header::CONTENT_TYPE, "image/png").header(header::CACHE_CONTROL, "public, max-age=86400").header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*").body(Cow::Owned(bytes)).unwrap(),
+            None => status(StatusCode::NOT_FOUND, "not found"),
+        };
+    }
     // Sony's files, from this PC's own copy when there is one. (Asked of the
     // built-in files, a missing one would come back as index.html: Tauri falls
     // back to it for any name it doesn't have.)

@@ -32,32 +32,58 @@ function listen() {
   });
 }
 
+const EMU_ACH = new Set(['rpcs3', 'shadps4', 'duckstation', 'pcsx2', 'dolphin']);
+const iconSrc = (src) => (src ? (window.appUrl ? window.appUrl(src) : src) : null);
+
+/** Clear cached achievements (e.g. after RetroAchievements credentials change). */
+export function clearAchievementsCache() {
+  cache.clear();
+  emit('achievements', {});
+}
+
 /** The game's Steam app id, when it has one. */
 export function steamAppOf(g) {
   const id = g && g.steamAppId;
   return id && /^\d+$/.test(String(id)) ? String(id) : null;
 }
 
+/** Whether the game is an emulated title with local trophies (RPCS3/shadPS4) or RetroAchievements support. */
+export function isEmuAchievementGame(g) {
+  return !!(g && g.source === 'emulator' && EMU_ACH.has(g.emu) && g.id);
+}
+
+/** Backend lookup key: `"game:<id>"` for supported emulators, else Steam app id. */
+function keyOf(g) {
+  if (isEmuAchievementGame(g)) {
+    return state.settings.emulatorAchievements === false ? null : `game:${g.id}`;
+  }
+  if (state.settings.steamAchievements === false) return null;
+  return steamAppOf(g);
+}
+
 /**
  * A game that isn't from Steam (imported from a folder, Epic, Xbox…) is tied
  * to a Steam app only for its artwork. Steam's achievements go with it only
  * when Steam has your progress for that app (you own it and played it
- * there): otherwise nothing would ever unlock.
+ * there): otherwise nothing would ever unlock. Emulated games show whenever
+ * local trophies or RetroAchievements data were found.
  */
 function forGame(g, d) {
-  return d && (g.source === 'steam' || d.known) ? d : null;
+  if (!d) return null;
+  if (isEmuAchievementGame(g)) return d.total > 0 || d.error ? d : null;
+  return g.source === 'steam' || d.known ? d : null;
 }
 
 /** What's known already (no waiting): null until loaded once. */
 export function cachedAchievements(g) {
-  const id = steamAppOf(g);
+  const id = keyOf(g);
   return id ? forGame(g, cache.get(id) || null) : null;
 }
 
-/** The game's achievements (null for games that aren't Steam's, or when Steam can't say). */
+/** The game's achievements (null when unsupported or unavailable). */
 export function achievementsFor(g, { refresh = false, rarity = false } = {}) {
   listen();
-  const id = steamAppOf(g);
+  const id = keyOf(g);
   if (!id || !api.achievements) return Promise.resolve(null);
   const k = `${id}|${refresh ? 1 : 0}|${rarity ? 1 : 0}`;
   if (pending.has(k)) return pending.get(k).then((d) => forGame(g, d));
@@ -104,7 +130,7 @@ export function trophyCardHtml(d) {
     <div class="tc-progress"><b>${known ? `${d.percent}%` : '–'}</b><span class="tc-bar"><i style="width:${known ? d.percent : 0}%"></i></span></div>
     <div class="tc-icons">${show
       .map((a) => {
-        const src = a.achieved ? a.icon : a.iconGray || a.icon;
+        const src = iconSrc(a.achieved ? a.icon : a.iconGray || a.icon);
         return `<span class="tc-icon${a.achieved ? '' : ' locked'}">${src ? `<img src="${escapeHtml(src)}" alt="" loading="lazy">` : icon('trophy')}</span>`;
       })
       .join('')}</div>
@@ -168,15 +194,23 @@ export function openAchievements(g) {
     const d = data;
     const known = d && d.known;
     const pct = known ? d.percent : 0;
+    const sourceNote =
+      d && d.source === 'rpcs3'
+        ? t('From RPCS3 on this PC')
+        : d && d.source === 'shadps4'
+          ? t('From shadPS4 on this PC')
+          : d && d.source === 'retroachievements'
+            ? t('From RetroAchievements')
+            : d && d.source === 'local'
+              ? t('From Steam on this PC')
+              : t('From your Steam profile');
     const note = !d
       ? t('Loading…')
       : !d.total
         ? ''
         : !known
           ? (d.error && t(d.error)) || t('Steam has no record of your progress in this game on this PC. Play it once here, or add a Steam Web API key in Settings › Users and Accounts › Steam Friends.')
-          : d.source === 'local'
-            ? t('From Steam on this PC')
-            : t('From your Steam profile');
+          : sourceNote;
     side.innerHTML = `
       <div class="ach-art">${art ? `<img src="${escapeHtml(art)}" alt="">` : icon('gamepad')}</div>
       <div class="ach-kind">${icon('trophy')}<span>${escapeHtml(t('Achievements'))}</span></div>
@@ -191,17 +225,18 @@ export function openAchievements(g) {
   function row(a) {
     const locked = !a.achieved;
     const secret = locked && a.hidden;
-    const src = secret ? null : locked ? a.iconGray || a.icon : a.icon;
+    const src = secret ? null : iconSrc(locked ? a.iconGray || a.icon : a.icon);
     const name = secret ? t('Hidden Achievement') : a.name;
     const desc = secret ? t('Unlock it to see what it is.') : a.desc;
     const when = a.achieved ? (a.time ? fmtDate(a.time) : t('Unlocked')) : t('Locked');
     const rare = typeof a.rarity === 'number' ? `${a.rarity < 10 ? a.rarity.toFixed(1) : Math.round(a.rarity)}%` : '';
+    const extra = !rare && a.grade ? t(a.grade[0].toUpperCase() + a.grade.slice(1)) : '';
     const el = h('div', {
       class: `ach-row fx fx-in${locked ? ' locked' : ''}`,
       html: `
         <span class="ach-icon">${src ? `<img src="${escapeHtml(src)}" alt="" loading="lazy">` : icon(secret ? 'eyeOff' : 'trophy')}</span>
         <span class="ach-info"><span class="ach-name">${escapeHtml(name)}</span>${desc ? `<span class="ach-desc">${escapeHtml(desc)}</span>` : ''}</span>
-        <span class="ach-meta"><span class="ach-when">${escapeHtml(when)}</span>${rare ? `<span class="ach-rare" title="${escapeHtml(t('Steam players who have it'))}">${icon('friends')}${rare}</span>` : ''}</span>`,
+        <span class="ach-meta"><span class="ach-when">${escapeHtml(when)}</span>${rare ? `<span class="ach-rare" title="${escapeHtml(t('Players who have it'))}">${icon('friends')}${rare}</span>` : extra ? `<span class="ach-rare">${escapeHtml(extra)}</span>` : ''}</span>`,
     });
     return el;
   }
@@ -217,7 +252,7 @@ export function openAchievements(g) {
     });
     rows.forEach((el, i) => el.addEventListener('mouseenter', () => mouseActive() && nav.set(i)));
     list.replaceChildren(...rows);
-    empty.textContent = !data ? '' : data.total ? '' : (data.error && t(data.error)) || t('This game has no Steam achievements.');
+    empty.textContent = !data ? '' : data.total ? '' : (data.error && t(data.error)) || t(isEmuAchievementGame(g) ? 'No achievements found for this game.' : 'This game has no Steam achievements.');
     const at = Math.max(0, rows.findIndex((el) => el._id === keep));
     nav.setItems(rows, at);
     scroll();
@@ -289,17 +324,21 @@ export function openAchievements(g) {
   achievementsFor(g, { refresh: true, rarity: true }).then((d) => {
     if (done) return;
     if (d) data = d;
-    else if (!data) data = { total: 0, list: [], known: false, error: t('Steam couldn’t be asked about this game’s achievements.') };
+    else if (!data) data = { total: 0, list: [], known: false, error: t(isEmuAchievementGame(g) ? 'No achievements found for this game.' : 'Steam couldn’t be asked about this game’s achievements.') };
     build();
   });
   return ctl;
 }
 
-/** Whether the game can have Steam achievements to show (a Steam game, on a launcher that reads them). */
+/** Whether the game can have achievements to show (Steam, RPCS3/shadPS4 local trophies, or RetroAchievements). */
 export function hasAchievements(g) {
-  const id = steamAppOf(g);
-  if (!id || !api.achievements || state.settings.steamAchievements === false) return false;
+  const id = keyOf(g);
+  if (!id || !api.achievements) return false;
+  const c = cache.get(id);
+  if (isEmuAchievementGame(g)) {
+    // Hide the Home box / hub card once checked if the game had no achievements at all.
+    return !(c && !c.total);
+  }
   // Not from Steam, and Steam had no progress of yours for it when asked.
-  const c = g.source !== 'steam' && cache.get(id);
-  return !(c && !c.known);
+  return !(g.source !== 'steam' && c && !c.known);
 }

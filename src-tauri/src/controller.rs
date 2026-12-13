@@ -33,6 +33,7 @@ pub struct ControllerState {
     launching_pad: Mutex<Option<(String, i64)>>,
     last_guide: AtomicI64,
     last_share: AtomicI64,
+    last_mute_btn: AtomicI64,
     dualsense: Mutex<Value>,
 }
 
@@ -49,6 +50,7 @@ fn main_active(app: &AppHandle) -> bool {
 pub fn on_helper_event(app: &AppHandle, event: &str, msg: Value) {
     match event {
         "guide" => on_guide(app),
+        "mute" => on_mute(app),
         "share" => {
             if setting(app, "captureCreateButton") != false {
                 on_share(app);
@@ -88,6 +90,29 @@ pub fn on_helper_event(app: &AppHandle, event: &str, msg: Value) {
         }
         _ => {}
     }
+}
+
+/// DualSense dedicated Mute button: toggles Discord microphone mute.
+pub fn on_mute(app: &AppHandle) {
+    let c = &launcher(app).controller;
+    let now = now_ms();
+    if now - c.last_mute_btn.load(Ordering::SeqCst) < 250 {
+        return;
+    }
+    c.last_mute_btn.store(now, Ordering::SeqCst);
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        crate::discord::toggle_mute(&app).await;
+    });
+}
+
+/// Sync the DualSense's physical orange Mute LED with Discord's mute state.
+pub fn set_mute_led(app: &AppHandle, muted: bool) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let sys = launcher(&app).system.clone();
+        let _ = sys.request("padMuteLed", json!({ "value": muted }), 1500).await;
+    });
 }
 
 /// Guide / PS button and Ctrl+Alt+Home.
@@ -327,9 +352,9 @@ pub fn update_passthrough_mute(app: &AppHandle) {
 /// the games' haptics and rumble on the real pad too.
 pub fn vibration_gain(app: &AppHandle) -> f64 {
     match setting(app, "vibrationIntensity").as_str() {
-        Some("weak") => 0.3,
+        Some("strong") => 1.0,
         Some("medium") => 0.6,
-        _ => 1.0,
+        _ => 0.3,
     }
 }
 

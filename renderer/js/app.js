@@ -570,15 +570,30 @@ async function main() {
   // doesn't wait for it (css/boot.css): once the welcome screen has come in,
   // or at once when the intro follows in a moment.
   setTimeout(() => document.body.classList.add('views-ready'), welcome ? 1500 : 0);
-  // Home is up: the controller's battery pops up under the clock, and only
-  // then "Updating library" if the library is still being scanned. As on the
-  // PS5, where Home's build-in lets notifications through as its hub comes
-  // in (playBootIntro's settled; 1.5 s after the intro at most).
+  // Home is up: the controller's battery pops up instantly after the intro
+  // animation finishes (with notification sound), and only then "Updating library"
+  // if the library is still being scanned. If DualSense info arrives a moment
+  // later on cold startup, show it the instant the first battery reading lands.
+  const showPadStatus = () => {
+    if (padStatus()) return;
+    let done = false;
+    const off = on('dualsense', () => {
+      if (done) return;
+      if (padStatus()) {
+        done = true;
+        off();
+      }
+    });
+    setTimeout(() => {
+      done = true;
+      off();
+    }, 5000);
+  };
   let homeUp = false;
   const notifyHomeUp = () => {
     if (homeUp) return;
     homeUp = true;
-    if (!needSetup && !reopen) padStatus();
+    if (!needSetup && !reopen) showPadStatus();
     releaseProgress();
   };
   await runBoot({
@@ -624,7 +639,7 @@ async function main() {
     const notify = () => {
       if (up) return;
       up = true;
-      padStatus();
+      showPadStatus();
       releaseProgress();
     };
     try {
