@@ -8,7 +8,11 @@ Built with Rust ([Tauri](https://tauri.app) on Windows' WebView2) and plain HTML
 
 
 
-https://github.com/user-attachments/assets/b1225c41-ed9a-46b6-9e3b-d2af737d7b90
+
+
+https://github.com/user-attachments/assets/9f98dc72-2b6c-49bd-bf85-228bae20e089
+
+
 
 
 
