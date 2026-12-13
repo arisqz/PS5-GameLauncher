@@ -44,6 +44,7 @@ renderer/media/ps5boot/
 
 # Local tools and notes - not published
 /AGENTS.md
+/docs/announcements/
 simulate/
 docs/ps5-parity.md
 

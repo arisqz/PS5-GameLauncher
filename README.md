@@ -53,6 +53,14 @@ Get the latest build from the **Releases** page:
 
 It runs on Windows 10 and 11 (64-bit) and uses the Microsoft Edge WebView2 Runtime, which Windows 11 already has (the installer adds it when it's missing). Both the installed and the zip copy update themselves from **Settings › System › Software Update**. The builds aren't code-signed, so Windows SmartScreen may say *"Windows protected your PC"* the first time. Choose **More info › Run anyway**.
 
+## Support the project
+
+Your support helps me test more games, improve controller support, and fix bugs.
+
+[![Buy Me a Coffee](docs/support/buymeacoffee.svg)](https://buymeacoffee.com/arisqz) &nbsp; [![Support on Patreon](docs/support/patreon.svg)](https://www.patreon.com/cw/PS5GameLauncher)
+
+You can also help by [testing a beta](https://github.com/arisqz/PS5-GameLauncher/releases) or [reporting a bug](https://github.com/arisqz/PS5-GameLauncher/issues). When reporting a bug, include your launcher version, the steps you took, and what happened.
+
 ## Building from source
 
 You need [Node.js](https://nodejs.org) 20 or newer and [Rust](https://rustup.rs) (stable, MSVC) on Windows.
