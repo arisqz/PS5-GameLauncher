@@ -48,5 +48,13 @@ renderer/media/ps5boot/
 simulate/
 docs/ps5-parity.md
 
+# Local promotional video projects, source assets and renders
+/brag-output*/
+/launcher-trailer*/
+/video-exports/
+**/renders/
+**/.hyperframes/
+PS5-Game-Launcher-*.mp4
+
 # The SteamGridDB proxy (Cloudflare Worker, see src-tauri/src/sgdb.rs) - kept out of the repo
 cloudflare/sgdb-proxy/
