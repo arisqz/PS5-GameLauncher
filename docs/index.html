@@ -3,17 +3,70 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>PS5 Game Launcher — Controller-First Windows Game Launcher</title>
-  <meta name="description" content="Turn Windows into a PlayStation 5 console. Real PS5 motion, every PC storefront and emulator in one carousel, in-game quick menu overlay, trophies, and native DualSense & Xbox support. Built in Rust." />
-  <meta property="og:title" content="PS5 Game Launcher for Windows" />
+  <title>PS5 Game Launcher — Official Open-Source PS5 UI for Windows</title>
+  <meta name="description" content="Official PS5 Game Launcher for Windows by Aris. Turn your PC into a PlayStation 5 with authentic PS5 animations, Steam, Epic, Xbox, Ubisoft & emulator library, in-game Quick Menu overlay, trophies, and DualSense support. Built in Rust." />
+  <meta name="keywords" content="PS5 Game Launcher, PS5 launcher Windows, PlayStation 5 UI PC, controller game launcher, DualSense Windows launcher, Playnite alternative, Rust Tauri game launcher, HTPC game launcher, Steam Epic Xbox emulator launcher" />
+  <meta name="author" content="Aris (arisqz)" />
+  <meta name="robots" content="index, follow" />
+  <link rel="canonical" href="https://arisqz.github.io/PS5-GameLauncher/" />
+
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="PS5 Game Launcher" />
+  <meta property="og:url" content="https://arisqz.github.io/PS5-GameLauncher/" />
+  <meta property="og:title" content="PS5 Game Launcher — Official Open-Source PS5 UI for Windows" />
   <meta property="og:description" content="A controller-first Windows game launcher built in Rust & Tauri with authentic PS5 animations, in-game overlay, trophies, and unified library across Steam, Epic, Xbox, Ubisoft, and 9 emulators." />
-  <meta property="og:image" content="media/screens/home.jpg" />
+  <meta property="og:image" content="https://arisqz.github.io/PS5-GameLauncher/media/screens/home.jpg" />
+  <meta property="og:image:width" content="1600" />
+  <meta property="og:image:height" content="900" />
+
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="PS5 Game Launcher for Windows" />
+  <meta name="twitter:description" content="Controller-first PS5-style game launcher for Windows built in Rust & Tauri. Free and open source on GitHub." />
+  <meta name="twitter:image" content="https://arisqz.github.io/PS5-GameLauncher/media/screens/home.jpg" />
+
   <meta name="theme-color" content="#07090e" />
   <link rel="icon" type="image/png" href="media/icon.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Manrope:wght@200;300;400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="site.css" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "PS5 Game Launcher",
+    "alternateName": "PS5-GameLauncher",
+    "description": "Controller-first PS5-style game launcher for Windows built in Rust and Tauri 2. Unifies Steam, Epic Games, Xbox/Game Pass, Ubisoft Connect, shortcuts, and 9 emulators with real PS5 animations, trophies, in-game Quick Menu overlay, and DualSense support.",
+    "url": "https://arisqz.github.io/PS5-GameLauncher/",
+    "downloadUrl": "https://github.com/arisqz/PS5-GameLauncher/releases/latest",
+    "softwareVersion": "2.0.1",
+    "operatingSystem": "Windows 10, Windows 11",
+    "applicationCategory": "GameApplication",
+    "isAccessibleForFree": true,
+    "license": "https://www.gnu.org/licenses/agpl-3.0.html",
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "USD"
+    },
+    "author": {
+      "@type": "Person",
+      "name": "Aris",
+      "url": "https://github.com/arisqz"
+    },
+    "sameAs": [
+      "https://github.com/arisqz/PS5-GameLauncher"
+    ],
+    "screenshot": [
+      "https://arisqz.github.io/PS5-GameLauncher/media/screens/home.jpg",
+      "https://arisqz.github.io/PS5-GameLauncher/media/screens/welcome.jpg",
+      "https://arisqz.github.io/PS5-GameLauncher/media/screens/trophies.jpg",
+      "https://arisqz.github.io/PS5-GameLauncher/media/screens/quick-menu.jpg",
+      "https://arisqz.github.io/PS5-GameLauncher/media/screens/library.jpg",
+      "https://arisqz.github.io/PS5-GameLauncher/media/screens/settings.jpg"
+    ]
+  }
+  </script>
 </head>
 <body>
   <div class="ambient-stage" aria-hidden="true">
@@ -75,7 +128,7 @@
             <span class="dot" aria-hidden="true"></span>
             <span>Rust + Tauri 2</span>
             <span class="dot" aria-hidden="true"></span>
-            <span>Open Source (MIT)</span>
+            <span>Open Source (AGPL-3.0)</span>
             <span class="dot" aria-hidden="true"></span>
             <span id="hero-release-date">Latest via GitHub</span>
           </div>
@@ -393,7 +446,7 @@
         <div class="footer-brand">
           <img src="media/icon.png" alt="" width="22" height="22" />
           <span>PS5 Game Launcher</span>
-          <span class="mono footer-license">MIT License</span>
+          <span class="mono footer-license">AGPL-3.0 License</span>
         </div>
         <p class="disclaimer">
           Not affiliated with or endorsed by Sony Interactive Entertainment. “PlayStation” and “PS5” are trademarks of Sony Interactive Entertainment Inc. Game artwork belongs to its respective owners.

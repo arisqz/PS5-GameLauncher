@@ -3,7 +3,7 @@ name = "ps5-game-launcher"
 version = "2.0.1"
 description = "A controller-first game launcher for Windows with a PS5-style interface"
 authors = ["Aris"]
-license = "MIT"
+license = "AGPL-3.0-only"
 edition = "2021"
 rust-version = "1.85"
 

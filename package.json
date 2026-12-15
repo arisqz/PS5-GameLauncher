@@ -5,7 +5,7 @@
   "description": "A controller-first game launcher for Windows with a PS5-style interface",
   "main": "main/main.js",
   "private": true,
-  "license": "MIT",
+  "license": "AGPL-3.0-only",
   "author": "Aris",
   "scripts": {
     "start": "node scripts/fetch-concentus.js && node scripts/build-native.js && node scripts/fetch-libviiper.js && electron .",

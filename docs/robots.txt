@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://arisqz.github.io/PS5-GameLauncher/sitemap.xml

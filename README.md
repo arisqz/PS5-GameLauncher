@@ -253,4 +253,4 @@ Pull requests are accepted for **bug fixes only** — no UI changes, visual twea
 
 ## License
 
-[MIT](LICENSE)
+[GNU AGPLv3](LICENSE) — Copyright © 2026 Aris. Any modified distribution or network/web-hosted derivative must retain copyright attribution and disclose its complete source code under AGPL-3.0.
