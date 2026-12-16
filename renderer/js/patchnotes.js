@@ -4,6 +4,60 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.0.1': {
+    from: '2.0.0',
+    summary: [
+      ['Performance & Lower RAM', 'Reduced idle memory, smoother scrolling and faster wake-up.'],
+      ['Emulator Trophies & Logos', 'RetroAchievements & emulator trophies plus crisp logos.'],
+      ['DualSense & Xbox Controls', 'Mic mute controls Discord, instant battery toast, Xbox Share button.'],
+      ['New Languages', 'Added Vietnamese, Chinese and Russian localizations.'],
+    ],
+    sections: [
+      {
+        id: 'highlights',
+        icon: 'sparkle',
+        title: 'Highlights',
+        items: [
+          ['Performance & Lower RAM', 'Trimmed background memory usage, reduced idle polling and tightened animations across Home, Library and overlays.'],
+          ['Emulator Achievements', 'Added achievement tracking and trophy pop-ups for supported emulators, plus high-quality emulator logos in Settings.'],
+          ['New Languages', 'Added full Vietnamese, Simplified Chinese and Russian translations alongside existing languages.'],
+          ['Controller Polish', 'DualSense mic mute toggles Discord mute when in a call, battery status pops up right after Home loads, and Xbox Share opens Captures.'],
+        ],
+      },
+      {
+        id: 'controllers',
+        icon: 'fAccessories',
+        title: 'Controllers & Audio',
+        items: [
+          ['DualSense Mute for Discord', 'Pressing the DualSense mute button mutes and unmutes your mic in an active Discord voice call.'],
+          ['Instant Battery Notification', 'Controller battery level pops up right after the Home build-in finishes, with its notification sound.'],
+          ['Xbox & GameSir Share Button', 'Dedicated Share buttons on licensed Xbox controllers now open the Capture menu just like DualSense Create.'],
+          ['Default Light Haptics', 'Menu haptics now default to Light for a subtler feel out of the box, and manual launches no longer play the cold-boot sound.'],
+        ],
+      },
+      {
+        id: 'emulators',
+        icon: 'trophy',
+        title: 'Emulators & Library',
+        items: [
+          ['Emulator Achievements', 'Track unlocked trophies for supported emulators directly alongside your Steam achievements.'],
+          ['High-Quality Emulator Logos', 'Every emulator in Settings now displays its crisp official logo, and Kyty is correctly labelled PS5.'],
+          ['Refreshed Home Tiles', 'Explore and Steam Store tiles now match Game Library’s translucent PS5 tile style.'],
+          ['Explore Patch Notes', 'The What’s New card in Explore now shows a summary of the latest changes and opens the full patch notes.'],
+        ],
+      },
+      {
+        id: 'fixes',
+        icon: 'check',
+        title: 'Fixes & Polish',
+        items: [
+          ['Social & Discord Call UI', 'Unified Social with the quick menu’s light-mat panel, smoothed Steam Friends scrolling, aligned focus rings and upgraded Discord volumes to inline PS5 sliders.'],
+          ['Screen Quick Menu', 'Aligned the Night Light row height and focus bar with the other Screen toggles.'],
+          ['Bug Hunting & Stability', 'Fixed dozens of UI edge cases, focus leaks, launch hiccups and audio overlap issues.'],
+        ],
+      },
+    ],
+  },
   '2.0.0': {
     from: '1.3.0',
     sections: [
@@ -120,4 +174,12 @@ export const NOTES = {
 /** This version's notes, or null. */
 export function notesFor(version) {
   return NOTES[version] || null;
+}
+
+/** Notes for this version, or the newest entry in NOTES when none matches. */
+export function latestNotes(version) {
+  if (version && NOTES[version]) return { version, notes: NOTES[version] };
+  const keys = Object.keys(NOTES);
+  if (!keys.length) return null;
+  return { version: keys[0], notes: NOTES[keys[0]] };
 }

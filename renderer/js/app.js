@@ -593,7 +593,31 @@ async function main() {
   const notifyHomeUp = () => {
     if (homeUp) return;
     homeUp = true;
-    if (!needSetup && !reopen) showPadStatus();
+    if (!needSetup && !reopen) {
+      showPadStatus();
+      // One-time, non-intrusive GitHub star reminder on the 3rd launch once
+      // the user has already come back to the launcher.
+      if (!sessionStorage.getItem('launchCounted')) {
+        sessionStorage.setItem('launchCounted', '1');
+        const launches = (Number(state.settings.launchCount) || 0) + 1;
+        setSetting('launchCount', launches);
+        if (launches >= 3 && !state.settings.starPromptSeen) {
+          setSetting('starPromptSeen', true);
+          setTimeout(() => {
+            if (!state.asleep && state.window.focused !== false) {
+              pushNotification({
+                title: 'Enjoying PS5 Game Launcher?',
+                body: 'Leave a star on GitHub to help others find it.',
+                icon: 'star',
+                template: 'A',
+                kind: 'system',
+                url: 'https://github.com/arisqz/PS5-GameLauncher',
+              });
+            }
+          }, 6000);
+        }
+      }
+    }
     releaseProgress();
   };
   await runBoot({

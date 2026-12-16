@@ -195,7 +195,7 @@ const PACK_SOUNDS = {
   kbError: ['error_in_text_box.wav'],
   home: ['open_home.wav'],
   logOut: ['log_out.wav'],
-  boot: ['sfx_coldboot.wav'],
+  boot: [],
   initialBoot: ['sfx_initialboot.wav'],
   warmBoot: ['sfx_warmboot.wav'],
 };
@@ -424,7 +424,12 @@ const PS5_THEMES = [
 export async function withBuiltinPacks(list) {
   const m = await ps5Sounds();
   if (!m) return list;
-  const files = [...m.ui, ...Object.values(m.boot || {})];
+  // Cold boot is loaded on demand by loadPs5Boot() for actual cold boots only,
+  // never kept on the theme pack or played on a normal manual launch.
+  const bootFiles = Object.entries(m.boot || {})
+    .filter(([k]) => k !== 'cold')
+    .map(([, f]) => f);
+  const files = [...m.ui, ...bootFiles];
   const out = PS5_THEMES.filter(([, , pre]) => !pre || files.includes(`${pre}focus_move.wav`)).map(([id, name, pre]) => ({
     id: `builtin:${id}`,
     name,
@@ -611,6 +616,9 @@ export const sfx = {
   },
   boot() {
     if (!enabled || packSound('boot')) return;
+    // Built-in PS5 / 30th Anniversary themes (and installs with PS5 open_home)
+    // play onboarding/home audio on manual launch; skip the synthetic chord.
+    if ((pack && pack.id.startsWith('builtin:')) || ps5Fallback.has('home')) return;
     [261.63, 392, 523.25, 659.25, 987.77].forEach((f, i) => tone({ freq: f, dur: 2.8, gain: 0.035, attack: 0.6, delay: i * 0.12, wet: 1, type: 'sine' }));
   },
   menuIn() {

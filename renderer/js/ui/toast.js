@@ -110,6 +110,7 @@ export function toast({
   error = false,
   complete = false,
   duringSetup = false,
+  url = null,
 }) {
   if (!preview) body = '';
   art = art || gameArt(gameId);
@@ -130,6 +131,8 @@ export function toast({
   const ps = interactive === null ? kind === 'discord' : !!interactive;
   const card = h('div', {
     class: `toast tpl-${tpl}${ps ? ' interactive' : ''}`,
+    style: url ? { cursor: 'pointer', pointerEvents: 'auto' } : undefined,
+    onclick: url ? () => api.openExternal(url) : undefined,
     html: `
       ${iconHtml({ ic, image, art, kind })}
       <div class="toast-text">${tpl === 'A' ? msgHtml + subHtml : subHtml + msgHtml}</div>

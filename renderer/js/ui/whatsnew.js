@@ -10,16 +10,18 @@ import { sfx, unlockAudio } from '../sound.js';
 import { glyph } from './glyphs.js';
 import { icon } from '../icons.js';
 import { mouseActive, rightStick } from '../input.js';
-import { FocusList } from './overlay.js';
+import { FocusList, mountOverlay } from './overlay.js';
+import { latestNotes } from '../patchnotes.js';
 import { t } from '../i18n.js';
 
 export class WhatsNew {
   /** notes: { from, sections }; version: what it's the notes of. */
-  constructor(stage, setHandler, notes, version) {
+  constructor(stage, setHandler, notes, version, { modal = false } = {}) {
     this.stage = stage;
     this.setHandler = setHandler;
     this.notes = notes;
     this.version = version;
+    this.modal = modal;
     this.busy = true;
     this.cur = -1;
   }
@@ -44,7 +46,7 @@ export class WhatsNew {
       );
       this.el = h(
         'div',
-        { class: 'whats-new' },
+        { class: `whats-new${this.modal ? ' modal' : ''}` },
         h(
           'div',
           { class: 'wn-head' },
@@ -54,21 +56,21 @@ export class WhatsNew {
         ),
         h('div', { class: 'wn-nav' }, ...rows),
         (this.scroller = h('div', { class: 'wn-scroll' }, (this.body = h('div', { class: 'wn-body' })))),
-        // Bottom right: how to browse, and Continue (✕ anywhere, or a click).
+        // Bottom right: how to browse, and Continue / Close.
         h(
           'div',
           { class: 'wn-foot' },
           h('span', { class: 'wn-hint', html: `${glyph('scroll')}<span>${t('Browse')}</span>` }),
           h(
             'button',
-            { class: 'wn-continue', onclick: () => this.done() },
-            h('span', { class: 'wn-cross', html: glyph('confirm') }),
-            h('span', { text: t('next|Continue') })
+            { class: 'wn-continue', onclick: () => this.done(this.modal) },
+            h('span', { class: 'wn-cross', html: glyph(this.modal ? 'back' : 'confirm') }),
+            h('span', { text: t(this.modal ? 'Close' : 'next|Continue') })
           )
         )
       );
       this.scroller.addEventListener('scroll', () => this.edges(), { passive: true });
-      this.stage.el.append(this.el);
+      if (this.stage) this.stage.el.append(this.el);
       this.nav = new FocusList(rows, { onChange: (el, i) => this.show(i) });
       this.nav.set(0, { silent: true });
       this.show(0, true);
@@ -132,19 +134,22 @@ export class WhatsNew {
   }
 
   handle(action) {
-    if (this.busy || this.leaving) return;
+    if (this.busy || this.leaving) return true;
     unlockAudio();
     if (action === 'up' || action === 'down') {
       if (!this.nav.move(action === 'up' ? -1 : 1)) sfx.bump();
-    } else if (action === 'confirm') this.done();
+    } else if (action === 'confirm') this.done(false);
+    else if (action === 'back' && this.modal) this.done(true);
     else if (action === 'r1' || action === 'l1') this.scroller.scrollBy({ top: (action === 'r1' ? 1 : -1) * this.scroller.clientHeight * 0.8, behavior: 'smooth' });
     else sfx.bump();
+    return true;
   }
 
-  async done() {
+  async done(back = false) {
     if (this.leaving) return;
     this.leaving = true;
-    sfx.select();
+    if (back) sfx.back();
+    else sfx.select();
     this.setHandler(() => {});
     this.nav.blur();
     // (Settled first, so it fades from where it is; a click can come early.)
@@ -154,7 +159,29 @@ export class WhatsNew {
     }
     this.el.classList.add('out');
     await sleep(450);
-    this.el.remove();
+    if (!this.modal) this.el.remove();
     this.resolve();
   }
+}
+
+/** Open the What's New patch notes as a full-screen overlay (e.g. from Explore). */
+export function openWhatsNew(version) {
+  const entry = latestNotes(version);
+  if (!entry) return Promise.resolve();
+  return new Promise((resolve) => {
+    let handler = () => {};
+    let ctl = null;
+    const wn = new WhatsNew(null, (fn) => (handler = fn), entry.notes, entry.version, { modal: true });
+    const done = wn.run();
+    const wrap = h('div', { class: 'overlay wn-overlay' }, wn.el);
+    ctl = mountOverlay(wrap, (a) => handler(a), {
+      dimApp: true,
+      closeDelay: 0,
+      onClose: () => {
+        wn.leaving = true;
+        resolve();
+      },
+    });
+    done.then(() => ctl && ctl.close());
+  });
 }

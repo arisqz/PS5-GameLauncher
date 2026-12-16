@@ -11,6 +11,19 @@
   z-index: 2;
 }
 
+.wn-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 350;
+}
+
+.whats-new.modal::before {
+  background:
+    radial-gradient(68% 72% at 12% 8%, rgba(44, 78, 152, 0.34), transparent 64%),
+    linear-gradient(180deg, rgba(10, 12, 19, 0.92), rgba(7, 9, 15, 0.96));
+  backdrop-filter: blur(2.4rem);
+}
+
 /* A little shade for the text, the light still showing through. */
 .whats-new::before {
   content: '';

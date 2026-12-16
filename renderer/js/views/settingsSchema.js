@@ -1488,7 +1488,7 @@ export function buildSchema(router) {
       id: 'about',
       label: 'About',
       icon: 'fAbout',
-      desc: 'Version information',
+      desc: 'Version information and community links',
       sections: [
         {
           label: 'Software',
@@ -1498,6 +1498,26 @@ export function buildSchema(router) {
             { type: 'info', label: 'Chromium', value: state.info.chrome },
             { type: 'info', label: 'System', value: state.info.platform },
             { type: 'note', label: 'Game artwork and details are provided by Steam and (optionally) SteamGridDB. This launcher is not affiliated with Sony Interactive Entertainment or Valve.' },
+          ],
+        },
+        {
+          label: 'Community',
+          items: () => [
+            {
+              type: 'action',
+              icon: 'star',
+              label: 'Star on GitHub',
+              value: 'github.com/arisqz/PS5-GameLauncher',
+              desc: 'PS5 Game Launcher is free and open source. Leaving a star on GitHub helps others find it.',
+              run: () => api.openExternal('https://github.com/arisqz/PS5-GameLauncher'),
+            },
+            {
+              type: 'action',
+              icon: 'external',
+              label: 'Report a Bug or Request a Feature',
+              desc: 'Open GitHub Issues in your browser.',
+              run: () => api.openExternal('https://github.com/arisqz/PS5-GameLauncher/issues'),
+            },
           ],
         },
       ],

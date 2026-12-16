@@ -90,6 +90,69 @@
     }
   }
 
+  async function hydrateGitHubStars() {
+    const badges = Array.from(document.querySelectorAll('[data-star-count]'));
+    if (!badges.length) return;
+    const render = (count) => {
+      if (typeof count !== 'number' || !Number.isFinite(count) || count <= 0) return;
+      const text = count >= 1000 ? `${(count / 1000).toFixed(1)}k` : String(count);
+      badges.forEach((b) => {
+        b.textContent = text;
+        b.hidden = false;
+      });
+    };
+    try {
+      const cached = JSON.parse(sessionStorage.getItem('ps5gl_stars') || 'null');
+      if (cached && Date.now() - cached.at < 600000) {
+        render(cached.count);
+        return;
+      }
+    } catch {}
+    try {
+      const res = await fetch(`https://api.github.com/repos/${REPO}`, {
+        headers: { Accept: 'application/vnd.github+json' },
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (typeof data.stargazers_count === 'number') {
+        render(data.stargazers_count);
+        try {
+          sessionStorage.setItem('ps5gl_stars', JSON.stringify({ count: data.stargazers_count, at: Date.now() }));
+        } catch {}
+      }
+    } catch {}
+  }
+
+  function initDownloadThanks() {
+    const bar = document.getElementById('dl-thanks-bar');
+    const closeBtn = document.getElementById('dl-thanks-close');
+    const starBtn = document.getElementById('dl-thanks-star');
+    if (!bar) return;
+
+    let hideTimer = 0;
+    const hide = () => {
+      clearTimeout(hideTimer);
+      bar.classList.remove('is-open');
+      setTimeout(() => {
+        if (!bar.classList.contains('is-open')) bar.hidden = true;
+      }, 320);
+    };
+
+    const show = () => {
+      clearTimeout(hideTimer);
+      bar.hidden = false;
+      requestAnimationFrame(() => bar.classList.add('is-open'));
+      hideTimer = setTimeout(hide, 24000);
+    };
+
+    ['nav-download', 'hero-setup-btn', 'hero-zip-btn', 'dl-setup-card', 'dl-zip-card'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener('click', show);
+    });
+    if (closeBtn) closeBtn.addEventListener('click', hide);
+    if (starBtn) starBtn.addEventListener('click', () => setTimeout(hide, 500));
+  }
+
   /* -----------------------------------------------------------------------
    * 2. Hero Real Footage Player + Interactive Chapters
    * --------------------------------------------------------------------- */
@@ -816,6 +879,8 @@
   }
 
   hydrateGitHubRelease();
+  hydrateGitHubStars();
+  initDownloadThanks();
   initVideoPlayer();
   initExplorer();
   initMatrix();

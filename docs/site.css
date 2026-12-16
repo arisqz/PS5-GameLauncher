@@ -227,6 +227,52 @@ code, .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums;
   background: rgba(255, 255, 255, 0.06);
 }
 
+.star-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.84rem;
+  font-weight: 500;
+  color: var(--ink);
+  padding: 7px 13px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: rgba(255, 255, 255, 0.05);
+  transition: transform 200ms var(--ease), background-color 180ms ease, border-color 180ms ease;
+}
+
+.star-pill svg,
+.btn-star svg,
+.star-callout svg {
+  color: #f6c453;
+  flex-shrink: 0;
+}
+
+.star-pill:hover {
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(246, 196, 83, 0.55);
+  transform: translateY(-1px);
+}
+
+.star-count {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 500;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.09);
+  color: var(--ink);
+}
+
+.star-count-dark {
+  background: rgba(8, 11, 18, 0.12);
+  color: #080b12;
+}
+
+.btn-star:hover {
+  border-color: rgba(246, 196, 83, 0.55);
+}
+
 /* PS5 Ceramic & Translucent Buttons */
 .btn {
   display: inline-flex;
@@ -1342,6 +1388,117 @@ h2 {
 .dl-primary .dl-foot { border-top-color: rgba(8, 11, 18, 0.14); color: #242b38; }
 
 .dl-size { font-weight: 600; white-space: nowrap; }
+
+.star-callout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 15px 18px;
+  margin-bottom: 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(246, 196, 83, 0.24);
+  background: linear-gradient(90deg, rgba(246, 196, 83, 0.08), rgba(255, 255, 255, 0.025));
+}
+
+.star-callout-copy {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.88rem;
+  color: var(--ink-2);
+}
+
+.star-callout-copy strong { color: var(--ink); }
+
+.dl-thanks-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 22px;
+  transform: translate(-50%, 16px);
+  width: min(740px, calc(100% - 28px));
+  z-index: 90;
+  opacity: 0;
+  transition: opacity 260ms var(--ease), transform 320ms var(--ease);
+}
+
+.dl-thanks-bar.is-open {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.dl-thanks-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 18px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(16, 19, 27, 0.94);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+}
+
+.dl-thanks-copy {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+
+.dl-thanks-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  background: rgba(246, 196, 83, 0.14);
+  color: #f6c453;
+}
+
+.dl-thanks-copy strong {
+  display: block;
+  font-size: 0.9rem;
+  color: var(--ink);
+}
+
+.dl-thanks-copy span {
+  display: block;
+  font-size: 0.8rem;
+  color: var(--ink-2);
+}
+
+.dl-thanks-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dl-thanks-close {
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 1.2rem;
+  line-height: 1;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition: color 160ms ease, background-color 160ms ease;
+}
+
+.dl-thanks-close:hover {
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.08);
+}
 
 .smartscreen-note {
   display: flex;

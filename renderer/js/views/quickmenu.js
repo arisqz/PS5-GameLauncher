@@ -6,7 +6,7 @@ import { state, on, api, artUrl, sortGames, gamesIn, setSetting, lastActive, emi
 import { sfx } from '../sound.js';
 import { mouseActive, connectedPads } from '../input.js';
 import { mountOverlay, FocusList, topOverlay } from '../ui/overlay.js';
-import { confirmDialog, sliderDialog, optionsMenu, textDialog } from '../ui/dialogs.js';
+import { confirmDialog, optionsMenu, textDialog } from '../ui/dialogs.js';
 import { party, discordCmd, discordConnect, statusText, inCall, conversations, discordGuilds, discordVoiceChannels, discordDirectChats, joinVoice } from '../discord.js';
 import { steam, loadFriends, openFriend, friendsList, onlineCount, presenceText } from '../steamfriends.js';
 import { openChat } from '../ui/chat.js';
@@ -939,9 +939,45 @@ export class QuickMenu {
   }
 
   /**
-   * Keep the focused row in view: on the first row the list goes back to its
-   * very top (its title and anything above the row show again); a row right
-   * under a section title ("Online: 4") brings the title along.
+   * Smoothly scroll a panel list to `target` without snapping on rapid D-pad repeats.
+   * Cancelled immediately if the user scrolls manually with a wheel.
+   */
+  smoothScrollTo(box, target) {
+    if (!box) return;
+    const max = Math.max(0, box.scrollHeight - box.clientHeight);
+    const dest = clamp(target, 0, max);
+    if (document.body.classList.contains('reduce-motion')) {
+      cancelAnimationFrame(box._scrollRaf);
+      box._scrollRaf = 0;
+      box.scrollTop = dest;
+      return;
+    }
+    box._scrollTarget = dest;
+    if (box._scrollRaf) return;
+    let last = performance.now();
+    const step = (now) => {
+      if (!box.isConnected) {
+        box._scrollRaf = 0;
+        return;
+      }
+      const dt = Math.min(50, Math.max(1, now - last));
+      last = now;
+      const diff = box._scrollTarget - box.scrollTop;
+      if (Math.abs(diff) <= 0.6) {
+        box.scrollTop = box._scrollTarget;
+        box._scrollRaf = 0;
+        return;
+      }
+      box.scrollTop += diff * (1 - Math.exp(-dt / 58));
+      box._scrollRaf = requestAnimationFrame(step);
+    };
+    box._scrollRaf = requestAnimationFrame(step);
+  }
+
+  /**
+   * Keep the focused row in view smoothly: on the first row the list glides
+   * back to the top; a row right under a section title ("Online: 4") brings
+   * the title along, with breathing room so focus rings are never clipped.
    */
   scrollToRow(cur) {
     if (!cur || !this.panel) return;
@@ -949,12 +985,23 @@ export class QuickMenu {
     const first = els.find((el) => !el.classList.contains('disabled'));
     const box = this.panel.el.querySelector('.gb-main') || this.panel.el;
     if (cur === first) {
-      box.scrollTop = 0;
+      this.smoothScrollTo(box, 0);
       return;
     }
     const prev = cur.previousElementSibling;
-    if (prev && prev._row && prev._row.type === 'section') prev.scrollIntoView({ block: 'nearest' });
-    cur.scrollIntoView({ block: 'nearest' });
+    const topEl = prev && prev._row && prev._row.type === 'section' ? prev : cur;
+    const boxRect = box.getBoundingClientRect();
+    const topRect = topEl.getBoundingClientRect();
+    const curRect = cur.getBoundingClientRect();
+    const rowTop = topRect.top - boxRect.top + box.scrollTop;
+    const rowBottom = curRect.bottom - boxRect.top + box.scrollTop;
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 10;
+    const margin = 2.4 * rem;
+    const curTarget = box._scrollRaf ? box._scrollTarget : box.scrollTop;
+    let next = curTarget;
+    if (rowTop - margin < curTarget) next = rowTop - margin;
+    else if (rowBottom + margin > curTarget + box.clientHeight) next = rowBottom + margin - box.clientHeight;
+    if (Math.abs(next - curTarget) > 0.5) this.smoothScrollTo(box, next);
   }
 
   /** Cards that open a panel get their select sound from openPanel(); the rest play it here. */
@@ -1007,7 +1054,7 @@ export class QuickMenu {
           const btn = e.target.closest('[data-bi]');
           if (btn) r.bi = Number(btn.dataset.bi);
           this.applyFocus();
-          if (r.type !== 'range') this.activateRow(r, el);
+          if (r.type !== 'range' && !e.target.closest('.ps-slider')) this.activateRow(r, el);
         },
       });
       el._row = r;
@@ -1037,6 +1084,17 @@ export class QuickMenu {
           }
         });
       }
+      if (r.type === 'member') {
+        dragSlider(el, (p) => {
+          const m = r.member();
+          if (this.adjusting !== el || !m || m.self) return;
+          const v = clamp(Math.round(((p / 100) * 200) / 10) * 10, 0, 200);
+          if (v !== m.volume) {
+            discordCmd('userVolume', v, m.id);
+            this.renderRow(el);
+          }
+        });
+      }
       return el;
     });
     const player = def.player ? this.buildPlayer() : null;
@@ -1051,6 +1109,7 @@ export class QuickMenu {
     ].filter(Boolean);
     // The Game Base: its tabs on a rail at the left, the open one's content beside it.
     let rail = null;
+    let gbMain = null;
     if (def.tabs) {
       rail = def.tabs.map((tb) =>
         h('button', {
@@ -1063,15 +1122,33 @@ export class QuickMenu {
           },
         })
       );
-      content = [h('div', { class: 'gb-rail' }, ...rail), h('div', { class: 'gb-main' }, ...content)];
+      gbMain = h('div', { class: 'gb-main' }, ...content);
+      gbMain.addEventListener(
+        'wheel',
+        () => {
+          if (gbMain._scrollRaf) {
+            cancelAnimationFrame(gbMain._scrollRaf);
+            gbMain._scrollRaf = 0;
+          }
+        },
+        { passive: true }
+      );
+      content = [h('div', { class: 'gb-rail' }, ...rail), gbMain];
     }
     let panelEl;
     if (rebuild) {
       // Swap the content of the panel that is already on screen, so its
       // entrance animation keeps running and the size change is smooth.
       panelEl = this.panel.el;
+      const oldMain = panelEl.querySelector('.gb-main');
+      const prevScroll = oldMain && def.tab === this.lastTabOpened ? oldMain.scrollTop : 0;
+      if (oldMain && oldMain._scrollRaf) {
+        cancelAnimationFrame(oldMain._scrollRaf);
+        oldMain._scrollRaf = 0;
+      }
       const from = panelEl.offsetHeight;
       panelEl.replaceChildren(...content);
+      if (gbMain && prevScroll > 0) gbMain.scrollTop = prevScroll;
       panelEl.style.transition = 'none';
       panelEl.style.height = '';
       const to = panelEl.offsetHeight;
@@ -1204,7 +1281,23 @@ export class QuickMenu {
     };
     if (r.type === 'buttons' && r.search) {
       const [pill, sq] = r.buttons();
-      put(`<span class="gb-search"><span class="gb-pill fx${focused && r.bi === 0 ? ' sel' : ''}" data-bi="0"><span>${escapeHtml(t(pill.label))}</span></span><span class="gb-sq fx${focused && r.bi === 1 ? ' sel' : ''}" data-bi="1" title="${escapeHtml(t(sq.label))}">${icon(sq.icon)}</span></span>`);
+      const pillLabel = t(pill.label);
+      const sqLabel = t(sq.label);
+      const existing = el.querySelector('.gb-search');
+      if (existing) {
+        // Keep the pill and circle nodes alive so switching focus between them animates smoothly.
+        const pillEl = existing.querySelector('.gb-pill');
+        const sqEl = existing.querySelector('.gb-sq');
+        if (pillEl && sqEl) {
+          pillEl.classList.toggle('sel', focused && r.bi === 0);
+          const span = pillEl.querySelector('span');
+          if (span && span.textContent !== pillLabel) span.textContent = pillLabel;
+          sqEl.classList.toggle('sel', focused && r.bi === 1);
+          if (sqEl.title !== sqLabel) sqEl.title = sqLabel;
+          return;
+        }
+      }
+      put(`<span class="gb-search"><span class="gb-pill fx${focused && r.bi === 0 ? ' sel' : ''}" data-bi="0"><span>${escapeHtml(pillLabel)}</span></span><span class="gb-sq fx${focused && r.bi === 1 ? ' sel' : ''}" data-bi="1" title="${escapeHtml(sqLabel)}">${icon(sq.icon)}</span></span>`);
       return;
     }
     // Discord tab: Direct Voice Chats, a server, a voice channel / direct chat (who is in it on the right).
@@ -1247,7 +1340,19 @@ export class QuickMenu {
       // Its volume button made the row a slider (the PS5's volume slider there,
       // 25 steps): the playing app's volume only.
       const mv = mediaVolume();
-      put(`<span class="qp-vol"><span class="qp-ic">${icon(solid(!mv || mv.muted || !mv.volume ? 'mute' : 'volume'))}</span>${sliderHtml(mv ? mv.volume : 0)}</span>`);
+      const vol = mv ? mv.volume : 0;
+      const icName = solid(!mv || mv.muted || !vol ? 'mute' : 'volume');
+      const existing = el.querySelector('.qp-vol');
+      if (existing) {
+        setSlider(existing, vol);
+        const icEl = existing.querySelector('.qp-ic');
+        if (icEl && icEl.dataset.ic !== icName) {
+          icEl.dataset.ic = icName;
+          icEl.innerHTML = icon(icName);
+        }
+        return;
+      }
+      put(`<span class="qp-vol"><span class="qp-ic" data-ic="${icName}">${icon(icName)}</span>${sliderHtml(vol)}</span>`);
       return;
     }
     if (r.type === 'buttons') {
@@ -1281,19 +1386,47 @@ export class QuickMenu {
     if (r.type === 'member') {
       const m = r.member();
       if (!m) return;
+      if (this.adjusting === el && !m.self) {
+        const pct = clamp(((m.volume ?? 100) / 200) * 100, 0, 100);
+        const existing = el.querySelector('.qp-member-vol');
+        if (existing) {
+          setSlider(existing, pct);
+          const num = existing.querySelector('.qp-mvol-num');
+          if (num) num.textContent = `${m.volume ?? 100}%`;
+          const av = existing.querySelector('.qp-avatar');
+          if (av) av.classList.toggle('speaking', !!m.speaking);
+          return;
+        }
+        el._html = null;
+        el.innerHTML = `<span class="qp-member-vol"><span class="qp-avatar${m.speaking ? ' speaking' : ''}">${avatarFor(m)}</span><span class="qp-text"><span class="qp-label">${escapeHtml(m.name)}</span></span>${sliderHtml(pct)}<span class="qp-mvol-num">${m.volume ?? 100}%</span></span>`;
+        return;
+      }
       const flags = `${m.deaf ? icon('headphonesOff') : ''}${m.mute ? icon('micOff') : ''}`;
+      const sub = m.self ? t('You') : m.volume !== 100 ? `${t('Volume')} ${m.volume}%` : m.speaking ? t('Speaking') : t('In call');
       put(
-        `<span class="qp-avatar${m.speaking ? ' speaking' : ''}">${avatarFor(m)}</span><span class="qp-text"><span class="qp-label">${escapeHtml(m.name)}</span><span class="qp-sub">${escapeHtml(
-          m.self ? 'You' : m.volume !== 100 ? `Volume ${m.volume}%` : m.speaking ? 'Speaking' : 'In call'
-        )}</span></span><span class="qp-flags">${flags}</span>`
+        `<span class="qp-avatar${m.speaking ? ' speaking' : ''}">${avatarFor(m)}</span><span class="qp-text"><span class="qp-label">${escapeHtml(m.name)}</span><span class="qp-sub${m.speaking ? ' speaking' : ''}">${escapeHtml(sub)}</span></span><span class="qp-flags">${flags}</span>${m.self ? '' : `<span class="qp-mvol-ic">${icon(solid(m.volume === 0 ? 'mute' : 'volume'))}</span>`}`
       );
       return;
     }
     const val = typeof r.value === 'function' ? r.value() : r.value;
     if (r.type === 'range') {
-      const ic = typeof r.icon === 'function' ? r.icon() : r.icon;
+      const icRaw = typeof r.icon === 'function' ? r.icon() : r.icon;
+      const icName = icRaw ? solid(icRaw) : '';
+      const pct = (val / (r.max || 100)) * 100;
+      const existing = el.querySelector('.ps-slider');
+      if (existing) {
+        // Keep the slider DOM node alive so the PS5 knob glides smoothly and its
+        // glow/ring never restart on every step.
+        setSlider(existing, pct);
+        const icEl = el.querySelector('.qp-ic');
+        if (icEl && icName && icEl.dataset.ic !== icName) {
+          icEl.dataset.ic = icName;
+          icEl.innerHTML = icon(icName);
+        }
+        return;
+      }
       // As on the PS5's Sound card: icon, name and the slider on one line.
-      put(`${ic ? `<span class="qp-ic">${icon(solid(ic))}</span>` : ''}<span class="qp-text"><span class="qp-label">${escapeHtml(t(r.label))}</span></span>${sliderHtml((val / (r.max || 100)) * 100)}`);
+      put(`${icName ? `<span class="qp-ic" data-ic="${icName}">${icon(icName)}</span>` : ''}<span class="qp-text"><span class="qp-label">${escapeHtml(t(r.label))}</span></span>${sliderHtml(pct)}`);
       return;
     }
     let right = '';
@@ -1323,6 +1456,17 @@ export class QuickMenu {
     } else if (r.type === 'range') {
       if (this.adjusting === el) this.endAdjust();
       else this.startAdjust(el);
+    } else if (r.type === 'member') {
+      const cur = r.member();
+      if (!cur || cur.self) {
+        sfx.bump();
+        return;
+      }
+      if (this.adjusting === el) this.endAdjust();
+      else {
+        this.startAdjust(el);
+        this.renderRow(el);
+      }
     } else if (r.type === 'buttons') {
       const b = r.buttons()[r.bi];
       if (!b || b.disabled) return sfx.bump();
@@ -1333,7 +1477,7 @@ export class QuickMenu {
       }
       sfx.select();
       const hit = el.querySelector(`[data-bi="${r.bi}"]`);
-      const btn = hit && (hit.classList.contains('qp-btn') ? hit : hit.querySelector('.qp-btn'));
+      const btn = hit && (hit.classList.contains('qp-btn') || hit.classList.contains('gb-pill') || hit.classList.contains('gb-sq') ? hit : hit.querySelector('.qp-btn'));
       if (btn) {
         btn.classList.remove('pressed');
         void btn.offsetWidth;
@@ -1370,7 +1514,10 @@ export class QuickMenu {
     if (!el) return false;
     this.adjusting = null;
     el.classList.remove('adjusting');
-    if (el._row && el._row.volume && el.isConnected) this.renderRow(el);
+    if (el._row && (el._row.volume || el._row.type === 'member') && el.isConnected) {
+      el._html = null;
+      this.renderRow(el);
+    }
     const panel = el.closest('.qm-panel');
     if (panel) {
       panel.classList.remove('adjust-on');
@@ -1386,6 +1533,19 @@ export class QuickMenu {
     const el = this.panel.nav.current;
     const r = el && el._row;
     if (!r) return false;
+    if (r.type === 'member' && this.adjusting === el) {
+      const cur = r.member();
+      if (!cur || cur.self) return false;
+      const v = clamp(Math.round(((cur.volume ?? 100) + delta * 10) / 10) * 10, 0, 200);
+      if (v === cur.volume) {
+        sfx.bump();
+        return true;
+      }
+      discordCmd('userVolume', v, cur.id);
+      sfx.slider(delta > 0);
+      this.renderRow(el);
+      return true;
+    }
     if (r.type === 'range' && this.adjusting !== el) return false;
     if (r.volume && this.adjusting === el) {
       const mv = mediaVolume();
@@ -1825,22 +1985,11 @@ export class QuickMenu {
       rows.push({ icon: 'discord', label: 'Join a Voice Chat', sub: 'On your Discord servers, or call someone directly', chevron: true, run: () => this.switchTab('discord') });
     }
     if (call) {
+      rows.push({ type: 'section', label: () => t((party.state.members || []).length === 1 ? '1 member' : '{n} members', { n: (party.state.members || []).length }) });
       for (const m of st.members.slice(0, 8)) {
         rows.push({
           type: 'member',
           member: () => (party.state.members || []).find((x) => x.id === m.id),
-          run: async () => {
-            const cur = (party.state.members || []).find((x) => x.id === m.id);
-            if (!cur || cur.self) return;
-            await sliderDialog({
-              title: `${cur.name} — ${t('Volume')}`,
-              value: cur.volume,
-              min: 0,
-              max: 200,
-              step: 10,
-              onChange: (nv) => discordCmd('userVolume', nv, cur.id),
-            });
-          },
         });
       }
     }
@@ -1857,25 +2006,39 @@ export class QuickMenu {
       },
     });
     rows.push(
-      { icon: 'volume', label: 'Voice Volume', value: () => `${v().output}%`, chevron: true, run: () => this.voiceSlider('output', 'Voice Volume', 200, 10) },
-      { icon: 'mic', label: 'Mic Volume', value: () => `${v().input}%`, chevron: true, run: () => this.voiceSlider('input', 'Mic Volume', 100, 5) }
+      { type: 'section', label: 'Voice Audio' },
+      {
+        type: 'range',
+        icon: () => (v().deaf || !v().output ? 'mute' : 'soundSpeaking'),
+        label: 'Voice Volume',
+        max: 200,
+        step: 10,
+        value: () => v().output ?? 100,
+        set: (val) => discordCmd('output', val),
+      },
+      {
+        type: 'range',
+        icon: () => (v().mute || !v().input ? 'micOff' : 'qmMic'),
+        label: 'Mic Volume',
+        max: 100,
+        step: 5,
+        value: () => v().input ?? 100,
+        set: (val) => discordCmd('input', val),
+      }
     );
+    const sub = call ? call.guild || (call.dm ? t('Direct call') : '') : t('Not in a voice chat');
     return {
       title: call ? call.name : 'Party',
-      subtitle: call ? call.guild || (call.dm ? 'Direct call' : '') : 'Not in a voice chat',
+      subtitle: call ? sub : 'Not in a voice chat',
+      headClass: call ? 'gb-call-head' : '',
+      headHtml: call
+        ? `<span class="gb-live-dot" aria-hidden="true"></span><span class="gb-call-title">${escapeHtml(call.name)}</span>${sub ? `<em>${escapeHtml(sub)}</em>` : ''}`
+        : null,
       rows,
       onOpen: () => {
         if (this.panel) this.panel.partySig = this.partySig();
       },
     };
-  }
-
-  /** Discord's voice / mic volume, on a slider of its own (left / right stay for the rail). */
-  async voiceSlider(kind, title, max, step) {
-    const cur = () => ((party.state && party.state.voice) || {})[kind === 'output' ? 'output' : 'input'] ?? 100;
-    const orig = cur();
-    const v = await sliderDialog({ title: t(title), value: orig, min: 0, max, step, onChange: (nv) => discordCmd(kind, nv) });
-    if (v === null) discordCmd(kind, orig);
   }
 
   /** The Discord tab's rows when Discord isn't connected (as the Party tab's). */
@@ -2205,10 +2368,8 @@ export class QuickMenu {
     if (sys.nightLight !== null) {
       rows.push({ type: 'toggle', icon: 'nightLight', label: 'Night Light', value: () => !!sys.nightLight, toggle: () => setNightLight(!sys.nightLight) });
     }
-    // The launcher's own rows after a gap (a section title would make the
-    // card taller than it can be: it would scroll).
     rows.push(
-      { type: 'toggle', icon: 'maximize', label: 'Full Screen', cls: 'qp-gap', value: () => state.window.fullscreen, toggle: async () => setSetting('fullscreen', !state.window.fullscreen) },
+      { type: 'toggle', icon: 'maximize', label: 'Full Screen', value: () => state.window.fullscreen, toggle: async () => setSetting('fullscreen', !state.window.fullscreen) },
       // (The PS5's own wording, from Settings › Accessibility › Display and Visual Effects.)
       { type: 'toggle', icon: 'sparkle', label: 'Reduce Motion', value: () => s().reduceMotion, toggle: () => setSetting('reduceMotion', !s().reduceMotion) },
       {
@@ -2304,7 +2465,18 @@ export class QuickMenu {
       rows: list.length || dlRows.length
         ? [
             ...dlRows,
-            ...list.map((n) => ({ icon: n.icon || 'bell', label: n.title, sub: `${n.body ? `${t(n.body)} · ` : ''}${timeAgo(n.time)}`, run: () => {} })),
+            ...list.map((n) => ({
+              icon: n.icon || 'bell',
+              label: n.title,
+              sub: `${n.body ? `${t(n.body)} · ` : ''}${timeAgo(n.time)}`,
+              chevron: !!n.url,
+              run: () => {
+                if (n.url) {
+                  this.close();
+                  api.openExternal(n.url);
+                }
+              },
+            })),
             list.length ? {
               icon: 'trash',
               label: 'Clear All',
@@ -2423,7 +2595,7 @@ export class QuickMenu {
       // Left from the content goes to the Game Base's rail (a slider being moved keeps it, a row of buttons once at its first).
       if (action === 'left' && this.panel.rail) {
         const r = nav.current && nav.current._row;
-        if (!r || (!(r.type === 'range' && this.adjusting === nav.current) && !(r.type === 'buttons' && r.bi > 0))) {
+        if (!r || (!((r.type === 'range' || r.type === 'member') && this.adjusting === nav.current) && !(r.type === 'buttons' && r.bi > 0))) {
           this.zone = 'rail';
           sfx.move();
           this.applyFocus();

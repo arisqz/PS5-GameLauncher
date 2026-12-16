@@ -19,6 +19,8 @@ import { progressOf } from './downloads.js';
 import { loadStorage, fmtSize, driveName } from '../views/storage.js';
 import { steam, friendsList, onlineCount, presenceText } from '../steamfriends.js';
 import { update } from '../updates.js';
+import { latestNotes } from '../patchnotes.js';
+import { openWhatsNew } from './whatsnew.js';
 import { t } from '../i18n.js';
 
 const RING = 2 * Math.PI * 42; // the battery ring's length (r = 42 in its 100 × 100 box)
@@ -46,7 +48,7 @@ export class ExploreHub {
       { id: 'captures', col: 1, row: 0, cs: 1, rs: 3, build: () => this.buildCaptures(), run: () => host.openView('gallery') },
       { id: 'friends', col: 2, row: 0, cs: 1, rs: 2, build: () => this.buildFriends(), run: () => this.openFriends() },
       { id: 'recent', col: 2, row: 2, cs: 1, rs: 1, build: () => this.buildRecent(), run: () => this.recentGame && host.focusGame(this.recentGame.id) },
-      { id: 'news', col: 3, row: 0, cs: 1, rs: 2, build: () => this.buildNews(), run: () => host.openView('settings', { category: 'system', section: 'System Software' }) },
+      { id: 'news', col: 3, row: 0, cs: 1, rs: 2, build: () => this.buildNews(), run: () => this.openNews() },
       { id: 'downloads', col: 3, row: 2, cs: 1, rs: 1, build: () => this.buildDownloads(), run: () => host.openView('downloads') },
     ];
     this.widgets.forEach((w, i) => {
@@ -306,10 +308,34 @@ export class ExploreHub {
     const v = (state.info && state.info.version) || '';
     const latest = s && s.latest && s.latest.version;
     const waiting = s && ['available', 'downloading', 'ready'].includes(s.status);
+    const entry = latestNotes(v);
+    const items = entry
+      ? (entry.notes.summary || (entry.notes.sections[0] && entry.notes.sections[0].items) || []).slice(0, 3)
+      : [];
+    const listHtml = items.length
+      ? `<span class="ex-news-list">${items
+          .map(([title, desc]) => `<span class="ex-news-item"><span><b>${escapeHtml(t(title))}</b> — ${escapeHtml(t(desc))}</span></span>`)
+          .join('')}</span>`
+      : '';
     return `<span class="ex-news-glow"></span>
-      <span class="ex-title">${escapeHtml(t('What’s New'))}</span>
-      <span class="ex-news-sub">${escapeHtml(waiting ? t('Version {v} is available', { v: latest }) : t('PS5 Game Launcher {v}', { v }))}</span>
+      <span class="ex-news-top">
+        <span class="ex-title">${escapeHtml(t('What’s New'))}</span>
+        <span class="ex-news-ver${waiting ? ' update' : ''}">${escapeHtml(waiting ? `v${latest}` : `v${(entry && entry.version) || v}`)}</span>
+      </span>
+      <span class="ex-news-sub">${escapeHtml(waiting ? t('Version {v} is available', { v: latest }) : t('PS5 Game Launcher {v}', { v: (entry && entry.version) || v }))}</span>
+      ${listHtml}
       <span class="ex-news-more">${escapeHtml(t(waiting ? 'Get the update' : 'See what changed'))}${icon('chevronRight')}</span>`;
+  }
+
+  openNews() {
+    const s = update.state;
+    const waiting = s && ['available', 'downloading', 'ready'].includes(s.status);
+    if (waiting) {
+      this.host.openView('settings', { category: 'system', section: 'System Software' });
+      return;
+    }
+    const v = (state.info && state.info.version) || '';
+    openWhatsNew(v);
   }
 
   buildDownloads() {
