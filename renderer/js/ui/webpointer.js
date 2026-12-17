@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // A pointer for a web page shown in the launcher (the setup's SteamGridDB
 // <webview>), for the controller: the right stick moves it, cross clicks
 // where it is, up and down (or pushing it against the top or bottom edge)

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // Big pictures made ready off the page's main thread (ui/pictures.js): load,
 // decode, scale to the size they're shown at and, when asked, pick the tint
 // colour here, and hand back a finished bitmap.

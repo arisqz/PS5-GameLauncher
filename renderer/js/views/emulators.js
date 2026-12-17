@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // Settings › Library › Emulators: a card for each emulator (PlayStation 1-5,
 // GameCube / Wii, Wii U, Switch and Switch 2). A card opens the emulator's
 // own page, with tabs: Overview (its program, system files), Graphics (render

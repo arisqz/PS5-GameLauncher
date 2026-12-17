@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // What connected DualSense controllers tell about themselves (battery,
 // connection, firmware), read by the helper from the controllers it already
 // listens to (main/native/syshelper.cs, PadInfo). Settings › Accessories shows

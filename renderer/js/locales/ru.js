@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // Russian translations (Русский), matching official PlayStation 5 UI terminology.
 
 export default {
@@ -306,6 +309,8 @@ export default {
   "Never": "Никогда",
   "Next": "Далее",
   "Night Light": "Ночной свет",
+  "Windows Settings": "Параметры Windows",
+  "Windows could not change Night Light.": "Windows не удалось изменить режим «Ночной свет».",
   "Night light": "Ночной свет",
   "No adapter found": "Адаптер не найден",
   "No controllers connected. Press a button on your controller.": "Контроллеры не подключены. Нажмите любую кнопку на контроллере.",

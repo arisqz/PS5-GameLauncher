@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // Simplified Chinese translations.
 export default {
   "Add a Game Folder": "添加游戏文件夹",
@@ -305,6 +308,8 @@ export default {
   "Never": "从不",
   "Next": "下一首",
   "Night Light": "夜间模式",
+  "Windows Settings": "Windows 设置",
+  "Windows could not change Night Light.": "Windows 无法更改夜间模式。",
   "Night light": "夜间模式",
   "No adapter found": "未找到适配器",
   "No controllers connected. Press a button on your controller.": "未连接控制器。请按下控制器上的任意按键。",

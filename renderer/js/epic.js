@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // Epic Games through Legendary (src-tauri/src/legendary.rs): the account the
 // launcher is signed in to, Legendary itself, and signing in and out
 // (Settings › Users and Accounts › Linked Platforms).

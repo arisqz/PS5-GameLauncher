@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // The launcher's own file browser, instead of Windows' file dialogs and
 // Explorer (which open on top of the launcher): pick a file or a folder, or
 // look at where something is, all with the controller.

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // What changed in each version, for the full-screen What's New after an
 // update (ui/whatsnew.js; app.js shows it once per version, after the cold
 // boot, to someone who updated). Only versions with notes here get one.

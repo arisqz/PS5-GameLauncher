@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // Settings › User Guide: step-by-step help for the setups that need a few
 // clicks outside the launcher. Rendered by the settings view ('step' items).
 

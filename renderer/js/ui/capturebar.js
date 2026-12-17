@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // The capture menu over a game (DualSense Create button, like the PS5's):
 // the newest capture on the left (opens the Media Gallery), Save Recent
 // Gameplay, Take Screenshot and Start/Stop Recording in the middle, Capture

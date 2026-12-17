@@ -32,11 +32,18 @@ use std::{
 use tauri::AppHandle;
 
 const AUTHORIZE: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize";
+const DEVICE_CODE: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode";
 const TOKEN: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/token";
 /// Where Microsoft's page ends with the code (the app registration's redirect URI).
 pub const REDIRECT: &str = "https://login.microsoftonline.com/common/oauth2/nativeclient";
 const SCOPE: &str = "XboxLive.signin offline_access";
 const REFRESH_EVERY: u64 = 6 * 60 * 60;
+
+/// Optional built-in Microsoft Entra public Application (client) ID for PS5 Game Launcher
+/// ("Personal Microsoft accounts only", "Allow public client flows" = Yes, no client secret).
+/// Client IDs are public (not secrets). When non-empty, users get instant QR/device-code
+/// Xbox sign-in with zero Azure portal setup; a custom `xboxClientId` setting still overrides it.
+pub const DEFAULT_CLIENT_ID: &str = "";
 
 #[derive(Default)]
 struct State {
@@ -49,6 +56,7 @@ struct State {
 
 static ST: LazyLock<Mutex<State>> = LazyLock::new(|| Mutex::new(State::default()));
 static GEN: AtomicU64 = AtomicU64::new(0);
+static DEVICE_GEN: AtomicU64 = AtomicU64::new(0);
 static STOPPED: AtomicBool = AtomicBool::new(false);
 static WATCH: AtomicU64 = AtomicU64::new(0);
 
@@ -69,12 +77,16 @@ fn read_json(file: &Path) -> Option<Value> {
     serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()
 }
 
-/// The app ID from Settings (a GUID), if one is set.
-fn client_id(app: &AppHandle) -> Option<String> {
-    let v = crate::setting(app, "xboxClientId");
-    let id = v.as_str().unwrap_or("").trim().to_lowercase();
+fn valid_guid(s: &str) -> Option<String> {
+    let id = s.trim().to_lowercase();
     static GUID: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$").unwrap());
     GUID.is_match(&id).then_some(id)
+}
+
+/// The custom app ID from Settings, falling back to the launcher's built-in Entra public client ID.
+fn client_id(app: &AppHandle) -> Option<String> {
+    let v = crate::setting(app, "xboxClientId");
+    valid_guid(v.as_str().unwrap_or("")).or_else(|| valid_guid(DEFAULT_CLIENT_ID))
 }
 
 /// The signed-in account's gamertag.
@@ -106,6 +118,7 @@ pub async fn state(app: &AppHandle) -> Value {
     let s = ST.lock().unwrap();
     json!({
         "configured": configured,
+        "hasBuiltin": valid_guid(DEFAULT_CLIENT_ID).is_some(),
         "account": account,
         "signingIn": s.signing_in,
         "refreshing": s.refreshing,
@@ -149,10 +162,193 @@ pub fn login_url(app: &AppHandle) -> Result<Value, String> {
 fn xerr_message(code: u64) -> &'static str {
     match code {
         2148916233 => "This Microsoft account has no Xbox profile yet. Sign in at xbox.com once, then try again.",
+        2148916234 => "Accept the Xbox terms on xbox.com first, then try again.",
         2148916235 => "Xbox Live isn’t available in this account’s country or region.",
-        2148916236 | 2148916237 => "This account needs adult verification on xbox.com first.",
+        2148916229 | 2148916236 | 2148916237 => "This account needs adult or family verification on xbox.com first.",
         2148916238 => "This is a child account: an adult has to add it to a Microsoft family first.",
         _ => "Xbox Live didn’t accept the sign-in. Try again.",
+    }
+}
+
+/// Start controller-friendly OAuth 2.0 Device Code sign-in (shows QR code + short code
+/// to enter at microsoft.com/link on a phone or browser). Emits `xbox:device` when finished.
+pub async fn device_start(app: &AppHandle) -> Result<Value, String> {
+    let Some(client) = client_id(app) else {
+        return Err("Enter your Xbox app ID first.".into());
+    };
+    let gen = DEVICE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    let body = format!(
+        "client_id={}&scope={}",
+        crate::util::encode_uri_component(&client),
+        crate::util::encode_uri_component(SCOPE)
+    );
+    let res = crate::metadata::client()
+        .post(DEVICE_CODE)
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .body(body)
+        .timeout(Duration::from_secs(20))
+        .send()
+        .await
+        .map_err(|e| net(&e))?;
+    let ok = res.status().is_success();
+    let v: Value = res.json().await.map_err(|e| e.to_string())?;
+    if !ok {
+        let code = v["error"].as_str().unwrap_or("");
+        eprintln!("[xbox] devicecode: {code} {}", v["error_description"].as_str().unwrap_or("").lines().next().unwrap_or(""));
+        return Err(match code {
+            "unauthorized_client" | "invalid_client" => {
+                "Microsoft rejected device code sign-in for this app ID. Enable “Allow public client flows” in your app registration, or use browser sign-in.".into()
+            }
+            _ => "Microsoft couldn’t start sign-in. Try again.".into(),
+        });
+    }
+    let user_code = v["user_code"].as_str().unwrap_or("").to_string();
+    let verification_uri = v["verification_uri"].as_str().filter(|s| !s.is_empty()).unwrap_or("https://www.microsoft.com/link").to_string();
+    let device_code = v["device_code"].as_str().unwrap_or("").to_string();
+    if user_code.is_empty() || device_code.is_empty() {
+        return Err("Microsoft didn’t return a sign-in code. Try again.".into());
+    }
+    let mut interval = v["interval"].as_u64().filter(|&n| n > 0).unwrap_or(5);
+    let expires_in = v["expires_in"].as_u64().filter(|&n| n > 0).unwrap_or(900);
+
+    {
+        let mut s = ST.lock().unwrap();
+        s.signing_in = true;
+        s.error = None;
+    }
+    emit(app);
+
+    let app_bg = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let deadline = std::time::Instant::now() + Duration::from_secs(expires_in);
+        let mut unreachable = 0u32;
+        let finish_err = |msg: String| {
+            if DEVICE_GEN.load(Ordering::SeqCst) != gen {
+                return;
+            }
+            ST.lock().unwrap().signing_in = false;
+            emit(&app_bg);
+            send(&app_bg, "xbox:device", json!({ "status": "error", "error": msg }));
+        };
+
+        while std::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_secs(interval)).await;
+            if DEVICE_GEN.load(Ordering::SeqCst) != gen || STOPPED.load(Ordering::SeqCst) {
+                return;
+            }
+            let form_body = [
+                ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+                ("client_id", client.as_str()),
+                ("device_code", device_code.as_str()),
+            ]
+            .iter()
+            .map(|(k, val)| format!("{}={}", crate::util::encode_uri_component(k), crate::util::encode_uri_component(val)))
+            .collect::<Vec<_>>()
+            .join("&");
+
+            let resp = crate::metadata::client()
+                .post(TOKEN)
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .body(form_body)
+                .timeout(Duration::from_secs(20))
+                .send()
+                .await;
+            let res = match resp {
+                Ok(r) => {
+                    unreachable = 0;
+                    r
+                }
+                Err(e) => {
+                    unreachable += 1;
+                    if unreachable >= 6 {
+                        finish_err(net(&e));
+                        return;
+                    }
+                    continue;
+                }
+            };
+            let status = res.status();
+            let tv: Value = res.json().await.unwrap_or(Value::Null);
+            if status.is_success() {
+                if let Some(access) = tv["access_token"].as_str() {
+                    let refresh = tv["refresh_token"].as_str().unwrap_or("");
+                    if refresh.is_empty() {
+                        finish_err("Microsoft didn’t return a refresh token. Check the app’s permissions and try again.".into());
+                        return;
+                    }
+                    match xsts(access).await {
+                        Ok(x) if !x.xuid.is_empty() => {
+                            if DEVICE_GEN.load(Ordering::SeqCst) != gen {
+                                return;
+                            }
+                            save_account(&app_bg, &client, refresh, &x);
+                            ST.lock().unwrap().signing_in = false;
+                            emit(&app_bg);
+                            send(&app_bg, "xbox:device", json!({ "status": "done", "account": x.gamertag }));
+                            let a = app_bg.clone();
+                            tauri::async_runtime::spawn(async move { refresh_library(&a).await });
+                            return;
+                        }
+                        Ok(_) => {
+                            finish_err("Xbox Live didn’t accept the sign-in. Try again.".into());
+                            return;
+                        }
+                        Err(e) => {
+                            finish_err(e);
+                            return;
+                        }
+                    }
+                }
+                finish_err("Microsoft didn’t return an access token. Try again.".into());
+                return;
+            }
+            if status.as_u16() >= 500 {
+                unreachable += 1;
+                if unreachable >= 6 {
+                    finish_err("Microsoft sign-in is temporarily unreachable. Try again.".into());
+                    return;
+                }
+                continue;
+            }
+            match tv["error"].as_str().unwrap_or("") {
+                "authorization_pending" => continue,
+                "slow_down" => {
+                    interval += 5;
+                    continue;
+                }
+                "authorization_declined" => {
+                    finish_err("Sign-in was declined on your device.".into());
+                    return;
+                }
+                "expired_token" => {
+                    finish_err("The sign-in code expired. Try again.".into());
+                    return;
+                }
+                code => {
+                    eprintln!("[xbox] device poll: {code} {}", tv["error_description"].as_str().unwrap_or("").lines().next().unwrap_or(""));
+                    finish_err("Microsoft didn’t accept the sign-in. Try again.".into());
+                    return;
+                }
+            }
+        }
+        finish_err("The sign-in code expired. Try again.".into());
+    });
+
+    Ok(json!({
+        "userCode": user_code,
+        "verificationUri": verification_uri,
+        "expiresIn": expires_in,
+        "interval": interval,
+    }))
+}
+
+pub fn device_cancel(app: &AppHandle) {
+    DEVICE_GEN.fetch_add(1, Ordering::SeqCst);
+    let mut s = ST.lock().unwrap();
+    if s.signing_in {
+        s.signing_in = false;
+        drop(s);
+        emit(app);
     }
 }
 
@@ -332,6 +528,9 @@ pub async fn refresh_library(app: &AppHandle) {
             "es" => "es-ES",
             "fr" => "fr-FR",
             "pt" => "pt-BR",
+            "ru" => "ru-RU",
+            "vi" => "vi-VN",
+            "zh" => "zh-CN",
             _ => "en-US",
         };
         let url = format!("https://titlehub.xboxlive.com/users/xuid({})/titles/titlehistory/decoration/detail,image,productId?maxItems=1000", x.xuid);
@@ -508,6 +707,7 @@ pub fn start(app: &AppHandle) {
 pub fn stop() {
     STOPPED.store(true, Ordering::SeqCst);
     GEN.fetch_add(1, Ordering::SeqCst);
+    DEVICE_GEN.fetch_add(1, Ordering::SeqCst);
     WATCH.fetch_add(1, Ordering::SeqCst);
 }
 

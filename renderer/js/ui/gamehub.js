@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // The "game hub" content shown under the carousel (and in the stand-alone hub
 // view): logo, description, Play / options buttons and activity cards.
 
@@ -201,11 +204,8 @@ export class HubPanel {
     else this.buildWelcome();
 
     this.el.classList.toggle('explore-on', item.type === 'explore');
-    if (animate) {
-      this.main.classList.remove('enter');
-      void this.main.offsetWidth;
-      this.main.classList.add('enter');
-    }
+    // All animated children are new. No layout read is needed to restart them.
+    this.main.classList.toggle('enter', animate);
     this.renderActions(keepAction);
     this.renderCards(sameItem);
   }

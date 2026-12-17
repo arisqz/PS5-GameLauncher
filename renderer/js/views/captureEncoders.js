@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // Settings › Captures › Encoder and Quality: the codec, the encoder (only the
 // ones OBS can use on this PC, see main/encoders.js) and all of that encoder's
 // own settings: rate control, bitrate or quality level, preset, profile,

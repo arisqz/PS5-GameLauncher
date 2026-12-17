@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // German interface strings, keyed by the English text (see ../i18n.js).
 
 export default {
@@ -306,6 +309,8 @@ export default {
   "Never": "Nie",
   "Next": "Weiter",
   "Night Light": "Nachtmodus",
+  "Windows Settings": "Windows-Einstellungen",
+  "Windows could not change Night Light.": "Windows konnte den Nachtmodus nicht ändern.",
   "Night light": "Nachtmodus",
   "No adapter found": "Kein Adapter gefunden",
   "No controllers connected. Press a button on your controller.": "Keine Controller verbunden. Drücke eine Taste an deinem Controller.",

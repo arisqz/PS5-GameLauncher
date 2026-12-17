@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // Controller button prompts that follow the last-used input device.
 
 import { getPromptStyle } from '../input.js';

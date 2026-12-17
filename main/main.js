@@ -1597,7 +1597,7 @@ function start() {
   ipcMain.handle('cache:size', () => library.cacheSize());
   ipcMain.handle('app:dataDir', () => dataDir);
   ipcMain.handle('app:openExternal', (_e, url) => {
-    if (/^(steam:\/\/|discord:\/\/|com\.epicgames\.launcher:\/\/(store|apps)\/|https:\/\/(store\.steampowered\.com|store\.epicgames\.com|www\.steamgriddb\.com|discord\.com\/developers|steamcommunity\.com\/dev\/apikey|github\.com\/nefarius\/HidHide|github\.com\/Alia5\/VIIPER|obsproject\.com)\/?)/.test(String(url))) {
+    if (url === 'ms-settings:nightlight' || /^(steam:\/\/|discord:\/\/|com\.epicgames\.launcher:\/\/(store|apps)\/|https:\/\/(store\.steampowered\.com|store\.epicgames\.com|www\.steamgriddb\.com|discord\.com\/developers|steamcommunity\.com\/dev\/apikey|github\.com\/nefarius\/HidHide|github\.com\/Alia5\/VIIPER|obsproject\.com)\/?)/.test(String(url))) {
       return shell.openExternal(url);
     }
     return null;

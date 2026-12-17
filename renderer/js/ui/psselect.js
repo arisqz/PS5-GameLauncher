@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // Choosing a value on a settings row, as the PS5 does it (measured from PS5
 // videos, frame by frame):
 //  - selectMenu(): the screen dims to half, all but the row's name (and its

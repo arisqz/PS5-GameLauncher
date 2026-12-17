@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // Full-screen hero artwork with cross-fades and tint extraction.
 
 import { background } from '../background.js';

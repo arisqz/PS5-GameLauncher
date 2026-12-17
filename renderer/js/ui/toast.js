@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // Notification pop-ups (top-right) and the persistent scan progress card.
 //
 // They're the PS5's (its notification overlay, NPXS40011; see .toast in

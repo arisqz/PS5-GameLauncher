@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // A SteamGridDB API key going into the launcher (the setup picks it up from
 // SteamGridDB's page; Settings › Library › Artwork takes one typed or pasted).
 

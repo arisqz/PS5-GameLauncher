@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // The on-screen keyboard, as the PS5's (its sizes and timings from its own
 // code, Sce.Vsh.ShellUI.Ime; osk.css): a dark panel with an empty suggestions
 // bar, four rows of eleven keys and two rows of function keys, each labelled

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // Uses the Sound Themes browser's panel, tabs, cards and focus navigation.
 import { h, escapeHtml } from '../util.js';
 import { icon } from '../icons.js';

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // System › Appearance: the PS5's own design, or one of the designs its 30th
 // Anniversary update brought after the earlier PlayStations (PS1-PS4). As on
 // the PS5, a design changes

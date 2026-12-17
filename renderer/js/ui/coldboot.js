@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // The PS5's cold boot, from its own background renderer: the shell's
 // "coldboot" particle preset (a timeline in the eboot, decoded with the
 // others; see ui/ps5particles.js). Over black, four huge out-of-focus blue

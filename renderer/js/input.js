@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // Unified input: keyboard, gamepads (standard mapping) and mouse-idle cursor
 // hiding. Everything is reduced to semantic actions:
 //   up down left right confirm back options guide x y l1 r1 l2 r2 select

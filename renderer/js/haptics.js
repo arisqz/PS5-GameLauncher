@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // The PS5's menu haptics on a DualSense. The PS5 plays a haptic waveform on the
 // controller's voice coils with many of its UI sounds (its *_vibration sounds,
 // decoded from a PS5 firmware dump by scripts/ps5-sounds.js into

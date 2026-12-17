@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // Vietnamese translations.
 
 export default {
@@ -306,6 +309,8 @@ export default {
   "Never": "Không bao giờ",
   "Next": "Tiếp theo",
   "Night Light": "Ánh sáng ban đêm",
+  "Windows Settings": "Cài đặt Windows",
+  "Windows could not change Night Light.": "Windows không thể thay đổi chế độ Ánh sáng ban đêm.",
   "Night light": "Ánh sáng ban đêm",
   "No adapter found": "Không tìm thấy bộ chuyển đổi",
   "No controllers connected. Press a button on your controller.": "Chưa kết nối tay cầm nào. Hãy nhấn một nút trên tay cầm của bạn.",

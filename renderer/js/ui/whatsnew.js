@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // What's New: the version's notes (patchnotes.js) full screen over the boot
 // stage's particles and light, after the cold boot of the first start after
 // an update (views/boot.js, app.js). The sections down the left as the PS5's

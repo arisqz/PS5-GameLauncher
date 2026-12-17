@@ -142,6 +142,7 @@ function stubViews() {
   globalThis.Element = globalThis.Node = class {
     style = { setProperty() {} };
     classList = { add() {}, remove() {}, toggle() {} };
+    addEventListener() {}
     append() {}
     remove() { this.removed = true; }
     querySelectorAll() { return []; }
@@ -150,30 +151,61 @@ function stubViews() {
   globalThis.ResizeObserver = globalThis.IntersectionObserver = class {};
 }
 
-test('scrolling a thousand games bounds cover count and revisiting rebuilds evicted rows', async () => {
+test('a thousand games only mount nearby buttons and release evicted canvases', async () => {
   stubViews();
   const { LibraryView } = await import('../renderer/js/views/library.js');
   const games = Array.from({ length: 1000 }, (_, i) => ({ id: String(i), name: 'Local ' + i }));
   const library = Object.assign(Object.create(LibraryView.prototype), {
-    games,
-    gridWrap: { clientHeight: 600 },
-    tileEls: games.map(() => ({ querySelector: () => ({ prepend() {} }) })),
-    artwork: new Map(),
+    games, visibleRows: 3, gridIndex: 0, zone: 'grid', tiles: new Map(),
+    grid: { append() {}, style: {}, classList: { contains: () => false } },
   });
-  library.loadArtworkNearRow(0, 200);
-  const first = library.artwork.get(0);
+  library.scrollToFocus(true);
+  assert.equal(library.tiles.size, 20);
+  const first = library.currentTile;
+  const canvas = { width: 256, height: 256 };
+  first.querySelectorAll = () => [canvas];
+  library.setGridIndex(4);
+  assert.equal(library.tiles.size, 20);
   for (let row = 1; row < 200; row++) {
-    library.loadArtworkNearRow(row, 200);
-    assert.ok(library.artwork.has(row * 5), 'focused row has covers');
-    assert.ok(library.artwork.size <= 45, 'at most nine rows during forward scroll');
+    library.setGridIndex(row * 5 + 4);
+    assert.ok(library.currentTile, 'focused row has covers');
+    assert.ok(library.tiles.size <= 45, 'at most nine rows during forward scroll');
   }
   assert.ok(first.removed);
-  assert.ok(library.artwork.has(999));
-  library.loadArtworkNearRow(0, 200);
-  assert.ok(library.artwork.has(0));
-  assert.notEqual(library.artwork.get(0), first);
-  library.dropArtwork();
-  assert.equal(library.artwork.size, 0);
+  assert.deepEqual(canvas, { width: 0, height: 0 });
+  assert.equal(library.gridIndex, 999);
+  assert.ok(library.tiles.has(999));
+  library.setGridIndex(0, true);
+  assert.ok(library.tiles.has(0));
+  assert.notEqual(library.currentTile, first);
+  assert.equal(library.grid.style.transform, '');
+  library.dropTiles();
+  assert.equal(library.tiles.size, 0);
+});
+
+test('library navigation handles a short final row, changes in scale and return from a hidden view', async (t) => {
+  stubViews();
+  const { LibraryView } = await import('../renderer/js/views/library.js');
+  const { sfx } = await import('../renderer/js/sound.js');
+  t.mock.method(sfx, 'move', () => {});
+  const library = Object.assign(Object.create(LibraryView.prototype), {
+    games: Array.from({ length: 72 }, (_, i) => ({ id: String(i), name: 'Local ' + i })),
+    grid: { append() {}, style: {}, classList: { contains: () => false } },
+    visibleRows: 3, gridIndex: 0, zone: 'grid', tiles: new Map(),
+  });
+  library.scrollToFocus(true);
+  library.visibleRows = 6;
+  library.scrollToFocus(true);
+  assert.equal(library.tiles.size, 35);
+  library.setGridIndex(69, true);
+  library.moveGrid(5);
+  assert.equal(library.gridIndex, 71);
+  library.dropTiles();
+  library.scrollToFocus(true);
+  assert.ok(library.currentTile);
+  library.moveGrid(-5);
+  assert.equal(library.gridIndex, 66);
+  library.dropTiles();
 });
 
 test('an early exit dismisses Starting and allows a retry that resumes an existing game', async (t) => {
@@ -232,4 +264,56 @@ test('an early exit dismisses Starting and allows a retry that resumes an existi
   state.running.delete(game.id);
   assert.equal(overlayCount(), 0);
   assert.equal(watchers.size, 0);
+});
+
+test('Night Light waits for Windows, coalesces presses and ignores stale refreshes', async () => {
+  const { sys, loadNightLight, setNightLight } = await import('../renderer/js/system.js');
+  window.api.getNightLight = async () => ({ available: true, on: true });
+  assert.equal(await loadNightLight(), true);
+  const refresh = Promise.withResolvers();
+  const change = Promise.withResolvers();
+  const writes = [];
+  window.api.getNightLight = () => refresh.promise;
+  window.api.setNightLight = (on) => {
+    writes.push(on);
+    return change.promise;
+  };
+  const stale = loadNightLight();
+  assert.equal(loadNightLight(), stale);
+  const pending = setNightLight(false);
+  assert.equal(setNightLight(false), pending);
+  assert.equal(loadNightLight(), pending);
+  assert.equal(sys.nightLight, true);
+  change.resolve({ available: true, on: false });
+  await pending;
+  refresh.resolve({ available: true, on: true });
+  await stale;
+  assert.deepEqual(writes, [false]);
+  assert.equal(sys.nightLight, false);
+});
+
+test('Night Light treats unavailable and legacy replies as unknown and offers only its Windows page', async (t) => {
+  const { sys, loadNightLight, setNightLight, openNightLightSettings } = await import('../renderer/js/system.js');
+  const { state } = await import('../renderer/js/state.js');
+  const settings = state.settings;
+  state.settings = { ...settings, notifPopups: false };
+  t.after(() => { state.settings = settings; });
+  let writes = 0;
+  window.api.setNightLight = async () => { writes++; return true; };
+  for (const result of [null, { available: false, on: false }, { available: true }, { available: true, on: 1 }]) {
+    window.api.getNightLight = async () => result;
+    assert.equal(await loadNightLight(), null);
+    await setNightLight(true);
+  }
+  assert.equal(writes, 0);
+  window.api.getNightLight = async () => ({ available: true, on: false });
+  await loadNightLight();
+  await setNightLight(true);
+  assert.equal(writes, 1);
+  assert.equal(sys.nightLight, null);
+  assert.equal(state.notifications[0].error, true);
+  window.api.openExternal = async (url) => url;
+  assert.equal(await openNightLightSettings(), 'ms-settings:nightlight');
+  window.api.getNightLight = async () => { throw Error('helper unavailable'); };
+  assert.equal(await loadNightLight(), null);
 });

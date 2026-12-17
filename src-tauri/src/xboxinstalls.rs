@@ -25,6 +25,8 @@ use tauri::AppHandle;
 /// How often the queue is read while something of ours is in it, and otherwise.
 const FAST_MS: u64 = 1500;
 const IDLE_MS: u64 = 20_000;
+/// How long an install may wait in `Pending` while another Store item has failed.
+const STUCK_PENDING_MS: i64 = 45_000;
 
 #[derive(Clone, Default)]
 struct Entry {
@@ -40,6 +42,8 @@ struct Entry {
     hresult: u64,
     speed: f64,
     since: i64,
+    /// When `state` first entered `Pending` (0 when not pending).
+    pending_since: i64,
     /// When `done` was read.
     at: i64,
     /// Started from the launcher.
@@ -89,11 +93,16 @@ fn family_id(pfn: &str) -> String {
     format!("xbox-{}", pfn.split('_').next().unwrap_or(pfn).to_lowercase())
 }
 
+fn is_disk_full(hresult: u64) -> bool {
+    matches!(hresult, 0x8007_0070 | 0x8007_0027 | 0x8007_04C7)
+}
+
 /// What went wrong, in words, from the Store's error code.
 fn error_text(hresult: u64) -> &'static str {
     match hresult {
         0x803F_8001 | 0x803F_8003 | 0x803F_8004 => "This account doesn’t have a license for it. Get it in the Xbox app.",
-        0x8007_0070 | 0x8007_0027 => "Not enough storage space.",
+        0x8007_0070 | 0x8007_0027 | 0x8007_04C7 => "Not enough storage space.",
+        0x8024_4022 | 0x8024_4019 | 0x8024_401F => "Microsoft’s download service isn’t responding right now. Try again in a moment.",
         0x8007_2EE7 | 0x8007_2EFD | 0x8007_2EE2 | 0x8019_0193 => "The Microsoft Store can’t be reached. Check the internet connection.",
         0x8007_0422 => "The Microsoft Store’s install service is turned off.",
         _ => "The Microsoft Store couldn’t download it.",
@@ -229,11 +238,27 @@ async fn poll(app: &AppHandle) -> bool {
         (by_product, by_id)
     });
     let now = now_ms();
-    let (finished, failed_now) = {
+    // Any failed item in Windows' Store queue (often a Windows dependency the game needs)
+    // that could be blocking one of our installs stuck in `Pending`.
+    let blocker: Option<(String, String, u64)> = q
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|item| item["state"].as_str() == Some("Error"))
+        .map(|item| {
+            let pid = item["productId"].as_str().unwrap_or("").to_uppercase();
+            let pfn = item["pfn"].as_str().unwrap_or("");
+            let comp = pfn.split('_').next().unwrap_or(pfn).to_string();
+            let hr = item["hresult"].as_u64().unwrap_or(0);
+            (pid, comp, hr)
+        });
+
+    let (finished, failed_now, stuck_now) = {
         let mut s = ST.lock().unwrap();
         let old: HashMap<String, Entry> = s.entries.drain(..).map(|e| (e.product.clone(), e)).collect();
         let mut seen = HashSet::new();
         let mut failed_now = Vec::new();
+        let mut stuck_now: Vec<(Entry, String, u64)> = Vec::new();
         for item in q.as_array().into_iter().flatten() {
             let mut e = entry_from(item);
             if !valid_product(&e.product) || !seen.insert(e.product.clone()) {
@@ -266,11 +291,27 @@ async fn poll(app: &AppHandle) -> bool {
             e.at = now;
             e.since = prev.map(|p| p.since).unwrap_or(now);
             e.ours = prev.is_some_and(|p| p.ours);
+            e.pending_since = if e.state == "Pending" {
+                prev.map(|p| p.pending_since).filter(|&t| t > 0).unwrap_or(now)
+            } else {
+                0
+            };
             if e.state == "Downloading" {
                 let mut samples = prev.filter(|p| p.state == "Downloading").map(|p| p.samples.clone()).unwrap_or_default();
                 samples.push_back((now, e.done));
                 e.speed = speed_of(&mut samples, prev.map(|p| p.speed).unwrap_or(0.0));
                 e.samples = samples;
+            }
+            // Waiting in `Pending` > 45 s while another item in Windows' Store queue has failed:
+            // cancel it and report the blocking Windows component instead of spinning forever.
+            if e.ours && e.state == "Pending" && now - e.pending_since > STUCK_PENDING_MS {
+                if let Some((bpid, bcomp, bhr)) = &blocker {
+                    if bpid != &e.product && !s.cancelled.contains(&e.product) {
+                        s.cancelled.insert(e.product.clone());
+                        stuck_now.push((e.clone(), bcomp.clone(), *bhr));
+                        continue;
+                    }
+                }
             }
             if e.state == "Error" && !s.failed.contains(&e.product) {
                 s.failed.insert(e.product.clone());
@@ -285,8 +326,19 @@ async fn poll(app: &AppHandle) -> bool {
         for e in &finished {
             s.failed.remove(&e.product);
         }
-        (finished, failed_now)
+        (finished, failed_now, stuck_now)
     };
+    for (e, comp, hr) in stuck_now {
+        let comp_name = if comp.is_empty() { "a required Windows component" } else { comp.as_str() };
+        eprintln!("[xbox] {} stuck behind failed dependency {} (0x{:08X}); cancelling", e.product, comp_name, hr);
+        let _ = sys.request("storeControl", json!({ "productId": e.product, "action": "cancel" }), 10_000).await;
+        let reason = if is_disk_full(hr) {
+            format!("Not enough storage space for {comp_name}.")
+        } else {
+            format!("{comp_name} couldn’t download ({})", error_text(hr))
+        };
+        notify(app, json!({ "error": true, "icon": "info", "title": "Download failed", "body": format!("{} · {}", e.name, reason), "gameId": e.game_id }));
+    }
     for e in failed_now {
         eprintln!("[xbox] {} failed: 0x{:08X}", e.product, e.hresult);
         notify(app, json!({ "error": true, "icon": "info", "title": if e.install { "Download failed" } else { "Update failed" }, "body": format!("{} · {}", e.name, error_text(e.hresult)), "gameId": e.game_id }));
@@ -356,28 +408,117 @@ fn product_of(g: &Value) -> Result<String, String> {
     }
 }
 
-/// The PC package's download and install size from the Store's public catalog
-/// (MSIXVC games give no install size: about what they download).
-async fn catalog_size(product: &str) -> Option<(f64, f64)> {
-    let url = format!("https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds={product}&market=US&languages=en-US");
-    let v: Value = crate::metadata::client().get(url).timeout(Duration::from_secs(15)).send().await.ok()?.json().await.ok()?;
-    let (mut download, mut size) = (0.0f64, 0.0f64);
-    for a in v["Products"][0]["DisplaySkuAvailabilities"].as_array().into_iter().flatten() {
-        for p in a["Sku"]["Properties"]["Packages"].as_array().into_iter().flatten() {
-            let pc = p["PlatformDependencies"].as_array().is_some_and(|d| d.iter().any(|x| x["PlatformName"] == "Windows.Desktop"));
-            if pc {
-                download = download.max(crate::util::num(&p["MaxDownloadSizeInBytes"]));
-                size = size.max(crate::util::num(&p["MaxInstallSizeInBytes"]));
+fn catalog_url(ids: &[&str]) -> String {
+    let market = crate::steamstore::country();
+    let joined = ids.join(",");
+    format!("https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds={joined}&market={market}&languages=en-US&MS-CV=DGU1mcuYo0WMMp+F.1")
+}
+
+/// Extract bundled child BigIds from a displaycatalog response, if the product is a bundle.
+fn parse_bundle_ids(v: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    for p in v["Products"].as_array().into_iter().flatten() {
+        for a in p["DisplaySkuAvailabilities"].as_array().into_iter().flatten() {
+            let props = &a["Sku"]["Properties"];
+            if props["IsBundle"] != Value::Bool(true) {
+                continue;
+            }
+            for b in props["BundledSkus"].as_array().into_iter().flatten() {
+                if let Some(id) = b["BigId"].as_str().filter(|s| valid_product(s)) {
+                    let up = id.to_uppercase();
+                    if !out.contains(&up) {
+                        out.push(up);
+                    }
+                }
             }
         }
     }
-    (download > 0.0).then_some((download, if size > 0.0 { size } else { download }))
+    out
+}
+
+/// Extract installable child products (those with a PackageFamilyName) from a displaycatalog response,
+/// preserving `order`.
+fn parse_bundle_parts(v: &Value, order: &[String]) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for p in v["Products"].as_array().into_iter().flatten() {
+        let has_pkg = p["Properties"]["PackageFamilyName"].as_str().is_some_and(|s| !s.is_empty());
+        if !has_pkg {
+            continue;
+        }
+        let Some(id) = p["ProductId"].as_str().filter(|s| valid_product(s)) else { continue };
+        let title = p["LocalizedProperties"][0]["ProductTitle"].as_str().unwrap_or(id);
+        out.push((id.to_uppercase(), crate::util::tidy_name(title)));
+    }
+    out.sort_by_key(|(id, _)| order.iter().position(|x| x == id).unwrap_or(usize::MAX));
+    out
+}
+
+/// Windows' AppInstallManager can't install a bundle's own ID (e.g. Minecraft: Java & Bedrock Edition),
+/// only the products inside it that have an actual package. Returns `None` if `product` is not a bundle.
+pub async fn bundle_contents(product: &str) -> Option<Vec<(String, String)>> {
+    let c = crate::metadata::client();
+    let v: Value = c.get(catalog_url(&[product])).timeout(Duration::from_secs(15)).send().await.ok()?.json().await.ok()?;
+    let child_ids = parse_bundle_ids(&v);
+    if child_ids.is_empty() {
+        return None;
+    }
+    let refs: Vec<&str> = child_ids.iter().map(String::as_str).collect();
+    let v2: Value = c.get(catalog_url(&refs)).timeout(Duration::from_secs(15)).send().await.ok()?.json().await.ok()?;
+    Some(parse_bundle_parts(&v2, &child_ids))
+}
+
+fn pc_sizes_from(v: &Value) -> (f64, f64) {
+    let (mut total_dl, mut total_sz) = (0.0f64, 0.0f64);
+    for prod in v["Products"].as_array().into_iter().flatten() {
+        let (mut dl, mut sz) = (0.0f64, 0.0f64);
+        for a in prod["DisplaySkuAvailabilities"].as_array().into_iter().flatten() {
+            for p in a["Sku"]["Properties"]["Packages"].as_array().into_iter().flatten() {
+                let pc = p["PlatformDependencies"].as_array().is_some_and(|d| d.iter().any(|x| x["PlatformName"] == "Windows.Desktop"));
+                if pc {
+                    dl = dl.max(crate::util::num(&p["MaxDownloadSizeInBytes"]));
+                    sz = sz.max(crate::util::num(&p["MaxInstallSizeInBytes"]));
+                }
+            }
+        }
+        total_dl += dl;
+        total_sz += if sz > 0.0 { sz } else { dl };
+    }
+    (total_dl, total_sz)
+}
+
+/// The PC package's download and install size from the Store's public catalog
+/// (MSIXVC games give no install size: about what they download; bundles sum their child packages).
+async fn catalog_size(product: &str) -> Option<(f64, f64)> {
+    let c = crate::metadata::client();
+    let v: Value = c.get(catalog_url(&[product])).timeout(Duration::from_secs(15)).send().await.ok()?.json().await.ok()?;
+    let (download, size) = pc_sizes_from(&v);
+    if download > 0.0 {
+        return Some((download, if size > 0.0 { size } else { download }));
+    }
+    // Bundles carry sizes on their child products rather than the parent SKU.
+    let child_ids = parse_bundle_ids(&v);
+    if child_ids.is_empty() {
+        return None;
+    }
+    let refs: Vec<&str> = child_ids.iter().map(String::as_str).collect();
+    let v2: Value = c.get(catalog_url(&refs)).timeout(Duration::from_secs(15)).send().await.ok()?.json().await.ok()?;
+    let (dl, sz) = pc_sizes_from(&v2);
+    (dl > 0.0).then_some((dl, if sz > 0.0 { sz } else { dl }))
 }
 
 /// Where a game can go: the drives with an app volume (the system drive, and
 /// those set up for games in the Xbox app), for the launcher's install dialog.
 pub async fn install_info(app: &AppHandle, g: &Value) -> Result<Value, String> {
     let product = product_of(g)?;
+    install_info_product(app, &product).await
+}
+
+/// Install-drive info for any Xbox/Microsoft Store product ID (library or Game Pass catalog).
+pub async fn install_info_product(app: &AppHandle, product_raw: &str) -> Result<Value, String> {
+    let product = product_raw.trim().to_uppercase();
+    if !valid_product(&product) {
+        return Err("No Store ID".into());
+    }
     let sys = crate::launcher(app).system.clone();
     let (vols, drives, sizes) = tokio::join!(sys.request("storeVolumes", json!({}), 15_000), crate::storage::drives(app), catalog_size(&product));
     let mut libraries = Vec::new();
@@ -412,11 +553,57 @@ pub async fn install_info(app: &AppHandle, g: &Value) -> Result<Value, String> {
     }))
 }
 
+async fn queue_one(app: &AppHandle, product: &str, name: &str, game_id: &str, drive: &str) -> Result<(), (bool, String)> {
+    let sys = crate::launcher(app).system.clone();
+    let r = sys
+        .request("storeInstall", json!({ "productId": product, "drive": drive }), 130_000)
+        .await
+        .map_err(|e| (false, e))?;
+    if let Some(err) = r["error"].as_str() {
+        if r["notAllowed"] == Value::Bool(true) || err == "not_allowed" {
+            return Err((true, "This Windows account doesn’t own this game or have an active Game Pass subscription.".into()));
+        }
+        return Err((false, format!("{err} (0x{:08X})", r["hresult"].as_u64().unwrap_or(0))));
+    }
+    let now = now_ms();
+    let mut s = ST.lock().unwrap();
+    s.cancelled.remove(product);
+    let items = r["items"].as_array().cloned().unwrap_or_default();
+    let first = items.iter().find(|i| i["productId"].as_str().is_some_and(|p| p.eq_ignore_ascii_case(product))).or(items.first());
+    let mut e = first.map(entry_from).unwrap_or_default();
+    e.product = product.to_string();
+    e.install = true;
+    if e.state.is_empty() {
+        e.state = "Pending".into();
+    }
+    if e.state == "Pending" {
+        e.pending_since = now;
+    }
+    e.game_id = game_id.to_string();
+    e.name = name.to_string();
+    e.since = now;
+    e.ours = true;
+    s.entries.retain(|x| x.product != product);
+    s.entries.push(e);
+    Ok(())
+}
+
 /// Install a library Xbox game through the Store's install service, on the
 /// drive of `target` ("G:\XboxGames"; the Store's default drive when empty).
 /// An error means it couldn't start (the caller opens the game's page instead).
 pub async fn install(app: &AppHandle, g: &Value, target: &str) -> Result<Value, String> {
     let product = product_of(g)?;
+    let game_id = g["id"].as_str().unwrap_or("").to_string();
+    let name = crate::util::tidy_name(g["name"].as_str().unwrap_or(""));
+    install_product(app, &product, &name, &game_id, target).await
+}
+
+/// Install any Xbox / Game Pass / Microsoft Store product (including bundles) by Store product ID.
+pub async fn install_product(app: &AppHandle, product_raw: &str, name_raw: &str, game_id: &str, target: &str) -> Result<Value, String> {
+    let product = product_raw.trim().to_uppercase();
+    if !valid_product(&product) {
+        return Err("No Store ID".into());
+    }
     let drive = match target.get(..2) {
         Some(d) if d.as_bytes()[1] == b':' && d.as_bytes()[0].is_ascii_alphabetic() => d.to_uppercase(),
         _ => String::new(),
@@ -425,32 +612,34 @@ pub async fn install(app: &AppHandle, g: &Value, target: &str) -> Result<Value, 
     if !sys.available() {
         return Err("System helper is not available".into());
     }
-    let r = sys.request("storeInstall", json!({ "productId": product, "drive": drive }), 130_000).await?;
-    if let Some(err) = r["error"].as_str() {
-        return Err(format!("{err} (0x{:08X})", r["hresult"].as_u64().unwrap_or(0)));
-    }
-    let game_id = g["id"].as_str().unwrap_or("").to_string();
-    let name = crate::util::tidy_name(g["name"].as_str().unwrap_or(""));
-    let now = now_ms();
-    {
-        let mut s = ST.lock().unwrap();
-        s.cancelled.remove(&product);
-        let items = r["items"].as_array().cloned().unwrap_or_default();
-        let first = items.iter().find(|i| i["productId"].as_str().is_some_and(|p| p.eq_ignore_ascii_case(&product))).or(items.first());
-        let mut e = first.map(entry_from).unwrap_or_default();
-        e.product = product.clone();
-        e.install = true;
-        if e.state.is_empty() {
-            e.state = "Pending".into();
+    let display_name = if name_raw.trim().is_empty() { product.clone() } else { crate::util::tidy_name(name_raw) };
+    let gid = if game_id.is_empty() { format!("xbox-store-{}", product.to_lowercase()) } else { game_id.to_string() };
+
+    // Expand Store bundles into their installable sub-products so Windows' AppInstallManager doesn't reject them.
+    if let Some(parts) = bundle_contents(&product).await {
+        if parts.is_empty() {
+            return Err("This bundle has no installable PC packages.".into());
         }
-        e.game_id = game_id.clone();
-        e.name = name.clone();
-        e.since = now;
-        e.ours = true;
-        s.entries.retain(|x| x.product != product);
-        s.entries.push(e);
+        eprintln!("[xbox] {product} is a bundle with {} installable package(s)", parts.len());
+        let mut started = 0usize;
+        let mut last_err = String::new();
+        for (pid, title) in &parts {
+            match queue_one(app, pid, title, &gid, &drive).await {
+                Ok(()) => started += 1,
+                Err((not_allowed, msg)) => {
+                    eprintln!("[xbox] bundle part {pid} ({title}) skipped (not_allowed={not_allowed}): {msg}");
+                    last_err = msg;
+                }
+            }
+        }
+        if started == 0 {
+            return Err(if last_err.is_empty() { "The Microsoft Store won’t install this bundle’s games.".into() } else { last_err });
+        }
+    } else if let Err((_, msg)) = queue_one(app, &product, &display_name, &gid, &drive).await {
+        return Err(msg);
     }
-    notify(app, json!({ "title": "Downloading", "body": name, "gameId": game_id }));
+
+    notify(app, json!({ "title": "Downloading", "body": display_name, "gameId": gid }));
     publish(app, true);
     WAKE.notify_one();
     Ok(crate::steamdownloads::public_state(app))
@@ -541,5 +730,31 @@ mod tests {
         }
         assert!((speed - 33.3e6).abs() < 5e6, "{speed}");
         assert!(s.len() <= 10);
+    }
+
+    #[test]
+    fn parses_bundles_and_errors() {
+        let bundle = json!({
+            "Products": [{
+                "DisplaySkuAvailabilities": [{
+                    "Sku": { "Properties": { "IsBundle": true, "BundledSkus": [
+                        { "BigId": "9NBLGGH2JHXJ" },
+                        { "BigId": "9PGW18NPBZV5" }
+                    ] } }
+                }]
+            }]
+        });
+        let ids = parse_bundle_ids(&bundle);
+        assert_eq!(ids, vec!["9NBLGGH2JHXJ", "9PGW18NPBZV5"]);
+        let children = json!({
+            "Products": [
+                { "ProductId": "9PGW18NPBZV5", "Properties": { "PackageFamilyName": "Microsoft.MinecraftUWP_8wekyb3d8bbwe" }, "LocalizedProperties": [{ "ProductTitle": "Minecraft Launcher" }] },
+                { "ProductId": "9NBLGGH2JHXJ", "Properties": { "PackageFamilyName": "" }, "LocalizedProperties": [{ "ProductTitle": "DLC Pack" }] }
+            ]
+        });
+        let parts = parse_bundle_parts(&children, &ids);
+        assert_eq!(parts, vec![("9PGW18NPBZV5".to_string(), "Minecraft Launcher".to_string())]);
+        assert!(is_disk_full(0x8007_0070));
+        assert!(error_text(0x8024_4022).contains("download service"));
     }
 }

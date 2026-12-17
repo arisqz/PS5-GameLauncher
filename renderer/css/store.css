@@ -1,3 +1,6 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher */
+
 /* ------------------------------------------------------------------ */
 /* Steam Store (views/store.js), laid out as the PS5's PlayStation      */
 /* Store (NPXS40047's layout values, 1080p px / 10): the content 17.2rem */
@@ -275,10 +278,30 @@
   height: 2rem;
 }
 
+.sp-gp {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.25rem 0.9rem;
+  border-radius: 0.4rem;
+  background: rgba(16, 124, 16, 0.28);
+  border: 0.1rem solid rgba(124, 232, 124, 0.42);
+  color: #b8f5b8;
+  font-size: 1.5rem;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
 /* Loading: the tiles' places, pulsing. */
 .st-tile.ghost .st-art {
-  animation: stGhost 1.4s ease-in-out infinite;
   box-shadow: none;
+}
+
+/* One opacity animation per loading strand instead of one per cover. */
+.st-strand.loading .st-track,
+.st-grid .st-tile.ghost .st-art {
+  animation: stGhost 1.4s ease-in-out infinite;
 }
 
 .st-tile.ghost {

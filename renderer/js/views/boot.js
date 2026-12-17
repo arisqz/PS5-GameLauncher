@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // Start-up, PS5 style: the spotlight stage fades in from black, "Welcome Back"
 // and the user row build in over drifting particles. Choosing a user clears
 // the scene and the home screen assembles itself (HomeView.playBootIntro).

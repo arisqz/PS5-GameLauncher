@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // The PS5's background particles (the login and setup screens), rebuilt from
 // the console's own renderer: the shell's background layer simulates 6000
 // slots of "LightParticle" on the GPU and draws them as little flakes that

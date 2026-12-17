@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // Central app state + a tiny event bus. Everything that talks to the main
 // process goes through window.api (see main/preload.js).
 
@@ -189,9 +192,12 @@ export function gamesIn(category) {
   return state.games.filter((g) => (g.category || 'game') === category);
 }
 
+// Reuse the locale's numeric comparator across Home, previews and Library.
+const byNameCollator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+
 export function sortGames(list, mode) {
   const arr = list.slice();
-  const byName = (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true });
+  const byName = (a, b) => byNameCollator.compare(a.name, b.name);
   if (mode === 'name') arr.sort(byName);
   else if (mode === 'added') arr.sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0) || byName(a, b));
   else if (mode === 'playtime') arr.sort((a, b) => playtimeOf(b) - playtimeOf(a) || byName(a, b));

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // The in-game overlay window: the same quick menu as the launcher, drawn in a
 // transparent always-on-top window above the game. Navigation targets
 // (Home, Library, Settings…) are opened in the launcher window instead.

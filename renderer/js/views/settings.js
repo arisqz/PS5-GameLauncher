@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // Settings: a root list of categories, then a two-pane page per category
 // (section nav on the left, items on the right).
 
@@ -10,7 +13,7 @@ import { FocusList } from '../ui/overlay.js';
 import { hideRing, showRing } from '../ui/focusfx.js';
 import { buildSchema } from './settingsSchema.js';
 import { rowHtml, activateRow } from '../ui/rows.js';
-import { loadVolume, loadBrightness, loadNightLight, loadHdr } from '../system.js';
+import { loadVolume, loadBrightness, loadHdr } from '../system.js';
 import { settingsLight } from '../ui/ps5light.js';
 import { t } from '../i18n.js';
 
@@ -169,7 +172,6 @@ export class SettingsView {
     if (this.cat.id === 'sound') loadVolume();
     if (this.cat.id === 'screen') {
       loadBrightness();
-      loadNightLight();
       loadHdr();
     }
     if (this.cat.onEnter) this.cat.onEnter();

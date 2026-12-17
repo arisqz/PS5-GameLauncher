@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // Game Library: header, collection tabs, a round sort / filter button and a
 // grid of large covers. The focused cover shows its name and store badge.
 
@@ -15,6 +18,8 @@ import { tileDownload, updateTileDownloads } from '../ui/downloads.js';
 import { t } from '../i18n.js';
 
 const COLS = 5;
+// The 29.6rem cover plus its 2.5rem gap (also used by Home's preview).
+const PITCH = 32.1;
 const SORTS = [
   { value: 'recent', label: 'Recently Played' },
   { value: 'added', label: 'Recently Added' },
@@ -58,10 +63,18 @@ export class LibraryView {
     this.installFilter = 'all';
     this.zone = 'grid';
     this.games = [];
-    this.artwork = new Map();
+    this.tiles = new Map();
+    this.gridIndex = 0;
+    this.visibleRows = 3;
     this.build();
-    new ResizeObserver(() => {
-      if (this.active) this.scrollToFocus(true);
+    new ResizeObserver(([entry]) => {
+      if (!this.active || !entry.contentRect.height) return;
+      const pitch = PITCH * parseFloat(getComputedStyle(document.documentElement).fontSize);
+      const rows = Math.ceil(entry.contentRect.height / pitch);
+      if (rows > 0 && rows !== this.visibleRows) {
+        this.visibleRows = rows;
+        this.scrollToFocus(true);
+      }
     }).observe(this.gridWrap);
     on('games', () => this.active && this.render(true));
     on('running', () => this.active && this.render(true));
@@ -100,6 +113,7 @@ export class LibraryView {
     this.countAll = h('span', { class: 'lc-all' });
     this.countSort = h('span', { class: 'lc-sort' });
     this.countEl = h('div', { class: 'lib-count' }, this.countAll, this.countSort);
+    this.grid.append(this.countEl);
     this.gridWrap = h('div', { class: 'lib-grid-wrap' }, this.grid);
     this.empty = h('div', { class: 'lib-empty' });
     this.gridWrap.addEventListener(
@@ -157,24 +171,27 @@ export class LibraryView {
     return sortGames(list, this.sort);
   }
 
-  render(keep = false, entering = false) {
+  render(keep = false, entering = false, morph = false) {
     const prevId = keep && this.games[this.gridIndex] ? this.games[this.gridIndex].id : null;
     const list = this.list();
     const showHidden = this.tab === 'hidden' || state.games.some((g) => g.hidden);
     const sig = `${this.tab}|${showHidden}|${this.sort}|${this.source}|${this.installFilter}|${state.settings.tileStyle}|` + list.map((g) => `${g.id}:${g.artVersion}:${g.name}:${g.favorite}:${isRunning(g)}:${isInstalled(g)}`).join(',');
     this.games = list;
-    if (keep && sig === this.renderSig) {
+    if ((keep || (morph && list.length)) && sig === this.renderSig) {
       // The grid can be reused, but the settings, play time and downloads
       // behind its buttons may have changed while a game page was open.
       updateTileDownloads(this.grid);
       if (entering) {
-        this.scrollToFocus(true);
+        if (!keep) {
+          this.grid.classList.remove('stagger');
+          this.setGridIndex(0, true);
+        } else this.scrollToFocus(true);
         this.applyZone();
       }
       return;
     }
     this.renderSig = sig;
-    this.dropArtwork();
+    this.dropTiles();
 
     this.tabEls.forEach((el, i) => {
       el.classList.toggle('active', TABS[i].key === this.tab);
@@ -182,73 +199,21 @@ export class LibraryView {
     });
     this.filterBtn.classList.toggle('filtered', this.source !== 'all' || this.installFilter !== 'all');
 
-    this.tileEls = this.games.map((g, i) =>
-      h(
-        'button',
-        {
-          class: `lib-tile fx${isInstalled(g) ? '' : ' not-installed'}`,
-          style: { '--i': Math.min(i, 20) },
-          onclick: () => {
-            this.setZone('grid', null, true);
-            this.gridNav.set(i);
-            this.openGame(this.games[i]);
-          },
-          onmouseenter: () => {
-            if (mouseActive()) {
-              this.setZone('grid', null, true);
-              this.gridNav.set(i);
-            }
-          },
-        },
-        h(
-          'div',
-          { class: 'lt-art' },
-          h(
-            'div',
-            { class: 'lt-info' },
-            h('span', { class: 'lt-badge', text: sourceLabel(g) }),
-            h('span', { class: 'lt-name', text: g.name })
-          ),
-          g.favorite ? h('div', { class: 'lt-fav', html: icon('starFill') }) : null,
-          isInstalled(g) ? null : h('div', { class: 'lt-cloud', title: t('Not installed'), html: icon('download') }),
-          isRunning(g) ? h('div', { class: 'tile-running' }) : null,
-          g.steamAppId || g.source === 'epic' ? tileDownload(g) : null
-        )
-      )
-    );
     this.countAll.textContent = t('All: {n}', { n: this.games.length });
     this.countSort.textContent = t('Sort by: {sort}', { sort: t(this.sortLabel()) });
     this.countEl.style.display = this.games.length ? '' : 'none';
-    this.grid.replaceChildren(this.countEl, ...this.tileEls);
 
     const n = this.games.length;
     let idx = prevId ? this.games.findIndex((g) => g.id === prevId) : 0;
     if (idx < 0) idx = clamp(this.gridIndex || 0, 0, Math.max(0, n - 1));
-    if (!keep) {
-      // Only the covers on screen come in: the focused one's row (shown second,
-      // see scrollToFocus), the one above and three below. (All of them, 76 in
-      // a big library, restyled every cover each frame for the half second.)
-      // The covers are new elements, so their animation starts as they show.
-      const first = Math.max(0, Math.floor(idx / COLS) - 1) * COLS;
-      const last = first + 5 * COLS;
-      this.tileEls.forEach((el, i) => {
-        if (i >= first && i < last) el.style.setProperty('--i', Math.min(i - first, 20));
-        else el.style.animation = 'none';
-      });
-      this.grid.classList.add('stagger');
-      // Off once they're in (the last starts 20 x 22 ms in and takes 0.55 s):
-      // a finished entrance left on a cover kept its focus zoom, its name and
-      // its colour from running on the compositor ("incompatible animations"),
-      // so each move restyled them on the main thread every frame.
-      clearTimeout(this.staggerTimer);
+    this.gridIndex = idx;
+    // Home already has its own slide-in. Only stagger the tiles mounted
+    // for other entrances, never rows created later during scrolling.
+    clearTimeout(this.staggerTimer);
+    this.grid.classList.toggle('stagger', !keep && !morph);
+    if (!keep && !morph) {
       this.staggerTimer = setTimeout(() => this.grid.classList.remove('stagger'), 1100);
-    } else {
-      // Redrawn in place (art arrived, a game installed): the covers stay put,
-      // not all coming in again.
-      clearTimeout(this.staggerTimer);
-      this.grid.classList.remove('stagger');
     }
-    this.gridNav = new FocusList(this.tileEls, { index: idx, onChange: () => this.scrollToFocus() });
     if (!n && this.zone === 'grid') {
       // Nothing to focus in it: the tab row has the focus, but quietly (no ring,
       // L1 / R1 still switch), as after switching with them.
@@ -275,59 +240,102 @@ export class LibraryView {
     this.applyZone();
   }
 
-  get gridIndex() {
-    return this.gridNav ? this.gridNav.index : 0;
+  makeTile(i) {
+    const g = this.games[i];
+    return h(
+      'button',
+      {
+        class: `lib-tile fx${isInstalled(g) ? '' : ' not-installed'}`,
+        style: { top: `${8.6 + Math.floor(i / COLS) * PITCH}rem`, left: `${17.4 + (i % COLS) * PITCH}rem` },
+        onclick: () => {
+          this.setZone('grid', null, true);
+          this.setGridIndex(i);
+          this.openGame(this.games[i]);
+        },
+        onmouseenter: () => {
+          if (mouseActive()) {
+            this.setZone('grid', null, true);
+            this.setGridIndex(i);
+          }
+        },
+      },
+      h(
+        'div',
+        { class: 'lt-art' },
+        this.previewHome?.takePreviewCover(g, i) || tileArt(g, undefined, false),
+        h(
+          'div',
+          { class: 'lt-info' },
+          h('span', { class: 'lt-badge', text: sourceLabel(g) }),
+          h('span', { class: 'lt-name', text: g.name })
+        ),
+        g.favorite ? h('div', { class: 'lt-fav', html: icon('starFill') }) : null,
+        isInstalled(g) ? null : h('div', { class: 'lt-cloud', title: t('Not installed'), html: icon('download') }),
+        isRunning(g) ? h('div', { class: 'tile-running' }) : null,
+        g.steamAppId || g.source === 'epic' ? tileDownload(g) : null
+      )
+    );
+  }
+
+  get currentTile() {
+    return this.tiles.get(this.gridIndex);
+  }
+
+  setGridIndex(i, instant = false) {
+    if (i < 0 || i >= this.games.length || (i === this.gridIndex && !instant)) return;
+    this.currentTile?.classList.remove('focused');
+    const changedRow = Math.floor(i / COLS) !== Math.floor(this.gridIndex / COLS);
+    this.gridIndex = i;
+    if (instant || changedRow) this.scrollToFocus(instant);
+    if (this.zone === 'grid') this.currentTile?.classList.add('focused');
   }
 
   scrollToFocus(instant = false) {
-    const el = this.gridNav && this.gridNav.current;
-    if (!el) {
-      this.grid.style.transform = '';
-      return;
-    }
-    // Keep the focused row as the second visible row once we scroll past the
-    // first (the count over the covers goes first).
-    const row = Math.floor(this.gridNav.index / COLS);
-    const rowH = el.offsetHeight + parseFloat(getComputedStyle(this.grid).rowGap || 0);
-    const offset = row > 0 ? this.tileEls[(row - 1) * COLS].offsetTop - this.countEl.offsetTop : 0;
-    this.loadArtworkNearRow(row, rowH);
+    const row = Math.floor(this.gridIndex / COLS);
+    // Keep focus on the second visible row. Express both scroll and tile
+    // positions in rem so a focus change never needs to measure layout.
+    const first = Math.max(0, row - 1);
+    const offset = row ? 6 + first * PITCH : 0;
+    this.mountRows(first, instant);
+    const transform = offset ? `translateY(${-offset}rem)` : '';
+    if (!instant && this.grid.style.transform === transform) return;
+    if (instant && !transform && !this.grid.style.transform) return;
     if (instant) this.grid.style.transition = 'none';
-    this.grid.style.transform = `translateY(${-offset}px)`;
-    this.el.classList.toggle('grid-scrolled', offset > 0);
+    this.grid.style.transform = transform;
     if (instant) {
       void this.grid.offsetWidth;
       this.grid.style.transition = '';
     }
   }
 
-  // Keep the buttons for navigation, but only keep pixels around the visible
-  // rows. Preload the destination before its transform, including a row either
-  // side. The outgoing covers stay through the half-second scroll animation.
-  loadArtworkNearRow(row, rowH) {
-    if (!(rowH > 0)) return;
-    const first = Math.max(0, row - 1);
-    const rows = Math.max(1, Math.ceil(this.gridWrap.clientHeight / rowH));
+  // Keep the visible rows plus a row on either side. The outgoing buttons
+  // and canvases stay through the scroll, bounded even under held input.
+  mountRows(first, instant) {
     const start = Math.max(0, first - 1) * COLS;
-    const end = Math.min(this.tileEls.length, (first + rows + 1) * COLS);
-    // Holding Down may never let the idle cleanup fire. Keep a little
-    // extra runway behind the current scroll, even in a very large library.
-    this.dropArtwork(start - 4 * COLS, end + 4 * COLS);
+    const end = Math.min(this.games.length, (first + this.visibleRows + 1) * COLS);
+    const runway = instant ? 0 : 4 * COLS;
+    this.dropTiles(start - runway, end + runway);
+    const stagger = this.grid.classList.contains('stagger');
     for (let i = start; i < end; i++) {
-      if (this.artwork.has(i)) continue;
-      const art = tileArt(this.games[i], undefined, false);
-      this.tileEls[i].querySelector('.lt-art').prepend(art);
-      this.artwork.set(i, art);
+      if (this.tiles.has(i)) continue;
+      const el = this.makeTile(i);
+      if (stagger) {
+        if (instant) el.style.setProperty('--i', Math.min(i - start, 20));
+        else el.style.animation = 'none';
+      }
+      this.tiles.set(i, el);
+      this.grid.append(el);
     }
-    this.artworkTimer = setTimeout(() => this.dropArtwork(start, end), 650);
+    if (!instant) this.tileTimer = setTimeout(() => this.dropTiles(start, end), 650);
   }
 
-  dropArtwork(start = 0, end = 0) {
-    clearTimeout(this.artworkTimer);
-    for (const [i, art] of this.artwork) {
+  dropTiles(start = 0, end = 0) {
+    clearTimeout(this.tileTimer);
+    for (const [i, el] of this.tiles) {
       if (i >= start && i < end) continue;
-      art.remove();
-      for (const c of art.querySelectorAll('canvas')) c.width = c.height = 0;
-      this.artwork.delete(i);
+      el.remove();
+      for (const c of el.querySelectorAll('canvas')) c.width = c.height = 0;
+      this.tiles.delete(i);
     }
   }
 
@@ -336,7 +344,7 @@ export class LibraryView {
     if (key === this.tab) return;
     this.tab = key;
     if (sound) sfx[sound]();
-    this.gridNav = null;
+    this.gridIndex = 0;
     this.render();
   }
 
@@ -358,10 +366,10 @@ export class LibraryView {
   applyZone() {
     this.tabNav.blur();
     this.filterBtn.classList.remove('focused');
-    this.gridNav && this.gridNav.blur();
+    this.currentTile?.classList.remove('focused');
     if (this.zone === 'tabs') this.tabsRing && this.tabNav.refocus();
     else if (this.zone === 'filter') this.filterBtn.classList.add('focused');
-    else if (this.gridNav) this.gridNav.refocus();
+    else this.currentTile?.classList.add('focused');
   }
 
   visibleTabIndex(d) {
@@ -398,11 +406,11 @@ export class LibraryView {
       if (!fromWheel) {
         sfx.bump();
         rumble(0.3, 40, { ui: true });
-        bump(this.gridNav.current, delta === 1 ? 'right' : delta === -1 ? 'left' : delta > 0 ? 'down' : 'up');
+        bump(this.currentTile, delta === 1 ? 'right' : delta === -1 ? 'left' : delta > 0 ? 'down' : 'up');
       }
       return;
     }
-    this.gridNav.set(ni);
+    this.setGridIndex(ni);
     sfx.move();
   }
 
@@ -516,7 +524,7 @@ export class LibraryView {
         if (this.games.length) {
           // Return to the first cover of the row that is in view.
           const row = Math.floor(this.gridIndex / COLS);
-          this.gridNav.set(Math.min(row * COLS, this.games.length - 1), { silent: true });
+          this.setGridIndex(row * COLS);
           this.setZone('grid');
         } else sfx.bump();
       } else if (action === 'up') this.focusActiveTab();
@@ -542,7 +550,7 @@ export class LibraryView {
         if (g) this.openGame(g);
         return true;
       case 'x':
-        if (g) launchGame(g, { from: this.gridNav.current });
+        if (g) launchGame(g, { from: this.currentTile });
         return true;
       case 'y':
         if (g) {
@@ -551,7 +559,7 @@ export class LibraryView {
         }
         return true;
       case 'options':
-        if (g) gameOptions(g, this.gridNav.current);
+        if (g) gameOptions(g, this.currentTile);
         return true;
     }
     return false;
@@ -567,6 +575,17 @@ export class LibraryView {
     return { games: games.slice(0, n), total: games.length, sort: this.sortLabel() };
   }
 
+  // Reverse of Home's takePreviewCover. Only the matching slide back to
+  // Home can take the covers. Normal Back still cross-fades both views.
+  takeCover(game, i) {
+    if (this.active || !this.exiting || this.games[i] !== game) return null;
+    const tile = this.tiles.get(i);
+    if (!tile) return null;
+    this.tiles.delete(i);
+    tile.remove();
+    return tile.querySelector('.tile-art');
+  }
+
   /**
    * Coming from Home's Game Library tile (PS5, measured from a video): no
    * screen change; the covers under the tile slide up into place (0.22 s),
@@ -577,7 +596,6 @@ export class LibraryView {
     this.entryFrom = from;
     const el = this.el;
     const ease = 'cubic-bezier(0.25, 0.7, 0.3, 1)';
-    this.grid.classList.remove('stagger');
     const fly = (node, rect, { scale = true } = {}) => {
       if (!node || !rect || !rect.width) return;
       const r = node.getBoundingClientRect();
@@ -612,12 +630,8 @@ export class LibraryView {
     const ease = 'cubic-bezier(0.25, 0.7, 0.3, 1)';
     const ms = 220;
     // The covers from the top, as Home shows them.
-    if (this.gridNav) this.gridNav.set(0, { silent: true });
+    this.setGridIndex(0, true);
     this.applyZone();
-    this.grid.style.transition = 'none';
-    this.grid.style.transform = '';
-    void this.grid.offsetHeight;
-    this.grid.style.transition = '';
     const anims = [];
     const fly = (node, rect, { scale = true } = {}) => {
       if (!node || !rect || !rect.width) return;
@@ -653,12 +667,11 @@ export class LibraryView {
     if (!keep || params.tab) {
       this.tabNav.set(Math.max(0, TABS.findIndex((tab) => tab.key === this.tab)), { silent: true });
     }
-    if (!keep) {
-      this.zone = 'grid';
-      this.gridNav = null;
-    }
-    clearTimeout(this.artworkTimer);
-    this.render(keep, true);
+    if (!keep) this.zone = 'grid';
+    clearTimeout(this.tileTimer);
+    this.previewHome = params.fromHome && this.router.views.home;
+    this.render(keep, true, !!params.fromHome);
+    this.previewHome = null;
     if (params.fromHome) this.playEntry(params.fromHome);
   }
 
@@ -674,8 +687,8 @@ export class LibraryView {
     this.el.classList.remove('from-home');
     clearTimeout(this.exitTimer);
     if (this.exiting) this.exitTimer = setTimeout(() => this.finishExit(), 200);
-    clearTimeout(this.artworkTimer);
-    this.artworkTimer = setTimeout(() => this.dropArtwork(), 500);
+    clearTimeout(this.tileTimer);
+    this.tileTimer = setTimeout(() => this.dropTiles(), 500);
     this.active = false;
   }
 }

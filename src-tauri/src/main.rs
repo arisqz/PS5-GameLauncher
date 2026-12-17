@@ -12,6 +12,7 @@ mod emus;
 mod epicdownloads;
 mod encoders;
 mod files;
+mod gamepass;
 mod games;
 mod gpu;
 mod ipc;
@@ -111,9 +112,9 @@ fn browser_args_for(hardware_acceleration: bool, debug_mode: bool) -> String {
         disable.push_str(&x);
     }
     let mut a = format!("--disable-features={disable} --enable-features=NetworkServiceInProcess2 --autoplay-policy=no-user-gesture-required");
-    // Prefer a smaller V8 heap to retaining the high-water mark of long
-    // Library scrolls. Leave the compositor and image caches alone on wake.
-    a.push_str(" --js-flags=--optimize-for-size");
+    // Let V8 size its nursery normally. Forcing optimize-for-size caused
+    // repeated full collections during navigation. Library bounds its own
+    // live tiles and releases their canvases as they leave the scroll window.
     if let Some(x) = env("PS5GL_BROWSER_ARGS") {
         a.push(' ');
         a.push_str(&x);

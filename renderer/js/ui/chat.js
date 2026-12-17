@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // Discord conversation view: recent messages of a DM or channel, updating
 // live. Discord's local RPC can't send messages, so "Reply in Discord" opens
 // the conversation in Discord itself.

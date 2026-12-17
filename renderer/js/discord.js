@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // Discord party state for the UI (the connection lives in main/discord.js).
 
 import { api, emit, pushNotification } from './state.js';

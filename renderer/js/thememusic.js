@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // Game theme music, as on the PS5: when a game stays selected for a moment,
 // its theme fades in behind its hub, and fades out once it isn't. The main
 // process finds and downloads it (main/thememusic.js, YouTube with yt-dlp),

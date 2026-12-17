@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // Steam updates and Epic downloads in the interface: wording, progress, the
 // tile progress bar and starting an update (the data comes from
 // main/steamdownloads.js and main/epicdownloads.js).
@@ -120,6 +123,45 @@ export async function startUpdate(game) {
   } catch (err) {
     sfx.error();
     pushNotification({ error: true, title: t("Can't update {name}", { name: game.name }), body: String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), icon: 'info', kind: 'downloads', gameId: game.id });
+  }
+}
+
+/** Download any Xbox / PC Game Pass title directly by Store Product ID (zero login required). */
+export async function startXboxProductInstall(productId, name) {
+  const pid = String(productId || '').trim().toUpperCase();
+  if (!pid) return;
+  sfx.select();
+  const key = `xbox:${pid}`;
+  const pseudoGame = { id: `xbox-store-${pid.toLowerCase()}`, name: name || pid, source: 'xbox', storeId: pid };
+  let info = null;
+  try {
+    info = await api.downloadsInstallInfo(key);
+  } catch {}
+  let target = '';
+  if (info && info.libraries.length) {
+    target = await installDialog(pseudoGame, info);
+    if (!target) return;
+  }
+  try {
+    const r = await api.downloadsInstall(key, target, name || '');
+    if (r && r.handedOff) {
+      pushNotification({
+        title: r.handedOff === 'store' ? 'Install it in the Microsoft Store' : 'Install it in the Xbox app',
+        body: name || pid,
+        icon: 'download',
+        kind: 'downloads',
+        silent: true,
+      });
+    }
+  } catch (err) {
+    sfx.error();
+    pushNotification({
+      error: true,
+      title: t("Can't download {name}", { name: name || pid }),
+      body: String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''),
+      icon: 'info',
+      kind: 'downloads',
+    });
   }
 }
 

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // A service's own sign-in page, in the launcher: Epic Games (epic.js) and
 // Microsoft for the Xbox library (xbox.js). The user signs in there as on
 // the service's site; the page it ends on carries a one-time code, which is

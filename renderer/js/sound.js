@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // Synthesised UI sounds + an optional generative ambient pad (no audio files),
 // and the player for game theme music.
 

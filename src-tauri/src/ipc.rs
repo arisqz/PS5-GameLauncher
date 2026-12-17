@@ -377,6 +377,11 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
         "xbox:state" => Ok(crate::xboxlive::state(&app).await),
         "xbox:loginUrl" => crate::xboxlive::login_url(&app),
         "xbox:login" => crate::xboxlive::login(&app, &s_or_empty(&arg(&args, 0)), &s_or_empty(&arg(&args, 1))).await,
+        "xbox:deviceStart" => crate::xboxlive::device_start(&app).await,
+        "xbox:deviceCancel" => {
+            crate::xboxlive::device_cancel(&app);
+            Ok(Value::Null)
+        }
         "xbox:logout" => {
             crate::xboxlive::logout(&app).await?;
             Ok(crate::xboxlive::state(&app).await)
@@ -901,8 +906,8 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             };
             Ok(l.system.set_brightness(crate::util::num(&arg(&args, 0)), index).await)
         }
-        "sys:nightLight" => l.system.request("nightLight", json!({}), 8000).await,
-        "sys:setNightLight" => l.system.request("setNightLight", json!({ "value": truthy(&arg(&args, 0)) }), 8000).await,
+        "sys:nightLight" => l.system.request("readWindowsNightLight", json!({}), 8000).await,
+        "sys:setNightLight" => l.system.request("setWindowsNightLight", json!({ "value": arg(&args, 0) }), 8000).await,
         "sys:hdr" => l.system.request("hdr", json!({}), 8000).await,
         "sys:setHdr" => {
             let index = match arg(&args, 1) {
@@ -978,10 +983,26 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
         // Install a Steam game the account owns. library: the Steam library folder
         // picked in the launcher (no Steam dialog); without it Steam's own dialog opens.
         "downloads:install" => {
+            let id_arg = s_or_empty(&arg(&args, 0));
+            // An Xbox / Game Pass product started straight from the Store (not in the library yet):
+            // id is "xbox:<12-char Store ID>", target drive is arg 1, display name is arg 2.
+            if let Some(product) = id_arg.strip_prefix("xbox:") {
+                let target = s_or_empty(&arg(&args, 1));
+                let name = s_or_empty(&arg(&args, 2));
+                let product_up = product.trim().to_uppercase();
+                match crate::xboxinstalls::install_product(&app, &product_up, &name, "", &target).await {
+                    Ok(st) => return Ok(st),
+                    Err(e) => eprintln!("[xbox] store install {product_up}: {e}"),
+                }
+                let uri = crate::xboxlive::install_uri(&product_up);
+                winapi::open_external(&uri);
+                crate::xboxlive::watch_install(&app, format!("xbox-store-{}", product_up.to_lowercase()));
+                return Ok(json!({ "handedOff": if uri.starts_with("msxbox:") { "xbox" } else { "store" } }));
+            }
             // An Xbox game that isn't installed: the Microsoft Store's install service
             // downloads it in the background (xboxinstalls.rs); if that can't start it,
             // its page in the Xbox app (where it installs).
-            if let Some(g) = library::find(&app, &s_or_empty(&arg(&args, 0))).filter(|g| g["source"] == "xbox") {
+            if let Some(g) = library::find(&app, &id_arg).filter(|g| g["source"] == "xbox") {
                 match crate::xboxinstalls::install(&app, &g, &s_or_empty(&arg(&args, 1))).await {
                     Ok(st) => return Ok(st),
                     Err(e) => eprintln!("[xbox] install {}: {e}", s_or_empty(&g["storeId"])),
@@ -1024,10 +1045,14 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             }
         }
         "downloads:installInfo" => {
-            if let Some(g) = library::find(&app, &s_or_empty(&arg(&args, 0))).filter(|g| g["source"] == "epic" && truthy(&g["legendaryApp"])) {
+            let id_arg = s_or_empty(&arg(&args, 0));
+            if let Some(product) = id_arg.strip_prefix("xbox:") {
+                return crate::xboxinstalls::install_info_product(&app, product).await;
+            }
+            if let Some(g) = library::find(&app, &id_arg).filter(|g| g["source"] == "epic" && truthy(&g["legendaryApp"])) {
                 return crate::legendary::install_info(&app, &g).await;
             }
-            if let Some(g) = library::find(&app, &s_or_empty(&arg(&args, 0))).filter(|g| g["source"] == "xbox") {
+            if let Some(g) = library::find(&app, &id_arg).filter(|g| g["source"] == "xbox") {
                 return crate::xboxinstalls::install_info(&app, &g).await;
             }
             let g = steam_game(&app, &arg(&args, 0))?;
@@ -1092,6 +1117,17 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
         "store:search" => crate::steamstore::search(&s_or_empty(&arg(&args, 0)), &s_or_empty(&arg(&args, 1))).await,
         "store:tags" => crate::steamstore::tags(&s_or_empty(&arg(&args, 0))).await,
         "store:app" => crate::steamstore::app(&crate::util::js_str(&arg(&args, 0)), &s_or_empty(&arg(&args, 1))).await,
+        // PC Game Pass public catalog (gamepass.rs): zero login required.
+        "gamepass:shelves" => crate::gamepass::shelves(&app, &s_or_empty(&arg(&args, 0))).await,
+        "gamepass:browse" => {
+            let q = arg(&args, 0);
+            let start = q["start"].as_u64().unwrap_or(0) as usize;
+            let count = q["count"].as_u64().unwrap_or(24) as usize;
+            let cat = q["category"].as_str().unwrap_or("");
+            crate::gamepass::browse(&app, &s_or_empty(&arg(&args, 1)), start, count, cat).await
+        }
+        "gamepass:search" => crate::gamepass::search(&app, &s_or_empty(&arg(&args, 0)), &s_or_empty(&arg(&args, 1))).await,
+        "gamepass:product" => crate::gamepass::product(&s_or_empty(&arg(&args, 0)), &s_or_empty(&arg(&args, 1))).await,
         "cache:size" => Ok(json!(library::cache_size(&app).await)),
         "app:dataDir" => Ok(json!(l.dirs.data.to_string_lossy())),
         "app:openExternal" => {
@@ -1099,7 +1135,7 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
                 Regex::new(r"^(steam://|discord://|com\.epicgames\.launcher://(store|apps)/|https://(store\.steampowered\.com|store\.epicgames\.com|www\.steamgriddb\.com|discord\.com/developers|steamcommunity\.com/dev/apikey|github\.com/nefarius/HidHide|github\.com/Alia5/VIIPER|obsproject\.com)/?)").unwrap()
             });
             let url = s_or_empty(&arg(&args, 0));
-            if ALLOWED.is_match(&url) {
+            if url == "ms-settings:nightlight" || ALLOWED.is_match(&url) {
                 winapi::open_external(&url);
             }
             Ok(Value::Null)

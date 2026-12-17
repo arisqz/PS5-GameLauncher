@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // Control-centre style quick menu (Guide / PS button, Home or F1).
 
 import { h, escapeHtml, clamp, timeAgo, bump } from '../util.js';
@@ -47,6 +50,7 @@ import {
   setBrightness,
   loadNightLight,
   setNightLight,
+  openNightLightSettings,
   loadHdr,
   setHdr,
   hdrDisplays,
@@ -223,6 +227,7 @@ export class QuickMenu {
       if (n && sys.displays && n === sys.displays.length) this.panel.nav.els.forEach((el) => this.renderRow(el));
       else this.rebuildPanel();
     });
+    window.addEventListener('focus', () => this.ctl && this.panelIs('display') && loadNightLight());
     on('nightlight', () => this.ctl && this.panelIs('display') && this.rebuildPanel());
     on('hdr', () => this.ctl && this.panelIs('display') && this.rebuildPanel());
     on('bluetooth', () => this.ctl && this.panelIs('bluetooth') && this.rebuildPanel());
@@ -684,7 +689,6 @@ export class QuickMenu {
     loadInputs();
     // Warm up the slower panels so they usually open fully populated.
     loadBluetooth();
-    loadNightLight();
     loadHdr();
     if (sys.displays === null) loadBrightness();
 
@@ -726,6 +730,7 @@ export class QuickMenu {
     this.ticker = setInterval(() => this.tickProgress(), 500);
     // The Friends tab stays current while it is on screen (main asks Steam at most every 30 s).
     this.friendsTicker = setInterval(() => {
+      if (!document.hidden && this.panelIs('display')) loadNightLight();
       if (this.baseTab('friends')) loadFriends();
       if (this.baseTab('discord')) this.loadDiscordView(true);
     }, 30000);
@@ -2365,8 +2370,19 @@ export class QuickMenu {
         toggle: () => setHdr(d.index, !(sys.hdr[d.index] && sys.hdr[d.index].on)),
       });
     }
-    if (sys.nightLight !== null) {
-      rows.push({ type: 'toggle', icon: 'nightLight', label: 'Night Light', value: () => !!sys.nightLight, toggle: () => setNightLight(!sys.nightLight) });
+    if (typeof sys.nightLight === 'boolean') {
+      rows.push({ type: 'toggle', icon: 'nightLight', label: 'Night Light', value: () => sys.nightLight, toggle: () => setNightLight(!sys.nightLight) });
+    } else if (sys.nightLight === null) {
+      rows.push({
+        icon: 'nightLight', label: 'Night Light', value: 'Windows Settings', chevron: true,
+        run: () => {
+          this.close();
+          if (this.overlay) setTimeout(openNightLightSettings, 380);
+          else openNightLightSettings();
+        },
+      });
+    } else {
+      rows.push({ icon: 'nightLight', label: 'Night Light', value: 'Checking…' });
     }
     rows.push(
       { type: 'toggle', icon: 'maximize', label: 'Full Screen', value: () => state.window.fullscreen, toggle: async () => setSetting('fullscreen', !state.window.fullscreen) },

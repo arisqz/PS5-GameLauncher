@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // Big pictures shown smaller than they are (hero art, tile art, screenshots),
 // made ready in workers (pictureworker.js) and shown as a canvas: the page's
 // main thread never decodes or scales them, the canvas keeps its pixels (a

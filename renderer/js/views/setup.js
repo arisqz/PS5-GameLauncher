@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // First-time setup, like a new PS5's: a full-screen flow over the Settings
 // light rays and the welcome screen's particles, the first thing a new user
 // sees. Choosing the language comes first and can't be skipped; the rest
@@ -28,7 +31,7 @@ import { discordItems, themeMusicItems, packChoiceItems, loadPacks } from './set
 import { WebPointer } from '../ui/webpointer.js';
 import { EPIC_LOGIN, epicCodeOn, xboxResultOn } from '../ui/weblogin.js';
 import { epic, loadEpic, epicItems, epicLoginWithCode } from '../epic.js';
-import { xbox, loadXbox, xboxItems, xboxLoginWith, xboxAppIdRow } from '../xbox.js';
+import { xbox, loadXbox, xboxItems, xboxLoginWith, xboxDeviceSignIn, xboxAppIdRow } from '../xbox.js';
 import { APPEARANCES, appearance, designPreview } from '../appearance.js';
 
 const DISCORD_APPS = 'https://discord.com/developers/applications';
@@ -131,8 +134,9 @@ function xboxSetupRows() {
   }
   const held = !!(current && current.xboxHold);
   return [
-    held ? { type: 'action', icon: 'user', label: 'Sign In to Xbox', run: () => current && current.xboxSignInPage() } : null,
-    { type: 'step', n: 1, label: 'Sign in on the right with the Microsoft account of your Xbox profile.' },
+    { type: 'action', icon: 'user', label: 'Sign In with Phone / QR Code', run: () => xboxDeviceSignIn() },
+    held ? { type: 'action', icon: 'user', label: 'Sign In in Browser', run: () => current && current.xboxSignInPage() } : null,
+    { type: 'step', n: 1, label: 'Sign in with your phone QR code above, or on the right with the Microsoft account of your Xbox profile.' },
     { type: 'step', n: 2, label: 'The Xbox PC games you’ve played come to the Game Library.' },
     xboxAppIdRow(),
     { type: 'action', icon: 'external', label: 'Open Azure App Registrations', run: () => current && current.showAzure() },

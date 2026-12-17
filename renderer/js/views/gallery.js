@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // Media Gallery: the clips, recordings and screenshots saved through the
 // capture menu (and anything else in the captures folder), laid out like the
 // PS5's: the Game Library's header and tabs (All, Favorites, Albums), a round

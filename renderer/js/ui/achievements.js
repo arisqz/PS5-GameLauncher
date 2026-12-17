@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // Steam achievements, shown the PS5's trophy way (main/achievements.js reads
 // them from Steam on this PC, or Steam's Web API):
 // - Home: the PS5's trophy box at the bottom right of a game (its trophy

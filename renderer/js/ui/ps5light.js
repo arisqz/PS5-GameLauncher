@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // The PS5's background light, as its ShellUI draws it behind the login,
 // setup and Settings screens: a dark room seen from above the floor, two
 // spotlights throwing a cloudy pattern (a gobo) on the floor and turning

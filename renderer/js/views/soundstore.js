@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // Sound theme store: browse deckthemes.com audio and music packs, download
 // and use them. Also the place to switch between installed packs.
 

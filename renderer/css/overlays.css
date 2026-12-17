@@ -1,3 +1,6 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher */
+
 .overlay {
   position: fixed;
   inset: 0;
@@ -2940,4 +2943,94 @@ html.font-sst .pom-profile .pom-item {
 
 .web-login .dlg-hints {
   margin-top: 2rem;
+}
+
+/* Xbox Device Code + QR sign-in overlay (js/xbox.js). */
+.dialog.xbox-qr-dialog {
+  width: 82rem;
+  max-width: 90vw;
+  padding: 4.2rem 4.8rem 3.2rem;
+}
+
+.xq-body {
+  display: flex;
+  align-items: center;
+  gap: 4rem;
+  margin: 3.2rem 0 3.6rem;
+}
+
+.xq-qr {
+  flex: none;
+  width: 24rem;
+  height: 24rem;
+  border-radius: 1.4rem;
+  overflow: hidden;
+  background: #fff;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 1.2rem 3.2rem rgba(0, 0, 0, 0.35);
+}
+
+.xq-qr.loading {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.xq-qr.empty {
+  display: none;
+}
+
+.xq-qr svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.xq-spin {
+  width: 4.4rem;
+  height: 4.4rem;
+  border-radius: 50%;
+  border: 0.35rem solid rgba(255, 255, 255, 0.2);
+  border-top-color: #fff;
+  animation: spin 0.9s linear infinite;
+}
+
+.xq-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1.4rem;
+}
+
+.xq-url {
+  font-size: 2.3rem;
+  font-weight: 500;
+  color: var(--text-1);
+}
+
+.xq-code {
+  font-size: 4.8rem;
+  font-weight: 600;
+  letter-spacing: 0.22em;
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+  user-select: text;
+}
+
+.xq-code:empty {
+  display: none;
+}
+
+.xq-status {
+  font-size: 2.1rem;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+
+.xq-status.err {
+  color: #ff8e8e;
+}
+
+.xq-actions {
+  justify-content: flex-end;
 }

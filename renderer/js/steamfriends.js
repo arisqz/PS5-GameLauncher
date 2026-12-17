@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // Steam friends for the UI (the Web API calls live in main/steamfriends.js).
 
 import { api, emit, pushNotification } from './state.js';

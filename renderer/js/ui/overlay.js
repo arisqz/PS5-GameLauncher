@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // Overlay stack: the top overlay receives input before the active view.
 
 import { emit } from '../state.js';
@@ -81,6 +84,50 @@ function syncDim() {
  */
 const WAVE_MS = 280;
 
+// On tiles the motion is a translation and a uniform zoom, sometimes
+// inside another sliding row. Evaluate the browser's own easing on a
+// detached clock. Seeking the real animations used to force ~16 style
+// updates and layout reads per press, and interrupted compositor motion.
+function tileMotion(host, moving) {
+  if (!host.matches('.tile, .lib-tile, .st-tile')) return null;
+  const tracks = [];
+  for (const a of moving) {
+    const effect = a.effect;
+    if (a.transitionProperty !== 'transform' || effect.pseudoElement || a.playbackRate !== 1) return null;
+    const keys = effect.getKeyframes();
+    if (keys.length !== 2 || keys[0].easing !== 'linear') return null;
+    const own = effect.target === host;
+    const origin = own ? getComputedStyle(host).transformOrigin.split(' ').map(parseFloat) : [0, 0];
+    const points = [];
+    for (const key of keys) {
+      let m;
+      try {
+        m = new DOMMatrixReadOnly(key.transform === 'none' ? undefined : key.transform);
+      } catch {
+        return null; // e.g. a percentage translation
+      }
+      // Home uses translate3d(x, 0, 0) to keep tiles on the compositor.
+      // DOMMatrix marks it 3D even though it doesn't move in depth.
+      if (!m.is2D && (m.m13 || m.m14 || m.m23 || m.m24 || m.m31 || m.m32 || m.m34 || m.m43 || m.m33 !== 1 || m.m44 !== 1)) return null;
+      if (m.b || m.c || m.a !== m.d || m.a <= 0 || (!own && m.a !== 1)) return null;
+      points.push({ x: m.e + origin[0] * (1 - m.a), y: m.f + origin[1] * (1 - m.a), s: m.a });
+    }
+    const clock = new Animation(new KeyframeEffect(null, [], { ...effect.getTiming(), fill: 'both' }), null);
+    tracks.push({ clock, from: points[0], to: points[1], start: a.currentTime });
+  }
+  return (t) => {
+    let x = 0, y = 0, s = 1;
+    for (const { clock, from, to, start } of tracks) {
+      clock.currentTime = start + t;
+      const k = clock.effect.getComputedTiming().progress;
+      x += from.x + k * (to.x - from.x);
+      y += from.y + k * (to.y - from.y);
+      s *= from.s + k * (to.s - from.s);
+    }
+    return { x, y, s };
+  };
+}
+
 /**
  * When the host is still sliding or scaling into place as it gains focus (a
  * carousel tile moving into the focus slot), move the wave's frame against
@@ -102,22 +149,21 @@ function settle(host, frame) {
   const start = moving.map((a) => a.currentTime);
   const left = Math.min(600, Math.max(...moving.map((a, i) => a.effect.getComputedTiming().endTime - start[i])));
   if (!(left > 30)) return;
-  // Sample where the host will be over the rest of its motion. Each sample lays
-  // the page out again, so only over the wave's own life (it's gone after
-  // WAVE_MS) and every ~20 ms (the frames in between are interpolated): ~15,
-  // where it was up to 60 (every 10 ms over 600 ms) on each move.
-  const at = (t) => {
+  // Other controls can change size or position through layout. Only those
+  // need to sample their actual boxes during the wave.
+  const motion = tileMotion(host, moving);
+  const at = motion || ((t) => {
     moving.forEach((a, i) => (a.currentTime = start[i] + t));
     const r = host.getBoundingClientRect();
     return { x: r.left, y: r.top, s: r.width / w };
-  };
+  });
   const span = Math.min(left, WAVE_MS + 20);
   const n = Math.max(2, Math.round(span / 20));
   const samples = [];
   for (let i = 0; i < n; i++) samples.push([(span * i) / n, at((span * i) / n)]);
   const end = at(left);
   const last = span < left ? at(span) : null;
-  moving.forEach((a, i) => (a.currentTime = start[i]));
+  if (!motion) moving.forEach((a, i) => (a.currentTime = start[i]));
   if (!end.s || samples.some(([, p]) => !(p.s > 0)) || (last && !(last.s > 0))) return;
   // In the host's own units: where its final place is, at each moment.
   const place = (p) => `translate(${(end.x - p.x) / p.s}px, ${(end.y - p.y) / p.s}px) scale(${end.s / p.s})`;
@@ -171,11 +217,11 @@ export function playWave(host, angle) {
   frame.className = 'fx-wave-frame';
   frame.append(light);
   wave.append(frame);
-  host.append(wave);
   // On an item still sliding into place, the light plays where it is going.
   // It keeps its own pace, so a move along a sliding row is as quick as one
   // across it.
   settle(host, frame);
+  host.append(wave);
   const ms = WAVE_MS;
 
   // It comes in over the near edge, sweeps across and lands on the item,

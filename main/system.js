@@ -207,11 +207,11 @@ class SystemBridge extends EventEmitter {
   }
 
   nightLight() {
-    return this.request('nightLight');
+    return this.request('readWindowsNightLight');
   }
 
   setNightLight(on) {
-    return this.request('setNightLight', { value: !!on });
+    return this.request('setWindowsNightLight', { value: on });
   }
 
   /** HDR per display: [{ name, supported, on }]. */

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // Downloads: Steam updates and Epic downloads under way, queued and failed, laid out like the
 // PS5's Downloads/Uploads screen (sections on the left, one row per game with
 // its cover, sizes, time left and a progress bar on the right).

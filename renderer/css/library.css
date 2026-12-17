@@ -1,3 +1,6 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher */
+
 /* ------------------------------------------------------------------ */
 /* Game Library (PS5 layout)                                           */
 /* ------------------------------------------------------------------ */
@@ -219,6 +222,16 @@ html.font-sst .lib-count {
   --fx-r: 0.6rem;
   --fx-gap: 0.5rem;
   transition: transform 0.35s var(--ease-out);
+}
+
+/* Only the rows around focus are mounted. Their positions stay fixed as
+   earlier rows are removed. The gallery and Home preview still use grid. */
+.lib-view .lib-grid {
+  position: relative;
+}
+
+.lib-view .lib-tile {
+  position: absolute;
 }
 
 .lib-grid.stagger .lib-tile {

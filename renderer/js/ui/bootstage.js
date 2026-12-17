@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // The dark "stage" behind the welcome screen: a spotlight from the upper left,
 // a hazy floor, and the PS5's background particles (ui/ps5particles.js) along
 // a band near the bottom. It sits between the hero art and the views, so

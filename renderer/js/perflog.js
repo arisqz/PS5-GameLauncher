@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // Hitch log: every frame that takes 100 ms or more (a visible stutter) goes to
 // logs\hitches.log in the launcher's data folder, with what was on screen, the
 // last button pressed and, from Chromium's long-animation-frame timing, which

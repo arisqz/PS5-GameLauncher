@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // Now-playing media, system volume and display brightness, backed by the
 // native helper in the main process. Media is only polled while something on
 // screen is watching it.
@@ -15,7 +18,7 @@ export const sys = {
   outputs: null, // playback devices [{ id, name, desc, adapter, default }]
   inputs: null, // recording devices (microphones), the same shape
   displays: null, // [{ name, percent, method }]
-  nightLight: null, // true / false, null = unknown or unsupported
+  nightLight: undefined, // undefined = loading, null = use Windows Settings
   hdr: null, // [{ name, supported, on }] per display, null = not read yet
   bt: null, // { available, on, devices: [...] }
   btScan: null, // { scanning, devices: [...] }
@@ -393,15 +396,47 @@ export function setBrightness(index, v) {
 /* Night Light                                                         */
 /* ------------------------------------------------------------------ */
 
-export async function loadNightLight() {
-  try {
-    const r = await api.getNightLight();
-    sys.nightLight = r && r.available ? !!r.on : null;
-  } catch {
-    sys.nightLight = null;
+// Don't show a change until Windows confirms it. A write supersedes any
+// outstanding refresh, including reads started before opening the panel.
+let nightRead = null;
+let nightWrite = null;
+
+function applyNightLight(result) {
+  const value = result?.available === true && typeof result.on === 'boolean' ? result.on : null;
+  if (sys.nightLight !== value) {
+    sys.nightLight = value;
+    emit('nightlight');
   }
-  emit('nightlight');
-  return sys.nightLight;
+  return value;
+}
+
+export function loadNightLight() {
+  if (nightWrite || nightRead) return nightWrite || nightRead;
+  const read = Promise.resolve().then(() => api.getNightLight()).catch(() => null).then((result) => {
+    if (nightRead !== read) return sys.nightLight;
+    nightRead = null;
+    return applyNightLight(result);
+  });
+  nightRead = read;
+  return read;
+}
+
+export function setNightLight(on) {
+  if (nightWrite) return nightWrite;
+  if (typeof on !== 'boolean' || typeof sys.nightLight !== 'boolean') return;
+  nightRead = null;
+  nightWrite = Promise.resolve().then(() => api.setNightLight(on)).catch(() => null).then((result) => {
+    const actual = applyNightLight(result);
+    if (actual !== on) {
+      pushNotification({ error: true, title: 'Night Light', body: 'Windows could not change Night Light.', icon: 'nightLight' });
+    }
+    return actual;
+  }).finally(() => { nightWrite = null; });
+  return nightWrite;
+}
+
+export function openNightLightSettings() {
+  return api.openExternal('ms-settings:nightlight');
 }
 
 /* ------------------------------------------------------------------ */
@@ -434,17 +469,6 @@ export async function setHdr(index, on) {
   }
   // What Windows ended up with (a display can refuse).
   setTimeout(loadHdr, 1500);
-}
-
-export async function setNightLight(on) {
-  sys.nightLight = !!on;
-  emit('nightlight');
-  try {
-    await api.setNightLight(!!on);
-  } catch (err) {
-    pushNotification({ error: true, title: 'Night light', body: cleanError(err), icon: 'moon' });
-    await loadNightLight();
-  }
 }
 
 /* ------------------------------------------------------------------ */

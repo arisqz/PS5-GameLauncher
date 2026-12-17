@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // Settings rows (toggle, choice, radio, range, text, action, card, info, drive, step),
 // shared by the Settings view and the first-time setup: what a row shows and
 // what pressing it does.

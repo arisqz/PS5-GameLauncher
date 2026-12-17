@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // PS5-style slider: a thin light track with a round knob.
 
 export function sliderHtml(value, cls = '') {

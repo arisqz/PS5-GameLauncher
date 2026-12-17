@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // Interface language. Strings are written in English in the code and looked
 // up here by their English text; anything without a translation stays in
 // English. {name}-style placeholders are filled from `vars`.

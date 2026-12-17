@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // Home screen: top bar, game carousel (selected tile is larger), hero art and
 // the game hub content beneath it.
 
@@ -424,7 +427,9 @@ export class HomeView {
             ? appName(sys.media && sys.media.app)
             : t({ library: 'Game Library', explore: 'Explore', store: 'Steam Store', add: 'Add Games', 'media-empty': 'Media' }[it.type] || '');
     }
-    if (animate) replayClass(this.titleEl, 'swap');
+    // The title children are new on every selection, so their animation
+    // restarts without flushing the entire carousel's pending layout.
+    this.titleEl.classList.toggle('swap', animate);
   }
 
   updateHero() {
@@ -497,14 +502,25 @@ export class HomeView {
     const lib = this.router.views.library;
     if (!lib || !lib.preview) return;
     const p = lib.preview(10);
-    const sig = `${p.total}|${p.sort}|${state.settings.tileStyle}|` + p.games.map((g) => `${g.id}:${g.artVersion}`).join(',');
+    const sig = `${p.total}|${p.sort}|${state.settings.tileStyle}|` + p.games.map((g) => `${g.id}:${g.artVersion}:${g.name}`).join(',');
     if (sig === this.previewSig) return;
     this.previewSig = sig;
+    this.previewGames = p.games;
+    this.previewStyle = state.settings.tileStyle;
     this.libPreview.replaceChildren(
       h('div', { class: 'lib-count' }, h('span', { class: 'lc-all', text: t('All: {n}', { n: p.total }) }), h('span', { class: 'lc-sort', text: t('Sort by: {sort}', { sort: t(p.sort) }) })),
-      ...p.games.map((g) => h('div', { class: 'lib-tile' }, h('div', { class: 'lt-art' }, tileArt(g))))
+      ...p.games.map((g, i) => h('div', { class: 'lib-tile' }, h('div', { class: 'lt-art' }, lib.takeCover?.(g, i) || tileArt(g))))
     );
     this.libPreview.style.display = p.total ? '' : 'none';
+  }
+
+  // The preview and the first Library rows use identical cover sizes.
+  // Hand over the actual pixels during the morph, including pending decodes.
+  takePreviewCover(game, i) {
+    if (this.active || this.previewStyle !== state.settings.tileStyle || this.previewGames?.[i] !== game) return null;
+    const art = this.libPreview.children[i + 1]?.querySelector('.tile-art');
+    if (art) this.previewSig = null;
+    return art;
   }
 
   /** Down (or ✕) on the Game Library tile: into the library, its covers sliding up into place. */
@@ -942,7 +958,6 @@ export class HomeView {
     this.syncMediaWatch();
     if (!this.items.length) this.refresh(true);
     if (params.focusGame) this.focusGame(params.focusGame);
-    this.previewSig = null;
     this.syncLibrary();
     this.restoreFocusVisual();
     this.updateHero();

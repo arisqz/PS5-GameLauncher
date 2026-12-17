@@ -27,7 +27,6 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
-using Microsoft.Win32;
 using Windows.Devices.Enumeration;
 using Windows.Devices.Radios;
 using Windows.Foundation;
@@ -63,7 +62,7 @@ namespace PS5GameLauncher
             "passthrough", "passthroughMute", "passthroughConfig", "passthroughRate", "padGain",
             "padForward", "captureButton", "padMuteLed",
             "setVolume", "setMute", "setAppVolume", "setAppMute", "setAudioOutput", "setAudioInput",
-            "setBrightness", "setNightLight", "setHdr", "fgSet", "focusProc",
+            "setBrightness", "setHdr", "fgSet", "focusProc",
         };
         static readonly Queue<Dictionary<string, object>> SerialQueue = new Queue<Dictionary<string, object>>();
         static readonly AutoResetEvent SerialWake = new AutoResetEvent(false);
@@ -256,10 +255,15 @@ namespace PS5GameLauncher
                 case "setAudioInput": return Audio.SetOutput(Str(req, "device"));
                 case "brightness": return Monitors.Get();
                 case "setBrightness": return Monitors.Set(Int(req, "value", 50), Int(req, "index", -1));
-                case "nightLight": return NightLight.Get();
+                // Distinct names prevent a new launcher from invoking a legacy registry writer.
+                case "readWindowsNightLight": return NightLight.Access(null);
+                case "setWindowsNightLight":
+                    object desired;
+                    if (!req.TryGetValue("value", out desired) || !(desired is bool))
+                        throw new ArgumentException("Expected a Night Light boolean");
+                    return NightLight.Access((bool)desired);
                 case "hdr": return Hdr.Get();
                 case "setHdr": return Hdr.Set(Bool(req, "value"), Int(req, "index", -1));
-                case "setNightLight": return NightLight.Set(Bool(req, "value"));
                 case "bt": return Bluetooth.State();
                 case "btRadio": return Bluetooth.SetRadio(Bool(req, "value"));
                 case "btConnect": return Bluetooth.SetConnection(Str(req, "address"), true);
@@ -493,6 +497,26 @@ namespace PS5GameLauncher
         public static object Start(string productId, string drive)
         {
             if (!ValidId(productId)) throw new ArgumentException("not a Store product ID");
+            // Ask Windows first whether the signed-in Store account is allowed to install it
+            // (owned or included with Game Pass), so we fail fast with a clear message instead
+            // of queuing an install that immediately errors out.
+            try
+            {
+                bool allowed = Async.Await(Mgr().GetIsAppAllowedToInstallAsync(productId), 15000);
+                if (!allowed)
+                {
+                    return new Dictionary<string, object>
+                    {
+                        { "error", "not_allowed" },
+                        { "notAllowed", true },
+                        { "hresult", 0L },
+                    };
+                }
+            }
+            catch
+            {
+                // If the pre-check itself isn't supported or timed out, let StartProductInstallAsync decide.
+            }
             var opts = new Windows.ApplicationModel.Store.Preview.InstallControl.AppInstallOptions();
             // The launcher shows its own progress and notifications.
             opts.InstallInProgressToastNotificationMode = Windows.ApplicationModel.Store.Preview.InstallControl.AppInstallationToastNotificationMode.NoToast;
@@ -1780,11 +1804,9 @@ namespace PS5GameLauncher
     }
 
     /* ------------------------------------------------------------------ */
-    /* Night Light                                                         */
+    /* HDR                                                                 */
     /* ------------------------------------------------------------------ */
 
-    // Windows keeps the Night Light switch in a CloudStore blob. Byte 18 is the
-    // payload size: 0x15 when the "enabled" field (0x10 0x00) is present.
     /// <summary>
     /// HDR per display, as Windows' own "Use HDR" switch (Settings > Display) sets
     /// it. Windows 11 24H2 and later have their own HDR state (advanced color can
@@ -1883,57 +1905,84 @@ namespace PS5GameLauncher
         }
     }
 
+    // Ask Windows to apply its manual Quick Settings action. Scheduled and
+    // manual states have different formats. Never edit CloudStore directly.
+    // The Settings handler is private to Windows, so check its contract and
+    // fall back to the Settings page if this build/device doesn't support it.
     static class NightLight
     {
-        const string KeyPath = @"Software\Microsoft\Windows\CurrentVersion\CloudStore\Store\DefaultAccount\Current\default$windows.data.bluelightreduction.bluelightreductionstate\windows.data.bluelightreduction.bluelightreductionstate";
+        static readonly object Gate = new object();
+        const string Id = "SystemSettings_Display_BlueLight_ManualToggleQuickAction";
+        [DllImport("combase.dll")] static extern int RoInitialize(int type);
+        [DllImport("combase.dll")] static extern void RoUninitialize();
+        [DllImport("combase.dll")] static extern int WindowsCreateString([MarshalAs(UnmanagedType.LPWStr)]string s, int len, out IntPtr h);
+        [DllImport("combase.dll")] static extern int WindowsDeleteString(IntPtr h);
+        [DllImport("SettingsHandlers_Display.dll", ExactSpelling = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        static extern int GetSetting(IntPtr name, out IntPtr result, uint flags);
+        [ComImport, Guid("40C037CC-D8BF-489E-8697-D66BAA3221BF"), InterfaceType(ComInterfaceType.InterfaceIsIInspectable)]
+        interface ISettingItem {
+            [return:MarshalAs(UnmanagedType.HString)] string GetId();
+            int GetSettingType();
+            byte ByPolicy();
+            byte Enabled();
+            byte Applicable();
+            IntPtr Description();
+            byte Updating();
+            [return:MarshalAs(UnmanagedType.IInspectable)] object GetValue([MarshalAs(UnmanagedType.HString)] string name);
+            void SetValue([MarshalAs(UnmanagedType.HString)] string name, [MarshalAs(UnmanagedType.IInspectable)] object value);
+        }
 
-        public static object Get()
+        // A newly opened setting may initially report disabled while loading.
+        static bool? Read(ISettingItem item, bool? expected)
         {
-            using (var k = Registry.CurrentUser.OpenSubKey(KeyPath))
+            for (int attempt = 0; attempt < 21; attempt++)
             {
-                var data = k == null ? null : k.GetValue("Data") as byte[];
-                return new Dictionary<string, object>
-                {
-                    { "available", data != null && data.Length > 24 },
-                    { "on", data != null && data.Length > 24 && data[18] == 0x15 },
-                };
+                if (attempt > 0) Thread.Sleep(50);
+                if (item.ByPolicy() != 0) break;
+                if (item.Updating() != 0 || item.Applicable() == 0 || item.Enabled() == 0) continue;
+                object value = item.GetValue("Value");
+                if (value is bool && (!expected.HasValue || (bool)value == expected.Value))
+                    return (bool)value;
+            }
+            return null;
+        }
+
+        public static object Access(bool? desired)
+        {
+            lock (Gate)
+            {
+                bool? current = null;
+                try { current = AccessWindows(desired); }
+                catch (Exception) { /* Missing handler, incompatible interface or failed operation. */ }
+                return new { available = current.HasValue, on = current };
             }
         }
 
-        public static object Set(bool on)
+        static bool? AccessWindows(bool? desired)
         {
-            using (var k = Registry.CurrentUser.OpenSubKey(KeyPath, true))
+            if (RoInitialize(1) < 0) return null; // MTA
+            IntPtr name = IntPtr.Zero, raw = IntPtr.Zero;
+            object wrapper = null;
+            try
             {
-                if (k == null) throw new InvalidOperationException("Night light is not available on this PC");
-                var data = k.GetValue("Data") as byte[];
-                if (data == null || data.Length < 25) throw new InvalidOperationException("Night light is not available on this PC");
-                var isOn = data[18] == 0x15;
-                if (isOn == on) return true;
-                var list = data.Take(23).ToList();
-                if (on)
-                {
-                    list.Add(0x10);
-                    list.Add(0x00);
-                    list.AddRange(data.Skip(23));
-                    list[18] = 0x15;
-                }
-                else
-                {
-                    list.AddRange(data.Skip(25));
-                    list[18] = 0x13;
-                }
-                // Bump the change timestamp (a varint) so Windows applies it.
-                for (var i = 10; i < 15; i++)
-                {
-                    if ((list[i] & 0x7F) != 0x7F)
-                    {
-                        list[i]++;
-                        break;
-                    }
-                }
-                k.SetValue("Data", list.ToArray(), RegistryValueKind.Binary);
+                if (WindowsCreateString(Id, Id.Length, out name) != 0 ||
+                    GetSetting(name, out raw, 0) != 0 || raw == IntPtr.Zero) return null;
+                wrapper = Marshal.GetUniqueObjectForIUnknown(raw);
+                var item = wrapper as ISettingItem;
+                if (item == null || item.GetId() != Id || item.GetSettingType() != 3) return null; // Boolean
+                bool? current = Read(item, null);
+                if (!current.HasValue || !desired.HasValue || current == desired) return current;
+                item.SetValue("Value", desired.Value);
+                return Read(item, desired);
             }
-            return true;
+            finally
+            {
+                if (wrapper != null && Marshal.IsComObject(wrapper)) Marshal.ReleaseComObject(wrapper);
+                if (raw != IntPtr.Zero) Marshal.Release(raw);
+                if (name != IntPtr.Zero) WindowsDeleteString(name);
+                RoUninitialize();
+            }
         }
     }
 

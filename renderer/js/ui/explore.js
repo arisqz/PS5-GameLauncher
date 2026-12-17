@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // Explore, the first tile on Home (as on the PS5): "Welcome back" and a grid of
 // widgets under the tile row. Your activity, the DualSense's battery, the PC's
 // drives (L1 / R1 to go through them), game captures, Steam friends, the game

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // Square game tile artwork, shared by the home carousel, library and search.
 
 import { h, escapeHtml, hashHue } from '../util.js';

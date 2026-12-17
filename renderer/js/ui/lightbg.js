@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // The Settings background, as on the PS5: a dark room lit by a spotlight above
 // the top-left corner. Its light falls as a few broad, soft beams that slowly
 // merge and part; a cool haze lies on the floor at the bottom left.

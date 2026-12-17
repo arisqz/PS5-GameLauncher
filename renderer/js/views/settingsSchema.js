@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // Declarative settings tree: categories → sections → items.
 
 import { api, state, refreshInfo, pushNotification, setSetting, isInstalled } from '../state.js';
@@ -29,7 +32,9 @@ import {
   setVolume,
   setMute,
   setBrightness,
+  loadNightLight,
   setNightLight,
+  openNightLightSettings,
   loadHdr,
   setHdr,
   hdrDisplays,
@@ -908,6 +913,7 @@ function notificationsCategory() {
 }
 
 export function buildSchema(router) {
+  let nightTimer;
   const cats = [
     guideCategory(router),
     notificationsCategory(),
@@ -1190,6 +1196,16 @@ export function buildSchema(router) {
         },
         {
           label: 'Display',
+          onEnter: () => {
+            loadNightLight();
+            window.addEventListener('focus', loadNightLight);
+            clearInterval(nightTimer);
+            nightTimer = setInterval(() => !document.hidden && loadNightLight(), 30000);
+          },
+          onLeave: () => {
+            window.removeEventListener('focus', loadNightLight);
+            clearInterval(nightTimer);
+          },
           items: () => [
             ...hdrDisplays().map((d, _i, all) => ({
               type: 'toggle',
@@ -1199,9 +1215,11 @@ export function buildSchema(router) {
               set: (v) => setHdr(d.index, v),
             })),
             sys.hdr && sys.hdr.length && !hdrDisplays().length ? { type: 'info', icon: 'display', label: 'HDR', value: 'Not supported by this display' } : null,
-            sys.nightLight === null
-              ? null
-              : { type: 'toggle', icon: 'nightLight', label: 'Night Light', desc: 'Show warmer colors on your display to reduce blue light.', get: () => !!sys.nightLight, set: (v) => setNightLight(v) },
+            typeof sys.nightLight === 'boolean'
+              ? { type: 'toggle', icon: 'nightLight', label: 'Night Light', desc: 'Show warmer colors on your display to reduce blue light.', get: () => sys.nightLight, set: setNightLight }
+              : sys.nightLight === null
+                ? { type: 'action', icon: 'nightLight', label: 'Night Light', value: 'Windows Settings', run: openNightLightSettings }
+                : { type: 'info', icon: 'nightLight', label: 'Night Light', value: 'Checking…' },
             onOff('fullscreen', 'Full Screen', 'Press F11 at any time to toggle full screen.'),
             onOff('hardwareAcceleration', 'Hardware Acceleration', 'Use GPU acceleration when available. Fully close and reopen the launcher after changing this setting.'),
             {

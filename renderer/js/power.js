@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // The power options, as the PS5's Power menu (its control centre): rest mode
 // first, then turn off, then restart, each with a line on what it does (shown
 // under the focused one). For a PC: sleep, turn off and restart, then the

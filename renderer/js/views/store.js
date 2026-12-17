@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // Steam Store, laid out as the PS5's PlayStation Store (NPXS40047, its code's
 // layout values in 1080p px, here / 10 as rem): tabs along the top (Latest,
 // Collections, Deals, Browse) and Search; Latest opens on the store's featured
@@ -30,7 +33,7 @@ import { optionsMenu, filterPanel, infoDialog, screenshotViewer } from '../ui/di
 import { createOSK } from '../ui/osk.js';
 import { renderHints } from '../ui/glyphs.js';
 import { launchGame } from '../ui/gameactions.js';
-import { startInstall } from '../ui/downloads.js';
+import { startInstall, startXboxProductInstall } from '../ui/downloads.js';
 import { t, language } from '../i18n.js';
 
 /* ------------------------------------------------------------------ */
@@ -74,9 +77,14 @@ async function genreName(id, fallback) {
   return (await tagNames).get(id) || t(fallback);
 }
 
-/** The library's entry for a Steam game, if it's there (owned: installed or not). */
-export function ownedGame(appid) {
-  const id = String(appid);
+/** The library's entry for a Steam or Xbox/Game Pass game, if it's there (owned: installed or not). */
+export function ownedGame(appid, item = null) {
+  const id = String(appid || '');
+  if ((item && item.source === 'xbox') || id.startsWith('xbox:')) {
+    const pid = ((item && item.productId) || id.replace(/^xbox:/i, '')).toUpperCase();
+    if (!pid) return null;
+    return state.games.find((g) => g.source === 'xbox' && String(g.storeId || '').toUpperCase() === pid) || null;
+  }
   return state.games.find((g) => g.source === 'steam' && String(g.steamAppId) === id) || null;
 }
 
@@ -138,8 +146,12 @@ export function releaseLabel(item) {
 }
 
 export function priceHtml(item, { owned = true } = {}) {
-  const g = owned ? ownedGame(item.appid) : null;
+  const g = owned ? ownedGame(item.appid, item) : null;
   if (g) return `<span class="sp-owned">${icon(isInstalled(g) ? 'check' : 'library')}${escapeHtml(t(isInstalled(g) ? 'Installed' : 'In Your Library'))}</span>`;
+  if (item.source === 'xbox' || item.gamepass) {
+    if (item.comingSoon) return `<span class="sp-soon">${escapeHtml(item.released || t('Coming Soon'))}</span>`;
+    return `<span class="sp-gp">Game Pass</span>`;
+  }
   const p = item.price;
   if ((!p || !p.final) && item.comingSoon) return `<span class="sp-soon">${escapeHtml(releaseLabel(item))}</span>`;
   if (!p) return '';
@@ -147,22 +159,36 @@ export function priceHtml(item, { owned = true } = {}) {
   return `${p.discount ? `<span class="sp-disc">-${p.discount}%</span>` : ''}${p.original ? `<s class="sp-orig">${escapeHtml(p.original)}</s>` : ''}<span class="sp-final">${escapeHtml(p.final || '')}</span>`;
 }
 
+// Native lazy loading can request several screens of Steam art at once.
+// The CSS aspect ratio reserves the space, so wait until the row or column
+// approaches the screen before creating its images and starting requests.
+const nearStore = new IntersectionObserver((entries) => {
+  for (const { target: el, isIntersecting } of entries) {
+    if (!isIntersecting || !el.isConnected) continue;
+    nearStore.unobserve(el);
+    const art = el.firstElementChild;
+    const a = el._item.art;
+    if (el.classList.contains('wide')) art.append(remoteImg(a.main || a.header, a.header));
+    else if (a.hasCapsule) art.append(remoteImg(a.capsule, a.header));
+    else {
+      art.classList.add('headed');
+      art.append(remoteImg(a.header, null, 'st-blur'), remoteImg(a.header, null, 'st-head'));
+    }
+  }
+}, { rootMargin: '20%' });
+
 /** kind: 'tall' (the library capsule, 2:3), 'wide' (the store capsule, 616 × 353). */
 function storeTile(item, kind = 'tall') {
-  const a = item.art;
-  const art =
-    kind === 'wide'
-      ? h('div', { class: 'st-art' }, remoteImg(a.main || a.header, a.header))
-      : a.hasCapsule
-        ? h('div', { class: 'st-art' }, remoteImg(a.capsule, a.header))
-        : h('div', { class: 'st-art headed' }, remoteImg(a.header, null, 'st-blur'), remoteImg(a.header, null, 'st-head'));
+  const price = priceHtml(item);
   const el = h(
     'button',
     { class: `st-tile ${kind} fx`, tabindex: -1 },
-    art,
-    h('div', { class: 'st-meta' }, h('div', { class: 'st-name', text: item.name }), h('div', { class: 'st-price', html: priceHtml(item) }))
+    h('div', { class: 'st-art' }),
+    h('div', { class: 'st-meta' }, h('div', { class: 'st-name', text: item.name }), h('div', { class: 'st-price', html: price }))
   );
   el._item = item;
+  el._price = price;
+  nearStore.observe(el);
   return el;
 }
 
@@ -226,6 +252,9 @@ class Strand {
       this.track.style.transform = '';
       return;
     }
+    // Every newly loaded strand starts here. Measuring after inserting
+    // each response would force layout of the whole Store for every row.
+    if (this.nav.index === 0 && this.start === 0) return;
     const pitch = this.els.length > 1 ? this.els[1].offsetLeft - this.els[0].offsetLeft : cur.offsetWidth;
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 10;
     const room = this.el.clientWidth - 2 * 17.2 * rem;
@@ -321,10 +350,9 @@ class StrandsPage {
   }
 
   place() {
-    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 10;
     const s = this.strands[this.r];
     // The focused strand's top 26rem down (Latest's first one stays where it is).
-    const y = !s || (this.featured && this.r === 0) ? 0 : Math.max(0, this.inner.offsetTop + s.el.offsetTop - 26 * rem);
+    const y = !s || this.r === 0 ? 0 : Math.max(0, this.inner.offsetTop + s.el.offsetTop - 26 * parseFloat(getComputedStyle(document.documentElement).fontSize));
     this.el.style.transform = y ? `translateY(${-y}px)` : '';
     this.view.el.classList.toggle('st-deep', !this.featured || this.r > 0);
   }
@@ -335,14 +363,18 @@ class StrandsPage {
     if (this.promo._appid === item.appid) return;
     this.promo._appid = item.appid;
     const name = h('div', { class: 'sp-title', text: item.name });
-    const logo = h('img', { class: 'sp-logo', alt: item.name, decoding: 'async', draggable: 'false' });
-    logo.onerror = () => logo.replaceWith(name);
-    logo.src = item.art.logo;
+    let head = name;
+    if (item.art && item.art.logo) {
+      const logo = h('img', { class: 'sp-logo', alt: item.name, decoding: 'async', draggable: 'false' });
+      logo.onerror = () => logo.replaceWith(name);
+      logo.src = item.art.logo;
+      head = logo;
+    }
     const review = item.review && item.review.label ? `<span class="sp-review">${escapeHtml(item.review.label)}</span>` : '';
     const body = h(
       'div',
       { class: 'sp-body' },
-      h('div', { class: 'sp-logo-slot' }, logo),
+      h('div', { class: 'sp-logo-slot' }, head),
       item.short ? h('div', { class: 'sp-short', text: item.short }) : null,
       h('div', { class: 'sp-line', html: `${review}<span class="sp-pricebox">${priceHtml(item)}</span>` })
     );
@@ -582,6 +614,7 @@ const TABS = [
   { key: 'latest', label: 'Latest' },
   { key: 'collections', label: 'Collections' },
   { key: 'deals', label: 'Deals' },
+  { key: 'gamepass', label: 'Game Pass' },
   { key: 'browse', label: 'Browse' },
 ];
 
@@ -696,6 +729,19 @@ export class StoreView {
         genreName(id, fallback).then((n) => (s.title = n));
         page.fill(s, query({ start: 0, count: 18, sort: SORT.topSellers, filters: { released_only: true, type_filters: games, tagids_must_match: [{ tagids: [id] }] } }));
       }
+    } else if (key === 'gamepass') {
+      page = new StrandsPage(this, { featured: true });
+      const pop = page.add(new Strand({ title: t('Most Popular'), kind: 'wide', cls: 'featured' }));
+      const recent = page.add(new Strand({ title: t('Recently Added') }));
+      const leaving = page.add(new Strand({ title: t('Leaving Soon') }));
+      const coming = page.add(new Strand({ title: t('Coming Soon') }));
+      const all = page.add(new Strand({ title: t('All PC Game Pass') }));
+      const shelvesP = api.gamepassShelves(lang());
+      page.fill(pop, shelvesP.then((r) => ({ items: (r && r.mostPopular) || [] })));
+      page.fill(recent, shelvesP.then((r) => ({ items: (r && r.recentlyAdded) || [] })));
+      page.fill(leaving, shelvesP.then((r) => ({ items: (r && r.leavingSoon) || [] })));
+      page.fill(coming, shelvesP.then((r) => ({ items: (r && r.comingSoon) || [] })));
+      page.fill(all, api.gamepassBrowse({ start: 0, count: 48, category: '' }, lang()));
     } else if (key === 'deals') {
       page = new GridPage(this, {
         load: (start, count) => query({ start, count, sort: SORT.topSellers, filters: { released_only: true, type_filters: games, price_filters: { min_discount_percent: 1 } } }),
@@ -732,10 +778,12 @@ export class StoreView {
     this.tabEls.forEach((el, i) => el.classList.toggle('active', TABS[i].key === key));
     const page = this.makePage(key);
     this.body.replaceChildren(page.el);
-    page.el.classList.remove('st-enter');
-    void page.el.offsetWidth;
+    if (page.el.classList.contains('st-enter')) {
+      page.el.classList.remove('st-enter');
+      void page.el.offsetWidth;
+    }
     page.el.classList.add('st-enter');
-    page.focus();
+    if (this.zone === 'tabs') page.focus();
     this.applyZone();
   }
 
@@ -767,8 +815,10 @@ export class StoreView {
   repaintPrices() {
     for (const el of this.el.querySelectorAll('.st-tile')) {
       if (el._item) {
-        const p = el.querySelector('.st-price');
-        if (p) p.innerHTML = priceHtml(el._item);
+        const price = priceHtml(el._item);
+        if (price === el._price) continue;
+        el.querySelector('.st-price').innerHTML = price;
+        el._price = price;
       }
     }
   }
@@ -847,7 +897,7 @@ export class StoreView {
 
   openSearch() {
     sfx.select();
-    openStoreSearch(this.router);
+    openStoreSearch(this.router, { preferGamepass: this.tab === 'gamepass' });
   }
 
   handle(action) {
@@ -917,9 +967,23 @@ export class StoreView {
   }
 }
 
-/** Options on a store tile: its page, Steam's page, a download for owned and free games. */
+/** Options on a store tile: its page, store page, a download for owned, free, or Game Pass games. */
 export function storeItemOptions(item, anchor) {
-  const g = ownedGame(item.appid);
+  const g = ownedGame(item.appid, item);
+  if (item.source === 'xbox') {
+    const pid = item.productId || String(item.appid || '').replace(/^xbox:/i, '');
+    return optionsMenu({
+      title: item.name,
+      anchor,
+      wide: true,
+      items: [
+        g && isInstalled(g) ? { label: 'Play', icon: 'play', run: () => launchGame(g, { from: anchor }) } : null,
+        g && !isInstalled(g) ? { label: 'Download', icon: 'download', run: () => startInstall(g) } : null,
+        !g && !item.comingSoon ? { label: 'Download', icon: 'download', run: () => startXboxProductInstall(pid, item.name) } : null,
+        { label: 'Open in the Xbox App', icon: 'download', run: () => api.downloadsOpenXbox(pid) },
+      ].filter(Boolean),
+    });
+  }
   return optionsMenu({
     title: item.name,
     anchor,
@@ -979,20 +1043,22 @@ export class StoreAppView {
 
   /** Paint at once from the tile's item, then fill in the page's details. */
   async load(appid, item) {
-    this.appid = String(appid);
+    this.appid = String(appid || '');
     this.item = item || null;
+    this.isXbox = (item && item.source === 'xbox') || this.appid.startsWith('xbox:');
+    this.productId = this.isXbox ? ((item && item.productId) || this.appid.replace(/^xbox:/i, '')).toUpperCase() : '';
     this.details = null;
     this.r = 0;
     this.render();
     const my = (this.gen = (this.gen || 0) + 1);
     try {
-      const d = await api.storeApp(this.appid, lang());
+      const d = this.isXbox ? await api.gamepassProduct(this.productId, lang()) : await api.storeApp(this.appid, lang());
       if (my !== this.gen || !this.active) return;
       this.details = d;
       if (d.item) this.item = d.item;
-      if (!this.item) this.item = { appid: this.appid, name: d.name || '', art: {}, price: null };
+      if (!this.item) this.item = { appid: this.appid, productId: this.productId, source: this.isXbox ? 'xbox' : 'steam', name: d.name || '', art: {}, price: null };
       this.render();
-      if (Array.isArray(d.dlc) && d.dlc.length) {
+      if (!this.isXbox && Array.isArray(d.dlc) && d.dlc.length) {
         const r = await api.storeItems(d.dlc.slice(0, 24).map(String), lang()).catch(() => null);
         if (my !== this.gen || !this.active || !r || !r.items || !r.items.length) return;
         this.dlc = r.items;
@@ -1005,12 +1071,17 @@ export class StoreAppView {
     }
   }
 
-  /** The CTA as the PS5's: Play / Download for what the library has, else Steam's. */
+  /** The CTA as the PS5's: Play / Download for what the library or Game Pass has, else the store's page. */
   primary() {
     const it = this.item;
-    const g = ownedGame(this.appid);
+    const g = ownedGame(this.appid, it);
     if (g && isInstalled(g)) return { label: 'Play', icon: 'play', run: (el) => launchGame(g, { from: el }) };
     if (g) return { label: 'Download', icon: 'download', run: () => startInstall(g) };
+    if (this.isXbox) {
+      const soon = (it && it.comingSoon) || (this.details && this.details.comingSoon);
+      if (soon) return { label: 'Open in the Xbox App', icon: 'download', withIcon: true, run: () => api.downloadsOpenXbox(this.productId) };
+      return { label: 'Download', icon: 'download', run: () => startXboxProductInstall(this.productId, (it && it.name) || (this.details && this.details.name) || '') };
+    }
     const free = (it && it.price && it.price.free) || (this.details && this.details.free);
     if (free) return { label: 'Download', icon: 'download', run: () => installFree(it || { appid: this.appid, name: '' }) };
     const soon = (it && it.comingSoon) || (this.details && this.details.comingSoon);
@@ -1163,12 +1234,13 @@ export class StoreAppView {
       if (d.about) card('About This Game', textHtml(d.about.split('\n').slice(0, 14).join('\n')), () => infoDialog({ title: 'About This Game', html: `<div class="sa-about">${textHtml(d.about)}</div>` }));
       const facts = [
         ['Release Date', d.released],
-        ['Developer', (d.developers || []).join(', ')],
-        ['Publisher', (d.publishers || []).join(', ')],
-        ['Genre', d.genres],
+        ['Developer', (d.developers || (it && it.developer ? [it.developer] : [])).join(', ')],
+        ['Publisher', (d.publishers || (it && it.publisher ? [it.publisher] : [])).join(', ')],
+        ['Genre', d.genres || (it && Array.isArray(it.categories) ? it.categories.join(', ') : '')],
         ['Metacritic', d.metacritic],
         ['Achievements', d.achievements],
         ['Controller Support', d.controller === 'full' ? t('controller|Full') : d.controller === 'partial' ? t('controller|Partial') : ''],
+        ['Included', Array.isArray(d.bundleParts) && d.bundleParts.length ? d.bundleParts.map((b) => b.name).join(', ') : ''],
       ].filter(([, v]) => v !== undefined && v !== null && v !== '');
       const factsHtml = facts.map(([k, v]) => `<div class="sa-fact"><span>${escapeHtml(t(k))}</span><b>${escapeHtml(String(v))}</b></div>`).join('');
       if (facts.length) card('Game Info', factsHtml, () => infoDialog({ title: 'Game Info', html: `${factsHtml}${d.features ? `<div class="sa-fact wide"><span>${escapeHtml(t('Features'))}</span><b>${escapeHtml(d.features)}</b></div>` : ''}${d.legal ? `<p class="sa-legal">${escapeHtml(d.legal)}</p>` : ''}` }));
@@ -1228,13 +1300,15 @@ export class StoreAppView {
   options(anchor) {
     sfx.select();
     const it = this.item;
-    const g = ownedGame(this.appid);
+    const g = ownedGame(this.appid, it);
     optionsMenu({
       title: (it && it.name) || '',
       anchor,
       wide: true,
       items: [
-        { label: 'View in Steam', icon: 'steam', run: () => api.openExternal(`steam://store/${this.appid}`) },
+        this.isXbox
+          ? { label: 'Open in the Xbox App', icon: 'download', run: () => api.downloadsOpenXbox(this.productId) }
+          : { label: 'View in Steam', icon: 'steam', run: () => api.openExternal(`steam://store/${this.appid}`) },
         g ? { label: 'Game Hub', icon: 'library', run: () => this.router.open('hub', { id: g.id }) } : null,
       ].filter(Boolean),
     });
@@ -1303,14 +1377,14 @@ export class StoreAppView {
 
 let searching = false;
 
-export function openStoreSearch(router) {
+export function openStoreSearch(router, { preferGamepass = false } = {}) {
   if (searching) return;
   searching = true;
   sfx.kbOpen();
   let zone = 'osk';
   let results = [];
   let gen = 0;
-  const input = h('input', { class: 'search-input', placeholder: t('Search the Steam Store'), spellcheck: 'false' });
+  const input = h('input', { class: 'search-input', placeholder: t(preferGamepass ? 'Search Game Pass & Steam' : 'Search the Store'), spellcheck: 'false' });
   const resultsRow = h('div', { class: 'search-results st-results' });
   const label = h('div', { class: 'search-label' });
   const osk = createOSK({
@@ -1341,9 +1415,12 @@ export function openStoreSearch(router) {
     timer = setTimeout(async () => {
       const my = ++gen;
       try {
-        const r = await api.storeSearch(q, lang());
+        const [steamRes, gpRes] = await Promise.allSettled([api.storeSearch(q, lang()), api.gamepassSearch(q, lang())]);
         if (my !== gen) return;
-        results = (r && r.items) || [];
+        const steamItems = steamRes.status === 'fulfilled' && steamRes.value && steamRes.value.items ? steamRes.value.items : [];
+        const gpItems = gpRes.status === 'fulfilled' && gpRes.value && gpRes.value.items ? gpRes.value.items : [];
+        if (steamRes.status === 'rejected' && gpRes.status === 'rejected') throw steamRes.reason;
+        results = preferGamepass ? [...gpItems, ...steamItems] : [...steamItems, ...gpItems];
         label.textContent = results.length ? t(results.length === 1 ? '1 result' : '{n} results', { n: results.length }) : t('No results for “{q}”', { q });
       } catch (e) {
         if (my !== gen) return;

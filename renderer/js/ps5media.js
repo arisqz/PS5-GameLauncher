@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // The PS5's Explore (Welcome Hub) backgrounds, when this copy has them:
 // scripts/ps5-backgrounds.js makes media/ps5/ from a PS5 firmware dump (Sony's
 // pictures: they stay on the PC they were made on, out of git).

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
+
 // Debug mode (Settings › System › Debug): a flight recorder for hitches.
 //
 // Hitches come and go and can't be made to happen on demand, so while debug
