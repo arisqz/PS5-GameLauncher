@@ -66,6 +66,16 @@ Your support helps me test more games, improve controller support, and fix bugs.
 
 You can also help by [testing a beta](https://github.com/arisqz/PS5-GameLauncher/releases) or [reporting a bug](https://github.com/arisqz/PS5-GameLauncher/issues). When reporting a bug, include your launcher version, the steps you took, and what happened.
 
+### Collect a diagnostic report
+
+1. In **Settings → System → Debug**, enable **Debug Mode**. For stutters or rendering problems, also enable **Advanced Debug · Chromium Trace** and restart the launcher.
+2. Reproduce the problem. While the launcher or its overlay has focus, press **F8** or **L3 + R3** immediately. This saves up to 30 seconds of recent activity. **Export Diagnostic Report** in Settings also saves a ZIP.
+3. If the launcher closed unexpectedly while recording, reopen it and choose **Recover Interrupted Session**. This exports the last available log entries. A trace cannot be recovered after a crash.
+4. Choose **Open Debug Logs**. Review the latest `PS5GL-Diagnostics-*.zip` before attaching it to a public issue. Include a cropped screenshot for visual bugs if useful. Keep raw logs and settings private.
+5. Turn off debugging when finished. If you enabled Advanced Debug, restart to close the local Chromium debugging port.
+
+Reports stay on your PC. They include system and display details, recent launcher actions, controller settings, errors, and a filtered browser trace when available. They do not include screenshots. The launcher keeps the five most recent ZIPs. If your version saves JSON only, mention that in the issue.
+
 ## Building from source
 
 You need [Node.js](https://nodejs.org) 20 or newer and [Rust](https://rustup.rs) (stable, MSVC) on Windows.

@@ -600,16 +600,24 @@ pub async fn menu_frame(app: &AppHandle, front: Option<i64>) -> Option<String> {
 
 pub async fn continue_game(app: &AppHandle, id: &str) -> Value {
     let l = launcher(app);
-    let Some(r) = l.monitor.get(id) else { return json!({ "continued": false }) };
+    let Some(r) = l.monitor.get(id) else {
+        crate::debug::failure("game", "continue", "not found");
+        return json!({ "continued": false });
+    };
     resume_now(app).await;
     if overlay::visible(app) {
         overlay::hide_now(app, false).await;
     }
     // A game that was in exclusive fullscreen goes back onto its own monitor first.
-    let ok = match overlay::fullscreen_window_of(app, r.pid) {
+    let target = overlay::fullscreen_window_of(app, r.pid);
+    let ok = match target {
         Some((h, rect)) => l.system.focus_window_onto(h, rect).await,
         None => l.system.request("focusProc", json!({ "pid": r.pid }), 4000).await.is_ok_and(|v| truthy(&v)),
     };
+    if crate::debug::on() {
+        crate::debug::note("restore", json!({ "pid": r.pid, "exclusive": target.is_some(), "ok": ok,
+            "foregroundMatches": crate::winapi::window_pid(crate::winapi::foreground_hwnd()) == r.pid }));
+    }
     if ok && setting(app, "onLaunch") == "minimize" {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {

@@ -884,7 +884,7 @@ fn gpu_names() -> String {
 }
 
 /// The encoders OBS can use here (encoders.rs), with what each can be set to.
-fn encoder_list(app: &AppHandle) -> Value {
+pub(crate) fn encoder_list(app: &AppHandle) -> Value {
     let gpu = {
         let mut i = o(app).inner.lock().unwrap();
         if i.gpu.is_none() {

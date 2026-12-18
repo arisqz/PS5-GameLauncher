@@ -56,7 +56,7 @@ async function decode(res) {
 }
 
 self.onmessage = async (e) => {
-  const { id, url, width, cover, contain, tint } = e.data;
+  const { id, url, width, cover, contain, tint, tile } = e.data;
   try {
     // A file WebView2 won't serve from a mapped folder: through the app
     // protocol instead (as bridge.js does for pictures on the page).
@@ -99,6 +99,13 @@ self.onmessage = async (e) => {
         full = null;
       }
       const colour = tint ? await tintOf(bmp).catch(() => null) : undefined;
+      // Small game tiles keep the resized pixels instead of sharing an
+      // accelerated canvas texture with the page after the worker exits.
+      if (tile) {
+        self.postMessage({ id, bmp }, [bmp]);
+        bmp = null;
+        return;
+      }
       // Onto the GPU here (an accelerated canvas): handed over as is, the
       // page kept the pixels in its own memory (2 × 10.6 MB for the hero).
       let out = bmp;

@@ -1429,9 +1429,13 @@ export function buildSchema(router) {
         {
           label: 'Debug',
           items: () => [
-            onOff('debugMode', 'Debug Mode', 'Records how smoothly the launcher runs (every frame, button presses, CPU and GPU use), so a hitch can be looked into afterwards without making it happen again. Right after a hitch, press F8 or both stick buttons (L3 + R3) to save a report of the last 30 seconds. Recording costs a little CPU. The next time the launcher starts, it also opens a debugging port that only programs on this PC can reach.'),
+            onOff('debugMode', 'Debug Mode', api.debugRecover
+              ? 'Record errors, performance and launcher actions locally. Right after a problem, press F8 or L3 + R3 to save the last 30 seconds as a ZIP with system and controller details. Nothing is uploaded. Turn off when done.'
+              : 'Press F8 or L3 + R3 after a problem to save a local JSON report of the last 30 seconds.'),
             state.settings.debugMode ? onOff('debugHud', 'Performance Overlay', 'Frame rate, the slowest frames, and CPU and GPU use in the top-left corner.') : null,
-            state.settings.debugMode ? onOff('debugTrace', 'Record Chromium Trace', 'Also keeps a full trace of the last 20 seconds or so (rendering, GPU and compositing) and saves it with each report. Uses about 100 MB more memory and some CPU. Works after a restart with Debug Mode on.') : null,
+            state.settings.debugMode && api.debugRecover ? onOff('debugTrace', 'Advanced Debug · Chromium Trace', 'For rendering issues and hitches. Restart to open the local debugging port and record about 20 seconds of browser activity. Uses about 100 MB of memory and extra CPU. Restart after turning it off to close the port.') : null,
+            state.settings.debugMode && api.debugRecover && { type: 'action', icon: 'folder', label: 'Export Diagnostic Report', desc: 'Save a filtered ZIP and open its folder. Review the files before sharing.', run: async () => (await import('../debug.js')).exportReport() },
+            state.settings.debugMode && api.debugRecover && { type: 'action', icon: 'folder', label: 'Recover Interrupted Session', desc: 'Export the last available records from an unexpected shutdown during debugging.', run: async () => (await import('../debug.js')).exportReport(true) },
             { type: 'action', icon: 'folder', label: 'Open Debug Logs', run: () => api.debugOpenFolder() },
           ],
         },

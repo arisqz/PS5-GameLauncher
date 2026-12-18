@@ -39,7 +39,8 @@ pub async fn sleep(ms: u64) {
 }
 
 async fn get_json(url: &str) -> Result<Value, String> {
-    let res = CLIENT.get(url).timeout(Duration::from_secs(20)).send().await.map_err(|e| e.to_string())?;
+    let res = CLIENT.get(url).timeout(Duration::from_secs(20)).send().await.inspect_err(|e| crate::debug::network_error("metadata", e)).map_err(|e| e.to_string())?;
+    crate::debug::http("metadata", res.status().as_u16());
     if !res.status().is_success() {
         return Err(format!("HTTP {} for {url}", res.status().as_u16()));
     }
@@ -349,16 +350,19 @@ pub async fn sgdb_candidates(access: &crate::sgdb::Access, steam_app_id: Option<
 /// and return its file name.
 pub async fn download(urls: &[String], dest_no_ext: &Path) -> Option<String> {
     for url in urls {
-        let Ok(res) = CLIENT.get(url).timeout(Duration::from_secs(30)).send().await else { continue };
+        let Ok(res) = CLIENT.get(url).timeout(Duration::from_secs(30)).send().await.inspect_err(|e| crate::debug::network_error("artwork", e)) else { continue };
+        crate::debug::http("artwork", res.status().as_u16());
         if !res.status().is_success() {
             continue;
         }
         let ct = res.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
         if !ct.starts_with("image/") {
+            crate::debug::cache("invalid-content-type");
             continue;
         }
-        let Ok(buf) = res.bytes().await else { continue };
+        let Ok(buf) = res.bytes().await.inspect_err(|e| crate::debug::network_error("artwork", e)) else { continue };
         if buf.len() < 800 {
+            crate::debug::cache("undersized");
             continue;
         }
         let ext = if ct.contains("png") {
@@ -374,6 +378,7 @@ pub async fn download(urls: &[String], dest_no_ext: &Path) -> Option<String> {
         if tokio::fs::write(&file, &buf).await.is_ok() {
             return file.file_name().map(|n| n.to_string_lossy().into_owned());
         }
+        crate::debug::cache("write-failed");
     }
     None
 }

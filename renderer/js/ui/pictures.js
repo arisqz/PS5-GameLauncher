@@ -9,6 +9,8 @@
 // "parks" on disk when unused: scrolling the library through 59 games' art
 // then waited on that, up to 1.2 s (debug mode trace, parkable_image.cc).
 
+import { probe } from '../probe.js';
+
 const ok = typeof Worker === 'function' && typeof OffscreenCanvas === 'function';
 // A few workers, so a row of tiles fills in together.
 const POOL = Math.max(1, Math.min(3, Math.floor((navigator.hardwareConcurrency || 4) / 4)));
@@ -21,6 +23,7 @@ let idleTimer = 0;
 // All jobs (including other busy workers) must resolve on pool failure,
 // otherwise a tile stays blank or a hero transition waits forever.
 function failPool() {
+  probe('pictureWorkerFailure');
   broken = true;
   clearTimeout(idleTimer);
   for (const job of queue.splice(0)) job.resolve(null);
@@ -42,8 +45,12 @@ function startWorker() {
   slot.w.onmessage = (e) => {
     const job = slot.job;
     slot.job = null;
-    if (job && job.msg.id === e.data.id) job.resolve(e.data.error ? null : e.data);
-    else if (e.data && e.data.bmp) e.data.bmp.close();
+    if (job && job.msg.id === e.data?.id && !e.data.error) job.resolve(e.data);
+    else {
+      probe('pictureDecodeFailure');
+      e.data?.bmp?.close();
+      job?.resolve(null);
+    }
     pump();
   };
   slot.w.onerror = slot.w.onmessageerror = failPool;
@@ -85,11 +92,11 @@ function pump() {
  * `contain` ([w, h] device pixels); null when it can't be done here (the
  * caller falls back), 'skipped' when `wanted()` said no before it started.
  */
-export function preparePicture(url, { width = 0, cover = null, contain = null, tint = false, wanted = null } = {}) {
+export function preparePicture(url, { width = 0, cover = null, contain = null, tint = false, tile = false, wanted = null } = {}) {
   if (!ok || broken) return Promise.resolve(null);
   const resolved = window.appUrl ? window.appUrl(url) : url;
   return new Promise((resolve) => {
-    const job = { msg: { id: ++nextId, url: new URL(resolved, location.href).href, width, cover, contain, tint }, resolve, wanted };
+    const job = { msg: { id: ++nextId, url: new URL(resolved, location.href).href, width, cover, contain, tint, tile }, resolve, wanted };
     // A selected game's full-screen picture takes priority over queued tiles.
     if (width) queue.unshift(job);
     else queue.push(job);
@@ -109,6 +116,32 @@ const tracked = new WeakMap();
 // visible until the replacement is ready, without observing every tile
 // through each focus animation or holding on to discarded elements.
 const rendered = new WeakMap();
+
+// Only sampled on a manual debug report. Distinguish missing files, pending
+// work and white backing pixels without logging game names, URLs or images.
+export function tileDiagnostics() {
+  const counts = { pending: 0, painted: 0, whiteSample: 0, emptySample: 0, unreadable: 0, image: 0, failed: 0 };
+  for (const el of document.querySelectorAll('.tile-art.cover > *, .tile-art.composite > .ta-bg, .tile-art.composite > .ta-logo')) {
+    const b = el.getBoundingClientRect();
+    if (!b.width || !b.height || b.right <= 0 || b.bottom <= 0 || b.left >= innerWidth || b.top >= innerHeight) continue;
+    if (el.tagName === 'IMG') {
+      counts[!el.complete ? 'pending' : el.naturalWidth ? 'image' : 'failed']++;
+    } else if (el.tagName === 'CANVAS') {
+      if (!rendered.has(el)) { counts.pending++; continue; }
+      counts.painted++;
+      try {
+        const ctx = el.getContext('2d');
+        const sample = [0.25, 0.5, 0.75].map((p) => ctx.getImageData(el.width * p, el.height * p, 1, 1).data);
+        if (sample.every((rgba) => rgba.every((v) => v === 255))) counts.whiteSample++;
+        if (sample.every((rgba) => rgba[3] === 0)) counts.emptySample++;
+      } catch {
+        counts.unreadable++;
+      }
+    }
+  }
+  return counts;
+}
+
 let resizeTimer;
 window.addEventListener('resize', () => {
   clearTimeout(resizeTimer);
@@ -168,7 +201,7 @@ function getIo() {
  * art that is shown scaled up) or to fit in it ('contain'). `lazy`: only while
  * it is on or near the screen. `fallback()` when it can't be done.
  */
-export function fillPicture(canvas, url, { lazy = false, fit = 'cover', margin = 1, fallback = null } = {}) {
+export function fillPicture(canvas, url, { lazy = false, fit = 'cover', margin = 1, tile = false, fallback = null } = {}) {
   const st = { busy: false, size: null };
   const measure = () => {
     st.done = false;
@@ -184,7 +217,11 @@ export function fillPicture(canvas, url, { lazy = false, fit = 'cover', margin =
     if (sharedIo) sharedIo.unobserve(canvas);
   };
   const fail = () => {
+    if (st.failed) return;
+    st.failed = true;
+    probe('pictureFallback');
     st.done = true;
+    rendered.delete(canvas);
     stop();
     if (fallback) fallback();
     else {
@@ -196,6 +233,7 @@ export function fillPicture(canvas, url, { lazy = false, fit = 'cover', margin =
       if (canvas.isConnected) canvas.replaceWith(img);
     }
   };
+  if (tile) canvas.addEventListener('contextlost', fail, { once: true });
   st.go = () => {
     if (st.done || st.busy || !st.near || !st.box) return;
     st.busy = true;
@@ -206,10 +244,10 @@ export function fillPicture(canvas, url, { lazy = false, fit = 'cover', margin =
       st.done = true;
       return stop();
     }
-    preparePicture(url, { [fit === 'contain' ? 'contain' : 'cover']: size, wanted: () => st.near && canvas.isConnected }).then((r) => {
+    preparePicture(url, { tile, [fit === 'contain' ? 'contain' : 'cover']: size, wanted: () => st.near && canvas.isConnected }).then((r) => {
       st.busy = false;
       if (r === 'skipped' && canvas.isConnected) return;
-      if (!canvas.isConnected) {
+      if (st.failed || !canvas.isConnected) {
         // Replaced meanwhile (the view was rebuilt).
         if (r && r !== 'skipped') r.bmp.close();
         st.done = true;
@@ -220,16 +258,27 @@ export function fillPicture(canvas, url, { lazy = false, fit = 'cover', margin =
         if (rendered.has(canvas)) return stop(); // keep the previous size
         return fail();
       }
-      const ctx = canvas.getContext('bitmaprenderer');
-      if (!ctx) {
-        r.bmp.close();
+      const bmp = r.bmp;
+      try {
+        if (!bmp?.width || !bmp.height) return fail();
+        canvas.width = bmp.width;
+        canvas.height = bmp.height;
+        if (tile) {
+          // Keep the small, pre-scaled tile in a 2D backing store. This
+          // avoids one GPU-backed bitmaprenderer layer per cover (#40).
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
+          if (!ctx || ctx.isContextLost?.()) return fail();
+          ctx.drawImage(bmp, 0, 0);
+        } else {
+          canvas.getContext('bitmaprenderer').transferFromImageBitmap(bmp);
+        }
+      } catch {
         return fail();
+      } finally {
+        bmp?.close?.();
       }
       st.done = true;
       stop();
-      canvas.width = r.bmp.width;
-      canvas.height = r.bmp.height;
-      ctx.transferFromImageBitmap(r.bmp);
       st.size = size;
       rendered.set(canvas, measure);
     });

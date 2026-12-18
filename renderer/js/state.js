@@ -8,6 +8,17 @@ import { t } from './i18n.js';
 
 export const api = window.api;
 
+// Keep the recorder and its dependencies out of the normal startup graph.
+export function watchDebug(page, router) {
+  const off = on('settings', load);
+  function load() {
+    if (!state.settings.debugMode) return;
+    off();
+    import('./debug.js').then(m => m.startDebug(page, router)).catch(e => console.error('Debug recorder failed to load', e));
+  }
+  load();
+}
+
 export const state = {
   settings: {},
   games: [],

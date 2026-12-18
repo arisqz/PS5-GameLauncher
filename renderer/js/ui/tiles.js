@@ -99,7 +99,7 @@ function img(src, cls) {
 function art(src, cls, { fit = 'cover', margin = 1.1, lazy = true } = {}) {
   if (!picturesSupported()) return img(src, cls);
   const c = h('canvas', { class: cls });
-  fillPicture(c, src, { lazy, fit, margin, fallback: () => c.parentNode && c.replaceWith(img(src, cls)) });
+  fillPicture(c, src, { lazy, fit, margin, tile: true, fallback: () => c.parentNode && c.replaceWith(img(src, cls)) });
   return c;
 }
 

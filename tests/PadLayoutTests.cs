@@ -24,6 +24,11 @@ namespace PS5GameLauncher
         }
         static void Main()
         {
+            Check(Pad.AudioPadProduct("HID#VID_054C&PID_09CC&MI_03") == "09cc", "DS4 audio device");
+            Check(Pad.AudioPadProduct("hid#vid_054c&pid_0df2") == "0df2", "DualSense Edge audio device");
+            Check(Pad.AudioPadProduct("HID#VID_3537&PID_09CC") == null && Pad.AudioPadProduct("HID#VID_045E&PID_028E") == null,
+                "unrelated virtual HID devices must not be audio cleanup targets");
+            Check(Pad.AudioPadProduct("HID#VID_054C&PID_0BA0") == null, "wireless adapter is excluded");
             Check(Layout("{}") == null && Layout("{disabled:true}") == null, "raw bypass");
             var swap = Layout("{buttons:{a:'b',b:'a',up:'lt',x:'off'}}");
             var mapped = swap.Apply(new F { Buttons = 4096 | 16384 | 1 | 8, L = 100 });

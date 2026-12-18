@@ -134,6 +134,9 @@ pub fn create(app: &AppHandle) -> Option<WebviewWindow> {
         }
     };
     crate::webview2::tune(&win, false);
+    if crate::debug::on() {
+        crate::debug::watch_webview(&win, true);
+    }
     // At the main screen's size from the start, so its page is laid out at
     // the size it will be shown at (it builds the menu once unseen: the first
     // open over a game had to lay everything out anew, a stutter).

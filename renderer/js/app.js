@@ -28,7 +28,7 @@ import { runBoot } from './views/boot.js';
 import { watchWake } from './power.js';
 import { runSetup, setupResume } from './views/setup.js';
 import { startHitchLog } from './perflog.js';
-import { startDebug } from './debug.js';
+import { watchDebug } from './state.js';
 import { probe } from './probe.js';
 import { loadDiscord } from './discord.js';
 import { loadFriends } from './steamfriends.js';
@@ -342,6 +342,7 @@ let quick = null;
 
 async function main() {
   await loadState();
+  watchDebug('main', router);
   // With controller passthrough the helper brings the controller's presses (see input.js).
   if (!state.settings.controllerPassthrough) useGamepadApi();
   appliedLanguage = state.settings.language || 'auto';
@@ -526,7 +527,6 @@ async function main() {
   setupDragDrop();
   window.__app = { router, state };
   startHitchLog(router);
-  startDebug('main', router);
 
   router.stack = ['home'];
   document.body.classList.add('booting');

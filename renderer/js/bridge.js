@@ -245,6 +245,7 @@
     power: 'power:action',
     debugRecord: 'debug:record',
     debugReport: 'debug:report',
+    debugRecover: 'debug:recover',
     debugState: 'debug:state',
     debugOpenFolder: 'debug:openFolder',
   };

@@ -93,6 +93,8 @@ pub async fn get(access: &Access, endpoint: &str, retries: u32) -> Result<Value,
             .timeout(Duration::from_secs(20))
             .send()
             .await
+            .inspect(|r| crate::debug::http("sgdb", r.status().as_u16()))
+            .inspect_err(|e| crate::debug::network_error("sgdb", e))
             .map_err(|_| "Could not reach SteamGridDB. Check your connection and try again.".to_string())?;
         let status = res.status().as_u16();
         if status == 429 && attempt < retries {
@@ -160,12 +162,14 @@ pub async fn cached_get(access: &Access, endpoint: &str, retries: u32, data_dir:
     if let Some((age, data)) = &cached {
         let ttl = if endpoint.starts_with("/bundle?") && !data.is_null() { HOUR * 24 } else { HOUR };
         if !refresh && *age < ttl {
+            crate::debug::cache("hit");
             return Ok(data.clone());
         }
     }
+    crate::debug::cache(if refresh { "refresh" } else { "miss" });
     let data = match get(access, endpoint, retries).await {
         Ok(data) => data,
-        Err(e) => return cached.map(|(_, data)| data).filter(|data| !data.is_null()).ok_or(e),
+        Err(e) => return cached.map(|(_, data)| data).filter(|data| !data.is_null()).inspect(|_| crate::debug::cache("stale")).ok_or(e),
     };
     // An upstream failure for one image type must not poison future scans.
     if data["partial"] != true {

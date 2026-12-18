@@ -1,0 +1,43 @@
+name: Bug report
+description: Report a launcher problem, crash or performance issue
+title: "[Bug] "
+body:
+  - type: textarea
+    id: steps
+    attributes:
+      label: What steps reproduce the issue?
+      description: Include the game or launcher screen, how often it happens, and whether you used a controller or keyboard.
+      placeholder: |
+        1. Launch a game
+        2. Open Quick Menu and choose Home
+        3. Choose Continue
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened and what did you expect?
+      description: Include any error message. A cropped screenshot or short clip can help with visual bugs. Hide personal information first.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Launcher version and installation type
+      placeholder: e.g. 2.0.2, setup or portable
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Diagnostic ZIP (optional)
+      description: |
+        On a version with diagnostic export, open Settings → System → Debug and enable Debug Mode.
+        For hitches or rendering issues, also enable Advanced Debug and restart the launcher.
+        Reproduce the issue and immediately press F8 or L3 + R3. Wait for the save notification.
+        If the launcher closed unexpectedly, reopen it and use Recover Interrupted Session instead.
+        Choose Open Debug Logs and look for the newest PS5GL-Diagnostics ZIP.
+        Review the ZIP before attaching it here. GitHub issues are public. Leave out anything sensitive.
+        Do not attach the whole logs folder, settings, raw traces or account files.
+        Turn off debugging afterwards and restart to close the Advanced Debug port.
+        If you cannot export, include your Windows version, GPU, and relevant controller or display details here.

@@ -301,6 +301,7 @@ namespace PS5GameLauncher
                 case "passthroughMute": return Passthrough.SetMuted(Bool(req, "value"));
                 case "padGain": return Passthrough.SetGain(Dbl(req, "value", 1));
                 case "passthroughStatus": return Passthrough.Status();
+                case "diagnosticPads": return Passthrough.Diagnostics();
                 case "padPreview": return Passthrough.Preview(req);
                 case "dualsenseInfo": return PadInfo.List(Bool(req, "refresh"));
                 case "padMuteLed": return PadInfo.SetMuteLed(Bool(req, "value"));
@@ -4680,6 +4681,23 @@ namespace PS5GameLauncher
             }
         }
 
+        // Only requested for an explicit debug export. Never send device IDs or paths.
+        public static object Diagnostics()
+        {
+            var status = (Dictionary<string, object>)Status();
+            lock (Gate)
+            {
+                status["routes"] = XboxPads.Select(kv => new {
+                    physicalSlot = kv.Key, virtualSlot = VirtualSlotOf(kv.Value),
+                    kind = kv.Value.Kind, states = kv.Value.Out.States, failed = kv.Value.Out.Failed
+                }).ToArray();
+                status["hiddenXboxCount"] = XboxHidden.Count;
+            }
+            status.Remove("allowed");
+            status["xinputSlots"] = Pad.DiagnosticSlots();
+            return status;
+        }
+
         /// <summary>Change what the DualSense is shown as; live virtual pads are rebuilt.</summary>
         public static object Configure(string mode)
         {
@@ -5016,15 +5034,18 @@ namespace PS5GameLauncher
         }
 
         /// <summary>Container IDs of currently attached virtual (USB/IP) PlayStation pads.</summary>
-        static HashSet<Guid> VirtualAudioContainers(bool ds4Only)
+        static HashSet<Guid> VirtualAudioContainers(HashSet<Guid> ds4)
         {
             var set = new HashSet<Guid>();
             foreach (var path in Pad.HidPaths())
             {
-                if (!Pad.IsVirtual(path)) continue;
-                if (ds4Only && path.IndexOf("pid_09cc", StringComparison.OrdinalIgnoreCase) < 0 && path.IndexOf("pid_05c4", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                // IsVirtual alone also matches unrelated software-bus HID devices.
+                var pid = Pad.AudioPadProduct(path);
+                if (pid == null || !Pad.IsVirtual(path)) continue;
                 var cid = ContainerOf(path);
-                if (cid.HasValue && cid.Value != Guid.Empty) set.Add(cid.Value);
+                if (!cid.HasValue || cid.Value == Guid.Empty) continue;
+                set.Add(cid.Value);
+                if (ds4 != null && (pid == "09cc" || pid == "05c4")) ds4.Add(cid.Value);
             }
             return set;
         }
@@ -5082,8 +5103,8 @@ namespace PS5GameLauncher
                     try
                     {
                         en = (IMMDeviceEnumerator)new MMDeviceEnumerator();
-                        var virtualAll = VirtualAudioContainers(false);
-                        var virtualDs4 = disableDs4Audio ? VirtualAudioContainers(true) : null;
+                        var virtualDs4 = disableDs4Audio ? new HashSet<Guid>() : null;
+                        var virtualAll = VirtualAudioContainers(virtualDs4);
 
                         // Disable unused virtual audio endpoints: both output & input for virtual DS4,
                         // and unused mic input (flow 1) for virtual DualSense (keeping DualSense speaker for haptics/audio).
@@ -5971,6 +5992,27 @@ namespace PS5GameLauncher
         [UnmanagedFunctionPointer(CallingConvention.StdCall)]
         delegate uint XInputGetStateFn(uint user, out XINPUT_STATE state);
 
+        [DllImport("xinput1_4.dll", EntryPoint = "XInputGetState")]
+        static extern uint ReadDiagnosticSlot(uint user, out XINPUT_STATE state);
+
+        // A single snapshot on export, independent of the input polling loop.
+        public static object DiagnosticSlots()
+        {
+            var slots = new List<object>();
+            try
+            {
+                for (uint i = 0; i < 4; i++)
+                {
+                    XINPUT_STATE state;
+                    if (ReadDiagnosticSlot(i, out state) == 0)
+                        slots.Add(new { slot = i, virtualPad = Passthrough.IsVirtualSlot((int)i) });
+                }
+            }
+            catch (DllNotFoundException) { return null; }
+            catch (EntryPointNotFoundException) { return null; }
+            return slots;
+        }
+
         [StructLayout(LayoutKind.Sequential)]
         struct XINPUT_VIBRATION { public ushort wLeftMotorSpeed; public ushort wRightMotorSpeed; }
 
@@ -6296,6 +6338,14 @@ namespace PS5GameLauncher
 
         static readonly System.Text.RegularExpressions.Regex PsPad = new System.Text.RegularExpressions.Regex(
             "vid[_&](?:0002)?054c[_&]pid[_&](0ce6|0df2|05c4|09cc|0ba0)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+        internal static string AudioPadProduct(string path)
+        {
+            var m = PsPad.Match(path);
+            if (!m.Success) return null;
+            var pid = m.Groups[1].Value.ToLowerInvariant();
+            return pid == "0ba0" ? null : pid; // Sony's wireless adapter isn't an emulated pad.
+        }
 
         internal static List<string> HidPaths()
         {

@@ -170,7 +170,7 @@ async fn ipc(app: tauri::AppHandle, webview: tauri::Webview, channel: String, ar
 /// Binary answers (theme music): an ArrayBuffer in the page; "__null__" stands for null.
 #[tauri::command]
 async fn ipc_bin(app: tauri::AppHandle, channel: String, args: Vec<Value>) -> Result<tauri::ipc::Response, String> {
-    match ipc::dispatch_bin(app, &channel, args).await? {
+    match ipc::dispatch_bin(app, &channel, args).await.inspect_err(|e| debug::failure("binary", &channel, e))? {
         Some(bytes) => Ok(tauri::ipc::Response::new(bytes)),
         None => Err("__null__".into()),
     }
@@ -392,6 +392,9 @@ fn main() {
                 }
             }
             RunEvent::Exit => {
+                if debug::on() {
+                    debug::shutdown();
+                }
                 // window-all-closed in main.js.
                 let l = launcher(app);
                 steamdownloads::stop(app);

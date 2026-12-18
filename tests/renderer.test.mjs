@@ -131,6 +131,58 @@ test('resize keeps a cover visible until its new bitmap is ready', async () => {
   worker.onerror();
 });
 
+test('game tiles draw resized images without bitmaprenderer and recover from a lost context', async (t) => {
+  const { fillPicture, tileDiagnostics } = await import('../renderer/js/ui/pictures.js?tiles');
+  let resize;
+  const previous = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = class {
+    constructor(fn) { resize = fn; }
+    observe() {}
+    unobserve() {}
+  };
+  t.after(() => { globalThis.ResizeObserver = previous; });
+  let draws = 0, closed = 0, fallbacks = 0;
+  const canvas = Object.assign(new EventTarget(), {
+    isConnected: true, tagName: 'CANVAS',
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 110, height: 110, right: 110, bottom: 110 }),
+    getContext(type) {
+      assert.equal(type, '2d');
+      return {
+        drawImage(bmp) { assert.equal(bmp.width, 220); draws++; },
+        getImageData() { return { data: new Uint8ClampedArray([255, 255, 255, 255]) }; },
+      };
+    },
+  });
+  const oldQuery = document.querySelectorAll;
+  const oldDpr = window.devicePixelRatio;
+  document.querySelectorAll = () => [canvas];
+  window.devicePixelRatio = 3;
+  globalThis.innerWidth = 1280;
+  globalThis.innerHeight = 720;
+  t.after(() => {
+    document.querySelectorAll = oldQuery;
+    window.devicePixelRatio = oldDpr;
+    delete globalThis.innerWidth;
+    delete globalThis.innerHeight;
+  });
+  fillPicture(canvas, 'square', { tile: true, fallback: () => fallbacks++ });
+  resize([{ target: canvas, contentRect: canvas.getBoundingClientRect() }]);
+  const worker = pool.at(-1);
+  assert.equal(worker.msg.tile, true);
+  assert.deepEqual(worker.msg.cover, [220, 220]);
+  assert.equal(tileDiagnostics().pending, 1);
+  worker.onmessage({ data: { id: worker.msg.id, bmp: { width: 220, height: 220, close() { closed++; } } } });
+  await Promise.resolve();
+  assert.equal(draws, 1);
+  assert.equal(closed, 1);
+  assert.equal(tileDiagnostics().whiteSample, 1);
+  assert.equal(fallbacks, 0, 'legitimately white artwork is preserved');
+  canvas.dispatchEvent(new Event('contextlost'));
+  canvas.dispatchEvent(new Event('contextlost'));
+  assert.equal(fallbacks, 1);
+  worker.onerror();
+});
+
 test('worker creation failure also resolves the first request', async () => {
   const { preparePicture, picturesSupported } = await import('../renderer/js/ui/pictures.js?unavailable');
   globalThis.Worker = class { constructor() { throw new Error('Unavailable'); } };

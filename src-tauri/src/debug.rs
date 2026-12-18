@@ -14,16 +14,16 @@
 //!
 //! All of it goes to logs\debug\session-<time>.jsonl (one JSON object per
 //! line, times in ms since 1970 on both sides). A frame over the hitch limit
-//! is written at once with what led to it. F8 or L3 + R3 ("that was a
-//! hitch") saves report-<time>.json with the last 30 s of everything, and,
-//! with "Record Chromium Trace", trace-<time>.json.gz (open it in Edge's
-//! DevTools › Performance, or ui.perfetto.dev): rendering, GPU and
-//! compositor work too.
-//!
-//! Debug mode also opens Chromium's debugging port (127.0.0.1:9334) at the
-//! next start, so a troubleshooter can attach to the running launcher.
+//! is written at once. F8 or L3 + R3 exports the last 30 seconds in a
+//! filtered ZIP. Advanced Debug opens the local Chromium port on startup.
 
+mod events;
+mod export;
+mod hardware;
+mod trace;
 use crate::{launcher, setting, util::truthy, winapi};
+pub use events::{cache, failure, helper, http, network_error};
+pub use export::export;
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::io::Write;
@@ -33,6 +33,7 @@ use std::sync::{mpsc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::AppHandle;
 
+static BACKEND: Mutex<Value> = Mutex::new(Value::Null);
 static ON: AtomicBool = AtomicBool::new(false);
 /// Bumped on every start/stop: the recorder's threads stop when it changes.
 static GEN: AtomicU64 = AtomicU64::new(0);
@@ -41,7 +42,7 @@ static HUD: AtomicBool = AtomicBool::new(false);
 
 /// What the native side kept of the last RING_MS.
 const RING_MS: f64 = 60_000.0;
-/// A session file stops taking samples past this (hitches still go in).
+/// Rotate on the writer thread so even long sessions keep recent records.
 const SESSION_CAP: u64 = 64 * 1024 * 1024;
 
 struct Rec {
@@ -51,7 +52,6 @@ struct Rec {
 }
 
 static REC: Mutex<Rec> = Mutex::new(Rec { ring: VecDeque::new(), out: None, session: None });
-static WRITTEN: AtomicU64 = AtomicU64::new(0);
 static TRACE: Mutex<Option<tokio::sync::mpsc::UnboundedSender<tokio::sync::oneshot::Sender<Option<PathBuf>>>>> = Mutex::new(None);
 
 pub fn on() -> bool {
@@ -67,9 +67,9 @@ pub fn dir(app: &AppHandle) -> PathBuf {
     launcher(app).dirs.data.join("logs").join("debug")
 }
 
-/// Was debug mode on when the launcher started (the debugging port is opened then).
+/// Only Advanced Debug needs a browser debugging endpoint.
 pub fn at_start(settings: &Value) -> bool {
-    truthy(&settings["debugMode"])
+    truthy(&settings["debugMode"]) && truthy(&settings["debugTrace"])
 }
 
 fn stamp() -> String {
@@ -79,16 +79,18 @@ fn stamp() -> String {
 /// Keep a record: in the ring, and in the session file when `file`.
 fn keep(v: Value, file: bool) {
     let mut r = REC.lock().unwrap();
+    if !on() {
+        return;
+    }
     if file {
         if let Some(out) = &r.out {
             let line = v.to_string();
-            WRITTEN.fetch_add(line.len() as u64 + 1, Ordering::Relaxed);
             let _ = out.send(line);
         }
     }
     let cutoff = v["t"].as_f64().unwrap_or(0.0) - RING_MS;
     r.ring.push_back(v);
-    while r.ring.front().is_some_and(|f| f["t"].as_f64().unwrap_or(0.0) < cutoff) {
+    while r.ring.len() > 8192 || r.ring.front().is_some_and(|f| f["t"].as_f64().unwrap_or(0.0) < cutoff) {
         r.ring.pop_front();
     }
 }
@@ -101,6 +103,11 @@ pub fn note(kind: &str, data: Value) {
     let mut v = json!({ "t": now(), "type": kind, "src": "native" });
     if let (Value::Object(o), Value::Object(d)) = (&mut v, data) {
         o.extend(d);
+        o.remove("game");
+        o.remove("image");
+        if let Some(killed) = o.get_mut("killed").and_then(Value::as_object_mut) {
+            killed.remove("err");
+        }
     }
     keep(v, true);
 }
@@ -114,7 +121,10 @@ pub fn ipc(from: &str, channel: &str, started: Instant, answer: &Result<Value, S
         _ => 0,
     };
     let v = json!({ "t": now(), "type": "ipc", "src": "native", "from": from, "ch": channel, "ms": round2(ms), "bytes": bytes, "ok": answer.is_ok() });
-    keep(v, ms >= 8.0);
+    if let Err(e) = answer {
+        failure("ipc", channel, e);
+    }
+    keep(v, ms >= 8.0 || answer.is_err());
 }
 
 /// An event sent to a page, and its size.
@@ -128,6 +138,20 @@ fn round2(x: f64) -> f64 {
     (x * 100.0).round() / 100.0
 }
 
+pub fn shutdown() {
+    ON.store(false, Ordering::SeqCst);
+    GEN.fetch_add(1, Ordering::SeqCst);
+    let mut r = REC.lock().unwrap();
+    r.out = None;
+    if let Some(session) = r.session.take() {
+        let _ = std::fs::remove_file(session.with_file_name("recording-v1"));
+    }
+    r.ring = VecDeque::new();
+    drop(r);
+    *TRACE.lock().unwrap() = None;
+    *BACKEND.lock().unwrap() = Value::Null;
+}
+
 /// Start or stop recording to match the settings (at start and on every change).
 pub fn apply(app: &AppHandle) {
     let want = truthy(&setting(app, "debugMode"));
@@ -138,20 +162,22 @@ pub fn apply(app: &AppHandle) {
         }
         return;
     }
-    let gen = GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    use tauri::Manager;
+    for window in app.webview_windows().values() {
+        watch_webview(window, want);
+    }
     if !want {
-        ON.store(false, Ordering::SeqCst);
-        let mut r = REC.lock().unwrap();
-        r.out = None; // the writer thread ends after what's queued
-        r.session = None;
-        r.ring.clear();
-        *TRACE.lock().unwrap() = None;
+        shutdown();
         return;
     }
+    let gen = GEN.fetch_add(1, Ordering::SeqCst) + 1;
     let dir = dir(app);
     let _ = std::fs::create_dir_all(&dir);
-    prune(&dir);
+    if !export::busy() {
+        prune(&dir);
+    }
     let session = dir.join(format!("session-{}.jsonl", stamp()));
+    export::begin(&dir, &session);
     let (tx, rx) = mpsc::channel::<String>();
     {
         let path = session.clone();
@@ -160,11 +186,29 @@ pub fn apply(app: &AppHandle) {
             .spawn(move || {
                 let Ok(f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) else { return };
                 let mut w = std::io::BufWriter::new(f);
+                let mut written = 0u64;
+                let mut last_flush = Instant::now();
                 loop {
                     match rx.recv_timeout(Duration::from_millis(1000)) {
                         Ok(line) => {
-                            let _ = w.write_all(line.as_bytes());
+                            if written >= SESSION_CAP {
+                                if w.flush().is_err() {
+                                    break;
+                                }
+                                if export::rotate(&path).is_err() {
+                                    break;
+                                }
+                                written = 2 * 1024 * 1024;
+                            }
+                            written += line.len() as u64 + 1;
+                            if w.write_all(line.as_bytes()).is_err() {
+                                break;
+                            }
                             let _ = w.write_all(b"\n");
+                            if last_flush.elapsed() >= Duration::from_secs(1) || line.contains("\"type\":\"error\"") || line.contains("\"type\":\"start\"") {
+                                let _ = w.flush();
+                                last_flush = Instant::now();
+                            }
                         }
                         Err(mpsc::RecvTimeoutError::Timeout) => {
                             let _ = w.flush();
@@ -176,7 +220,6 @@ pub fn apply(app: &AppHandle) {
             })
             .ok();
     }
-    WRITTEN.store(0, Ordering::Relaxed);
     {
         let mut r = REC.lock().unwrap();
         r.out = Some(tx);
@@ -189,8 +232,41 @@ pub fn apply(app: &AppHandle) {
     sync_trace(app);
 }
 
-/// Keep a Chromium trace while "Record Chromium Trace" is on (it needs the
-/// debugging port, opened only when debug mode was on at start).
+/// Only register WebView2 failure handlers while the recorder is on.
+pub fn watch_webview(win: &tauri::WebviewWindow, enable: bool) {
+    use webview2_com::ProcessFailedEventHandler;
+    let label = win.label().to_owned();
+    let _ = win.with_webview(move |w| unsafe {
+        thread_local! {
+            static TOKENS: std::cell::RefCell<HashMap<String,i64>> = std::cell::RefCell::new(HashMap::new());
+        }
+        let Ok(core) = w.controller().CoreWebView2() else { return };
+        TOKENS.with(|tokens| {
+            let mut tokens = tokens.borrow_mut();
+            if let Some(old) = tokens.remove(&label) {
+                let _ = core.remove_ProcessFailed(old);
+            }
+            if !enable {
+                return;
+            }
+            let page = label.clone();
+            let handler = ProcessFailedEventHandler::create(Box::new(move |_, args| {
+                let mut kind = Default::default();
+                if let Some(a) = args {
+                    a.ProcessFailedKind(&mut kind)?;
+                }
+                note("error", json!({"component":"webview2","page":page,"processFailureKind":kind.0}));
+                Ok(())
+            }));
+            let mut token = 0;
+            if core.add_ProcessFailed(&handler, &mut token).is_ok() {
+                tokens.insert(label, token);
+            }
+        });
+    });
+}
+
+/// Keep a Chromium trace only while Advanced Debug is on.
 fn sync_trace(app: &AppHandle) {
     let want = truthy(&setting(app, "debugTrace")) && PORT_OPEN.load(Ordering::Relaxed);
     let has = TRACE.lock().unwrap().is_some();
@@ -210,11 +286,36 @@ fn info(app: &AppHandle) -> Value {
     // Only what bears on smoothness (no keys or names).
     let mut picked = serde_json::Map::new();
     for k in [
-        "background", "heroMotion", "reduceMotion", "uiScale", "hardwareAcceleration", "fullscreen", "ambient", "themeMusic", "soundPack", "musicPack", "uiSounds", "overlay", "controllerPassthrough", "captureEnabled", "replayBuffer", "tileStyle", "homeCount", "font", "appearance", "designFocus", "designBanner", "showClock", "debugHud", "debugTrace",
+        "background",
+        "heroMotion",
+        "reduceMotion",
+        "uiScale",
+        "hardwareAcceleration",
+        "fullscreen",
+        "ambient",
+        "themeMusic",
+        "uiSounds",
+        "overlay",
+        "controllerPassthrough",
+        "captureEnabled",
+        "replayBuffer",
+        "tileStyle",
+        "homeCount",
+        "captureEncoder",
+        "captureCodec",
+        "appearance",
+        "designFocus",
+        "designBanner",
+        "showClock",
+        "debugHud",
+        "debugTrace",
     ] {
-        picked.insert(k.into(), s[k].clone());
+        if !s[k].is_object() && !s[k].is_array() {
+            picked.insert(k.into(), s[k].clone());
+        }
     }
     json!({
+        "format": 1, "installation": crate::updater::installation(),
         "version": app.package_info().version.to_string(),
         "webview2": tauri::webview_version().unwrap_or_default(),
         "cpus": std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1),
@@ -230,6 +331,13 @@ fn prune(dir: &std::path::Path) {
         .flatten()
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().to_string();
+            if name.ends_with(".part") && (name.starts_with("filtered-") || name.starts_with("trace-") || name.starts_with("PS5GL-Diagnostics-")) {
+                let _ = std::fs::remove_file(e.path());
+                return None;
+            }
+            if !["session-", "trace-", "report-"].iter().any(|prefix| name.starts_with(prefix)) {
+                return None;
+            }
             let kind = name.split('-').next()?.to_string();
             Some((kind, e.metadata().ok()?.modified().ok()?, e.path()))
         })
@@ -254,47 +362,11 @@ pub fn record(from: &str, recs: &Value) {
         return;
     }
     let Some(list) = recs.as_array() else { return };
-    let full = WRITTEN.load(Ordering::Relaxed) > SESSION_CAP;
     for r in list {
         let mut v = r.clone();
         v["src"] = json!(from);
-        // Past the cap only hitches still go to the file.
-        let file = !full || v["type"] == "hitch";
-        keep(v, file);
+        keep(v, true);
     }
-}
-
-/// debug:report: "that was a hitch". Everything of the last 30 s in one file
-/// (and the Chromium trace when it's being kept).
-pub async fn report(app: &AppHandle, from: &str, page: Value) -> Result<Value, String> {
-    if !on() {
-        return Err("Debug mode is off.".into());
-    }
-    let t = now();
-    note("mark", json!({ "from": from, "reason": page["reason"].clone() }));
-    let native: Vec<Value> = {
-        let r = REC.lock().unwrap();
-        r.ring.iter().filter(|v| v["t"].as_f64().unwrap_or(0.0) >= t - 30_000.0).cloned().collect()
-    };
-    let session = REC.lock().unwrap().session.clone();
-    let name = format!("report-{}.json", stamp());
-    let path = dir(app).join(&name);
-    let mut out = json!({
-        "t": t,
-        "from": from,
-        "info": info(app),
-        "session": session.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()),
-        "page": page,
-        "native": native,
-    });
-    let trace = dump_trace().await;
-    if let Some(p) = &trace {
-        out["trace"] = json!(p.file_name().map(|n| n.to_string_lossy().to_string()));
-    }
-    let text = serde_json::to_string(&out).map_err(|e| e.to_string())?;
-    let p2 = path.clone();
-    tokio::task::spawn_blocking(move || std::fs::write(&p2, text)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
-    Ok(json!({ "file": path.to_string_lossy(), "trace": trace.map(|p| p.to_string_lossy().to_string()) }))
 }
 
 /// debug:state: for the settings rows and the overlay.
@@ -302,6 +374,7 @@ pub fn state(app: &AppHandle) -> Value {
     let session = REC.lock().unwrap().session.clone();
     json!({
         "on": on(),
+        "recovery": on() && export::recovery(&dir(app)).is_some(),
         "dir": dir(app).to_string_lossy(),
         "session": session.map(|p| p.to_string_lossy().to_string()),
         "port": PORT_OPEN.load(Ordering::Relaxed),
@@ -392,7 +465,9 @@ fn proc_kind(pid: u32) -> String {
         let cmd = String::from_utf16_lossy(std::slice::from_raw_parts(us.Buffer.0, bytes / 2));
         let kind = cmd.split(" --").find_map(|a| a.strip_prefix("type=")).map(|s| s.trim_matches('"').to_string());
         match kind {
-            Some(k) if k == "utility" => cmd.split(" --").find_map(|a| a.strip_prefix("utility-sub-type=")).map(|s| format!("utility:{}", s.rsplit('.').nth(1).unwrap_or(s))).unwrap_or(k),
+            Some(k) if k == "utility" => {
+                cmd.split(" --").find_map(|a| a.strip_prefix("utility-sub-type=")).map(|s| format!("utility:{}", s.rsplit('.').nth(1).unwrap_or(s))).unwrap_or(k)
+            }
             Some(k) => k,
             None => "browser".into(),
         }
@@ -418,7 +493,10 @@ unsafe impl Send for Gpu {}
 
 impl Gpu {
     fn open() -> Option<Gpu> {
-        use windows::core::w;
+        Self::open_counter(windows::core::w!("\\GPU Engine(*engtype_3D)\\Utilization Percentage"))
+    }
+
+    fn open_counter(path: windows::core::PCWSTR) -> Option<Gpu> {
         use windows::Win32::System::Performance::{PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhOpenQueryW, PDH_HCOUNTER, PDH_HQUERY};
         unsafe {
             let mut q = PDH_HQUERY::default();
@@ -426,7 +504,7 @@ impl Gpu {
                 return None;
             }
             let mut c = PDH_HCOUNTER::default();
-            if PdhAddEnglishCounterW(q, w!("\\GPU Engine(*engtype_3D)\\Utilization Percentage"), 0, &mut c) != 0 {
+            if PdhAddEnglishCounterW(q, path, 0, &mut c) != 0 {
                 let _ = PdhCloseQuery(q);
                 return None;
             }
@@ -437,8 +515,17 @@ impl Gpu {
 
     /// pid -> % of the GPU's 3D engines in the last interval.
     fn sample(&self) -> HashMap<u32, f64> {
-        use windows::Win32::System::Performance::{PdhCollectQueryData, PdhGetFormattedCounterArrayW, PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE};
         let mut out = HashMap::new();
+        for (name, value) in self.values() {
+            let Some(pid) = name.strip_prefix("pid_").and_then(|r| r.split('_').next()).and_then(|p| p.parse::<u32>().ok()) else { continue };
+            *out.entry(pid).or_insert(0.0) += value;
+        }
+        out
+    }
+
+    fn values(&self) -> Vec<(String, f64)> {
+        use windows::Win32::System::Performance::{PdhCollectQueryData, PdhGetFormattedCounterArrayW, PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE};
+        let mut out = Vec::new();
         unsafe {
             if PdhCollectQueryData(self.query) != 0 {
                 return out;
@@ -456,8 +543,9 @@ impl Gpu {
             for i in 0..count as usize {
                 let it = &*items.add(i);
                 let name = it.szName.to_string().unwrap_or_default();
-                let Some(pid) = name.strip_prefix("pid_").and_then(|r| r.split('_').next()).and_then(|p| p.parse::<u32>().ok()) else { continue };
-                *out.entry(pid).or_insert(0.0) += it.FmtValue.Anonymous.doubleValue;
+                if it.FmtValue.CStatus <= 1 {
+                    out.push((name, it.FmtValue.Anonymous.doubleValue));
+                }
             }
         }
         out
@@ -534,7 +622,7 @@ fn start_sampler(app: AppHandle, gen: u64) {
                 pt.kinds.retain(|p, _| pt.last.contains_key(p));
                 pt.faults.retain(|p, _| pt.last.contains_key(p));
                 others.sort_by(|a, b| b.0.total_cmp(&a.0));
-                let top: Vec<Value> = others.iter().take(5).map(|(c, p)| json!({ "pid": p, "name": names.get(p).copied().unwrap_or("?"), "cpu": round2(*c) })).collect();
+                let top: Vec<Value> = others.iter().take(5).map(|(c, p)| json!({ "pid": p, "cpu": round2(*c) })).collect();
                 let sys_now = system_times();
                 let system = match (sys_last, sys_now) {
                     (Some((b0, t0)), Some((b1, t1))) if t1 > t0 => (b1 - b0) as f64 / (t1 - t0) as f64 * 100.0,
@@ -556,14 +644,13 @@ fn start_sampler(app: AppHandle, gen: u64) {
                     sample["gpu"] = json!({
                         "total3d": round2(total.min(100.0)),
                         "launcher": round2(ours_gpu),
-                        "top": gtop.iter().take(3).map(|(p, v)| json!({ "pid": p, "name": names.get(p).copied().unwrap_or("?"), "pct": round2(**v) })).collect::<Vec<_>>(),
+                        "top": gtop.iter().take(3).map(|(p, v)| json!({ "pid": p, "pct": round2(**v) })).collect::<Vec<_>>(),
                     });
                 }
-                let full = WRITTEN.load(Ordering::Relaxed) > SESSION_CAP;
                 if HUD.load(Ordering::Relaxed) {
                     crate::util::send_to(&app, "main", "debug:sample", &sample);
                 }
-                keep(sample, !full);
+                keep(sample, true);
             }
         })
         .ok();
@@ -587,9 +674,12 @@ fn start_watchdog(app: AppHandle, gen: u64) {
             }
             let (tx, rx) = mpsc::sync_channel::<()>(1);
             let t0 = Instant::now();
-            if app.run_on_main_thread(move || {
-                let _ = tx.send(());
-            }).is_err() {
+            if app
+                .run_on_main_thread(move || {
+                    let _ = tx.send(());
+                })
+                .is_err()
+            {
                 break;
             }
             let waited = match rx.recv_timeout(Duration::from_secs(10)) {
@@ -645,12 +735,17 @@ async fn dump_trace() -> Option<PathBuf> {
 
 fn start_trace(app: AppHandle) {
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let weak = tx.downgrade();
     *TRACE.lock().unwrap() = Some(tx);
     tauri::async_runtime::spawn(async move {
         if let Err(e) = trace_task(&app, rx).await {
-            note("trace", json!({ "error": e }));
+            failure("trace", "recording", &e);
         }
-        TRACING.store(false, Ordering::Relaxed);
+        let mut active = TRACE.lock().unwrap();
+        if active.as_ref().is_none_or(|current| weak.upgrade().is_some_and(|tx| current.same_channel(&tx))) {
+            *active = None;
+            TRACING.store(false, Ordering::Relaxed);
+        }
     });
 }
 
@@ -711,6 +806,9 @@ async fn trace_task(app: &AppHandle, mut rx: tokio::sync::mpsc::UnboundedReceive
     // The browser's own endpoint (it has Tracing).
     let mut url = String::new();
     for _ in 0..20 {
+        if rx.is_closed() {
+            return Ok(());
+        }
         tokio::time::sleep(Duration::from_millis(1000)).await;
         if let Ok(r) = crate::metadata::client().get("http://127.0.0.1:9334/json/version").timeout(Duration::from_secs(2)).send().await {
             if let Ok(v) = r.json::<Value>().await {
@@ -726,6 +824,16 @@ async fn trace_task(app: &AppHandle, mut rx: tokio::sync::mpsc::UnboundedReceive
     }
     let (mut ws, _) = tokio_tungstenite::connect_async(url.as_str()).await.map_err(|e| e.to_string())?;
     let mut id = 0u64;
+    if rx.is_closed() {
+        return Ok(());
+    }
+    if let Ok(info) = cdp(&mut ws, &mut id, "SystemInfo.getInfo", json!({})).await {
+        let attrs = &info["gpu"]["auxAttributes"];
+        *BACKEND.lock().unwrap() = events::select(attrs, &["glRenderer", "glImplementationParts", "skiaBackendType", "softwareRendering", "directRenderingVersion"]);
+    }
+    if rx.is_closed() {
+        return Ok(());
+    }
     start_tracing(&mut ws, &mut id).await?;
     TRACING.store(true, Ordering::Relaxed);
     note("trace", json!({ "state": "recording" }));
@@ -752,7 +860,7 @@ async fn trace_task(app: &AppHandle, mut rx: tokio::sync::mpsc::UnboundedReceive
                 }
             }
             if let Some(handle) = stream {
-                let path = dir(app).join(format!("trace-{}.json.gz", stamp()));
+                let path = dir(app).join(format!("trace-{}.raw.part", stamp()));
                 if let Ok(mut f) = std::fs::File::create(&path) {
                     let mut ok = true;
                     loop {
@@ -761,29 +869,39 @@ async fn trace_task(app: &AppHandle, mut rx: tokio::sync::mpsc::UnboundedReceive
                             break;
                         };
                         let data = r["data"].as_str().unwrap_or("");
-                        if r["base64Encoded"] == true {
+                        let write = if r["base64Encoded"] == true {
                             use base64::Engine;
-                            if let Ok(b) = base64::engine::general_purpose::STANDARD.decode(data) {
-                                let _ = f.write_all(&b);
-                            }
+                            base64::engine::general_purpose::STANDARD.decode(data).is_ok_and(|b| f.write_all(&b).is_ok())
                         } else {
-                            let _ = f.write_all(data.as_bytes());
+                            f.write_all(data.as_bytes()).is_ok()
+                        };
+                        if !write {
+                            ok = false;
+                            break;
                         }
                         if r["eof"] == true {
                             break;
                         }
                     }
                     let _ = cdp(&mut ws, &mut id, "IO.close", json!({ "handle": handle })).await;
-                    if ok {
+                    let complete = ok && f.flush().is_ok();
+                    drop(f);
+                    if complete {
                         saved = Some(path);
+                    } else {
+                        let _ = std::fs::remove_file(path);
                     }
                 }
             }
         }
-        let _ = reply.send(saved);
-        if start_tracing(&mut ws, &mut id).await.is_err() {
-            break;
+        if let Err(Some(abandoned)) = reply.send(saved) {
+            let _ = std::fs::remove_file(abandoned);
         }
+        if rx.is_closed() {
+            return Ok(());
+        }
+        start_tracing(&mut ws, &mut id).await?;
     }
+    let _ = cdp(&mut ws, &mut id, "Tracing.end", json!({})).await;
     Ok(())
 }

@@ -76,6 +76,12 @@ pub async fn launch_game(app: &AppHandle, sys: &Arc<SystemBridge>, g: &Value, pr
     }
     let target = l["target"].as_str().unwrap_or("").to_string();
     let helper = sys.available();
+    if crate::debug::on() {
+        crate::debug::note("launchMode", json!({
+            "mode": launch_mode(g, prefer_direct), "helper": helper,
+            "targetType": l["type"], "source": g["source"]
+        }));
+    }
     match l["type"].as_str().unwrap_or("") {
         // Xbox / Microsoft Store games: Windows starts the package by its app id.
         "aumid" => {

@@ -1147,7 +1147,8 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             crate::debug::record(&from, &arg(&args, 0));
             Ok(Value::Null)
         }
-        "debug:report" => crate::debug::report(&app, &from, arg(&args, 0)).await,
+        "debug:report" => crate::debug::export(&app, &from, Some(arg(&args, 0))).await,
+        "debug:recover" => crate::debug::export(&app, &from, None).await,
         "debug:state" => Ok(crate::debug::state(&app)),
         "debug:openFolder" => {
             let dir = crate::debug::dir(&app);

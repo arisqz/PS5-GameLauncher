@@ -21,8 +21,9 @@
 // Times: ms since 1970 (performance.timeOrigin + now), like the native side.
 
 import { api, state, on, pushNotification } from './state.js';
-import { setInputTap, setMarkTap, lastAction } from './input.js';
+import { setInputTap, setMarkTap, lastAction, connectedPads } from './input.js';
 import { setProbe } from './probe.js';
+import { tileDiagnostics } from './ui/pictures.js';
 
 const KEEP_MS = 30000;
 const ORIGIN = performance.timeOrigin;
@@ -37,8 +38,8 @@ let since = 0;
 /* ---------------- Frames ---------------- */
 
 const FN = 1 << 15; // ~90 s at 360 Hz
-const fAt = new Float64Array(FN); // frame start (performance.now)
-const fLen = new Float32Array(FN);
+let fAt = null;
+let fLen = null;
 let fHead = 0;
 let fCount = 0;
 let lastTs = 0;
@@ -113,7 +114,7 @@ function screen() {
   let s = v.name;
   if (v.name === 'home') {
     const it = v.items && v.items[v.sel];
-    s += ` · ${v.zone} · ${it ? (it.game ? it.game.name : it.type) : '-'}`;
+    s += ` · ${v.zone} · ${it ? (it.game ? 'game' : it.type) : '-'}`;
   } else if (v.name === 'settings' && v.cat) s += ` · ${v.cat.id}`;
   if (document.querySelector('.overlay.setup')) s += ' · setup';
   else if (document.querySelector('.overlay.qm')) s += ' · quick menu';
@@ -175,6 +176,7 @@ let tickTimer = 0;
 let sentUpTo = 0;
 
 function tick() {
+  errorCount = 0;
   const now = performance.now();
   const lens = sec.lens;
   if (lens.length) {
@@ -199,7 +201,7 @@ function tick() {
   sec = { from: now, lens: [], worst: 0 };
   // What happened since the last tick (small, frequent requests left out).
   for (const e of events) {
-    if (e.t <= sentUpTo) continue;
+    if (e.t <= sentUpTo || e.k === 'error') continue;
     if ((e.k === 'ipc' && e.ms < 4) || (e.k === 'msg' && e.ms < 2)) continue;
     outbox.push({ ...e, type: 'event', page });
   }
@@ -250,14 +252,38 @@ function observe(type, opts, fn) {
   } catch {}
 }
 
+// Resource paths may contain game names, account names, tokens or local paths.
 const short = (url) => {
-  const s = String(url || '');
-  const q = s
-    .replace(/^https?:\/\/app\.localhost\//, '')
-    .replace(/^https:\/\/([a-z]+)\.ps5launcher\.example\//, '$1/')
-    .replace(/^app:\/\//, '');
-  return q.length > 120 ? `${q.slice(0, 60)}…${q.slice(-50)}` : q;
+  const clean = String(url || '').split(/[?#]/)[0];
+  return clean.match(/\/js\/(?:[\w-]+\/)*([\w-]+\.js)$/)?.[1] ||
+    clean.match(/\.(png|jpe?g|webp|svg|avif|gif|mp4|wav|ogg|woff2?|css)$/i)?.[1] || 'resource';
 };
+
+export function describeError(error) {
+  // Retain call locations, never free-form messages, source lines or arguments.
+  const category = /^(Type|Range|Reference|Syntax|URI|Eval|Aggregate)?Error$/.test(error?.name) ? error.name : 'Error';
+  const stack = String(error?.stack || '').split('\n').slice(1, 13)
+    .map(line => line.match(/\/js\/(?:[\w-]+\/)*([\w-]+\.js:\d+:\d+)/)?.[1]).filter(Boolean);
+  return { category, stack };
+}
+
+let errorCount = 0;
+function recordError(operation, data = {}) {
+  if (!active || ++errorCount > 32) return;
+  const entry = ev('error', { operation, ...data });
+  // Persist promptly in case the webview is about to disappear.
+  api.debugRecord?.([{ ...entry, type: 'error', page }]).catch(() => {});
+}
+function onError(e) {
+  if (e.target && e.target !== window) {
+    recordError('resource', { tag: e.target.tagName, code: e.target.error?.code });
+  } else {
+    recordError('javascript', { ...describeError(e.error), file: short(e.filename), line: e.lineno, column: e.colno });
+  }
+}
+const onRejection = e => recordError('promise', describeError(e.reason));
+const onContextLost = e => recordError(e.type);
+
 
 function startObservers() {
   observe('long-animation-frame', {}, (e) => {
@@ -277,7 +303,6 @@ function startObservers() {
         .map((s) => ({
           ms: r2(s.duration),
           type: s.invokerType,
-          inv: s.invoker,
           fn: s.sourceFunctionName || '',
           src: `${short(s.sourceURL).split('/').pop()}:${s.sourceCharPosition}`,
           forced: s.forcedStyleAndLayoutDuration ? r2(s.forcedStyleAndLayoutDuration) : 0,
@@ -343,53 +368,70 @@ function taps(on) {
       : null
   );
   setMarkTap(on ? (src) => report(src) : null);
-  setProbe(on ? (kind, data) => ev('probe', { p: kind, ...data }) : null);
+  setProbe(on ? (kind, data) => {
+    if (kind.endsWith('Failure')) recordError(kind, data);
+    else ev('probe', { p: kind, ...data });
+  } : null);
   window.__ipcTap = on ? (ch, t0, ok) => ev('ipc', { ch, ms: r2(performance.now() - t0), ok }) : undefined;
   window.__evTap = on ? (ch, t0) => ev('msg', { ch, ms: r2(performance.now() - t0) }) : undefined;
   const fn = on ? 'addEventListener' : 'removeEventListener';
   document[fn]('visibilitychange', onVis);
   window[fn]('focus', onFocus);
   window[fn]('blur', onBlur);
+  window[fn]('error', onError, true);
+  window[fn]('unhandledrejection', onRejection);
+  window[fn]('contextlost', onContextLost, true);
+  window[fn]('webglcontextlost', onContextLost, true);
 }
 
 /* ---------------- Reports ---------------- */
 
-let lastReport = 0;
+let lastReport = -Infinity;
+let saving = false;
 
-async function report(src) {
-  if (!active || !api.debugReport) return;
+export async function exportReport(recover = false) {
+  return report('settings', recover);
+}
+
+async function report(src, recover = false) {
+  if (!active || !api.debugReport || saving) return;
   const now = performance.now();
-  if (now - lastReport < 3000) return;
+  if (src !== 'settings' && now - lastReport < 3000) return;
   lastReport = now;
-  const from = wall(now) - KEEP_MS;
-  const frames = [];
-  for (let i = Math.min(fCount, FN); i >= 1; i--) {
-    const j = (fHead - i + FN) % FN;
-    const t = wall(fAt[j]);
-    if (t >= from) frames.push([t, r2(fLen[j])]);
-  }
-  const dump = {
-    reason: src,
-    page,
-    t: wall(now),
-    screen: screen(),
-    vsync: r2(vsync),
-    limit: r2(limit()),
-    frames,
-    loaf: loafs.slice(),
-    events: events.slice(),
-    ticks: ticks.slice(),
-    heapMB: heapMB(),
-    nodes: document.getElementsByTagName('*').length,
-    size: { w: innerWidth, h: innerHeight, dpr: devicePixelRatio },
-  };
+  saving = true;
   try {
-    const r = await api.debugReport(dump);
-    const name = r && r.file ? String(r.file).split(/[\\/]/).pop() : '';
-    pushNotification({ title: 'Debug report saved', body: name + (r && r.trace ? ' + trace' : ''), icon: 'info', kind: 'system', template: 'A' });
+    const from = wall(now) - KEEP_MS;
+    const frames = [];
+    for (let i = Math.min(fCount, FN); i >= 1; i--) {
+      const j = (fHead - i + FN) % FN;
+      const t = wall(fAt[j]);
+      if (t >= from) frames.push([t, r2(fLen[j])]);
+    }
+    const dump = {
+      reason: src,
+      page,
+      t: wall(now),
+      screen: screen(),
+      vsync: r2(vsync),
+      limit: r2(limit()),
+      frames,
+      loaf: loafs.slice(),
+      events: events.slice(),
+      ticks: ticks.slice(),
+      heapMB: heapMB(),
+      nodes: document.getElementsByTagName('*').length,
+      tiles: tileDiagnostics(),
+      pads: connectedPads().map(({ index, kind }) => ({ index, kind })),
+      size: { w: innerWidth, h: innerHeight, dpr: devicePixelRatio },
+    };
+    const r = recover ? await api.debugRecover() : await api.debugReport(dump);
+    const trace = r?.traceStatus && r.traceStatus !== 'off' ? ' · Trace ' + r.traceStatus : '';
+    const name = r.file.split(/[\\/]/).pop();
+    pushNotification({ title: name.endsWith('.zip') ? 'Diagnostic ZIP saved' : 'Debug report saved', body: name + trace, icon: 'info', kind: 'system', template: 'A' });
+    if (src === 'settings') await api.debugOpenFolder();
   } catch (e) {
     pushNotification({ title: 'Debug report not saved', body: String((e && e.message) || e), icon: 'info', kind: 'system', template: 'A' });
-  }
+  } finally { saving = false; }
 }
 
 /* ---------------- Performance overlay ---------------- */
@@ -454,6 +496,18 @@ function showHud(on) {
 
 function start() {
   active = true;
+  fAt = new Float64Array(FN);
+  fLen = new Float32Array(FN);
+  sec = { from: performance.now(), lens: [], worst: 0 };
+  errorCount = recentN = fHead = sentUpTo = 0;
+  lastReport = -Infinity;
+  if (page === 'main') {
+    api.debugState?.().then(s => {
+      if (active && s.recovery) pushNotification({ title: 'Previous debug session ended unexpectedly',
+        body: 'Open Settings → System → Debug → Recover Interrupted Session to save its last records.',
+        icon: 'info', kind: 'system', template: 'A' });
+    }).catch(() => {});
+  }
   since = performance.now();
   lastTs = 0;
   fCount = 0;
@@ -481,6 +535,12 @@ function stop() {
   if (dialogObserver) dialogObserver.disconnect();
   dialogObserver = null;
   taps(false);
+  if (router?.__debugWrapped) {
+    Object.assign(router, router.__debugWrapped);
+    delete router.__debugWrapped;
+  }
+  pendingInput = fAt = fLen = null;
+  sec.lens = [];
   events.length = loafs.length = ticks.length = outbox.length = 0;
   hitchQueue = [];
 }

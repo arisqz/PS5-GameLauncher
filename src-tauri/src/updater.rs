@@ -113,6 +113,15 @@ fn kind() -> Kind {
     *KIND.get_or_init(find_kind)
 }
 
+pub fn installation() -> &'static str {
+    match kind() {
+        Kind::Setup => "setup",
+        Kind::Portable => "portable",
+        Kind::None if cfg!(debug_assertions) => "development",
+        Kind::None => "unknown or read-only",
+    }
+}
+
 fn find_kind() -> Kind {
     if cfg!(debug_assertions) {
         return Kind::None;

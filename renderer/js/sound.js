@@ -33,7 +33,12 @@ let volume = 0.6;
 let graphRate = 0;
 function newContext() {
   const t0 = performance.now();
-  const c = makeContext();
+  let c;
+  try { c = makeContext(); }
+  catch (error) {
+    probe('audioInitFailure');
+    throw error;
+  }
   probe('audioContext', { ms: Math.round((performance.now() - t0) * 100) / 100, rate: c.sampleRate });
   return c;
 }
@@ -916,7 +921,10 @@ function themeVoice(th, offset, fadeIn) {
   src.connect(g).connect(th.out);
   const v = { el, src, g, th };
   th.voices.push(v);
-  el.addEventListener('error', () => dropVoice(v), { once: true });
+  el.addEventListener('error', () => {
+    probe('audioLoadFailure', { code: el.error?.code });
+    dropVoice(v);
+  }, { once: true });
   el.addEventListener(
     'loadedmetadata',
     () => {
@@ -924,7 +932,7 @@ function themeVoice(th, offset, fadeIn) {
       const end = Math.min(el.duration || THEME_MAX, THEME_MAX);
       const from = offset % end;
       if (from) el.currentTime = from;
-      el.play().catch(() => {});
+      el.play().catch(() => probe('audioPlayFailure'));
       const t = c.currentTime;
       g.gain.setValueAtTime(0, t);
       g.gain.linearRampToValueAtTime(1, t + Math.min(fadeIn, (end - from) / 4));

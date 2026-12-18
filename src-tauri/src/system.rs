@@ -177,6 +177,7 @@ impl SystemBridge {
                     }
                 };
                 if was_current {
+                    crate::debug::failure("helper", "process", "helper exited");
                     for (_, tx) in me.pending.lock().unwrap().drain() {
                         let _ = tx.send(Err("helper exited".into()));
                     }
@@ -208,6 +209,14 @@ impl SystemBridge {
     }
 
     pub async fn request(self: &Arc<Self>, cmd: &str, args: Value, timeout_ms: u64) -> Result<Value, String> {
+        let result = self.request_inner(cmd, args, timeout_ms).await;
+        if crate::debug::on() {
+            crate::debug::helper(cmd, &result);
+        }
+        result
+    }
+
+    async fn request_inner(self: &Arc<Self>, cmd: &str, args: Value, timeout_ms: u64) -> Result<Value, String> {
         if !self.available() {
             return Err("System helper is not available".into());
         }

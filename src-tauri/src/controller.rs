@@ -302,6 +302,19 @@ fn pad_config(app: &AppHandle) -> Value {
     json!({ "mode": mode_for(app, &g), "layouts": layouts })
 }
 
+pub fn diagnostic_layouts(app: &AppHandle) -> Value {
+    let game = controller_game(app).unwrap_or_default();
+    let all = setting(app, "padLayouts");
+    let id = game["id"].as_str();
+    let mut layouts = active_layouts(&all, id);
+    for family in ["ps", "xbox"] {
+        if layouts[family].is_object() {
+            layouts[family]["perGame"] = json!(id.is_some_and(|k| all["games"][k][family].is_object()));
+        }
+    }
+    json!({ "layouts": layouts, "realOverride": real_controller_game(app).is_some(), "requestedMode": mode_for(app, &game) })
+}
+
 #[test]
 fn controller_layouts_follow_game_and_physical_family() {
     let all = json!({
