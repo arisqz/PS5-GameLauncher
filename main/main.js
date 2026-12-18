@@ -90,6 +90,7 @@ const DEFAULT_SETTINGS = {
   controllerPassthrough: false,
   // What the DualSense is shown to games as: dualsense | dualshock4 | xbox360
   passthroughEmulation: 'dualsense',
+  padLayouts: {},
   // Polling rate games get from the virtual pad, in Hz (0 = the controller's own)
   padRateUsb: 0,
   padRateBt: 0,
@@ -583,7 +584,7 @@ function start() {
     if (overlay.visible) overlay.send('pad:action', { action: e.action, repeat: !!e.repeat, kind: e.kind });
     // With controller passthrough the launcher reads the real controller
     // through the helper too (the virtual one is muted while it is in front).
-    else if ((passthrough.enabled || passthrough.fallback || passthrough.starting) && win && win.isFocused() && !win.isMinimized()) win.webContents.send('pad:action', { action: e.action, repeat: !!e.repeat, kind: e.kind });
+    else if ((passthrough.enabled || passthrough.fallback || passthrough.starting) && win && win.isFocused() && !win.isMinimized()) win.webContents.send('pad:action', { action: e.action, repeat: !!e.repeat, kind: e.kind, analog: !!e.analog });
   });
   // The right stick (the pointer on the setup's SteamGridDB page), the same way.
   system.on('stick', (e) => {
@@ -631,25 +632,32 @@ function start() {
      Emulated Controller), else Settings › Controllers. A game being started
      counts already, so its controller is in place before it looks for one. */
   let launchingPad = null; // { id, until }
-  function emulationFor() {
-    const own = (g) => (g && ['dualsense', 'dualshock4', 'xbox360'].includes(g.padEmulation) ? g.padEmulation : null);
+  function controllerGame() {
     for (const r of monitor.list().sort((a, b) => b.since - a.since)) {
       const g = library.find(r.id);
-      if (g) return own(g) || settings.data.passthroughEmulation || 'dualsense';
+      if (g) return g;
     }
     if (launchingPad && Date.now() < launchingPad.until) {
-      const g = library.find(launchingPad.id);
-      if (own(g)) return own(g);
+      return library.find(launchingPad.id);
     }
-    return settings.data.passthroughEmulation || 'dualsense';
+  }
+  function emulationFor(g = controllerGame()) {
+    return g && ['dualsense', 'dualshock4', 'xbox360'].includes(g.padEmulation) ? g.padEmulation : settings.data.passthroughEmulation || 'dualsense';
+  }
+  function padConfig() {
+    const game = controllerGame() || null;
+    const all = settings.data.padLayouts || {};
+    const own = game && all.games?.[game.id];
+    return { mode: emulationFor(game), layouts: { ps: own?.ps || all.ps || null, xbox: own?.xbox || all.xbox || null } };
   }
   let appliedEmulation = null;
   function applyEmulation() {
-    const mode = emulationFor();
-    if (system.passthroughArgs) system.passthroughArgs = { ...system.passthroughArgs, mode };
-    if (!passthrough.enabled || mode === appliedEmulation) return;
-    appliedEmulation = mode;
-    system.request('passthroughConfig', { mode }).catch(() => {});
+    const config = padConfig();
+    if (system.passthroughArgs) Object.assign(system.passthroughArgs, config);
+    const key = JSON.stringify(config);
+    if (!passthrough.enabled || key === appliedEmulation) return;
+    appliedEmulation = key;
+    system.request('passthroughConfig', config).catch(() => {});
   }
 
   let passthroughWant = null;
@@ -661,12 +669,14 @@ function start() {
       return passthrough.state;
     }
     passthroughWant = want;
-    const args = { value: want, mode: emulationFor(), rateUsb: Number(settings.data.padRateUsb) || 0, rateBt: Number(settings.data.padRateBt) || 0 };
-    appliedEmulation = args.mode;
+    const config = padConfig();
+    const args = { value: want, ...config, rateUsb: Number(settings.data.padRateUsb) || 0, rateBt: Number(settings.data.padRateBt) || 0 };
+    appliedEmulation = JSON.stringify(config);
     system.passthroughArgs = want ? args : null;
     let st = await system.request('passthrough', args, 15000).catch((err) => ({ enabled: false, error: err.message }));
     if (real) st = { ...st, realGame: real.name };
     passthrough.enabled = !!(st && st.enabled);
+    if (passthrough.enabled) applyEmulation();
     passthrough.state = st;
     passthrough.starting = false;
     system.keepPadForward(passthrough.enabled || passthrough.fallback);
@@ -960,7 +970,7 @@ function start() {
       applyCaptureButton();
     }
     if ('controllerPassthrough' in patch) applyPassthrough();
-    else if ('passthroughEmulation' in patch) applyEmulation();
+    else if ('passthroughEmulation' in patch || 'padLayouts' in patch) applyEmulation();
     if ('padRateUsb' in patch || 'padRateBt' in patch) {
       const rate = { usb: Number(s.padRateUsb) || 0, bt: Number(s.padRateBt) || 0 };
       if (system.passthroughArgs) Object.assign(system.passthroughArgs, { rateUsb: rate.usb, rateBt: rate.bt });
@@ -1376,6 +1386,7 @@ function start() {
   });
   // live: straight from the helper (its output counters), not the last state it announced.
   ipcMain.handle('passthrough:status', (_e, live) => (!live && passthrough.state) || system.request('passthroughStatus', {}, 3000).catch(() => null));
+  ipcMain.handle('pad:preview', (_e, family, layouts) => system.request('padPreview', { family, layouts }, 1500).catch(() => null));
   // The PS5's menu haptics on the DualSense pressed last ({ name, pcm?, gain? }; see renderer/js/haptics.js).
   ipcMain.handle('pad:haptic', (_e, a) => system.request('padHaptic', a || {}, 3000).catch(() => null));
 

@@ -266,6 +266,77 @@ test('an early exit dismisses Starting and allows a retry that resumes an existi
   assert.equal(watchers.size, 0);
 });
 
+test('controller editor keeps game and family layouts independent and enforces valid slider ranges', async t => {
+  const { layoutSection } = await import('../renderer/js/views/padLayout.js');
+  const { state } = await import('../renderer/js/state.js');
+  const { games, settings } = state;
+  const old = window.api.setSettings;
+  t.after(() => { Object.assign(state, { games, settings }); window.api.setSettings = old; });
+  state.settings = {};
+  state.games = [{ id: 'one', name: 'First' }, { id: 'two', name: 'Second' }];
+  window.api.setSettings = async patch => ({ ...state.settings, ...patch });
+  const editor = layoutSection({}, () => null);
+  const row = label => editor.items().find(r => r?.label === label);
+  assert.equal(row('Test Layout'), undefined);
+  await row('Cross').set('b');
+  await row('Game').set('one');
+  assert.equal(row('Cross').get(), 'b');
+  await row('Edit').set('left');
+  row('Inner Dead Zone').preview(10);
+  assert.equal(row('Inner Dead Zone').get(), 0, 'preview does not save intermediate slider positions');
+  await row('Inner Dead Zone').set(15);
+  await row('Anti-Dead Zone Buffer').set(20);
+  assert.equal(row('Outer Dead Zone').min, 21);
+  await row('Outer Dead Zone').set(90);
+  assert.equal(row('Inner Dead Zone').max, 89);
+  await row('Stick Response Curve').set('custom');
+  await row('Curve Exponent').set(150);
+  await row('Controller').set('xbox');
+  assert.equal(row('Inner Dead Zone').get(), 0);
+  await row('Edit').set('buttons');
+  await row('A').set('x');
+  await row('Edit').set('rt');
+  await row('Soft Pull').set('a');
+  await row('Game').set('two');
+  assert.equal(row('Soft Pull').get(), 'off');
+  const all = state.settings.padLayouts;
+  assert.deepEqual(all.ps, { buttons: { a: 'b' } });
+  assert.equal(all.games.one.ps.left.power, 150);
+  assert.equal(all.games.one.ps.buttons.a, 'b');
+  assert.equal(all.games.one.xbox.buttons.a, 'x');
+  assert.equal(all.games.one.xbox.rt.soft, 'a');
+  assert.equal(all.games.two, undefined);
+});
+
+test('tester shows the physical dead zone, buffer and automatic bypass', async () => {
+  const { stickZone } = await import('../renderer/js/views/padTest.js');
+  const raw = { shape: 'raw', inner: 0, outer: 100 };
+  assert.deepEqual(stickZone(), raw);
+  assert.deepEqual(stickZone({ shape: 'square', inner: 12, outer: 75 }, true), raw);
+  assert.deepEqual(stickZone({ shape: 'auto', curve: 'custom', power: 100 }), raw);
+  assert.deepEqual(stickZone({ inner: 9, buffer: 16 }), { shape: 'circle', inner: 16, outer: 100 });
+  for (const shape of ['square', 'circle', 'cross']) {
+    assert.deepEqual(stickZone({ shape, inner: 12, outer: 95 }), { shape, inner: 12, outer: 95 });
+  }
+});
+
+test('packed tester models cover all assignable physical controls', async () => {
+  const { readFile } = await import('node:fs/promises');
+  for (const name of ['dualsense', 'xbox']) {
+    const b = await readFile(new URL('../renderer/assets/controllers/' + name + '.bin', import.meta.url));
+    const count = b.readUInt32LE(0);
+    const controls = new Set();
+    for (let i = 0; i < count; i++) controls.add(b[4 + 16 * i + 9]);
+    for (let id = 1; id <= 17; id++) {
+      if (name === 'xbox' && id === 15) continue; // no touchpad
+      assert.ok(controls.has(id), name + ' missing control ' + id);
+    }
+    const indices = b.subarray(4 + 16 * count);
+    assert.equal(indices.length % 12, 0);
+    for (let i = 0; i < indices.length; i += 4) assert.ok(indices.readUInt32LE(i) < count);
+  }
+});
+
 test('Night Light waits for Windows, coalesces presses and ignores stale refreshes', async () => {
   const { sys, loadNightLight, setNightLight } = await import('../renderer/js/system.js');
   window.api.getNightLight = async () => ({ available: true, on: true });

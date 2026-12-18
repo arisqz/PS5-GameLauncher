@@ -51,6 +51,7 @@ contextBridge.exposeInMainWorld('api', {
   overlayToggle: invoke('overlay:toggle'),
   popupInGame: invoke('notify:popup'),
   passthroughStatus: invoke('passthrough:status'),
+  padPreview: invoke('pad:preview'),
   dualsenseInfo: invoke('dualsense:info'),
   storageInfo: invoke('storage:info'),
   storageDelete: invoke('storage:delete'),

@@ -633,13 +633,12 @@ pub fn describe_pads(raw: &Value) -> Value {
 
 /// The GUID the emulator sees for a controller. pass: controller passthrough
 /// is on for the game (its emulation), so the emulator gets the launcher's
-/// virtual pad instead (DualSense pads become the chosen kind, Xbox-style ones
-/// an Xbox 360 pad).
+/// virtual pad instead. XInput sources support Xbox 360 and DualShock 4 output.
 pub fn eden_guid(p: &Value, pass: Option<&str>) -> String {
     let pid = n(&p["pid"]) as u16;
     let dual_sense = p["kind"] == "ps" && (pid == 0x0ce6 || pid == 0x0df2);
     if pass.is_some() && p["kind"] == "xinput" {
-        return sdl_guid(virtual_pad("xbox360"));
+        return sdl_guid(virtual_pad(if pass == Some("dualshock4") { "dualshock4" } else { "xbox360" }));
     }
     if let (Some(emulation), true) = (pass, dual_sense) {
         let kind = if emulation == "dualsense" && pid == 0x0df2 { "dualsenseedge" } else { emulation };
@@ -651,6 +650,16 @@ pub fn eden_guid(p: &Value, pass: Option<&str>) -> String {
         return sdl_guid(Guid { bus: 3, vid, pid, version, driver: b'x', data: if sub == 0 { 1 } else { sub } });
     }
     sdl_guid(Guid { bus: if p["bus"] == "bluetooth" { 5 } else { 3 }, vid, pid, version, driver: b'h', data: 0 })
+}
+
+#[test]
+fn xbox_virtual_output_follows_emulation() {
+    let xbox = json!({"kind":"xinput", "vid":0x3537, "pid":0x105f});
+    assert_eq!(eden_guid(&xbox, Some("dualshock4")), sdl_guid(virtual_pad("dualshock4")));
+    for mode in ["dualsense", "xbox360"] {
+        assert_eq!(eden_guid(&xbox, Some(mode)), sdl_guid(virtual_pad("xbox360")));
+    }
+    assert_ne!(eden_guid(&xbox, None), sdl_guid(virtual_pad("dualshock4")));
 }
 
 /// A player's controls, as yuzu sets them up for a gamepad (Nintendo layout: A is the right-hand button).

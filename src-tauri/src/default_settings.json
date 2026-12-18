@@ -49,6 +49,7 @@
   "setupDone": false,
   "controllerPassthrough": false,
   "passthroughEmulation": "dualsense",
+  "padLayouts": {},
   "padRateUsb": 0,
   "padRateBt": 0,
   "font": "sst",

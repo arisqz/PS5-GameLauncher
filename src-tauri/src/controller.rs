@@ -29,7 +29,7 @@ pub struct ControllerState {
     pub starting: AtomicBool,
     want: Mutex<Option<bool>>,
     last_mute: Mutex<Option<bool>>,
-    applied_emulation: Mutex<Option<String>>,
+    applied_emulation: Mutex<Option<Value>>,
     launching_pad: Mutex<Option<(String, i64)>>,
     last_guide: AtomicI64,
     last_share: AtomicI64,
@@ -58,7 +58,7 @@ pub fn on_helper_event(app: &AppHandle, event: &str, msg: Value) {
         }
         "pad" => {
             let Some(action) = msg.get("action").filter(|a| truthy(a)) else { return };
-            let payload = json!({ "action": action, "repeat": truthy(&msg["repeat"]), "kind": msg["kind"], "hd": truthy(&msg["hd"]) });
+            let payload = json!({ "action": action, "repeat": truthy(&msg["repeat"]), "kind": msg["kind"], "hd": truthy(&msg["hd"]), "analog": truthy(&msg["analog"]) });
             // (Its window going, playing the wave back to Home: the launcher's.)
             if overlay::visible(app) && !overlay::leaving(app) {
                 send_to(app, "overlay", "pad:action", payload);
@@ -79,8 +79,54 @@ pub fn on_helper_event(app: &AppHandle, event: &str, msg: Value) {
             }
         }
         "passthrough" => {
-            *launcher(app).controller.state.lock().unwrap() = msg["state"].clone();
-            send(app, "passthrough:state", msg["state"].clone());
+            let next = msg["state"].clone();
+            let prev = {
+                let l = launcher(app);
+                let mut g = l.controller.state.lock().unwrap();
+                let old = g.clone();
+                *g = next.clone();
+                old
+            };
+            let prev_slot = prev["xboxSlot"].as_i64().unwrap_or(-1);
+            let next_slot = next["xboxSlot"].as_i64().unwrap_or(-1);
+            let prev_reclaim = truthy(&prev["xboxReclaiming"]);
+            let next_reclaim = truthy(&next["xboxReclaiming"]);
+            let is_x360 = next["xboxOutput"].as_str() == Some("xbox360");
+            if !prev_reclaim && next_reclaim && prev_slot != 0 {
+                send(
+                    app,
+                    "notify",
+                    json!({
+                        "title": "Player 1 slot reserved",
+                        "body": "Reconnect your Xbox controller now to bind it to Player 1.",
+                        "icon": "gamepad",
+                        "kind": "controller"
+                    }),
+                );
+            } else if is_x360 && next_slot > 0 && prev_slot <= 0 {
+                send(
+                    app,
+                    "notify",
+                    json!({
+                        "title": format!("Virtual Xbox controller is in Player {}", next_slot + 1),
+                        "body": "Unplug and reconnect your Xbox controller once to move it to Player 1, or switch Virtual Controller to DualShock 4.",
+                        "icon": "gamepad",
+                        "kind": "controller"
+                    }),
+                );
+            } else if is_x360 && next_slot == 0 && (prev_slot > 0 || prev_reclaim) {
+                send(
+                    app,
+                    "notify",
+                    json!({
+                        "title": "Virtual Xbox controller is now Player 1",
+                        "body": "Ready for games with Xbox prompts and custom layouts.",
+                        "icon": "gamepad",
+                        "kind": "controller"
+                    }),
+                );
+            }
+            send(app, "passthrough:state", next);
         }
         // DualSense info for Settings › Accessories and the quick menu's battery.
         "dualsense" => {
@@ -217,26 +263,57 @@ fn real_controller_game(app: &AppHandle) -> Option<Value> {
 /// What the virtual controller is: the running game's own choice (Options ›
 /// Emulated Controller), else Settings › Controllers. A game being started
 /// counts already, so its controller is in place before it looks for one.
-pub fn emulation_for(app: &AppHandle) -> String {
-    let own = |g: &Value| g["padEmulation"].as_str().filter(|m| ["dualsense", "dualshock4", "xbox360"].contains(m)).map(str::to_string);
-    let fallback = || setting(app, "passthroughEmulation").as_str().filter(|s| !s.is_empty()).unwrap_or("dualsense").to_string();
+fn controller_game(app: &AppHandle) -> Option<Value> {
     let l = launcher(app);
     let mut running: Vec<(String, i64)> = l.monitor.list().as_array().map(|a| a.iter().map(|r| (r["id"].as_str().unwrap_or("").to_string(), r["since"].as_i64().unwrap_or(0))).collect()).unwrap_or_default();
     running.sort_by_key(|(_, since)| -since);
     for (id, _) in running {
         if let Some(g) = library::find(app, &id) {
-            return own(&g).unwrap_or_else(fallback);
+            return Some(g);
         }
     }
     let launching = l.controller.launching_pad.lock().unwrap().clone();
     if let Some((id, until)) = launching {
         if now_ms() < until {
-            if let Some(m) = library::find(app, &id).and_then(|g| own(&g)) {
-                return m;
-            }
+            return library::find(app, &id);
         }
     }
-    fallback()
+    None
+}
+
+fn mode_for(app: &AppHandle, game: &Value) -> String {
+    game["padEmulation"].as_str().filter(|m| ["dualsense", "dualshock4", "xbox360"].contains(m)).map(str::to_string)
+        .unwrap_or_else(|| setting(app, "passthroughEmulation").as_str().filter(|s| !s.is_empty()).unwrap_or("dualsense").to_string())
+}
+
+pub fn emulation_for(app: &AppHandle) -> String {
+    mode_for(app, &controller_game(app).unwrap_or_default())
+}
+
+fn active_layouts(all: &Value, id: Option<&str>) -> Value {
+    let game = id.and_then(|key| all["games"].get(key));
+    let family = |key: &str| game.and_then(|g| g.get(key)).filter(|v| v.is_object()).unwrap_or(&all[key]);
+    json!({ "ps": family("ps"), "xbox": family("xbox") })
+}
+
+fn pad_config(app: &AppHandle) -> Value {
+    let g = controller_game(app).unwrap_or_default();
+    let layouts = active_layouts(&setting(app, "padLayouts"), g["id"].as_str());
+    json!({ "mode": mode_for(app, &g), "layouts": layouts })
+}
+
+#[test]
+fn controller_layouts_follow_game_and_physical_family() {
+    let all = json!({
+        "ps": { "left": { "inner": 3 } },
+        "xbox": { "left": { "inner": 6 } },
+        "games": { "a": { "ps": { "disabled": true } }, "b": { "xbox": {} } }
+    });
+    let defaults = active_layouts(&all, None);
+    assert_eq!(defaults, active_layouts(&all, Some("other")));
+    assert_eq!(active_layouts(&all, Some("a")), json!({"ps":{"disabled":true}, "xbox":all["xbox"]}));
+    assert_eq!(active_layouts(&all, Some("b")), json!({"ps":all["ps"], "xbox":{}}));
+    assert_eq!(active_layouts(&Value::Null, Some("a")), json!({"ps":null,"xbox":null}));
 }
 
 /// A game is being started: its controller choice counts for 90 s.
@@ -257,23 +334,24 @@ pub fn clear_launching(app: &AppHandle, id: &str) {
 
 pub fn apply_emulation(app: &AppHandle) {
     let l = launcher(app);
-    let mode = emulation_for(app);
+    let config = pad_config(app);
     if let Some(a) = l.system.passthrough_args.lock().unwrap().as_mut() {
-        a["mode"] = json!(mode);
+        a["mode"] = config["mode"].clone();
+        a["layouts"] = config["layouts"].clone();
     }
     if !l.controller.enabled.load(Ordering::SeqCst) {
         return;
     }
     {
         let mut applied = l.controller.applied_emulation.lock().unwrap();
-        if applied.as_deref() == Some(mode.as_str()) {
+        if applied.as_ref() == Some(&config) {
             return;
         }
-        *applied = Some(mode.clone());
+        *applied = Some(config.clone());
     }
     let sys = l.system.clone();
     tauri::async_runtime::spawn(async move {
-        let _ = sys.request("passthroughConfig", json!({ "mode": mode }), 8000).await;
+        let _ = sys.request("passthroughConfig", config, 8000).await;
     });
 }
 
@@ -306,8 +384,9 @@ pub async fn apply_passthrough(app: &AppHandle, force: bool) -> Value {
         *prev = Some(want);
     }
     let rate = |k: &str| crate::util::num(&setting(app, k)) as i64;
-    let args = json!({ "value": want, "mode": emulation_for(app), "rateUsb": rate("padRateUsb"), "rateBt": rate("padRateBt"), "gain": vibration_gain(app) });
-    *l.controller.applied_emulation.lock().unwrap() = args["mode"].as_str().map(str::to_string);
+    let config = pad_config(app);
+    let args = json!({ "value": want, "mode": config["mode"], "layouts": config["layouts"], "rateUsb": rate("padRateUsb"), "rateBt": rate("padRateBt"), "gain": vibration_gain(app) });
+    *l.controller.applied_emulation.lock().unwrap() = Some(config);
     *l.system.passthrough_args.lock().unwrap() = want.then(|| args.clone());
     let mut st = l.system.request("passthrough", args, 15000).await.unwrap_or_else(|e| json!({ "enabled": false, "error": e }));
     if let Some(g) = real {
@@ -317,6 +396,7 @@ pub async fn apply_passthrough(app: &AppHandle, force: bool) -> Value {
     }
     let enabled = truthy(&st["enabled"]);
     l.controller.enabled.store(enabled, Ordering::SeqCst);
+    if enabled { apply_emulation(app); }
     *l.controller.state.lock().unwrap() = st.clone();
     l.controller.starting.store(false, Ordering::SeqCst);
     l.system.keep_pad_forward(enabled || l.controller.fallback.load(Ordering::SeqCst)).await;
@@ -503,10 +583,13 @@ pub async fn prepare_emu_launch(app: &AppHandle, g: &Value) -> Result<Option<Str
     let pads = emulators::describe_pads(&l.system.request("gamepads", json!({}), 4000).await.unwrap_or(json!([])));
     let pads = pads.as_array().cloned().unwrap_or_default();
     let pass = (truthy(&setting(app, "controllerPassthrough")) && l.controller.enabled.load(Ordering::SeqCst) && g["controllerMode"] != "real").then(|| emulation_for(app));
-    // How the emulator sees each connected pad: with passthrough, Xbox-style pads (and
-    // DualSense pads emulated as an Xbox 360 pad) are the launcher's virtual XInput pads.
+    // A DualShock 4 output uses HID even for a physical XInput controller.
     let seat_of = |i: usize| -> emus::Seat {
-        let is_x = |p: &Value| p["kind"] != "ps" || pass.as_deref() == Some("xbox360");
+        let is_x = |p: &Value| match pass.as_deref() {
+            Some("dualshock4") => false,
+            Some("xbox360") => true,
+            _ => p["kind"] != "ps",
+        };
         let ps_kind = |p: &Value| -> &'static str {
             match pass.as_deref() {
                 Some("dualshock4") => "dualshock4",

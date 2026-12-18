@@ -7,6 +7,60 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.0.2': {
+    from: '2.0.1',
+    summary: [
+      ['Full Controller Layout Editor', 'Remap buttons, sticks, square/cross dead zones, response curves and triggers per game for DualSense & Xbox.'],
+      ['PC Game Pass in the Store', 'Browse & download PC Game Pass games directly through the Microsoft Store with zero sign-in required.'],
+      ['Social & Quick Menu Overhaul', 'Unified light-mat Social tab, smoother Steam Friends scrolling and inline PS5 sliders for Discord volumes.'],
+      ['Xbox & Store Reliability', 'Bundle downloads, stuck-queue dependency detection, QR Device Code sign-in and Player 1 slot reclaim.'],
+    ],
+    sections: [
+      {
+        id: 'highlights',
+        icon: 'sparkle',
+        title: 'Highlights',
+        items: [
+          ['Controller Layout Editor', 'Full button remapping, stick dead zones (Circle, Cross, Square), anti-dead zone, custom response curves, outer-ring commands and trigger thresholds — configurable globally or per game for both DualSense and Xbox controllers, with a live visual tester.'],
+          ['Zero-Login PC Game Pass Store', 'Browse Most Popular, Recently Added, Leaving Soon, Coming Soon and All PC Game Pass titles directly in the Store tab (and Store Search) and download them straight through Windows’ Microsoft Store service without signing in.'],
+          ['Social & Discord Quick Menu Overhaul', 'Unified the Social tab with the Quick Menu’s PS5 light-mat panel, smoothed Steam Friends scrolling, aligned focus rings, animated Search Friends transitions and replaced Discord volume pop-ups with inline PS5 sliders.'],
+          ['What’s New in Explore', 'The Explore What’s New card now summarizes the latest release and opens the full interactive patch notes viewer.'],
+        ],
+      },
+      {
+        id: 'controllers',
+        icon: 'fAccessories',
+        title: 'Controllers & Passthrough',
+        items: [
+          ['Xbox Virtual DualShock 4 & Slot 1 Reclaim', 'Xbox / XInput controllers can now output as virtual DualShock 4 (great for games that need HID or ignore secondary XInput slots) or reclaim Player 1 (Slot 1) cleanly on reconnect, with newly enumerated HID children automatically hidden by HidHide.'],
+          ['Live Layout Preview', 'Preview physical vs. remapped stick travel, dead zone shapes and trigger pulls in real time under Settings › Accessories › Controller Layout.'],
+          ['Clean Menu Unmute', 'Sticks mapped to commands and customized trigger thresholds now suppress held inputs cleanly when closing the Quick Menu.'],
+        ],
+      },
+      {
+        id: 'xbox',
+        icon: 'download',
+        title: 'Xbox & PC Game Pass',
+        items: [
+          ['Direct Store Bundle Expansion', 'Microsoft Store bundles (like Minecraft: Java & Bedrock Edition) are now expanded into their installable PC packages automatically instead of failing.'],
+          ['Stuck-Queue & License Detection', 'Pre-checks Store install eligibility and detects installs stuck behind failed Windows dependencies so you get clear feedback instead of waiting forever.'],
+          ['Controller-Friendly QR Sign-In', 'Optional Xbox Live sign-in now supports OAuth Device Code flow with an offline QR code and short code for phone approval.'],
+        ],
+      },
+      {
+        id: 'fixes',
+        icon: 'check',
+        title: 'UI, Artwork & Fixes',
+        items: [
+          ['Refreshed Store & Explore Tiles', 'Matched Home’s Store and Explore tiles to Game Library’s translucent PS5 tile style with a redesigned Store bag emblem.'],
+          ['No Cold-Boot Audio Overlap', 'Equipping built-in PS5 or 30th Anniversary sound packs no longer overlaps cold-boot audio during manual launches.'],
+          ['Screen Quick Menu Alignment', 'Aligned the Night Light toggle’s height and focus bar with Full Screen and the other Screen controls.'],
+          ['Smarter SteamGridDB Caching', 'Cached SteamGridDB proxy metadata locally (7-day TTL) so bulk artwork refreshes are faster and lighter on requests.'],
+          ['License & Attribution', 'Updated to AGPL-3.0-only with SPDX headers across the codebase and added Community links in Settings › About.'],
+        ],
+      },
+    ],
+  },
   '2.0.1': {
     from: '2.0.0',
     summary: [

@@ -2297,6 +2297,15 @@ export class QuickMenu {
         run: settings,
       }))
     );
+    rows.push({
+      icon: 'sliders',
+      label: 'Controller Layout',
+      run: () => {
+        const game = currentGame();
+        this.close();
+        this.router.open('settings', { category: 'accessories', section: 'Controller Layout', layoutGame: game?.id || '' });
+      },
+    });
     // Controller passthrough: what games see the DualSense as. In a game that
     // has its own choice (Options › Emulated Controller) that one shows, and
     // changing it here changes it for that game.

@@ -379,7 +379,7 @@ async fn scan_inner(app: &AppHandle, silent: bool) -> Value {
 
     let pending: Vec<String> = games(app).iter().filter(|g| matches!(s(g, "metaStatus"), "pending" | "error")).map(|g| s(g, "id").to_string()).collect();
     if !pending.is_empty() {
-        fetch_metadata(app, pending, false).await;
+        fetch_metadata(app, pending, ArtRefresh::Pending).await;
     }
 
     progress(app, json!({ "active": false }));
@@ -592,7 +592,7 @@ pub async fn import_paths(app: &AppHandle, paths: Vec<String>) -> usize {
     }
     if !added.is_empty() {
         let ids = added.iter().map(|g| s(g, "id").to_string()).collect();
-        fetch_metadata(app, ids, false).await;
+        fetch_metadata(app, ids, ArtRefresh::Pending).await;
         let names: Vec<String> = added.iter().map(|g| find(app, s(g, "id")).map(|g| s(&g, "name").to_string()).unwrap_or_else(|| s(g, "name").to_string())).collect();
         let title = if added.len() == 1 { "Game added".to_string() } else { format!("{} games added", added.len()) };
         notify(app, &title, &names.join(", "), "library");
@@ -607,10 +607,17 @@ pub async fn import_paths(app: &AppHandle, paths: Vec<String>) -> usize {
 /// At startup without a rescan: games still waiting for their artwork.
 pub async fn fetch_pending(app: &AppHandle) {
     let pending: Vec<String> = with_games(app, |list| list.iter().filter(|g| s(g, "metaStatus") == "pending").map(|g| s(g, "id").to_string()).collect());
-    fetch_metadata(app, pending, false).await;
+    fetch_metadata(app, pending, ArtRefresh::Pending).await;
 }
 
-pub async fn fetch_metadata(app: &AppHandle, ids: Vec<String>, force: bool) {
+#[derive(Clone, Copy, PartialEq)]
+pub enum ArtRefresh {
+    Pending,
+    All,
+    One,
+}
+
+pub async fn fetch_metadata(app: &AppHandle, ids: Vec<String>, refresh: ArtRefresh) {
     // Deduplicate against any in-flight metadata fetch for the same game IDs.
     let ids: Vec<String> = {
         let l = launcher(app);
@@ -686,7 +693,7 @@ pub async fn fetch_metadata(app: &AppHandle, ids: Vec<String>, force: bool) {
             let label = format!("Downloading artwork · {}", s(&g, "name"));
             progress(&app, json!({ "active": true, "label": label, "current": done.load(Ordering::SeqCst), "total": total }));
             let item = items.get(&crate::util::js_str(&g["steamAppId"]));
-            if !fetch_art_for(&app, &g, item, force, &settings).await {
+            if !fetch_art_for(&app, &g, item, refresh, &settings).await {
                 with_game(&app, &id, |g| {
                     g.insert("metaStatus".into(), json!("error"));
                 });
@@ -702,13 +709,13 @@ pub async fn fetch_metadata(app: &AppHandle, ids: Vec<String>, force: bool) {
     progress(app, json!({ "active": false }));
 }
 
-async fn fetch_art_for(app: &AppHandle, g: &Value, item: Option<&Value>, force: bool, settings: &Value) -> bool {
+async fn fetch_art_for(app: &AppHandle, g: &Value, item: Option<&Value>, refresh: ArtRefresh, settings: &Value) -> bool {
     let id = s(g, "id").to_string();
     let dir = art_path(app, &id);
     if tokio::fs::create_dir_all(&dir).await.is_err() {
         return false;
     }
-    if force {
+    if refresh != ArtRefresh::Pending {
         if let Ok(mut rd) = tokio::fs::read_dir(&dir).await {
             while let Ok(Some(e)) = rd.next_entry().await {
                 if !e.file_name().to_string_lossy().starts_with("custom-") {
@@ -735,7 +742,7 @@ async fn fetch_art_for(app: &AppHandle, g: &Value, item: Option<&Value>, force: 
     let nin_art = nin.as_ref().map(emulators::nintendo_candidates);
     let sg_access = sgdb::access(settings["sgdbKey"].as_str().unwrap_or(""));
     let sg = match &sg_access {
-        Some(access) => metadata::sgdb_candidates(access, (!appid.is_empty()).then_some(appid.as_str()), s(g, "name")).await,
+        Some(access) => metadata::sgdb_candidates(access, (!appid.is_empty()).then_some(appid.as_str()), s(g, "name"), &launcher(app).dirs.data, refresh == ArtRefresh::One).await,
         None => None,
     };
     let prefer_sg = settings["artSource"] == "sgdb";
@@ -927,7 +934,7 @@ pub async fn set_match(app: &AppHandle, id: &str, appid: Option<String>) -> Valu
     if found.is_none() {
         return Value::Null;
     }
-    fetch_metadata(app, vec![id.to_string()], true).await;
+    fetch_metadata(app, vec![id.to_string()], ArtRefresh::One).await;
     find(app, id).unwrap_or(Value::Null)
 }
 
@@ -936,7 +943,7 @@ pub async fn set_steamgriddb_art(app: &AppHandle, id: &str, kind: &str, artwork_
         return Err("This game is no longer in your library.".into());
     }
     let key = launcher(app).settings.lock().unwrap().data["sgdbKey"].as_str().unwrap_or("").to_string();
-    let url = sgdb::artwork(&key, kind, artwork_id).await?;
+    let url = sgdb::artwork(app, &key, kind, artwork_id).await?;
     let dir = art_path(app, id);
     let _ = tokio::fs::create_dir_all(&dir).await;
     let Some(name) = metadata::download(&[url], &dir.join(format!("custom-{kind}-{}", now_ms()))).await else {

@@ -290,14 +290,18 @@ namespace PS5GameLauncher
                 case "padInfo": return Pad.Info();
                 case "passthroughRate": return Passthrough.SetRate(Int(req, "usb", 0), Int(req, "bt", 0));
                 case "passthrough":
+                    Passthrough.SetLayouts(req);
                     if (req.ContainsKey("rateUsb")) Passthrough.SetRate(Int(req, "rateUsb", 0), Int(req, "rateBt", 0));
                     if (req.ContainsKey("gain")) Passthrough.SetGain(Dbl(req, "gain", 1));
                     if (req.ContainsKey("mode")) Passthrough.Configure(Str(req, "mode"));
                     return Passthrough.Enable(Bool(req, "value"));
-                case "passthroughConfig": return Passthrough.Configure(Str(req, "mode"));
+                case "passthroughConfig":
+                    Passthrough.SetLayouts(req);
+                    return Passthrough.Configure(Str(req, "mode"));
                 case "passthroughMute": return Passthrough.SetMuted(Bool(req, "value"));
                 case "padGain": return Passthrough.SetGain(Dbl(req, "value", 1));
                 case "passthroughStatus": return Passthrough.Status();
+                case "padPreview": return Passthrough.Preview(req);
                 case "dualsenseInfo": return PadInfo.List(Bool(req, "refresh"));
                 case "padMuteLed": return PadInfo.SetMuteLed(Bool(req, "value"));
                 case "gamepads": return Pad.Gamepads();
@@ -2509,7 +2513,7 @@ namespace PS5GameLauncher
         }
 
         /// <summary>What a DualSense is shown to games as: dualsense | dualshock4 | xbox360.</summary>
-        static string emulation = "dualsense";
+        static volatile string emulation = "dualsense";
 
         class Virtual
         {
@@ -2536,12 +2540,17 @@ namespace PS5GameLauncher
             public string XInst;     // that controller's xusb22 device, when it gave its slot to this pad
             public Lib.X360State XLast; // its last state
             public uint XPacket;     // XInput packet number of that state
+            public PadLayout XLayout;
+            public bool XSent;
             public bool XMuted;
+            public int XReclaimedAt; // TickCount when bound to a reclaimed Slot-0 virtual pad
             // Unmuted with something held (the ✕ that chose Home or Continue in a
             // menu): the game keeps it released until it's let go. Frame-layout
             // button bits, or XInput's for an Xbox pad.
             public uint HoldButtons;
             public bool HoldDpad, HoldL2, HoldR2;
+            public bool HoldLeft, HoldRight;
+            public int ReleaseL, ReleaseR;
             // Handed to libVIIPER: kept with the device so they live as long as it.
             public Lib.OutputCallback OnOutput;
             public Lib.PcmCallback OnHaptics, OnAudio;
@@ -2570,27 +2579,48 @@ namespace PS5GameLauncher
             catch { return false; }
         }
 
+        /// <summary>Ensure libVIIPER has a live USB bus (it auto-removes an empty bus after 5 s).</summary>
+        static bool EnsureBus(bool forceNew)
+        {
+            if (server == UIntPtr.Zero) return false;
+            if (!forceNew && busId >= 0) return true;
+            uint bus = 0;
+            if (!Lib.CreateUSBBus(server, ref bus)) return false;
+            busId = (int)bus;
+            return true;
+        }
+
+        /// <summary>Create a virtual device on the USB bus, recreating the bus once if libVIIPER timed it out while empty.</summary>
+        static bool TryCreateOnBus(Func<uint, bool> create)
+        {
+            if (!EnsureBus(false)) return false;
+            if (create((uint)busId)) return true;
+            if (!EnsureBus(true)) return false;
+            return create((uint)busId);
+        }
+
         static Virtual Create(string path, string pid)
         {
             var v = new Virtual { Path = path, Bluetooth = path.IndexOf("{00001124", StringComparison.OrdinalIgnoreCase) >= 0 };
             v.Kind = emulation == "dualsense" ? (pid == "0df2" ? "dualsenseedge" : "dualsense") : emulation;
             v.VibrationV2 = UsesVibrationV2(path, pid == "0df2");
             v.Out = new PadWriter(path, v.Bluetooth);
-            UIntPtr dev;
+            UIntPtr dev = UIntPtr.Zero;
             bool ok;
             if (v.Kind == "xbox360")
             {
                 XInputExpectVirtual();
-                ok = Lib.CreateXbox360Device(server, out dev, (uint)busId, true, 0, 0, 0);
+                ok = TryCreateOnBus(b => Lib.CreateXbox360Device(server, out dev, b, true, 0, 0, 0));
+                if (!ok) XInputCancelExpectVirtual();
             }
-            else if (v.Kind == "dualshock4") ok = Lib.CreateDS4Device(server, out dev, (uint)busId, true, 0, 0, IntPtr.Zero);
+            else if (v.Kind == "dualshock4") ok = TryCreateOnBus(b => Lib.CreateDS4Device(server, out dev, b, true, 0, 0, IntPtr.Zero));
             else
             {
                 // The virtual DualSense brings a speaker, which Windows makes the default playback device.
                 var defaults = Endpoints.Defaults();
                 ok = v.Kind == "dualsenseedge"
-                    ? Lib.CreateDualSenseEdgeDevice(server, out dev, (uint)busId, true, 0, 0, IntPtr.Zero)
-                    : Lib.CreateDualSenseDevice(server, out dev, (uint)busId, true, 0, 0, IntPtr.Zero);
+                    ? TryCreateOnBus(b => Lib.CreateDualSenseEdgeDevice(server, out dev, b, true, 0, 0, IntPtr.Zero))
+                    : TryCreateOnBus(b => Lib.CreateDualSenseDevice(server, out dev, b, true, 0, 0, IntPtr.Zero));
                 if (ok) Endpoints.KeepDefaults(defaults);
             }
             if (!ok)
@@ -2655,6 +2685,16 @@ namespace PS5GameLauncher
         }
 
         static void Destroy(Virtual v)
+        {
+            if (v.XSlot < 0) { RemoveDevice(v); return; }
+            lock (v)
+            {
+                RemoveDevice(v);
+                v.Dev = UIntPtr.Zero;
+            }
+        }
+
+        static void RemoveDevice(Virtual v)
         {
             try
             {
@@ -2970,22 +3010,100 @@ namespace PS5GameLauncher
             return r;
         }
 
+        static volatile PadLayout psLayout, xboxLayout;
+
+        public static void SetLayouts(Dictionary<string, object> req)
+        {
+            object layouts;
+            if (!req.TryGetValue("layouts", out layouts)) return;
+            psLayout = PadLayout.Read(layouts, "ps");
+            xboxLayout = PadLayout.Read(layouts, "xbox");
+        }
+
+        static PadLayout.Frame FromXbox(Lib.X360State s)
+        {
+            return new PadLayout.Frame {
+                Buttons = s.Buttons, L = s.LT, R = s.RT,
+                LX = PadLayout.Unit(s.LX, 32768), LY = PadLayout.Unit(s.LY, 32768),
+                RX = PadLayout.Unit(s.RX, 32768), RY = PadLayout.Unit(s.RY, 32768)
+            };
+        }
+
+        // Settings can preview a game's layout while the actual device stays muted.
+        // Read only on demand. No event stream or computation in the HID reader.
+        public static object Preview(Dictionary<string, object> req)
+        {
+            object layouts;
+            if (!req.TryGetValue("layouts", out layouts)) return null;
+            var xbox = req.ContainsKey("family") && "xbox".Equals(req["family"]);
+            Virtual v;
+            lock (Gate) v = xbox ? XboxPads.Values.FirstOrDefault() : Pads.Values.FirstOrDefault();
+            if (v == null) return null;
+            var f = v.Last;
+            var input = xbox ? FromXbox(v.XLast) : PadLayout.FromSony((sbyte)f[0], (sbyte)f[1], (sbyte)f[2], (sbyte)f[3],
+                BitConverter.ToUInt32(f, 4), f[8], f[9], f[10]);
+            var profile = PadLayout.Read(layouts, xbox ? "xbox" : "ps");
+            return new { input, output = profile == null ? input : profile.Apply(input) };
+        }
+
+        static Lib.X360State MapXbox(Lib.X360State s, PadLayout layout)
+        {
+            if (layout == null) return s;
+            var o = layout.Apply(FromXbox(s));
+            s.Buttons = (o.Buttons & 65535) | ((o.Buttons & 65536) != 0 ? 32u : 0u);
+            s.LT = o.L; s.RT = o.R;
+            s.LX = (short)PadLayout.Axis(o.LX, 32768); s.LY = (short)PadLayout.Axis(o.LY, 32768);
+            s.RX = (short)PadLayout.Axis(o.RX, 32768); s.RY = (short)PadLayout.Axis(o.RY, 32768);
+            return s;
+        }
+
+        // A virtual DS4 uses HID, so it doesn't compete for player one's
+        // XInput slot. Always map using the physical Xbox profile first.
+        static Lib.Ds4State XboxToDs4(Lib.X360State s, PadLayout layout)
+        {
+            var f = FromXbox(s);
+            if (layout != null) f = layout.Apply(f);
+            return new Lib.Ds4State {
+                LX = (sbyte)PadLayout.Axis(f.LX, 128), LY = (sbyte)PadLayout.Axis(-f.LY, 128),
+                RX = (sbyte)PadLayout.Axis(f.RX, 128), RY = (sbyte)PadLayout.Axis(-f.RY, 128),
+                Buttons = PadLayout.Ds4Buttons(f), DPad = (byte)(f.Buttons & 15), L2 = f.L, R2 = f.R
+            };
+        }
+
+        // The DS4 and Xbox converters share the same 33-byte source format.
+        // Keep v.Last physical for held-button suppression and the next mute.
+        static byte[] MapSonyFrame(byte[] f, PadLayout layout)
+        {
+            var copy = (byte[])f.Clone();
+            sbyte lx = (sbyte)f[0], ly = (sbyte)f[1], rx = (sbyte)f[2], ry = (sbyte)f[3];
+            uint b = BitConverter.ToUInt32(f, 4);
+            layout.PlayStation(ref lx, ref ly, ref rx, ref ry, ref b, ref copy[8], ref copy[9], ref copy[10]);
+            copy[0] = (byte)lx; copy[1] = (byte)ly; copy[2] = (byte)rx; copy[3] = (byte)ry;
+            copy[4] = (byte)b; copy[5] = (byte)(b >> 8); copy[6] = (byte)(b >> 16);
+            return copy;
+        }
+
         /// <summary>Send the pad's current state (or a neutral one while muted) in its type's format.</summary>
         static void Push(Virtual v)
         {
             try
             {
+                bool muted = Muted;
+                var layout = muted ? null : psLayout;
                 if (IsDualSense(v))
                 {
                     var raw = v.Raw;
                     if (raw == null) return;
-                    if (Muted) raw = NeutralRaw(raw);
+                    if (muted) raw = NeutralRaw(raw);
                     else if (Holding(v))
                     {
                         LetGo(v, v.Last);
                         if (Holding(v)) raw = HeldRaw(v, raw);
                     }
-                    Lib.SetDualSenseDeviceState(v.Dev, DsStateOf(raw));
+                    var s = DsStateOf(raw);
+                    if (layout != null)
+                        layout.PlayStation(ref s.LX, ref s.LY, ref s.RX, ref s.RY, ref s.Buttons, ref s.DPad, ref s.L2, ref s.R2);
+                    Lib.SetDualSenseDeviceState(v.Dev, s);
                     // The battery games see (state reports leave it out).
                     if (raw[53] != v.Battery)
                     {
@@ -2994,10 +3112,24 @@ namespace PS5GameLauncher
                         Lib.SetDualSenseMetaState(v.Dev, ref meta);
                     }
                 }
-                else if (v.XSlot >= 0) Lib.SetXbox360DeviceState(v.Dev, Muted ? new Lib.X360State() : HeldX(v, v.XLast));
+                else if (v.XSlot >= 0)
+                {
+                    var x = xboxLayout;
+                    lock (v)
+                    {
+                        if (v.Dev == UIntPtr.Zero) return;
+                        if (v.Kind == "dualshock4")
+                            Lib.SetDS4DeviceState(v.Dev, muted ? new Lib.Ds4State() : XboxToDs4(HeldX(v, v.XLast), x));
+                        else
+                            Lib.SetXbox360DeviceState(v.Dev, muted ? new Lib.X360State() : MapXbox(HeldX(v, v.XLast), x));
+                    }
+                    v.XLayout = x;
+                    v.XSent = true;
+                }
                 else
                 {
-                    var f = Muted ? Neutral(v.Last) : Held(v, v.Last);
+                    var f = muted ? Neutral(v.Last) : Held(v, v.Last);
+                    if (layout != null) f = MapSonyFrame(f, layout);
                     if (v.Kind == "dualshock4") Lib.SetDS4DeviceState(v.Dev, Ds4State(ToDs4(f)));
                     else Lib.SetXbox360DeviceState(v.Dev, X360State(ToX360(f)));
                 }
@@ -3024,6 +3156,14 @@ namespace PS5GameLauncher
             }
         }
 
+        static void XInputCancelExpectVirtual()
+        {
+            lock (VirtualSlots)
+            {
+                if (expectVirtual > 0) expectVirtual--;
+            }
+        }
+
         static void XInputForgetVirtual(string devId)
         {
             lock (VirtualSlots)
@@ -3032,29 +3172,94 @@ namespace PS5GameLauncher
                 if (devId != null && SlotOfDev.TryGetValue(devId, out slot))
                 {
                     SlotOfDev.Remove(devId);
-                    VirtualSlots.Remove(slot);
+                    // The Windows slot may linger briefly after device removal.
+                    // XInputSlotGone (or ReconcileVirtualSlot if a real pad takes it fast) releases it.
                 }
             }
+        }
+
+        static int pendingVirtualSlot = -1;
+
+        static int VirtualSlotOf(Virtual v)
+        {
+            if (v == null || v.DevId == null) return -1;
+            lock (VirtualSlots)
+            {
+                int slot;
+                return SlotOfDev.TryGetValue(v.DevId, out slot) ? slot : -1;
+            }
+        }
+
+        static void BindPendingVirtualSlot(Virtual v)
+        {
+            if (v == null || v.DevId == null) return;
+            lock (VirtualSlots)
+            {
+                if (pendingVirtualSlot >= 0 && !SlotOfDev.ContainsKey(v.DevId))
+                {
+                    SlotOfDev[v.DevId] = pendingVirtualSlot;
+                    pendingVirtualSlot = -1;
+                }
+            }
+        }
+
+        /// <summary>If a slot was marked virtual, verify it isn't actually a real controller that reused the slot after removal.</summary>
+        public static bool ReconcileVirtualSlot(int slot)
+        {
+            bool owned;
+            lock (VirtualSlots)
+            {
+                if (!VirtualSlots.Contains(slot)) return false;
+                owned = SlotOfDev.Values.Contains(slot);
+            }
+            if (owned) return true;
+            // No live virtual device owns this slot anymore: if a real (non-045E:028E) pad is there,
+            // or we have no live virtual Xbox 360 devices at all, release the stale slot immediately.
+            int vid = Pad.XInputVendor(slot), pid = Pad.XInputProduct(slot);
+            bool hasAnyVirtualX360;
+            lock (Gate)
+                hasAnyVirtualX360 = Pads.Values.Concat(XboxPads.Values).Any(p => p.Kind == "xbox360")
+                    || (waitingXbox != null && waitingXbox.Kind == "xbox360");
+            bool isRealPad = (vid > 0 && vid != 0x045E) || (pid > 0 && pid != 0x028E);
+            if (!hasAnyVirtualX360 || isRealPad)
+            {
+                lock (VirtualSlots) VirtualSlots.Remove(slot);
+                return false;
+            }
+            return true;
         }
 
         /// <summary>Called by the XInput reader when a slot becomes connected. True: one of ours.</summary>
         public static bool XInputSlotAppeared(int slot)
         {
+            bool notify = false;
             lock (VirtualSlots)
             {
-                if (VirtualSlots.Contains(slot)) return true;
-                // Ours are Xbox 360 controllers (045E:028E): a controller that says otherwise is a real one.
+                if (VirtualSlots.Contains(slot))
+                {
+                    // Guard against a stale lingering virtual slot immediately reused by a real pad.
+                    int sv = Pad.XInputVendor(slot), sp = Pad.XInputProduct(slot);
+                    if (SlotOfDev.Values.Contains(slot) || (sv == 0x045E && sp == 0x028E)) return true;
+                    VirtualSlots.Remove(slot);
+                }
+                // Ours are Xbox 360 controllers (045E:028E): any other VID/PID is a real controller.
+                var vendor = Pad.XInputVendor(slot);
                 var product = Pad.XInputProduct(slot);
-                if (expectVirtual > 0 && Environment.TickCount - expectUntil < 0 && (product < 0 || product == 0x028E))
+                bool matchesVirtual = (vendor < 0 && product < 0) || (vendor == 0x045E && product == 0x028E);
+                if (expectVirtual > 0 && Environment.TickCount - expectUntil < 0 && matchesVirtual)
                 {
                     expectVirtual--;
                     VirtualSlots.Add(slot);
                     // Tie it to the newest Xbox 360 device so it can be released later.
                     lock (Gate)
                     {
-                        var v = Pads.Values.Concat(XboxPads.Values).Where(p => p.Kind == "xbox360" && p.DevId != null && !SlotOfDev.ContainsKey(p.DevId)).LastOrDefault();
-                        if (v != null) SlotOfDev[v.DevId] = slot;
+                        var all = Pads.Values.Concat(XboxPads.Values);
+                        if (waitingXbox != null) all = all.Concat(new[] { waitingXbox });
+                        var v = all.Where(p => p.Kind == "xbox360" && p.DevId != null && !SlotOfDev.ContainsKey(p.DevId)).LastOrDefault();
+                        if (v != null) { SlotOfDev[v.DevId] = slot; notify = true; }
+                        else pendingVirtualSlot = slot;
                     }
+                    if (notify) ThreadPool.QueueUserWorkItem(_ => Notify());
                     return true;
                 }
                 return false;
@@ -3110,9 +3315,16 @@ namespace PS5GameLauncher
            slot again (UnhideAll). */
 
         static readonly HashSet<string> XboxSwapped = new HashSet<string>(StringComparer.OrdinalIgnoreCase); // real pads that gave their slot away
+        static readonly HashSet<string> XboxTakeOffVetoed = new HashSet<string>(StringComparer.OrdinalIgnoreCase); // avoids repeating 11s PnP veto timeouts
         static int swapFrom = -1;  // the slot a real pad is giving away
         static long swapUntil;
         static Virtual swapPad;    // its virtual pad, while the real one is on its way back
+        // When TakeOff was vetoed (e.g. DWM/Explorer/Steam held Slot 0) and the user unplugs
+        // their real Xbox pad, we immediately grab now-free Slot 0 with a fresh virtual
+        // Xbox 360 and hold it briefly so the reconnected real pad lands in Slot 1 (hidden).
+        static Virtual waitingXbox;
+        static long waitingXboxUntil;
+        static int waitingXboxGen;
 
         [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)] static extern int CM_Locate_DevNode(out uint node, string id, int flags);
         [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)] static extern int CM_Query_And_Remove_SubTree(uint node, out int vetoType, StringBuilder vetoName, int nameLen, int flags);
@@ -3208,7 +3420,9 @@ namespace PS5GameLauncher
         public static void HideXboxDevices()
         {
             if (!XboxPassthrough || !Enabled || hidhide != "ok") return;
-            foreach (var path in Pad.InterfacePaths(XusbInterface))
+            // The IG_ gamepad collection is also visible to DirectInput games.
+            // Leave all keyboard, pointer and vendor-specific collections alone.
+            foreach (var path in Pad.InterfacePaths(XusbInterface).Concat(Pad.HidPaths().Where(p => p.IndexOf("&ig_", StringComparison.OrdinalIgnoreCase) >= 0)))
             {
                 if (Pad.IsVirtual(path)) continue;
                 var inst = Pad.InstancePath(path);
@@ -3228,11 +3442,27 @@ namespace PS5GameLauncher
             }
         }
 
+        /// <summary>Hide current and asynchronously-enumerated IG_ HID children after a slot swap or reconnect.</summary>
+        public static void HideXboxDevicesSoon()
+        {
+            HideXboxDevices();
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                Thread.Sleep(400);
+                HideXboxDevices();
+                Thread.Sleep(800);
+                HideXboxDevices();
+                Thread.Sleep(1300);
+                HideXboxDevices();
+            });
+        }
+
         /// <summary>The XInput reader's state of a real controller: its virtual pad gets it (made on first sight).</summary>
         public static void OnXInput(int slot, uint packet, ushort buttons, byte lt, byte rt, short lx, short ly, short rx, short ry)
         {
             if (!XboxPassthrough || !Enabled || busId < 0 || server == UIntPtr.Zero) return;
             Virtual v;
+            bool rebound = false;
             lock (Gate)
             {
                 if (XboxPads.TryGetValue(slot, out v))
@@ -3247,6 +3477,20 @@ namespace PS5GameLauncher
                     v.XSlot = slot;
                     v.Path = "xinput:" + slot;
                     swapPad = null;
+                    rebound = true;
+                }
+                else if (waitingXbox != null && Environment.TickCount - waitingXboxUntil < 0)
+                {
+                    // Real pad reconnected after freeing Slot 0: bind it to the virtual pad now owning Slot 0.
+                    v = waitingXbox;
+                    waitingXbox = null;
+                    waitingXboxGen++;
+                    v.XSlot = slot;
+                    v.Path = "xinput:" + slot;
+                    v.XSent = false;
+                    if (v.XReclaimedAt == 0) v.XReclaimedAt = Environment.TickCount;
+                    XboxPads[slot] = v;
+                    rebound = true;
                 }
                 else
                 {
@@ -3257,8 +3501,13 @@ namespace PS5GameLauncher
                     return;
                 }
             }
+            if (rebound)
+            {
+                HideXboxDevicesSoon();
+                ThreadPool.QueueUserWorkItem(_ => Notify());
+            }
             var muted = Muted;
-            if (packet == v.XPacket && muted == v.XMuted) return; // nothing new
+            if (v.XSent && packet == v.XPacket && muted == v.XMuted && v.XLayout == xboxLayout) return;
             v.XPacket = packet;
             v.XMuted = muted;
             // The Guide button stays with the launcher (it opens the quick menu).
@@ -3271,10 +3520,35 @@ namespace PS5GameLauncher
             string off = null;
             try
             {
-                HideXboxDevices();
-                // An Xbox 360-type pad gives its slot to its virtual pad (above).
-                var inst = hidhide == "ok" ? XusbDeviceOf(slot) : null;
-                if (inst != null)
+                HideXboxDevicesSoon();
+                if (emulation == "dualshock4")
+                {
+                    lock (Change)
+                    {
+                        if (!Enabled || server == UIntPtr.Zero || emulation != "dualshock4") return;
+                        UIntPtr dev = UIntPtr.Zero;
+                        if (!TryCreateOnBus(b => Lib.CreateDS4Device(server, out dev, b, true, 0, 0, IntPtr.Zero)))
+                        {
+                            lastError = LibFailure("libVIIPER couldn't add the virtual DualShock 4");
+                            Notify();
+                            return;
+                        }
+                        var v = new Virtual { Path = "xinput:" + slot, Kind = "dualshock4", XSlot = slot, Dev = dev, DevId = dev.ToString() };
+                        v.OnDs4Output = (h, flags, small, large, r, g, b, on, offTime) => {
+                            if ((flags & 1) != 0) Pad.XInputRumble(v.XSlot, large, small);
+                        };
+                        Lib.SetDS4OutputCallback(dev, v.OnDs4Output);
+                        lock (Gate) XboxPads[slot] = v;
+                    }
+                    Notify();
+                    return;
+                }
+                // An Xbox 360-type pad in Slot 0 gives its slot to its virtual pad (above).
+                // If it's already in Slot 1+, Slot 0 is free — skip the PnP TakeOff stall completely.
+                var inst = slot == 0 && hidhide == "ok" ? XusbDeviceOf(slot) : null;
+                bool skipTakeOff;
+                lock (Gate) skipTakeOff = inst == null || XboxTakeOffVetoed.Contains(inst);
+                if (!skipTakeOff)
                 {
                     lock (Gate)
                     {
@@ -3282,22 +3556,36 @@ namespace PS5GameLauncher
                         swapUntil = Environment.TickCount + 15000;
                     }
                     if (TakeOff(inst)) off = inst;
+                    else
+                    {
+                        // Vetoed by another app holding the device open: remember so we don't stall
+                        // 11+ seconds on future mode switches, and clear swap state right away
+                        // so a manual replug can immediately trigger Slot 0 reclaim in XboxGone().
+                        lock (Gate)
+                        {
+                            XboxTakeOffVetoed.Add(inst);
+                            if (swapFrom == slot) swapFrom = -1;
+                            swapUntil = 0;
+                        }
+                    }
                 }
                 Virtual made;
                 lock (Change)
                 {
-                    if (!Enabled || busId < 0) return;
+                    if (!Enabled || server == UIntPtr.Zero || emulation == "dualshock4") return;
                     var v = new Virtual { Path = "xinput:" + slot, Kind = "xbox360", XSlot = slot, XInst = off };
                     XInputExpectVirtual();
-                    UIntPtr dev;
-                    if (!Lib.CreateXbox360Device(server, out dev, (uint)busId, true, 0, 0, 0))
+                    UIntPtr dev = UIntPtr.Zero;
+                    if (!TryCreateOnBus(b => Lib.CreateXbox360Device(server, out dev, b, true, 0, 0, 0)))
                     {
+                        XInputCancelExpectVirtual();
                         lastError = LibFailure("libVIIPER couldn't add the virtual controller");
                         Notify();
                         return;
                     }
                     v.Dev = dev;
                     v.DevId = dev.ToString();
+                    lastError = null;
                     // Its slot can change (above): the rumble goes to wherever the real pad is now.
                     v.OnRumble = (h, left, right) => Pad.XInputRumble(v.XSlot, left, right);
                     Lib.SetXbox360RumbleCallback(dev, v.OnRumble);
@@ -3310,6 +3598,7 @@ namespace PS5GameLauncher
                             XboxSwapped.Add(off);
                         }
                     }
+                    BindPendingVirtualSlot(v);
                     made = v;
                 }
                 Notify();
@@ -3323,6 +3612,7 @@ namespace PS5GameLauncher
                     off = null;
                     // OnXInput hands the virtual pad over to the slot it comes back in.
                     for (int i = 0; i < 80 && OnItsWayBack(made); i++) Thread.Sleep(100);
+                    HideXboxDevicesSoon();
                     if (OnItsWayBack(made))
                     {
                         lock (Gate) swapPad = null;
@@ -3347,20 +3637,104 @@ namespace PS5GameLauncher
             }
         }
 
-        /// <summary>A real Xbox controller went away: so does its virtual pad.</summary>
+        static void ParkWaitingXbox(Virtual nv, int holdMs)
+        {
+            int gen;
+            Virtual oldWait;
+            lock (Gate)
+            {
+                oldWait = waitingXbox;
+                waitingXbox = nv;
+                waitingXboxUntil = Environment.TickCount + holdMs;
+                gen = ++waitingXboxGen;
+            }
+            if (oldWait != null && oldWait != nv)
+                ThreadPool.QueueUserWorkItem(_ => { lock (Change) Destroy(oldWait); });
+            ThreadPool.QueueUserWorkItem(__ =>
+            {
+                Thread.Sleep(holdMs + 500);
+                Virtual stale = null;
+                lock (Gate)
+                {
+                    if (waitingXbox == nv && waitingXboxGen == gen)
+                    {
+                        stale = waitingXbox;
+                        waitingXbox = null;
+                    }
+                }
+                if (stale != null)
+                {
+                    lock (Change) Destroy(stale);
+                    Notify();
+                }
+            });
+        }
+
+        /// <summary>A real Xbox controller went away: keep a Slot-0 virtual pad parked briefly across wireless reconnect bounces, or reclaim Slot 0 if stuck in Slot 1+.</summary>
         static void XboxGone(int slot)
         {
             Virtual v;
+            bool keepSlot0;
+            bool reclaimSlot0;
+            int holdMs = 15000;
             lock (Gate)
             {
                 if (!XboxPads.TryGetValue(slot, out v)) return;
                 XboxPads.Remove(slot);
                 // Gone (or off): it comes back in the first free slot by itself.
                 if (v.XInst != null) XboxSwapped.Remove(v.XInst);
+                int vSlot = VirtualSlotOf(v);
+                // Already owns Slot 0: keep the virtual pad alive (neutral) briefly so 2.4 GHz
+                // wireless adapter reconnect bounces don't drop Slot 0 or time out the USB bus.
+                keepSlot0 = Enabled && emulation != "dualshock4" && v.Kind == "xbox360" && vSlot == 0;
+                if (keepSlot0 && v.XReclaimedAt != 0 && Environment.TickCount - v.XReclaimedAt < 20000) holdMs = 45000;
+                reclaimSlot0 = !keepSlot0 && Enabled && emulation != "dualshock4" && v.Kind == "xbox360" && slot == 0 && vSlot != 0;
+            }
+            if (keepSlot0)
+            {
+                lock (v)
+                {
+                    v.XSlot = -1;
+                    v.Path = "xinput:waiting";
+                    v.XLast = new Lib.X360State();
+                    v.XSent = false;
+                    if (v.Dev != UIntPtr.Zero)
+                    {
+                        try { Lib.SetXbox360DeviceState(v.Dev, new Lib.X360State()); } catch { }
+                    }
+                }
+                ParkWaitingXbox(v, holdMs);
+                ThreadPool.QueueUserWorkItem(_ => Notify());
+                return;
             }
             ThreadPool.QueueUserWorkItem(_ =>
             {
-                lock (Change) Destroy(v);
+                lock (Change)
+                {
+                    Destroy(v);
+                    if (reclaimSlot0 && Enabled && server != UIntPtr.Zero && emulation != "dualshock4")
+                    {
+                        // Real pad freed Slot 0; immediately grab Slot 0 with a fresh virtual Xbox 360
+                        // and hold it for 45 s so when the user reconnects, the real pad lands in Slot 1 (hidden).
+                        Thread.Sleep(250);
+                        if (Enabled && server != UIntPtr.Zero && emulation != "dualshock4")
+                        {
+                            var nv = new Virtual { Path = "xinput:waiting", Kind = "xbox360", XSlot = -1, XReclaimedAt = Environment.TickCount };
+                            XInputExpectVirtual();
+                            UIntPtr dev = UIntPtr.Zero;
+                            if (TryCreateOnBus(b => Lib.CreateXbox360Device(server, out dev, b, true, 0, 0, 0)))
+                            {
+                                nv.Dev = dev;
+                                nv.DevId = dev.ToString();
+                                nv.OnRumble = (h, left, right) => { if (nv.XSlot >= 0) Pad.XInputRumble(nv.XSlot, left, right); };
+                                Lib.SetXbox360RumbleCallback(dev, nv.OnRumble);
+                                ParkWaitingXbox(nv, 45000);
+                                BindPendingVirtualSlot(nv);
+                            }
+                            else XInputCancelExpectVirtual();
+                        }
+                    }
+                }
                 Notify();
             });
         }
@@ -3371,6 +3745,12 @@ namespace PS5GameLauncher
             {
                 var all = XboxPads.Values.ToList();
                 XboxPads.Clear();
+                if (waitingXbox != null)
+                {
+                    all.Add(waitingXbox);
+                    waitingXbox = null;
+                    waitingXboxGen++;
+                }
                 return all;
             }
         }
@@ -3383,6 +3763,11 @@ namespace PS5GameLauncher
         public static bool ExpectingVirtual
         {
             get { lock (VirtualSlots) return expectVirtual > 0 && Environment.TickCount - expectUntil < 0; }
+        }
+
+        public static bool XboxReclaiming
+        {
+            get { lock (Gate) return waitingXbox != null && Environment.TickCount - waitingXboxUntil < 0; }
         }
 
         /// <summary>The writer to a passthrough pad's real controller, if it has one (UiHaptics).</summary>
@@ -4261,6 +4646,7 @@ namespace PS5GameLauncher
         {
             lock (Gate)
             {
+                var xPad = XboxPads.Values.FirstOrDefault();
                 return new Dictionary<string, object>
                 {
                     { "enabled", Enabled },
@@ -4269,6 +4655,9 @@ namespace PS5GameLauncher
                     { "viiper", viiper },
                     { "devices", Pads.Count + XboxPads.Count }, { "gain", Gain },
                     { "xbox", XboxPads.Count },
+                    { "xboxOutput", xPad != null ? xPad.Kind : null },
+                    { "xboxSlot", xPad != null ? VirtualSlotOf(xPad) : -1 },
+                    { "xboxReclaiming", waitingXbox != null && Environment.TickCount - waitingXboxUntil < 0 },
                     { "emulation", emulation },
                     { "allowed", allowed.ToArray() },
                     { "inverse", inverse },
@@ -4289,10 +4678,15 @@ namespace PS5GameLauncher
         {
             if (mode != "dualsense" && mode != "dualshock4" && mode != "xbox360") mode = "dualsense";
             if (mode == emulation) return Status();
-            emulation = mode;
-            if (!Enabled) return Status();
             lock (Change)
             {
+                bool rerouteXbox = (emulation == "dualshock4") != (mode == "dualshock4");
+                emulation = mode;
+                if (!Enabled) return Status();
+                if (rerouteXbox)
+                {
+                    foreach (var v in TakeXbox()) Destroy(v);
+                }
                 List<Virtual> rebuild;
                 lock (Gate)
                 {
@@ -4377,7 +4771,7 @@ namespace PS5GameLauncher
             {
                 if (!m && Muted) Hold(v);
                 else if (m) v.HoldButtons = 0;
-                if (m) v.HoldDpad = v.HoldL2 = v.HoldR2 = false;
+                if (m) v.HoldDpad = v.HoldL2 = v.HoldR2 = v.HoldLeft = v.HoldRight = false;
             }
             Muted = m;
             foreach (var v in all)
@@ -4392,24 +4786,38 @@ namespace PS5GameLauncher
 
         const int TriggerHeld = 24; // of 255: a trigger counts as held above this
 
-        static bool Holding(Virtual v) { return v.HoldButtons != 0 || v.HoldDpad || v.HoldL2 || v.HoldR2; }
+        static bool Holding(Virtual v) { return v.HoldButtons != 0 || v.HoldDpad || v.HoldL2 || v.HoldR2 || v.HoldLeft || v.HoldRight; }
+
+        // A stick used to navigate the menu can now also fire a game command.
+        // Require it to return near center before handing that stick back.
+        static bool Tilted(int x, int y, int scale)
+        {
+            return (long)x * x + (long)y * y > (long)scale * scale / 25;
+        }
 
         static void Hold(Virtual v)
         {
+            var layout = v.XSlot >= 0 ? xboxLayout : psLayout;
+            v.ReleaseL = layout == null ? TriggerHeld : layout.LeftRelease;
+            v.ReleaseR = layout == null ? TriggerHeld : layout.RightRelease;
             if (v.XSlot >= 0)
             {
                 var s = v.XLast;
                 v.HoldButtons = s.Buttons;
                 v.HoldDpad = false; // its own bits in XInput's buttons
-                v.HoldL2 = s.LT > TriggerHeld;
-                v.HoldR2 = s.RT > TriggerHeld;
+                v.HoldL2 = s.LT > v.ReleaseL;
+                v.HoldR2 = s.RT > v.ReleaseR;
+                v.HoldLeft = layout != null && layout.LeftCommands && Tilted(s.LX, s.LY, 32768);
+                v.HoldRight = layout != null && layout.RightCommands && Tilted(s.RX, s.RY, 32768);
                 return;
             }
             var f = v.Last;
             v.HoldButtons = BitConverter.ToUInt32(f, 4);
             v.HoldDpad = f[8] != 0;
-            v.HoldL2 = f[9] > TriggerHeld;
-            v.HoldR2 = f[10] > TriggerHeld;
+            v.HoldL2 = f[9] > v.ReleaseL;
+            v.HoldR2 = f[10] > v.ReleaseR;
+            v.HoldLeft = layout != null && layout.LeftCommands && Tilted((sbyte)f[0], (sbyte)f[1], 128);
+            v.HoldRight = layout != null && layout.RightCommands && Tilted((sbyte)f[2], (sbyte)f[3], 128);
         }
 
         /// <summary>Whatever has been let go since is the game's again (frame layout).</summary>
@@ -4417,8 +4825,10 @@ namespace PS5GameLauncher
         {
             v.HoldButtons &= BitConverter.ToUInt32(f, 4);
             if (f[8] == 0) v.HoldDpad = false;
-            if (f[9] <= TriggerHeld) v.HoldL2 = false;
-            if (f[10] <= TriggerHeld) v.HoldR2 = false;
+            if (f[9] <= v.ReleaseL) v.HoldL2 = false;
+            if (f[10] <= v.ReleaseR) v.HoldR2 = false;
+            if (v.HoldLeft && !Tilted((sbyte)f[0], (sbyte)f[1], 128)) v.HoldLeft = false;
+            if (v.HoldRight && !Tilted((sbyte)f[2], (sbyte)f[3], 128)) v.HoldRight = false;
         }
 
         /// <summary>The frame with what's still held from before the unmute released.</summary>
@@ -4431,6 +4841,8 @@ namespace PS5GameLauncher
             uint b = BitConverter.ToUInt32(f, 4) & ~v.HoldButtons;
             r[4] = (byte)b; r[5] = (byte)(b >> 8); r[6] = (byte)(b >> 16); r[7] = (byte)(b >> 24);
             if (v.HoldDpad) r[8] = 0;
+            if (v.HoldLeft) r[0] = r[1] = 0;
+            if (v.HoldRight) r[2] = r[3] = 0;
             if (v.HoldL2) r[9] = 0;
             if (v.HoldR2) r[10] = 0;
             return r;
@@ -4447,6 +4859,8 @@ namespace PS5GameLauncher
             r[10] = (byte)(r[10] & ~(int)((m >> 16) & 0xFF));
             if (v.HoldL2) r[5] = 0;
             if (v.HoldR2) r[6] = 0;
+            if (v.HoldLeft) r[1] = r[2] = 128;
+            if (v.HoldRight) r[3] = r[4] = 128;
             return r;
         }
 
@@ -4454,8 +4868,12 @@ namespace PS5GameLauncher
         {
             if (!Holding(v)) return s;
             v.HoldButtons &= s.Buttons;
-            if (s.LT <= TriggerHeld) v.HoldL2 = false;
-            if (s.RT <= TriggerHeld) v.HoldR2 = false;
+            if (s.LT <= v.ReleaseL) v.HoldL2 = false;
+            if (s.RT <= v.ReleaseR) v.HoldR2 = false;
+            if (v.HoldLeft && !Tilted(s.LX, s.LY, 32768)) v.HoldLeft = false;
+            if (v.HoldRight && !Tilted(s.RX, s.RY, 32768)) v.HoldRight = false;
+            if (v.HoldLeft) s.LX = s.LY = 0;
+            if (v.HoldRight) s.RX = s.RY = 0;
             s.Buttons &= ~v.HoldButtons;
             if (v.HoldL2) s.LT = 0;
             if (v.HoldR2) s.RT = 0;
@@ -5291,11 +5709,20 @@ namespace PS5GameLauncher
         static bool lastHd;
         static readonly HashSet<string> HdSources = new HashSet<string>();
 
-        static void Emit(string evt, string action, bool repeat)
+        // Keep the source of each direction so the layout editor can let
+        // users sweep the analog stick while navigating with the D-pad.
+        const int AnalogShift = 20;
+        static int Directions(int dpad, int stick)
+        {
+            return dpad | stick | ((stick & ~dpad) << AnalogShift);
+        }
+
+        static void Emit(string evt, string action, bool repeat, bool analog = false)
         {
             var d = new Dictionary<string, object> { { "event", evt }, { "kind", lastKind }, { "hd", lastHd } };
             if (action != null) d["action"] = action;
             if (repeat) d["repeat"] = true;
+            if (analog) d["analog"] = true;
             Program.Emit(d);
         }
 
@@ -5307,7 +5734,9 @@ namespace PS5GameLauncher
                 // A DualSense sends hundreds of reports a second; nearly all repeat the same buttons.
                 if (Prev.TryGetValue(src, out prev) && prev == mask) return;
                 Prev[src] = mask;
-                var pressed = mask & ~prev;
+                var pressed = (mask & ~prev) & ((1 << AnalogShift) - 1);
+                // A D-pad press in the same direction as a held stick still counts.
+                pressed |= (prev >> AnalogShift) & ~(mask >> AnalogShift) & mask;
                 if (pressed != 0)
                 {
                     lastKind = src.StartsWith("h") ? "ps" : "xbox";
@@ -5326,7 +5755,7 @@ namespace PS5GameLauncher
                         {
                             // Create button of a PlayStation controller: the capture menu.
                             if (bit == SELECT && src.StartsWith("h")) Emit("share", null, false);
-                            if (forward) Emit("pad", Names[i], false);
+                            if (forward) Emit("pad", Names[i], false, ((mask >> AnalogShift) & bit) != 0);
                         }
                         // Held, these repeat. Square and cross too (deleting on the on-screen
                         // keyboard): the launcher drops their repeats everywhere else.
@@ -5397,8 +5826,10 @@ namespace PS5GameLauncher
                     if (now < NextRepeat[key]) continue;
                     var n = ++RepeatCount[key];
                     NextRepeat[key] = now + (n > 6 ? 65 : n > 2 ? 90 : 120);
-                    var bit = int.Parse(key.Substring(key.LastIndexOf(':') + 1));
-                    Emit("pad", Names[Array.IndexOf(Bits, bit)], true);
+                    var sep = key.LastIndexOf(':');
+                    var bit = int.Parse(key.Substring(sep + 1));
+                    var analog = ((Prev[key.Substring(0, sep)] >> AnalogShift) & bit) != 0;
+                    Emit("pad", Names[Array.IndexOf(Bits, bit)], true, analog);
                 }
             }
         }
@@ -5703,8 +6134,8 @@ namespace PS5GameLauncher
                     for (uint i = 0; i < 4; i++)
                     {
                         // Probing empty slots is slow, so only do it every 2 seconds
-                        // (faster while a virtual Xbox pad of ours is about to show up).
-                        if (!connected[i] && Now() - lastProbe[i] < (Passthrough.ExpectingVirtual ? 150 : 2000)) continue;
+                        // (faster while a virtual Xbox pad of ours is about to show up or reclaiming Player 1).
+                        if (!connected[i] && Now() - lastProbe[i] < (Passthrough.ExpectingVirtual || Passthrough.XboxReclaiming ? 150 : 2000)) continue;
                         XINPUT_STATE st;
                         var r = get(i, out st);
                         var src = XSrc[i];
@@ -5722,10 +6153,14 @@ namespace PS5GameLauncher
                             lastProbe[i] = Now();
                             continue;
                         }
-                        if (!connected[i] && Passthrough.XInputSlotAppeared((int)i)) { connected[i] = true; continue; }
+                        if (!connected[i])
+                        {
+                            if (Passthrough.XInputSlotAppeared((int)i)) { connected[i] = true; continue; }
+                            if (Passthrough.Enabled) Passthrough.HideXboxDevicesSoon();
+                        }
                         connected[i] = true;
-                        // Our own virtual Xbox pads aren't menu input.
-                        if (Passthrough.IsVirtualSlot((int)i)) continue;
+                        // Our own virtual Xbox pads aren't menu input (also evict stale virtual slots reused by a real pad).
+                        if (Passthrough.ReconcileVirtualSlot((int)i)) continue;
                         padsChanged |= NoteXSlot((int)i);
                         // Controller passthrough: games get it through a virtual pad.
                         var gp = st.Gamepad;
@@ -5734,11 +6169,8 @@ namespace PS5GameLauncher
                         hasPacket[i] = true;
                         lastPacket[i] = st.dwPacketNumber;
                         var b = gp.wButtons;
-                        var m = 0;
-                        if ((b & 0x0001) != 0 || gp.sThumbLY > 16000) m |= UP;
-                        if ((b & 0x0002) != 0 || gp.sThumbLY < -16000) m |= DOWN;
-                        if ((b & 0x0004) != 0 || gp.sThumbLX < -16000) m |= LEFT;
-                        if ((b & 0x0008) != 0 || gp.sThumbLX > 16000) m |= RIGHT;
+                        var m = Directions(b & 15, (gp.sThumbLY > 16000 ? UP : gp.sThumbLY < -16000 ? DOWN : 0)
+                            | (gp.sThumbLX < -16000 ? LEFT : gp.sThumbLX > 16000 ? RIGHT : 0));
                         if ((b & 0x0010) != 0) m |= OPTIONS;
                         if ((b & 0x0020) != 0) m |= SELECT;
                         if ((b & 0x0100) != 0) m |= L1;
@@ -5759,7 +6191,7 @@ namespace PS5GameLauncher
                 Repeats();
                 if (padsChanged) PadInfo.Changed();
                 // No XInput pad to read and no menu open: empty slots are only probed every 2 s anyway.
-                var busy = connected[0] || connected[1] || connected[2] || connected[3] || Forward || Passthrough.ExpectingVirtual;
+                var busy = connected[0] || connected[1] || connected[2] || connected[3] || Forward || Passthrough.ExpectingVirtual || Passthrough.XboxReclaiming;
                 // A real Xbox controller fed to a game through its virtual pad: every 4 ms (games poll ~every frame).
                 Thread.Sleep(Passthrough.XboxActive ? 4 : busy ? 16 : 100);
             }
@@ -6037,10 +6469,12 @@ namespace PS5GameLauncher
             ry = b[ly + 2];
             var m = 0;
             var hat = b[b0] & 0x0F;
-            if (hat == 7 || hat == 0 || hat == 1 || b[ly] < 50) m |= UP;
-            if (hat == 3 || hat == 4 || hat == 5 || b[ly] > 205) m |= DOWN;
-            if (hat == 5 || hat == 6 || hat == 7 || b[lx] < 50) m |= LEFT;
-            if (hat == 1 || hat == 2 || hat == 3 || b[lx] > 205) m |= RIGHT;
+            if (hat == 7 || hat == 0 || hat == 1) m |= UP;
+            if (hat == 3 || hat == 4 || hat == 5) m |= DOWN;
+            if (hat == 5 || hat == 6 || hat == 7) m |= LEFT;
+            if (hat == 1 || hat == 2 || hat == 3) m |= RIGHT;
+            m = Directions(m, (b[ly] < 50 ? UP : b[ly] > 205 ? DOWN : 0)
+                | (b[lx] < 50 ? LEFT : b[lx] > 205 ? RIGHT : 0));
             if ((b[b0] & 0x10) != 0) m |= X;        // square
             if ((b[b0] & 0x20) != 0) m |= CONFIRM;  // cross
             if ((b[b0] & 0x40) != 0) m |= BACK;     // circle

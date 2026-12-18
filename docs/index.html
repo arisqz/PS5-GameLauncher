@@ -40,7 +40,7 @@
     "description": "Controller-first PS5-style game launcher for Windows built in Rust and Tauri 2. Unifies Steam, Epic Games, Xbox/Game Pass, Ubisoft Connect, shortcuts, and 9 emulators with real PS5 animations, trophies, in-game Quick Menu overlay, and DualSense support.",
     "url": "https://arisqz.github.io/PS5-GameLauncher/",
     "downloadUrl": "https://github.com/arisqz/PS5-GameLauncher/releases/latest",
-    "softwareVersion": "2.0.1",
+    "softwareVersion": "2.0.2",
     "operatingSystem": "Windows 10, Windows 11",
     "applicationCategory": "GameApplication",
     "isAccessibleForFree": true,
@@ -80,7 +80,7 @@
       <a class="brand" href="#top" aria-label="PS5 Game Launcher home">
         <img src="media/icon.png" alt="" width="28" height="28" class="brand-mark" />
         <span class="brand-name">PS5 Game Launcher</span>
-        <span class="version-pill" id="nav-version" title="Latest GitHub release">v2.0.1</span>
+        <span class="version-pill" id="nav-version" title="Latest GitHub release">v2.0.2</span>
       </a>
 
       <nav class="topnav" aria-label="Primary navigation">
@@ -94,7 +94,7 @@
       <div class="topbar-actions">
         <a class="star-pill" id="nav-star-btn" href="https://github.com/arisqz/PS5-GameLauncher" target="_blank" rel="noopener noreferrer" aria-label="Star PS5 Game Launcher on GitHub">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="m12 2 3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z"/></svg>
-          <span>Star on GitHub</span>
+          <span class="star-label">Star on GitHub</span>
           <span class="star-count" data-star-count hidden></span>
         </a>
         <a class="btn btn-primary btn-sm" id="nav-download" href="https://github.com/arisqz/PS5-GameLauncher/releases/latest" target="_blank" rel="noopener noreferrer">
@@ -128,6 +128,10 @@
               <span>Star on GitHub</span>
               <span class="star-count" data-star-count hidden></span>
             </a>
+            <a class="btn btn-ghost btn-lg btn-coffee" id="hero-coffee-btn" href="https://buymeacoffee.com/arisqz" target="_blank" rel="noopener noreferrer">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/><line x1="6" y1="2" x2="6" y2="4"/><line x1="10" y1="2" x2="10" y2="4"/><line x1="14" y1="2" x2="14" y2="4"/></svg>
+              <span>Buy Me a Coffee</span>
+            </a>
           </div>
 
           <div class="hero-facts" aria-label="Key release facts">
@@ -138,6 +142,8 @@
             <span>Open Source (AGPL-3.0)</span>
             <span class="dot" aria-hidden="true"></span>
             <span id="hero-release-date">Latest via GitHub</span>
+            <span class="dot" data-download-sep hidden aria-hidden="true"></span>
+            <span class="dl-count-fact" data-download-count="short" hidden></span>
           </div>
         </div>
 
@@ -402,9 +408,11 @@
               Every installer, portable archive, and auto-updater manifest (<code>latest.yml</code>) is published directly on GitHub. Both editions update themselves in-app under <strong>Settings › System › Software Update</strong>.
             </p>
             <div class="release-meta-line" id="release-meta-line">
-              <span class="mono" id="dl-version-tag">v2.0.1</span>
+              <span class="mono" id="dl-version-tag">v2.0.2</span>
               <span class="dot" aria-hidden="true"></span>
               <span id="dl-release-date">Latest GitHub Release</span>
+              <span class="dot" data-download-sep hidden aria-hidden="true"></span>
+              <span class="dl-count-pill" data-download-count="full" hidden></span>
               <span class="dot" aria-hidden="true"></span>
               <a href="https://github.com/arisqz/PS5-GameLauncher/releases" target="_blank" rel="noopener noreferrer">View all releases &amp; changelog →</a>
             </div>
@@ -418,7 +426,7 @@
               </div>
               <p class="dl-desc">Adds Start Menu &amp; desktop shortcuts, installs WebView2 if needed, and upgrades older installations in place.</p>
               <div class="dl-foot">
-                <span class="mono" id="dl-setup-file">PS5-Game-Launcher-Setup-2.0.1.exe</span>
+                <span class="mono" id="dl-setup-file">PS5-Game-Launcher-Setup-2.0.2.exe</span>
                 <span class="dl-size" id="dl-setup-size">GitHub Release</span>
               </div>
             </a>
@@ -430,7 +438,7 @@
               </div>
               <p class="dl-desc">Unzip anywhere and run <code>PS5 Game Launcher.exe</code>. Keeps your library and settings in <code>%APPDATA%\PS5 Game Launcher</code>.</p>
               <div class="dl-foot">
-                <span class="mono" id="dl-zip-file">PS5-Game-Launcher-2.0.1-win-x64.zip</span>
+                <span class="mono" id="dl-zip-file">PS5-Game-Launcher-2.0.2-win-x64.zip</span>
                 <span class="dl-size" id="dl-zip-size">GitHub Release</span>
               </div>
             </a>
@@ -443,11 +451,17 @@
                 <strong>Like the project?</strong> PS5 Game Launcher is 100% free &amp; open source — a quick star on GitHub helps more PC gamers discover it.
               </span>
             </div>
-            <a class="btn btn-ghost btn-sm btn-star" href="https://github.com/arisqz/PS5-GameLauncher" target="_blank" rel="noopener noreferrer">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="m12 2 3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z"/></svg>
-              <span>Star on GitHub</span>
-              <span class="star-count" data-star-count hidden></span>
-            </a>
+            <div class="star-callout-actions">
+              <a class="btn btn-ghost btn-sm btn-star" href="https://github.com/arisqz/PS5-GameLauncher" target="_blank" rel="noopener noreferrer">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="m12 2 3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z"/></svg>
+                <span>Star on GitHub</span>
+                <span class="star-count" data-star-count hidden></span>
+              </a>
+              <a class="btn btn-ghost btn-sm btn-coffee" href="https://buymeacoffee.com/arisqz" target="_blank" rel="noopener noreferrer">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/><line x1="6" y1="2" x2="6" y2="4"/><line x1="10" y1="2" x2="10" y2="4"/><line x1="14" y1="2" x2="14" y2="4"/></svg>
+                <span>Buy Me a Coffee</span>
+              </a>
+            </div>
           </div>
 
           <div class="smartscreen-note">

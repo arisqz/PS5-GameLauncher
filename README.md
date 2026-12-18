@@ -44,7 +44,8 @@ https://github.com/user-attachments/assets/9f98dc72-2b6c-49bd-bf85-228bae20e089
 - **Party and Messages (Discord)**: see who's in your voice call, mute, deafen, leave, and set volumes. New DMs and mentions pop up as notifications (also over games), and **Messages** in the quick menu shows recent conversations with their latest messages. Discord's local API can't send messages, so **Reply in Discord** opens the conversation in Discord.
 - **Notifications**: Settings › Notifications turns pop-ups on or off, sets how long they stay and whether they show a preview, and chooses per type (Discord, party, controllers, games, library, system) whether they always show, hide during games, or never show. While a game runs, pop-ups appear on top of it without taking focus.
 - **Sound themes**: browse and download Steam Deck audio packs (UI sounds and menu music) from [deckthemes.com](https://deckthemes.com/packs?type=AUDIO) right in the launcher, or install a pack from a .zip or folder (Settings › Sound › Sound Theme).
-- **Controller passthrough** (optional): with [HidHide](https://github.com/nefarius/HidHide) and [VIIPER](https://github.com/Alia5/VIIPER) installed, games get a virtual DualSense that the launcher feeds from your real one, and it goes quiet while the quick menu or the launcher is in front, so games stop reacting to menu presses. Rumble, lightbar and player lights pass back. See User Guide › Controller in Games.
+- **Controller passthrough** uses [HidHide](https://github.com/nefarius/HidHide) and [VIIPER](https://github.com/Alia5/VIIPER) to send games a virtual controller that goes quiet while menus are open. See User Guide › Controller in Games.
+- **Controller Layout** in Settings › Accessories lets you remap Xbox/XInput and DualSense/Edge controls and tune each stick and trigger. With passthrough active, use the D-pad to navigate while the pinned preview compares physical and mapped inputs. Press Options or Menu to test buttons and press it again to resume navigation. Square mode expands circular stick travel to the corners. Pick All Games for defaults or choose a game to customize its layout. The first edit copies the defaults for that controller family. Games set to use the real controller bypass layouts. Some GameInput games can still read a physical Xbox controller.
 - **Focus effects**: the selected item gets a ring with a light travelling around it, a glint sweeps across it after a moment, and moving through a list sends a soft wave of light across the new row, like on the PS5.
 - Synthesized UI sounds, an optional ambient music track, and an on-screen keyboard.
 
@@ -182,6 +183,8 @@ You can change this per game (**… › Pause in Menus**) or turn it off in Sett
 
 If the Guide button does nothing in games, check that Steam Input or the Xbox Game Bar isn't capturing it.
 
+If Rocket League ignores a virtual Xbox controller, choose **Options › Controller › Virtual Controller › DualShock 4** on its tile before starting the game. This keeps the physical Xbox layout, including square stick output, and sends it through a virtual DualShock 4. It works around a hidden physical pad occupying the first XInput player slot. Expect PlayStation button prompts in the game.
+
 ## Discord party setup
 
 Discord only lets an application control your voice if you own that application, so you create your own once. It's free and takes about two minutes.
@@ -252,5 +255,7 @@ Interface text is written in English in the code and looked up by its English wo
 Pull requests are accepted for **bug fixes only** — no UI changes, visual tweaks, or new UI features. See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a PR.
 
 ## License
+
+The [3D controller models](renderer/assets/controllers/CREDITS.md) by Taohid Animation and Rusfort are licensed separately under CC BY 4.0.
 
 [GNU AGPLv3](LICENSE) — Copyright © 2026 Aris. Any modified distribution or network/web-hosted derivative must retain copyright attribution and disclose its complete source code under AGPL-3.0.

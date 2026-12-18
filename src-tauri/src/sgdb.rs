@@ -7,7 +7,8 @@
 //! (cloudflare/sgdb-proxy) that holds a key, so nobody has to make one.
 
 use serde_json::{json, Value};
-use std::{sync::LazyLock, time::Duration};
+use std::{path::Path, sync::LazyLock, time::Duration};
+use sha2::{Digest, Sha256};
 
 const API: &str = "https://www.steamgriddb.com/api/v2";
 
@@ -61,7 +62,7 @@ fn type_for(kind: &str) -> Result<&'static str, String> {
     }
 }
 
-fn asset_url(v: &Value) -> Option<String> {
+pub(crate) fn asset_url(v: &Value) -> Option<String> {
     let u = tauri::Url::parse(v.as_str()?).ok()?;
     let host = u.host_str()?.to_lowercase();
     let cdn = host.strip_prefix("cdn").and_then(|r| r.strip_suffix(".steamgriddb.com")).is_some_and(|d| d.chars().all(|c| c.is_ascii_digit()));
@@ -116,22 +117,83 @@ pub async fn get(access: &Access, endpoint: &str, retries: u32) -> Result<Value,
     }
 }
 
-/// For the picker: the user's key or the built-in access, one short retry.
-async fn request(user_key: &str, endpoint: &str) -> Result<Value, String> {
-    let Some(access) = access(user_key) else { return Err("Add a SteamGridDB API key in Settings first.".into()) };
-    get(&access, endpoint, 1).await
+const HOUR: Duration = Duration::from_secs(3600);
+const MAX_AGE: Duration = Duration::from_secs(7 * 86400);
+const MAX_BYTES: u64 = 512 * 1024;
+
+// Keep proxy data separate from downloaded images so a bulk artwork refresh
+// can reuse it. Never write a personal key or cache its validation requests.
+pub async fn cached_get(access: &Access, endpoint: &str, retries: u32, data_dir: &Path, refresh: bool) -> Result<Value, String> {
+    let Access::Proxy(base) = access else { return get(access, endpoint, retries).await };
+    let dir = data_dir.join("sgdb-cache");
+    static CLEANUP: std::sync::Once = std::sync::Once::new();
+    CLEANUP.call_once(|| {
+        let dir = dir.clone();
+        tokio::task::spawn_blocking(move || {
+            let Ok(entries) = std::fs::read_dir(dir) else { return };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().is_some_and(|ext| ext == "json")
+                    && entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > MAX_AGE)
+                {
+                    let _ = std::fs::remove_file(path);
+                }
+            }
+        });
+    });
+
+    // Concurrent copies of the same game share one fetch. Fixed stripes
+    // bound memory even for very large libraries.
+    static LOCKS: [tokio::sync::Mutex<()>; 64] = [const { tokio::sync::Mutex::const_new(()) }; 64];
+    let hash = Sha256::digest(format!("{base}/api/v2{endpoint}"));
+    let _guard = LOCKS[hash[0] as usize % LOCKS.len()].lock().await;
+    let path = dir.join(format!("{hash:x}.json"));
+    let cached = async {
+        let meta = tokio::fs::metadata(&path).await.ok()?;
+        let age = meta.modified().ok()?.elapsed().ok()?;
+        if age > MAX_AGE || meta.len() > MAX_BYTES {
+            return None;
+        }
+        let raw = tokio::fs::read(&path).await.ok()?;
+        Some((age, serde_json::from_slice::<Value>(&raw).ok()?))
+    }.await;
+    if let Some((age, data)) = &cached {
+        let ttl = if endpoint.starts_with("/bundle?") && !data.is_null() { HOUR * 24 } else { HOUR };
+        if !refresh && *age < ttl {
+            return Ok(data.clone());
+        }
+    }
+    let data = match get(access, endpoint, retries).await {
+        Ok(data) => data,
+        Err(e) => return cached.map(|(_, data)| data).filter(|data| !data.is_null()).ok_or(e),
+    };
+    // An upstream failure for one image type must not poison future scans.
+    if data["partial"] != true {
+        if let Ok(bytes) = serde_json::to_vec(&data) {
+            if bytes.len() as u64 <= MAX_BYTES {
+                let _ = tokio::task::spawn_blocking(move || crate::util::atomic_write(&path, bytes)).await;
+            }
+        }
+    }
+    Ok(data)
 }
 
-pub async fn search(key: &str, term: &str) -> Result<Value, String> {
+/// For the picker: the user's key or the built-in access, one short retry.
+async fn request(app: &tauri::AppHandle, user_key: &str, endpoint: &str) -> Result<Value, String> {
+    let Some(access) = access(user_key) else { return Err("Add a SteamGridDB API key in Settings first.".into()) };
+    cached_get(&access, endpoint, 1, &crate::launcher(app).dirs.data, false).await
+}
+
+pub async fn search(app: &tauri::AppHandle, key: &str, term: &str) -> Result<Value, String> {
     let term: String = term.trim().chars().take(200).collect();
     if term.is_empty() {
         return Ok(json!([]));
     }
-    let data = request(key, &format!("/search/autocomplete/{}", crate::util::encode_uri_component(&term))).await?;
+    let data = request(app, key, &format!("/search/autocomplete/{}", crate::util::encode_uri_component(&term))).await?;
     Ok(Value::Array(data.as_array().into_iter().flatten().map(|g| json!({ "id": g["id"], "name": g["name"] })).collect()))
 }
 
-pub async fn list(key: &str, game_id: &Value, kind: &str, page: &Value) -> Result<Value, String> {
+pub async fn list(app: &tauri::AppHandle, key: &str, game_id: &Value, kind: &str, page: &Value) -> Result<Value, String> {
     let ty = type_for(kind)?;
     let page = match page {
         Value::Null => 0,
@@ -145,7 +207,7 @@ pub async fn list(key: &str, game_id: &Value, kind: &str, page: &Value) -> Resul
         "capsule" => "&dimensions=600x900",
         _ => "",
     };
-    let data = request(key, &format!("/{ty}/game/{}?types=static&page={page}{dimensions}", positive_id(game_id)?)).await?;
+    let data = request(app, key, &format!("/{ty}/game/{}?types=static&page={page}{dimensions}", positive_id(game_id)?)).await?;
     Ok(Value::Array(
         data.as_array()
             .into_iter()
@@ -162,8 +224,8 @@ pub async fn list(key: &str, game_id: &Value, kind: &str, page: &Value) -> Resul
     ))
 }
 
-pub async fn artwork(key: &str, kind: &str, id: &Value) -> Result<String, String> {
-    let data = request(key, &format!("/{}/{}", type_for(kind)?, positive_id(id)?)).await?;
+pub async fn artwork(app: &tauri::AppHandle, key: &str, kind: &str, id: &Value) -> Result<String, String> {
+    let data = request(app, key, &format!("/{}/{}", type_for(kind)?, positive_id(id)?)).await?;
     asset_url(&data["url"]).ok_or_else(|| "This artwork is unavailable. Choose another image.".into())
 }
 
@@ -184,5 +246,60 @@ mod tests {
     #[test]
     fn own_key_wins() {
         assert!(matches!(access(" abc "), Some(Access::Key(k)) if k == "abc"));
+    }
+
+    #[tokio::test]
+    async fn proxy_bundle_cache_and_refresh() {
+        use crate::metadata::sgdb_candidates;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = server.local_addr().unwrap();
+        let dir = std::env::temp_dir().join(format!("ps5-sgdb-test-{}-{}", addr.port(), crate::util::now_ms()));
+        let access = Access::Proxy(format!("http://{addr}"));
+        let mock = tokio::spawn(async move {
+            for name in ["first", "fresh", "partial", "fixed"] {
+                let (mut client, _) = server.accept().await.unwrap();
+                let mut buf = [0; 4096];
+                let n = client.read(&mut buf).await.unwrap();
+                let request = String::from_utf8_lossy(&buf[..n]);
+                assert!(request.starts_with("GET /api/v2/bundle?steam=620&q=Portal%20%26%202 HTTP/1.1"));
+                assert!(!request.to_lowercase().contains("authorization:"));
+                let body = json!({"success":true,"data":{"id":1,"partial":name=="partial",
+                    "hero":[format!("https://cdn2.steamgriddb.com/hero/{name}.png"),"https://other.invalid/img.png"]}}).to_string();
+                client.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).await.unwrap();
+            }
+        });
+        let lookup = |refresh| sgdb_candidates(&access, Some("620"), "Portal & 2", &dir, refresh);
+        let (first, duplicate) = tokio::join!(lookup(false), lookup(false));
+        let first = first.unwrap();
+        assert_eq!(first.hero, ["https://cdn2.steamgriddb.com/hero/first.png"]);
+        assert_eq!(duplicate.unwrap().hero, first.hero);
+        assert_eq!(lookup(false).await.unwrap().hero, first.hero);
+        let fresh = lookup(true).await.unwrap();
+        assert!(fresh.hero[0].ends_with("/fresh.png"));
+        assert_eq!(lookup(false).await.unwrap().hero, fresh.hero);
+        let file = std::fs::read_dir(dir.join("sgdb-cache")).unwrap().next().unwrap().unwrap().path();
+        std::fs::write(&file, "{").unwrap();
+        assert!(lookup(false).await.unwrap().hero[0].ends_with("/partial.png"));
+        let fixed = lookup(false).await.unwrap();
+        assert!(fixed.hero[0].ends_with("/fixed.png"));
+        mock.await.unwrap();
+        // The server is gone. An expired but recent entry still works on failure.
+        std::fs::File::options().write(true).open(&file).unwrap().set_modified(std::time::SystemTime::now() - HOUR * 25).unwrap();
+        assert_eq!(lookup(false).await.unwrap().hero, fixed.hero);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "uses the deployed SteamGridDB proxy"]
+    async fn deployed_bundle_and_legacy_lookup() {
+        let dir = std::env::temp_dir().join(format!("ps5-sgdb-live-{}", crate::util::now_ms()));
+        let access = Access::Proxy(PROXY.into());
+        let game = get(&access, "/games/steam/620", 0).await.unwrap();
+        assert!(game["id"].as_u64().is_some());
+        let art = crate::metadata::sgdb_candidates(&access, Some("620"), "Portal 2", &dir, false).await.unwrap();
+        assert!(!art.hero.is_empty() && !art.grid.is_empty() && !art.capsule.is_empty() && !art.logo.is_empty());
+        assert!(dir.join("sgdb-cache").is_dir());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

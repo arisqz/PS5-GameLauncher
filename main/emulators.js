@@ -434,12 +434,11 @@ function describePads(raw) {
 /**
  * The GUID the emulator sees for a controller. pass: controller passthrough
  * is on for the game ({ emulation }), so the emulator gets the launcher's
- * virtual pad instead (DualSense pads become the chosen kind, Xbox-style ones
- * an Xbox 360 pad).
+ * virtual pad instead. XInput sources support Xbox 360 and DualShock 4 output.
  */
 function edenGuid(p, pass) {
   const dualSense = p.kind === 'ps' && (p.pid === 0x0ce6 || p.pid === 0x0df2);
-  if (pass && p.kind === 'xinput') return sdlGuid(VIRTUAL.xbox360);
+  if (pass && p.kind === 'xinput') return sdlGuid(pass.emulation === 'dualshock4' ? VIRTUAL.dualshock4 : VIRTUAL.xbox360);
   if (pass && dualSense) return sdlGuid(VIRTUAL[pass.emulation === 'dualsense' && p.pid === 0x0df2 ? 'dualsenseedge' : pass.emulation] || VIRTUAL.dualsense);
   if (p.kind === 'xinput') return sdlGuid({ bus: 3, vid: p.vid, pid: p.pid, version: p.version, driver: 'x', data: p.subtype || 1 });
   return sdlGuid({ bus: p.bus === 'bluetooth' ? 5 : 3, vid: p.vid, pid: p.pid, version: p.version, driver: 'h' });

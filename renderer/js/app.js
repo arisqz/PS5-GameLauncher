@@ -363,7 +363,8 @@ async function main() {
   const home = new HomeView(router);
   router.register(home);
   router.register(new LibraryView(router));
-  router.register(new SettingsView(router));
+  const settingsView = new SettingsView(router);
+  router.register(settingsView);
   router.register(new HubView(router));
   router.register(new DownloadsView(router));
   router.register(new GalleryView(router));
@@ -383,18 +384,19 @@ async function main() {
       return;
     }
     unlockAudio();
-    // ✕ on what's focused: its ring answers the press, as on the PS5.
-    if (action === 'confirm' && !(meta && meta.repeat)) pressRing();
     if (action === 'guide') {
       quick.toggle();
       return;
     }
     const o = topOverlay();
+    const v = router.current;
+    // Let the controller tester consume button presses before any focus feedback.
+    if (!o && v === settingsView && settingsView.preview?.handle(action, meta)) return;
+    if (action === 'confirm' && !meta?.repeat) pressRing();
     if (o) {
       o.handle(action, meta);
       return;
     }
-    const v = router.current;
     if (v && v.handle(action, meta)) return;
     if (action === 'back' && router.back()) sfx.back();
   });
@@ -418,6 +420,9 @@ async function main() {
 
   // Guide button read natively (works for every controller type).
   api.on('pad:action', (a) => {
+    // Let the selected stick move freely during live tuning, including sliders.
+    if (a?.analog && settingsView.preview?.testing(a.kind) &&
+        (!topOverlay() || topOverlay().el.classList.contains('psel-overlay'))) return;
     const action = typeof a === 'string' ? a : a && a.action;
     if (action === 'guide') {
       // (While booting it goes to the boot screens: the cold boot asks for it.)

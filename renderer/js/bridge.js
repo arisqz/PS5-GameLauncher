@@ -128,6 +128,7 @@
     overlayToggle: 'overlay:toggle',
     popupInGame: 'notify:popup',
     passthroughStatus: 'passthrough:status',
+    padPreview: 'pad:preview',
     dualsenseInfo: 'dualsense:info',
     storageInfo: 'storage:info',
     storageDelete: 'storage:delete',

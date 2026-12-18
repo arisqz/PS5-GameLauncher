@@ -39,6 +39,11 @@ function mount(anchor, cls, extra, handle, onClose = null) {
   const dim = h('div', { class: 'psel-dim' });
   const keep = liftRow(anchor);
   const root = h('div', { class: `overlay psel-overlay ${cls}` }, dim, keep, ...extra);
+  const preview = anchor.closest('.set-page')?.querySelector('.pad-test');
+  if (preview) {
+    root.classList.add('with-preview');
+    root.style.setProperty('--preview-bottom', preview.getBoundingClientRect().bottom + 'px');
+  }
   anchor.classList.add('psel-src');
   let raf = 0;
   let closed = false;
@@ -95,7 +100,7 @@ export function selectMenu({ anchor, items, index = 0 }) {
       })
     );
     list.append(...els);
-    const { root, dim, ctl } = mount(
+    const { root, dim, keep, ctl } = mount(
       anchor,
       'is-select',
       [panel],
@@ -132,8 +137,10 @@ export function selectMenu({ anchor, items, index = 0 }) {
     const head = (anchor.querySelector(':scope > .si-head') || anchor).getBoundingClientRect();
     const level = head.top + head.height / 2;
     const pw = panel.offsetWidth;
+    if (root.classList.contains('with-preview')) keep.style.setProperty('--picker-width', pw + 'px');
     const full = panel.offsetHeight;
-    const ph = Math.min(full, innerHeight - 2 * m);
+    const minTop = (parseFloat(root.style.getPropertyValue('--preview-bottom')) || 0) + m;
+    const ph = Math.min(full, innerHeight - m - minTop);
     const pad = (full - list.offsetHeight) / 2;
     if (ph < full) list.style.height = `${ph - 2 * pad}px`;
     const cur = nav.current;
@@ -141,9 +148,9 @@ export function selectMenu({ anchor, items, index = 0 }) {
     let top = level - pad - mid;
     if (ph < full) {
       // A long list: as near the row as the screen allows, scrolled so the ticked one is level with it.
-      top = clamp(top, m, innerHeight - ph - m);
+      top = clamp(top, minTop, innerHeight - ph - m);
       list.scrollTop = clamp(pad + mid - (level - top), 0, list.scrollHeight - list.clientHeight);
-    } else top = clamp(top, m, innerHeight - ph - m);
+    } else top = clamp(top, minTop, innerHeight - ph - m);
     panel.style.left = `${clamp(row.right - 0.9 * u - pw, m, innerWidth - pw - m)}px`;
     panel.style.top = `${top}px`;
     sfx.open();

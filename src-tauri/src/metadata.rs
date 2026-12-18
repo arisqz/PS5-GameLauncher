@@ -293,7 +293,27 @@ async fn sgdb_get(access: &crate::sgdb::Access, p: &str) -> Result<Value, String
     crate::sgdb::get(access, p, 3).await
 }
 
-pub async fn sgdb_candidates(access: &crate::sgdb::Access, steam_app_id: Option<&str>, name: &str) -> Option<Candidates> {
+pub async fn sgdb_candidates(access: &crate::sgdb::Access, steam_app_id: Option<&str>, name: &str, data_dir: &Path, refresh: bool) -> Option<Candidates> {
+    if matches!(access, crate::sgdb::Access::Proxy(_)) {
+        let term: String = search_term(name).chars().take(200).collect();
+        let mut query = Vec::new();
+        if let Some(id) = steam_app_id.and_then(|id| id.parse::<u32>().ok()).filter(|id| *id != 0) {
+            query.push(format!("steam={id}"));
+        }
+        if !matches!(term.as_str(), "" | "." | "..") {
+            query.push(format!("q={}", encode_uri_component(&term)));
+        }
+        if query.is_empty() {
+            return None;
+        }
+        let endpoint = format!("/bundle?{}", query.join("&"));
+        let data = crate::sgdb::cached_get(access, &endpoint, 3, data_dir, refresh).await.ok()?;
+        data["id"].as_u64()?;
+        let urls = |kind: &str| data[kind].as_array().into_iter().flatten().filter_map(crate::sgdb::asset_url).collect();
+        return Some(Candidates { grid: urls("grid"), capsule: urls("capsule"), hero: urls("hero"), logo: urls("logo"), ..Default::default() });
+    }
+
+    // Personal API keys always go straight to SteamGridDB.
     let mut game_id = None;
     if let Some(appid) = steam_app_id {
         game_id = sgdb_get(access, &format!("/games/steam/{appid}")).await.ok().and_then(|d| d["id"].as_i64());

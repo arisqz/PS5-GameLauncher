@@ -3,7 +3,7 @@
 
   const REPO = 'arisqz/PS5-GameLauncher';
   const RELEASES_PAGE = `https://github.com/${REPO}/releases/latest`;
-  const FALLBACK_VERSION = '2.0.1';
+  const FALLBACK_VERSION = '2.0.2';
 
   /* -----------------------------------------------------------------------
    * 1. Live GitHub Releases Hydration (All downloads strictly through GitHub)
@@ -41,12 +41,20 @@
       dlZipSize: document.getElementById('dl-zip-size'),
     };
 
-    try {
-      const res = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, {
-        headers: { Accept: 'application/vnd.github+json' },
+    const renderTotalDownloads = (total) => {
+      if (typeof total !== 'number' || !Number.isFinite(total) || total <= 0) return;
+      const formatted = total.toLocaleString();
+      document.querySelectorAll('[data-download-count]').forEach((el) => {
+        const mode = el.getAttribute('data-download-count');
+        el.textContent = mode === 'full' ? `${formatted} total downloads` : `${formatted} downloads`;
+        el.hidden = false;
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const rel = await res.json();
+      document.querySelectorAll('[data-download-sep]').forEach((sep) => {
+        sep.hidden = false;
+      });
+    };
+
+    const applyRelease = (rel, totalDownloads) => {
       const tag = rel.tag_name || `v${FALLBACK_VERSION}`;
       const assets = Array.isArray(rel.assets) ? rel.assets : [];
       const setupAsset = assets.find((a) => /Setup-.*\.exe$/i.test(a.name)) || assets.find((a) => /\.exe$/i.test(a.name));
@@ -80,6 +88,40 @@
         if (els.dlZipFile) els.dlZipFile.textContent = zipAsset.name;
         if (els.dlZipSize && size) els.dlZipSize.textContent = `${size} · GitHub`;
       }
+      renderTotalDownloads(totalDownloads);
+    };
+
+    try {
+      const cached = JSON.parse(sessionStorage.getItem('ps5gl_releases') || 'null');
+      if (cached && cached.latest && Date.now() - cached.at < 600000) {
+        applyRelease(cached.latest, cached.totalDownloads);
+        return;
+      }
+    } catch {}
+
+    try {
+      const res = await fetch(`https://api.github.com/repos/${REPO}/releases?per_page=100`, {
+        headers: { Accept: 'application/vnd.github+json' },
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const releases = await res.json();
+      if (!Array.isArray(releases) || !releases.length) throw new Error('No releases');
+
+      const latest = releases.find((r) => !r.draft && !r.prerelease) || releases[0];
+      let totalDownloads = 0;
+      for (const r of releases) {
+        if (r.draft || !Array.isArray(r.assets)) continue;
+        for (const a of r.assets) {
+          if (/\.(exe|zip|msi|7z)$/i.test(a.name || '') && typeof a.download_count === 'number') {
+            totalDownloads += a.download_count;
+          }
+        }
+      }
+
+      applyRelease(latest, totalDownloads);
+      try {
+        sessionStorage.setItem('ps5gl_releases', JSON.stringify({ latest, totalDownloads, at: Date.now() }));
+      } catch {}
     } catch {
       // Static fallback straight to GitHub Releases
       if (els.navDl) els.navDl.href = RELEASES_PAGE;

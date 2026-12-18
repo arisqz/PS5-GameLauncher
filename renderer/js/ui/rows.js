@@ -100,7 +100,11 @@ export async function activateRow(d, el, rerender) {
       const set = d.set || ((nv) => setSetting(d.key, nv));
       const orig = get() ?? 0;
       // On a row: moved in place, as on the PS5 (it takes effect as it moves).
-      if (el && el.isConnected) await adjustSlider({ anchor: el, value: orig, min: d.min, max: d.max, step: d.step, unit: d.unit, onChange: (nv) => set(nv) });
+      if (d.commitOnClose) {
+        const options = { title: t(d.label), value: orig, min: d.min, max: d.max, step: d.step, unit: d.unit, onChange: d.preview };
+        const v = el?.isConnected ? await adjustSlider({ ...options, anchor: el }) : await sliderDialog(options);
+        if (v !== null && v !== orig) await set(v);
+      } else if (el && el.isConnected) await adjustSlider({ anchor: el, value: orig, min: d.min, max: d.max, step: d.step, unit: d.unit, onChange: (nv) => set(nv) });
       else {
         const v = await sliderDialog({ title: t(d.label), value: orig, min: d.min, max: d.max, step: d.step, unit: d.unit, onChange: (nv) => set(nv) });
         if (v === null) await set(orig);

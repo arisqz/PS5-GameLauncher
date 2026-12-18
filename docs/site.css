@@ -166,6 +166,8 @@ code, .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums;
   display: inline-flex;
   align-items: center;
   gap: 11px;
+  min-width: 0;
+  flex-shrink: 1;
   font-weight: 500;
   letter-spacing: -0.015em;
 }
@@ -178,6 +180,9 @@ code, .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums;
 .brand-name {
   font-size: 0.98rem;
   font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .version-pill {
@@ -209,6 +214,7 @@ code, .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums;
   display: flex;
   align-items: center;
   gap: 12px;
+  flex-shrink: 0;
 }
 
 .icon-link {
@@ -238,6 +244,8 @@ code, .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums;
   border-radius: 999px;
   border: 1px solid var(--line-strong);
   background: rgba(255, 255, 255, 0.05);
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: transform 200ms var(--ease), background-color 180ms ease, border-color 180ms ease;
 }
 
@@ -271,6 +279,16 @@ code, .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums;
 
 .btn-star:hover {
   border-color: rgba(246, 196, 83, 0.55);
+}
+
+.btn-coffee svg {
+  color: #ffdd00;
+  flex-shrink: 0;
+}
+
+.btn-coffee:hover {
+  background: rgba(255, 221, 0, 0.12);
+  border-color: rgba(255, 221, 0, 0.55);
 }
 
 /* PS5 Ceramic & Translucent Buttons */
@@ -394,6 +412,27 @@ code, .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums;
   gap: 10px;
   font-size: 0.82rem;
   color: var(--ink-3);
+}
+
+.dl-count-fact {
+  color: var(--ink-2);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.dl-count-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: rgba(51, 156, 255, 0.12);
+  border: 1px solid rgba(51, 156, 255, 0.3);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 
 .dot {
@@ -1412,6 +1451,13 @@ h2 {
 
 .star-callout-copy strong { color: var(--ink); }
 
+.star-callout-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
 .dl-thanks-bar {
   position: fixed;
   left: 50%;
@@ -1580,6 +1626,11 @@ h2 {
 }
 
 /* Responsive */
+@media (max-width: 1180px) {
+  .topnav { gap: 18px; }
+  .star-pill .star-label { display: none; }
+}
+
 @media (max-width: 1024px) {
   .hero-grid,
   .matrix-layout,
@@ -1590,6 +1641,7 @@ h2 {
   .editorial-row.is-reversed .editorial-media { order: 0; }
   .editorial-row.is-reversed .editorial-text { order: 1; }
   .topnav { display: none; }
+  .star-pill .star-label { display: inline; }
   .deck-rail { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 
@@ -1599,6 +1651,10 @@ h2 {
   .brand { gap: 8px; min-width: 0; }
   .brand-name { font-size: 0.9rem; white-space: nowrap; }
   .version-pill { display: none; }
+  .topbar-actions { gap: 8px; }
+  .star-pill { padding: 7px 11px; gap: 6px; }
+  .star-pill .star-label { display: none; }
+  .topbar-actions .btn-sm { padding: 7px 13px; }
   .live-chip { font-size: 0.68rem; padding: 4px 9px; }
   .chapter-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .deck-rail { grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 12px; }
@@ -1608,6 +1664,12 @@ h2 {
   .detail-spec-row { grid-template-columns: 1fr; gap: 2px; }
   .footer-right { align-items: flex-start; }
   .icon-link span { display: none; }
+}
+
+@media (max-width: 400px) {
+  .brand-name { font-size: 0.84rem; }
+  .star-pill { padding: 6px 9px; }
+  .topbar-actions .btn-sm { padding: 6px 11px; font-size: 0.8rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {

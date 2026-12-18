@@ -38,7 +38,7 @@ export class SettingsView {
     on('outputs', () => this.active && this.cat && this.cat.id === 'sound' && rerender());
     on('inputs', () => this.active && this.cat && this.cat.id === 'sound' && rerender());
     on('soundpacks', () => this.active && this.cat && this.cat.id === 'sound' && rerender());
-    on('passthrough', () => this.active && this.cat && this.cat.id === 'system' && rerender());
+    on('passthrough', () => this.active && ['system', 'accessories'].includes(this.cat?.id) && rerender());
     on('capture-state', () => this.active && this.cat && this.cat.id === 'captures' && rerender());
     on('capture-encoders', () => this.active && this.cat && this.cat.id === 'captures' && rerender());
     on('brightness', () => this.active && this.cat && this.cat.id === 'screen' && rerender());
@@ -182,11 +182,14 @@ export class SettingsView {
 
   enterSection() {
     const sec = this.cat && this.cat.sections[this.section];
+    this.preview = sec?.mountPreview?.(this.page);
     if (sec && sec.onEnter) sec.onEnter();
   }
 
   leaveSection() {
     const sec = this.cat && this.cat.sections[this.section];
+    this.preview?.dispose();
+    this.preview = null;
     if (sec && sec.onLeave) sec.onLeave();
   }
 
@@ -252,7 +255,7 @@ export class SettingsView {
     const prev = keep && this.listNav ? this.listNav.index : 0;
     const defs = this.items();
     // Skip identical re-renders so the focused row keeps its animations.
-    const sig = `${this.cat.id}|${this.section}|` + defs.map((d) => `${d.type}|${d.label}|${d.busy || ''}|${d.disabled || ''}|${d.valueClass || ''}|${this.itemHtml(d)}`).join('\n');
+    const sig = `${this.cat.id}|${this.section}|${this.preview?.key || ''}|` + defs.map((d) => `${d.type}|${d.label}|${d.busy || ''}|${d.disabled || ''}|${d.valueClass || ''}|${this.itemHtml(d)}`).join('\n');
     if (keep && sig === this.listSig) return;
     this.listSig = sig;
     // The same rows with new values (a percentage, a polling rate…): only those rows change.
@@ -415,7 +418,7 @@ export class SettingsView {
 
   /* ---------------------------------------------------------------- */
 
-  handle(action) {
+  handle(action, meta) {
     if (this.mode === 'root') {
       switch (action) {
         case 'up':
@@ -490,6 +493,9 @@ export class SettingsView {
       const i = this.schema.findIndex((c) => c.id === params.category);
       if (i >= 0) {
         this.rootNav.set(i, { silent: true });
+        if (params.layoutGame !== undefined) {
+          this.schema[i].sections.find(s => s.label === params.section)?.selectGame?.(params.layoutGame);
+        }
         this.openCategory(i, { sound: false, section: params.section || 0 });
         return;
       }

@@ -217,7 +217,7 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
                 tauri::async_runtime::spawn(async move {
                     controller::apply_passthrough(&a, true).await;
                 });
-            } else if has("passthroughEmulation") {
+            } else if has("passthroughEmulation") || has("padLayouts") {
                 controller::apply_emulation(&app);
             }
             if has("padRateUsb") || has("padRateBt") {
@@ -250,7 +250,7 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
         "library:scan" => Ok(library::scan(&app, false).await),
         "library:refreshAll" => {
             let ids = library::games(&app).iter().filter_map(|g| g["id"].as_str().map(str::to_string)).collect();
-            library::fetch_metadata(&app, ids, true).await;
+            library::fetch_metadata(&app, ids, library::ArtRefresh::All).await;
             Ok(Value::Null)
         }
         // Paths come from the launcher's own file browser (renderer/js/ui/filebrowser.js).
@@ -325,7 +325,7 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             if library::find(&app, &id).is_none() {
                 return Ok(Value::Null);
             }
-            library::fetch_metadata(&app, vec![id], true).await;
+            library::fetch_metadata(&app, vec![id], library::ArtRefresh::One).await;
             Ok(Value::Null)
         }
         "game:setMatch" => {
@@ -400,8 +400,8 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             ytdlp::remove(&app).await;
             Ok(ytdlp::state(&app).await)
         }
-        "sgdb:search" => sgdb::search(setting(&app, "sgdbKey").as_str().unwrap_or(""), &s_or_empty(&arg(&args, 0))).await,
-        "sgdb:list" => sgdb::list(setting(&app, "sgdbKey").as_str().unwrap_or(""), &arg(&args, 0), &arg_str(&args, 1), &arg(&args, 2)).await,
+        "sgdb:search" => sgdb::search(&app, setting(&app, "sgdbKey").as_str().unwrap_or(""), &s_or_empty(&arg(&args, 0))).await,
+        "sgdb:list" => sgdb::list(&app, setting(&app, "sgdbKey").as_str().unwrap_or(""), &arg(&args, 0), &arg_str(&args, 1), &arg(&args, 2)).await,
         "sgdb:apply" => library::set_steamgriddb_art(&app, &arg_str(&args, 0), &arg_str(&args, 1), &arg(&args, 2)).await,
         "game:customArt" => {
             let (id, kind, file) = (arg_str(&args, 0), arg_str(&args, 1), arg_str(&args, 2));
@@ -762,6 +762,7 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
         }
         // live: straight from the helper (its output counters), not the last state it announced.
         "passthrough:status" => Ok(controller::status(&app, truthy(&arg(&args, 0))).await),
+        "pad:preview" => Ok(l.system.request("padPreview", json!({ "family": arg(&args, 0), "layouts": arg(&args, 1) }), 1500).await.unwrap_or(Value::Null)),
         "dualsense:info" => Ok(controller::dualsense_info(&app, truthy(&arg(&args, 0))).await),
         // The PS5's menu haptics on the DualSense pressed last ({ name, pcm?, gain? }; see renderer/js/haptics.js).
         "pad:haptic" => Ok(l.system.request("padHaptic", arg(&args, 0), 3000).await.unwrap_or(Value::Null)),

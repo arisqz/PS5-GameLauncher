@@ -1,6 +1,139 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 /* Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher */
 
+/* Fixed preview above the controller rows. Only the settings list scrolls. */
+.set-page:has(> .pad-test) {
+  --pt-top: 6rem;
+  --pt-height: 33vh;
+}
+.set-page:has(> .pad-test) .set-list-wrap {
+  top: calc(var(--pt-top) + var(--pt-height) + 1rem);
+  bottom: 5rem;
+}
+.psel-overlay.with-preview .psel-dim {
+  background: linear-gradient(transparent calc(var(--preview-bottom) - 5rem), #0008 calc(var(--preview-bottom) + 10rem));
+}
+.psel-overlay.with-preview.is-select .psel-row > .si-desc {
+  padding-right: var(--picker-width);
+  font-size: 2rem;
+  line-height: 2.65rem;
+}
+.pad-test {
+  position: absolute;
+  container-type: size;
+  top: var(--pt-top);
+  height: var(--pt-height);
+  left: 64rem;
+  right: 16.9rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  --pt-blue: #68c4ff;
+  --pt-border: 1px solid rgb(255 255 255 / 13%);
+}
+.pt-body {
+  display: grid;
+  grid-template-columns: 31fr 37fr 28fr;
+  align-items: center;
+  gap: 2cqw;
+  padding: 1cqh 2cqw;
+  font-size: 1.85cqw;
+  flex: 1;
+  min-height: 0;
+}
+.pt-model, .pt-graphs, .pt-readings { min-width: 0; }
+.pt-model canvas {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1.5;
+  max-height: 69cqh;
+  object-fit: contain;
+  filter: drop-shadow(0 1rem 1rem #0008);
+}
+.pt-graphs, .pt-footer { display: flex; align-items: center; justify-content: space-between; }
+.pt-graph { width: 49%; text-align: center; }
+.pt-label { font-size: 1.95cqw; }
+.pt-field {
+  position: relative;
+  width: min(13cqw, 39cqh);
+  aspect-ratio: 1;
+  margin: 3.2cqh auto;
+  outline: 1px solid #ffffff25;
+}
+.pt-field.pt-circle { border-radius: 50%; }
+.pt-field > div { position: absolute; }
+.pt-axes {
+  inset: 0;
+  background: linear-gradient(#ffffff35,#ffffff35) center / 100% 1px no-repeat,
+              linear-gradient(#ffffff35,#ffffff35) center / 1px 100% no-repeat;
+}
+.pt-limit, .pt-zone {
+  top: 50%; left: 50%;
+  transform: translate(-50%,-50%);
+  width: var(--outer);
+  aspect-ratio: 1;
+  outline: .18cqw solid #aeb8c9a1;
+}
+.pt-zone { width: var(--inner); background: #58afff38; outline-color: #69bfff; }
+.pt-circle > .pt-limit, .pt-circle > .pt-zone, .pt-shape.pt-circle::before { border-radius: 50%; }
+.pt-square > .pt-limit { border-radius: 50%; outline: 1px dashed #ffffff47; }
+.pt-field.pt-square::before {
+  content: '';
+  position: absolute;
+  width: var(--maximum);
+  aspect-ratio: 1;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  outline: .18cqw solid #68c4ffad;
+}
+.pt-cross > .pt-zone {
+  width: 100%;
+  outline: 0;
+  background: linear-gradient(#58afff38,#58afff38) center / var(--inner) 100% no-repeat,
+              linear-gradient(#58afff38,#58afff38) center / 100% var(--inner) no-repeat;
+}
+.pt-dot, .pt-readout > .pt-label::before {
+  width: 1.35cqw; height: 1.35cqw;
+  border-radius: 50%;
+  border: .2cqw solid white;
+}
+.pt-dot { transform: translate(-50%,-50%); }
+.pt-dot.pt-out { width: .9cqw; height: .9cqw; border: 0; background: var(--pt-blue); box-shadow: 0 0 1rem #58aeff80; }
+.pt-shape { color: var(--pt-blue); font-weight: 500; }
+.pt-shape::before, .pt-readout > .pt-label::before {
+  content: '';
+  display: inline-block;
+  margin-right: .7cqw;
+  vertical-align: .04em;
+}
+.pt-shape::before { width: 1.25cqw; height: 1.25cqw; border: .18cqw solid currentColor; }
+.pt-shape.pt-cross::before {
+  border: 0;
+  background: linear-gradient(currentColor,currentColor) center / 100% 30% no-repeat,
+              linear-gradient(currentColor,currentColor) center / 30% 100% no-repeat;
+}
+.pt-shape.pt-raw::before { border-style: dotted; }
+.pt-limits, .pt-values { margin-top: .35cqw; font-size: 1.52cqw; }
+.pt-values { white-space: pre; color: var(--pt-blue); }
+.pt-readout {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0,1fr));
+  gap: .55cqw 1cqw;
+  font-size: 1.65cqw;
+}
+.pt-readout + .pt-readout { border-top: var(--pt-border); margin-top: 1cqw; padding-top: 1cqw; }
+.pt-readout + .pt-readout .pt-label::before { border-color: var(--pt-blue); background: var(--pt-blue); }
+.pt-buttons, .pt-readout .pt-label { grid-column: span 2; }
+.pt-buttons { height: 3.9cqw; line-height: 1.15; overflow: auto; overflow-wrap: anywhere; color: var(--text-2); }
+.pt-trigger { display: flex; align-items: center; gap: .55cqw; font-size: 1.5cqw; }
+.pt-trigger div { flex: 1; background: #ffffff24; }
+.pt-trigger i { display: block; height: .48cqw; background: white; transform-origin: left; }
+.pt-readout + .pt-readout .pt-trigger i { background: var(--pt-blue); }
+.pt-trigger span { min-width: 4.2cqw; text-align: right; }
+.pt-trigger span, .pt-values { font-variant-numeric: tabular-nums; }
+.pt-footer { margin: 0 2.2cqw; padding: 3cqh 0; border-top: var(--pt-border); font-size: 1.7cqw; color: var(--text-2); }
+.pt-credit { font-size: 1.4cqw; color: #a1a7b3; }
+
 /* The background is the PS5's own light (ui/ps5light.js, a canvas): its dark room
    with a lamp above the top-left corner. Without WebGL2, ui/lightbg.js. */
 .settings-view {

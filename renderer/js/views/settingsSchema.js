@@ -21,6 +21,7 @@ import { emit, on } from '../state.js';
 import { LANGUAGES } from '../i18n.js';
 import { activeProfileId, pickProfileImage, updateProfile } from '../profiles.js';
 import { connectedPads } from '../input.js';
+import { layoutSection } from './padLayout.js';
 import { refreshDualsense, modelName, powerLabel, batteryText, connectionLabel } from '../dualsense.js';
 import { loadStorage, loadCaptureSize, storageItems } from './storage.js';
 import { browseFiles, addGameFolder, addGameFiles, showFolder } from '../ui/filebrowser.js';
@@ -543,9 +544,15 @@ function passthroughItems() {
       value = 'Paused for this game';
       note = t('{name} uses the real controller, so passthrough is off while it runs. The game is paused whenever a menu is open instead.', { name: st.realGame });
     } else if (st.enabled) {
-      value = st.devices ? t(st.devices === 1 ? '1 controller' : '{n} controllers', { n: st.devices }) : 'Waiting for a controller';
-      cls = st.devices ? 'ok' : '';
-      note = 'Games now see a virtual DualSense that goes quiet while the quick menu or the launcher is in front. What games send it reaches your controller: rumble, adaptive triggers, lights, HD haptics and the controller speaker. Your controller reconnects by itself once when this turns on, so games that had it open switch over.';
+      value = st.devices
+        ? t(st.devices === 1 ? '1 controller' : '{n} controllers', { n: st.devices })
+        : st.xboxReclaiming
+          ? 'Player 1 ready — reconnect controller'
+          : 'Waiting for a controller';
+      cls = st.devices ? 'ok' : st.xboxReclaiming ? 'busy' : '';
+      note = st.xboxReclaiming && !st.devices
+        ? 'Your virtual Xbox controller is holding Player 1 (Slot 1). Turn your Xbox controller back on or plug it back in now.'
+        : 'Games now see a virtual DualSense that goes quiet while the quick menu or the launcher is in front. What games send it reaches your controller: rumble, adaptive triggers, lights, HD haptics and the controller speaker. Your controller reconnects by itself once when this turns on, so games that had it open switch over.';
     } else if (st.error) value = st.error;
     // Programs on HidHide's own list still read the real controller (double input).
     if (st.enabled && st.allowed && st.allowed.length) {
@@ -558,7 +565,11 @@ function passthroughItems() {
   }
   return [
     { type: 'info', label: 'Controller Passthrough', value, valueClass: cls, desc: note },
-    st && st.enabled && st.xbox ? { type: 'note', label: 'Xbox controllers: games that read them through XInput get a virtual Xbox controller that goes quiet while a menu is open. Games using Windows.Gaming.Input or GameInput still see your Xbox controller (Windows doesn’t let it be hidden from them), but they ignore it while a menu is in front. A game that was already running when this turned on keeps your Xbox controller until you restart it.' } : null,
+    st?.enabled && st.xbox ? { type: 'note', label: st.xboxOutput === 'dualshock4'
+      ? 'Your Xbox controller uses its Xbox layout and appears in the game as a DualShock 4. You may see PlayStation button prompts.'
+      : st.xboxSlot > 0
+        ? t('Your virtual Xbox controller landed in Player {n} (Slot {n}) because another app (like Steam or GameInput) kept Slot 1 locked, which can trigger split-screen or double input in games like Rocket League. Unplug and reconnect your Xbox controller once to move the virtual Xbox controller into Player 1, or switch Virtual Controller to DualShock 4.', { n: st.xboxSlot + 1 })
+        : 'Your Xbox controller is mapped to Player 1 (virtual Xbox 360) with Xbox button prompts. If a game ignores it or reads the physical pad via GameInput, try Options › Controller › Virtual Controller › DualShock 4.' } : null,
     {
       type: 'choice',
       key: 'passthroughEmulation',
@@ -568,7 +579,7 @@ function passthroughItems() {
         { value: 'dualshock4', label: 'DualShock 4' },
         { value: 'xbox360', label: 'Xbox Controller' },
       ],
-      desc: 'A game can have its own: Options › Emulated Controller on the game.',
+      desc: 'DualShock 4 also changes Xbox controller output. To change only one game, use Options › Controller › Virtual Controller.',
     },
   ];
 }
@@ -914,6 +925,15 @@ function notificationsCategory() {
 
 export function buildSchema(router) {
   let nightTimer;
+  const passthroughToggle = {
+    type: 'toggle',
+    label: 'Block Controller in Games While Menus Are Open',
+    get: () => !!state.settings.controllerPassthrough,
+    set: async (v) => {
+      pushNotification({ title: v ? 'Setting up your controller…' : 'Switching back to your controller…', body: 'It reconnects in a moment. Wait a few seconds before pressing buttons.', icon: 'gamepad', kind: 'controller' });
+      await setSetting('controllerPassthrough', v);
+    },
+  };
   const cats = [
     guideCategory(router),
     notificationsCategory(),
@@ -1300,6 +1320,7 @@ export function buildSchema(router) {
             ];
           },
         },
+        layoutSection(passthroughToggle, () => passthroughItems()[0]),
         { label: 'DualSense', items: dualsenseItems, onEnter: () => refreshDualsense() },
         {
           label: 'Shortcuts',
@@ -1383,16 +1404,7 @@ export function buildSchema(router) {
             onOff('overlay', 'Quick Menu Over Games', 'Press the Guide / PS button while playing to open the quick menu on top of the game. It is a separate window, so nothing is injected into the game. It shows over borderless and most full-screen games; games running in exclusive full screen may minimize while it is open.'),
             onOff('overlayHotkey', 'Keyboard Shortcut (Ctrl+Alt+Home)', 'Ctrl+Alt+Home works as the PS button, and Ctrl+Alt+End as the Create button.'),
             onOff('pauseGames', 'Pause Game While Menus Are Open', 'Pausing keeps your button presses from reaching the game while the quick menu or home screen is in front. Games with anti-cheat are never paused (nothing touches them), and neither are games connected to a server, since pausing would disconnect them. Change it per game in its Options › Pause in Menus.'),
-            {
-              type: 'toggle',
-              label: 'Block Controller in Games While Menus Are Open',
-              get: () => !!state.settings.controllerPassthrough,
-              set: async (v) => {
-                // The controller reconnects once either way, which takes a moment.
-                pushNotification({ title: v ? 'Setting up your controller…' : 'Switching back to your controller…', body: 'It reconnects in a moment. Wait a few seconds before pressing buttons.', icon: 'gamepad', kind: 'controller' });
-                await setSetting('controllerPassthrough', v);
-              },
-            },
+            passthroughToggle,
             ...passthroughItems(),
           ],
         },
