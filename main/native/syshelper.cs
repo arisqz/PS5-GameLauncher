@@ -838,7 +838,7 @@ namespace PS5GameLauncher
         [PreserveSig] int GetPropertyValue(IntPtr a, IntPtr b, IntPtr c);
         [PreserveSig] int SetPropertyValue(IntPtr a, IntPtr b, IntPtr c);
         [PreserveSig] int SetDefaultEndpoint([MarshalAs(UnmanagedType.LPWStr)] string id, int role);
-        [PreserveSig] int SetEndpointVisibility(IntPtr a, int b);
+        [PreserveSig] int SetEndpointVisibility([MarshalAs(UnmanagedType.LPWStr)] string id, int visible);
     }
 
     [ComImport, Guid("870AF99C-171D-4F9E-AF0D-E63DF40C2BC9")]
@@ -2613,15 +2613,20 @@ namespace PS5GameLauncher
                 ok = TryCreateOnBus(b => Lib.CreateXbox360Device(server, out dev, b, true, 0, 0, 0));
                 if (!ok) XInputCancelExpectVirtual();
             }
-            else if (v.Kind == "dualshock4") ok = TryCreateOnBus(b => Lib.CreateDS4Device(server, out dev, b, true, 0, 0, IntPtr.Zero));
+            else if (v.Kind == "dualshock4")
+            {
+                var defaults = Endpoints.Defaults();
+                ok = TryCreateOnBus(b => Lib.CreateDS4Device(server, out dev, b, true, 0, 0, IntPtr.Zero));
+                if (ok) Endpoints.KeepDefaults(defaults, true);
+            }
             else
             {
-                // The virtual DualSense brings a speaker, which Windows makes the default playback device.
+                // The virtual DualSense brings a speaker & mic, which Windows makes the default audio devices.
                 var defaults = Endpoints.Defaults();
                 ok = v.Kind == "dualsenseedge"
                     ? TryCreateOnBus(b => Lib.CreateDualSenseEdgeDevice(server, out dev, b, true, 0, 0, IntPtr.Zero))
                     : TryCreateOnBus(b => Lib.CreateDualSenseDevice(server, out dev, b, true, 0, 0, IntPtr.Zero));
-                if (ok) Endpoints.KeepDefaults(defaults);
+                if (ok) Endpoints.KeepDefaults(defaults, false);
             }
             if (!ok)
             {
@@ -3526,6 +3531,7 @@ namespace PS5GameLauncher
                     lock (Change)
                     {
                         if (!Enabled || server == UIntPtr.Zero || emulation != "dualshock4") return;
+                        var defaults = Endpoints.Defaults();
                         UIntPtr dev = UIntPtr.Zero;
                         if (!TryCreateOnBus(b => Lib.CreateDS4Device(server, out dev, b, true, 0, 0, IntPtr.Zero)))
                         {
@@ -3533,6 +3539,7 @@ namespace PS5GameLauncher
                             Notify();
                             return;
                         }
+                        Endpoints.KeepDefaults(defaults, true);
                         var v = new Virtual { Path = "xinput:" + slot, Kind = "dualshock4", XSlot = slot, Dev = dev, DevId = dev.ToString() };
                         v.OnDs4Output = (h, flags, small, large, r, g, b, on, offTime) => {
                             if ((flags & 1) != 0) Pad.XInputRumble(v.XSlot, large, small);
@@ -5008,20 +5015,37 @@ namespace PS5GameLauncher
             finally { ReleaseCom(col); ReleaseCom(en); }
         }
 
-        /// <summary>Default playback endpoint per role (console, multimedia, communications).</summary>
+        /// <summary>Container IDs of currently attached virtual (USB/IP) PlayStation pads.</summary>
+        static HashSet<Guid> VirtualAudioContainers(bool ds4Only)
+        {
+            var set = new HashSet<Guid>();
+            foreach (var path in Pad.HidPaths())
+            {
+                if (!Pad.IsVirtual(path)) continue;
+                if (ds4Only && path.IndexOf("pid_09cc", StringComparison.OrdinalIgnoreCase) < 0 && path.IndexOf("pid_05c4", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                var cid = ContainerOf(path);
+                if (cid.HasValue && cid.Value != Guid.Empty) set.Add(cid.Value);
+            }
+            return set;
+        }
+
+        /// <summary>Default playback (0..2) and recording (3..5) endpoints per role (console, multimedia, communications).</summary>
         public static string[] Defaults()
         {
-            var ids = new string[3];
+            var ids = new string[6];
             var en = (IMMDeviceEnumerator)new MMDeviceEnumerator();
             try
             {
-                for (int role = 0; role < 3; role++)
+                for (int flow = 0; flow < 2; flow++)
                 {
-                    IMMDevice d;
-                    if (en.GetDefaultAudioEndpoint(0, role, out d) == 0 && d != null)
+                    for (int role = 0; role < 3; role++)
                     {
-                        try { d.GetId(out ids[role]); }
-                        finally { ReleaseCom(d); }
+                        IMMDevice d;
+                        if (en.GetDefaultAudioEndpoint(flow, role, out d) == 0 && d != null)
+                        {
+                            try { d.GetId(out ids[flow * 3 + role]); }
+                            finally { ReleaseCom(d); }
+                        }
                     }
                 }
             }
@@ -5029,12 +5053,22 @@ namespace PS5GameLauncher
             return ids;
         }
 
+        static bool IsVirtualControllerEndpoint(IMMDevice d, HashSet<Guid> virtualContainers)
+        {
+            var cid = Container(d);
+            if (cid.HasValue && virtualContainers.Contains(cid.Value)) return true;
+            var name = Name(d);
+            return name.IndexOf("DualSense", StringComparison.OrdinalIgnoreCase) >= 0
+                || name.IndexOf("Wireless Controller", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
         /// <summary>
-        /// Windows makes a newly connected audio device the default playback device,
-        /// so the virtual DualSense's speaker would take all of the PC's sound. For a
-        /// while after one appears, put the previous defaults back.
+        /// Windows makes a newly connected audio device the default playback/recording device,
+        /// so a virtual DualSense or DualShock 4 would steal the PC's sound or mic. For a while
+        /// after one appears, disable the virtual DS4's unused audio endpoints (and virtual
+        /// DualSense's unused mic) and put the previous defaults back.
         /// </summary>
-        public static void KeepDefaults(string[] before)
+        public static void KeepDefaults(string[] before, bool disableDs4Audio)
         {
             if (before == null) return;
             new Thread(() =>
@@ -5042,25 +5076,64 @@ namespace PS5GameLauncher
                 var until = Pad.NowMs() + 15000;
                 while (Pad.NowMs() < until)
                 {
-                    Thread.Sleep(200);
+                    Thread.Sleep(150);
                     IMMDeviceEnumerator en = null;
                     IPolicyConfig pc = null;
                     try
                     {
                         en = (IMMDeviceEnumerator)new MMDeviceEnumerator();
-                        for (int role = 0; role < 3; role++)
+                        var virtualAll = VirtualAudioContainers(false);
+                        var virtualDs4 = disableDs4Audio ? VirtualAudioContainers(true) : null;
+
+                        // Disable unused virtual audio endpoints: both output & input for virtual DS4,
+                        // and unused mic input (flow 1) for virtual DualSense (keeping DualSense speaker for haptics/audio).
+                        for (int flow = 0; flow < 2; flow++)
                         {
-                            IMMDevice d;
-                            string id;
-                            if (before[role] == null || en.GetDefaultAudioEndpoint(0, role, out d) != 0 || d == null) continue;
+                            var targets = flow == 1 ? virtualAll : virtualDs4;
+                            if (targets == null || targets.Count == 0) continue;
+                            IMMDeviceCollection col = null;
+                            if (en.EnumAudioEndpoints(flow, 1 /* active */, out col) != 0 || col == null) continue;
                             try
                             {
-                                d.GetId(out id);
-                                if (id == before[role] || Name(d).IndexOf("DualSense", StringComparison.OrdinalIgnoreCase) < 0) continue;
-                                if (pc == null) pc = (IPolicyConfig)new PolicyConfigClient();
-                                pc.SetDefaultEndpoint(before[role], role);
+                                uint count;
+                                col.GetCount(out count);
+                                for (uint i = 0; i < count; i++)
+                                {
+                                    IMMDevice d;
+                                    if (col.Item(i, out d) != 0 || d == null) continue;
+                                    try
+                                    {
+                                        var cid = Container(d);
+                                        if (!cid.HasValue || !targets.Contains(cid.Value)) continue;
+                                        string id;
+                                        d.GetId(out id);
+                                        if (pc == null) pc = (IPolicyConfig)new PolicyConfigClient();
+                                        pc.SetEndpointVisibility(id, 0);
+                                    }
+                                    finally { ReleaseCom(d); }
+                                }
                             }
-                            finally { ReleaseCom(d); }
+                            finally { ReleaseCom(col); }
+                        }
+
+                        // Restore previous default playback & recording endpoints if a virtual pad stole them.
+                        for (int flow = 0; flow < 2; flow++)
+                        {
+                            for (int role = 0; role < 3; role++)
+                            {
+                                var prev = before[flow * 3 + role];
+                                IMMDevice d;
+                                string id;
+                                if (prev == null || en.GetDefaultAudioEndpoint(flow, role, out d) != 0 || d == null) continue;
+                                try
+                                {
+                                    d.GetId(out id);
+                                    if (id == prev || !IsVirtualControllerEndpoint(d, virtualAll)) continue;
+                                    if (pc == null) pc = (IPolicyConfig)new PolicyConfigClient();
+                                    pc.SetDefaultEndpoint(prev, role);
+                                }
+                                finally { ReleaseCom(d); }
+                            }
                         }
                     }
                     catch { }
