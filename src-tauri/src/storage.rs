@@ -502,3 +502,124 @@ pub async fn remove(app: &AppHandle, ids: Vec<Value>) -> Result<Value, String> {
     send(app, "storage:changed", Value::Null);
     Ok(json!({ "deleted": deleted, "failed": failed }))
 }
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
+    fs::create_dir_all(dst).map_err(|e| e.to_string())?;
+    for entry in fs::read_dir(src).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let ty = entry.file_type().map_err(|e| e.to_string())?;
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        if ty.is_dir() {
+            copy_dir_recursive(&from, &to)?;
+        } else {
+            fs::copy(&from, &to).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+pub async fn move_drive(app: &AppHandle, id: &str, target_drive: &str) -> Result<Value, String> {
+    let Some(g) = library::find(app, id) else {
+        return Err("Game not found.".into());
+    };
+    let path_str = g["path"].as_str().unwrap_or("");
+    let is_lnk = lower(path_str).ends_with(".lnk");
+    let games = library::games(app);
+    let guard = protected_paths(app);
+    let at = locate(&g, &games, &guard);
+    let src_dir = match at {
+        Some(At { root: Some(root), deletable: true, .. }) if Path::new(&root).is_dir() => root,
+        _ => return Err("Cannot detect a dedicated install folder for this game.".into()),
+    };
+    if guard.iter().any(|p| lower(&src_dir) == lower(p) || contains(&src_dir, p)) {
+        return Err("Cannot move a protected or shared library folder.".into());
+    }
+
+    let cur_root = drive_root(&src_dir);
+    let dst_root = drive_root(target_drive);
+    if dst_root.is_empty() || cur_root.eq_ignore_ascii_case(&dst_root) {
+        return Err("Please choose a different drive.".into());
+    }
+    let folder_name = basename(&src_dir);
+    if folder_name.is_empty() {
+        return Err("Invalid game folder name.".into());
+    }
+    let dst_dir = PathBuf::from(&dst_root).join("Games").join(&folder_name);
+    if dst_dir.exists() {
+        return Err(format!("Destination already exists: {}", dst_dir.display()));
+    }
+
+    let src_clone = src_dir.clone();
+    let dst_clone = dst_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        copy_dir_recursive(Path::new(&src_clone), &dst_clone)?;
+        fs::remove_dir_all(Path::new(&src_clone)).map_err(|e| {
+            format!("Copied to new drive, but failed to remove old folder: {e}")
+        })?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    let src_norm = lower(&src_dir);
+    let dst_str = normalize(&dst_dir.to_string_lossy());
+    let rewrite = |val: &str| -> String {
+        if contains(&src_norm, val) {
+            let suffix = &normalize(val)[src_dir.trim_end_matches(['\\', '/']).len()..];
+            format!("{dst_str}{suffix}")
+        } else {
+            val.to_string()
+        }
+    };
+
+    let mut patch = Map::new();
+    if !is_lnk {
+        patch.insert("folder".into(), json!(dst_str));
+        if let Some(p) = g["path"].as_str() {
+            patch.insert("path".into(), json!(rewrite(p)));
+        }
+    }
+    if let Some(d) = g["installDir"].as_str().filter(|s| !s.is_empty()) {
+        patch.insert("installDir".into(), json!(rewrite(d)));
+    }
+    if let Some(e) = g["exe"].as_str().filter(|s| !s.is_empty()) {
+        patch.insert("exe".into(), json!(rewrite(e)));
+    }
+    if let Some(mut launch) = g.get("launch").and_then(|v| v.as_object()).cloned() {
+        if let Some(t) = launch.get("target").and_then(|v| v.as_str()).map(str::to_string) {
+            launch.insert("target".into(), json!(rewrite(&t)));
+        }
+        if let Some(cwd) = launch.get("cwd").and_then(|v| v.as_str()).map(str::to_string) {
+            launch.insert("cwd".into(), json!(rewrite(&cwd)));
+        }
+        patch.insert("launch".into(), Value::Object(launch));
+    }
+
+    if is_lnk && Path::new(path_str).is_file() {
+        let lnk_path = path_str.to_string();
+        let old_prefix = src_dir.trim_end_matches(['\\', '/']).to_string();
+        let new_prefix = dst_str.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            let ps = format!(
+                "$sh = New-Object -ComObject WScript.Shell; $sc = $sh.CreateShortcut('{lnk}'); \
+                 if ($sc.TargetPath -and $sc.TargetPath.ToLower().StartsWith('{old}')) {{ $sc.TargetPath = '{new}' + $sc.TargetPath.Substring({len}); }} \
+                 if ($sc.WorkingDirectory -and $sc.WorkingDirectory.ToLower().StartsWith('{old}')) {{ $sc.WorkingDirectory = '{new}' + $sc.WorkingDirectory.Substring({len}); }} \
+                 $sc.Save()",
+                lnk = lnk_path.replace('\'', "''"),
+                old = old_prefix.to_lowercase().replace('\'', "''"),
+                new = new_prefix.replace('\'', "''"),
+                len = old_prefix.len()
+            );
+            let _ = std::process::Command::new("powershell")
+                .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps])
+                .status();
+        })
+        .await;
+    }
+
+    let updated = library::update(app, id, &Value::Object(patch));
+    library::publish(app, true);
+    send(app, "storage:changed", Value::Null);
+    Ok(updated)
+}

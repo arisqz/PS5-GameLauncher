@@ -3,7 +3,7 @@
 
 // Launching games and the per-game options ("…") menu.
 
-import { h, sleep } from '../util.js';
+import { h, sleep, fmtBytes } from '../util.js';
 import { api, on, emit, artUrl, state, findGame, pushNotification, downloadFor, isInstalled } from '../state.js';
 import { sfx } from '../sound.js';
 import { optionsMenu, confirmDialog, textDialog, matchDialog, themeTrackDialog } from './dialogs.js';
@@ -733,6 +733,13 @@ async function manageGame(game, anchor) {
             },
           }
         : null,
+      installed &&
+      game.source !== 'steam' &&
+      game.source !== 'xbox' &&
+      game.source !== 'emulator' &&
+      !!(game.installDir || game.exe || (game.launch && game.launch.type === 'exe' && game.launch.target) || game.folder)
+        ? { label: 'Move to Another Drive…', icon: 'storage', run: () => moveGameDriveMenu(findGame(id) || game, anchor) }
+        : null,
       // Uninstall: the game's files go (Steam's way for Steam games), see Settings › Storage.
       installed && offersDelete(game) ? { label: 'Delete', icon: 'trash', danger: true, run: () => deleteGame(findGame(id) || game) } : null,
       {
@@ -830,5 +837,40 @@ export async function pickPadEmulation(game, anchor, { virtual = false } = {}) {
   if (!Object.keys(change).length) return;
   Object.assign(game, change);
   await api.updateGame(game.id, change);
+}
+
+async function moveGameDriveMenu(game, anchor) {
+  let info;
+  try {
+    info = await api.storageInfo();
+  } catch {
+    info = null;
+  }
+  const curDrive = (game.installDir || game.exe || (game.launch && game.launch.target) || game.folder || game.path || '').slice(0, 2).toUpperCase();
+  const drives = (info && info.drives ? info.drives : []).filter(
+    (d) => d && d.root && d.root.slice(0, 2).toUpperCase() !== curDrive
+  );
+  if (!drives.length) {
+    pushNotification({ title: game.name, body: t('No other drives available.') });
+    return;
+  }
+  const choice = await optionsMenu({
+    title: t('Choose destination drive'),
+    anchor,
+    items: drives.map((d) => ({
+      value: d.root,
+      label: `${d.root} ${d.label ? `(${d.label})` : ''}`.trim(),
+      desc: d.free ? `${fmtBytes(d.free)} free` : '',
+      icon: 'storage',
+    })),
+  });
+  if (!choice) return;
+  pushNotification({ title: game.name, body: t('Moving game…') });
+  try {
+    await api.moveGameDrive(game.id, choice.value);
+    pushNotification({ title: game.name, body: `${choice.value}Games` });
+  } catch (e) {
+    pushNotification({ title: game.name, body: String((e && e.message) || e || 'Move failed') });
+  }
 }
 

@@ -1013,7 +1013,7 @@ pub async fn set_custom_art(app: &AppHandle, id: &str, kind: &str, file: &Path) 
 pub fn update(app: &AppHandle, id: &str, patch: &Value) -> Value {
     let Some(p) = patch.as_object() else { return Value::Null };
     let done = with_game(app, id, |g| {
-        for k in ["name", "favorite", "hidden", "category", "lastPlayed", "launchCount", "playtime", "pauseMode", "launchMode", "controllerMode", "padEmulation"] {
+        for k in ["name", "favorite", "hidden", "category", "lastPlayed", "launchCount", "playtime", "pauseMode", "launchMode", "controllerMode", "padEmulation", "folder", "path", "installDir", "exe", "launch"] {
             if let Some(v) = p.get(k) {
                 g.insert(k.into(), v.clone());
             }

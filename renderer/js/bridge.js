@@ -242,6 +242,7 @@
     windowAction: 'window:action',
     clipboardText: 'clipboard:text',
     displayProject: 'display:project',
+    moveGameDrive: 'game:moveDrive',
     perfHitch: 'perf:hitch',
     power: 'power:action',
     debugRecord: 'debug:record',

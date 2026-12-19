@@ -1227,6 +1227,11 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
                 .is_ok();
             Ok(json!(ok))
         }
+        "game:moveDrive" => {
+            let id = arg_str(&args, 0);
+            let drive = arg_str(&args, 1);
+            crate::storage::move_drive(&app, &id, &drive).await
+        }
         "power:action" => {
             use std::os::windows::process::CommandExt;
             let run = |cmd: &str, a: &[&str]| {
