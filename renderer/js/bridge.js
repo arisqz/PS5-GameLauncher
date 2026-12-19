@@ -241,6 +241,7 @@
     openExternal: 'app:openExternal',
     windowAction: 'window:action',
     clipboardText: 'clipboard:text',
+    displayProject: 'display:project',
     perfHitch: 'perf:hitch',
     power: 'power:action',
     debugRecord: 'debug:record',

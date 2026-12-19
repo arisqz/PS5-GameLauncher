@@ -2406,6 +2406,33 @@ export class QuickMenu {
           const i = steps.indexOf(s().uiScale || 100);
           await setSetting('uiScale', steps[(i + 1) % steps.length]);
         },
+      },
+      {
+        icon: 'display',
+        label: 'Monitors',
+        chevron: true,
+        value: () => {
+          const m = localStorage.getItem('ps5.displayMode');
+          return { internal: 'PC Screen Only', external: 'Second Screen Only', clone: 'Duplicate', extend: 'Extend' }[m] || '';
+        },
+        run: async (el) => {
+          const modes = [
+            { value: 'internal', label: 'PC Screen Only' },
+            { value: 'external', label: 'Second Screen Only' },
+            { value: 'clone', label: 'Duplicate' },
+            { value: 'extend', label: 'Extend' },
+          ];
+          const cur = localStorage.getItem('ps5.displayMode') || '';
+          const choice = await optionsMenu({
+            title: 'Monitors',
+            anchor: el,
+            index: Math.max(0, modes.findIndex((m) => m.value === cur)),
+            items: modes.map((m) => ({ ...m, checked: m.value === cur })),
+          });
+          if (!choice) return;
+          localStorage.setItem('ps5.displayMode', choice.value);
+          try { await api.displayProject(choice.value); } catch {}
+        },
       }
     );
     return {
