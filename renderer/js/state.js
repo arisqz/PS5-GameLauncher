@@ -212,7 +212,10 @@ export function sortGames(list, mode) {
   if (mode === 'name') arr.sort(byName);
   else if (mode === 'added') arr.sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0) || byName(a, b));
   else if (mode === 'playtime') arr.sort((a, b) => playtimeOf(b) - playtimeOf(a) || byName(a, b));
-  else arr.sort((a, b) => lastActive(b) - lastActive(a) || (b.addedAt || 0) - (a.addedAt || 0) || byName(a, b));
+  else {
+    const recency = (g) => Math.max(lastActive(g), g.addedAt || 0);
+    arr.sort((a, b) => recency(b) - recency(a) || byName(a, b));
+  }
   return arr;
 }
 

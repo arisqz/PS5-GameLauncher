@@ -437,11 +437,15 @@ fn merge(app: &AppHandle, settings: &Value, found: Vec<Value>) -> Vec<Value> {
         seen.insert(id.clone());
         if let Some(&i) = index.get(&id) {
             let Some(g) = list[i].as_object_mut() else { continue };
+            let was_uninstalled = g.get("installed").and_then(|v| v.as_bool()) == Some(false);
             let own_args = (t(g.get("argsEdited")) && g.get("launch").is_some_and(|l| l["type"] == "exe")).then(|| g["launch"]["args"].clone());
             for k in ["launch", "direct", "directSafe", "storeId", "altDirs", "path", "folder", "installDir", "exe", "sizeOnDisk", "steamPlaytime", "steamLastPlayed", "installed", "epicInstall", "epicSlug", "legendaryApp", "xboxInstall", "emu", "emulator", "platform", "titleId", "localArt", "emuMeta", "eboot"] {
                 if let Some(v) = r.get(k) {
                     g.insert(k.into(), v.clone());
                 }
+            }
+            if was_uninstalled && r.get("installed").and_then(|v| v.as_bool()) != Some(false) {
+                g.insert("addedAt".into(), json!(now_ms()));
             }
             // Arguments the user set for a shortcut/.exe game win over the shortcut's own.
             if let Some(args) = own_args {
