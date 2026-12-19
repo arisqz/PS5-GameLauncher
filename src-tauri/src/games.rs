@@ -1,4 +1,4 @@
-//! Running games, the counterpart of the launch / pause / sleep / close parts
+﻿//! Running games, the counterpart of the launch / pause / sleep / close parts
 //! of main/main.js: game:launch with the "Starting…" cover, continuing and
 //! closing games, pausing a game while a menu is in front of it, the
 //! launcher's in-game sleep, what happens when a game ends, and quitting.
@@ -46,11 +46,15 @@ pub struct GamesState {
     occlusion_gen: AtomicU64,
 }
 
-fn main_window(app: &AppHandle) -> Option<WebviewWindow> {
+fn main_window(app: &AppHandle) -> Option<tauri::WebviewWindow> {
     app.get_webview_window("main")
 }
 
 pub fn hwnd_of(win: &WebviewWindow) -> isize {
+    win.hwnd().map(|h| h.0 as isize).unwrap_or(0)
+}
+
+pub fn window_hwnd(win: &tauri::WebviewWindow) -> isize {
     win.hwnd().map(|h| h.0 as isize).unwrap_or(0)
 }
 
@@ -64,7 +68,7 @@ pub fn main_hwnd(app: &AppHandle) -> isize {
     if h != 0 {
         return h;
     }
-    main_window(app).map(|w| hwnd_of(&w)).unwrap_or(0)
+    main_window(app).map(|w| window_hwnd(&w)).unwrap_or(0)
 }
 
 /// win.isFocused(): the launcher window is the active window.
@@ -221,6 +225,7 @@ fn on_focus(app: &AppHandle) {
     crate::debug::note("focus", serde_json::json!({ "focused": true }));
     set_occluded(app, false);
     set_sleep(app, false);
+    ensure_fullscreen(app);
     controller::update_passthrough_mute(app);
     push_state(app);
     schedule_pause(app);
@@ -343,8 +348,8 @@ pub fn set_sleep(app: &AppHandle, on: bool) {
     let depth = if testing { std::env::var("PS5GL_SLEEP").unwrap_or_default() } else { String::new() };
     let trim = depth != "none";
     if depth == "low" {
-        if let Some(w) = main_window(app) {
-            crate::webview2::memory_low(&w, on);
+        if let Some(wv) = app.get_webview_window("main") {
+            crate::webview2::memory_low(&wv, on);
         }
     }
     // WebView2's browser process (it passes our messages to the pages) and
@@ -492,16 +497,48 @@ pub fn paused_pid(app: &AppHandle) -> Option<u32> {
 
 /* ---------------------------------------------------------------- */
 
+static USER_WINDOWED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_user_windowed(on: bool) {
+    USER_WINDOWED.store(on, Ordering::SeqCst);
+}
+
+/// Re-assert borderless fullscreen if a game changed display resolution while minimized.
+pub fn ensure_fullscreen(app: &AppHandle) {
+    if USER_WINDOWED.load(Ordering::SeqCst) || std::env::args().any(|a| a == "--windowed") || !crate::util::truthy(&setting(app, "fullscreen")) {
+        return;
+    }
+    let Some(win) = main_window(app) else { return };
+    let h = window_hwnd(&win);
+    if h == 0 || !winapi::is_visible(h) || winapi::is_iconic(h) {
+        return;
+    }
+    let fs_flag = win.is_fullscreen().unwrap_or(false);
+    let wr = winapi::window_rect(h);
+    let mr = winapi::window_monitor_rect(h);
+    if !fs_flag || wr.is_some() && mr.is_some() && wr != mr {
+        launch_trace(app, false, &format!("ensure_fullscreen fs_flag={fs_flag} wr={wr:?} mr={mr:?}"));
+        if fs_flag {
+            let _ = win.set_fullscreen(false);
+        }
+        let _ = win.set_fullscreen(true);
+        push_soon(app);
+    }
+}
+
 /// Bring the launcher to the front, optionally navigating somewhere.
 pub async fn show_launcher(app: &AppHandle, nav: Option<Value>) {
     let Some(win) = main_window(app) else { return };
-    let h = hwnd_of(&win);
+    let h = window_hwnd(&win);
     set_occluded(app, false);
     winapi::restore_and_show(h);
+    ensure_fullscreen(app);
     if !launcher(app).system.focus_window(h).await {
         let _ = win.set_focus();
     }
-    crate::webview2::focus_page(&win);
+    if let Some(wv) = app.get_webview_window("main") {
+        crate::webview2::focus_page(&wv);
+    }
     if let Some(nav) = nav {
         send(app, "navigate", nav);
     }
@@ -640,6 +677,15 @@ pub async fn launch(app: &AppHandle, id: &str) -> Result<Value, String> {
     if l.monitor.get(id).is_some() {
         return Ok(continue_game(app, id).await);
     }
+    if let Some(arr) = l.monitor.list().as_array() {
+        for item in arr {
+            if let Some(other_id) = item["id"].as_str() {
+                if other_id != id {
+                    close(app, other_id, false).await;
+                }
+            }
+        }
+    }
     l.monitor.note_launch(id);
     controller::note_launching(app, id);
     controller::apply_emulation(app);
@@ -677,6 +723,8 @@ pub async fn launch(app: &AppHandle, id: &str) -> Result<Value, String> {
         });
     }
     let prefer_direct = truthy(&setting(app, "preferDirect"));
+    // Grant foreground rights to the game process before syshelper spawns it so Windows won't block its initial fullscreen activation.
+    winapi::allow_set_foreground();
     // Play time, "running" state and returning to the launcher are handled by
     // the game monitor, which also sees games started through Steam / Epic.
     let result = match crate::launcher::launch_game(app, &l.system, &g, prefer_direct).await {
@@ -692,16 +740,11 @@ pub async fn launch(app: &AppHandle, id: &str) -> Result<Value, String> {
     monitor::poke(app, 300);
     let app2 = app.clone();
     let id2 = id.to_string();
-    when_game_shows(app, id, move || {
+    let is_epic = g["source"] == "epic";
+    let dirs = game_dirs(&g);
+    when_game_shows(app, id, move |game_hwnd| {
         send(&app2, "game:started", json!({ "id": id2 }));
-        let Some(win) = main_window(&app2) else { return };
-        match setting(&app2, "onLaunch").as_str() {
-            Some("minimize") => {
-                let _ = win.minimize();
-            }
-            Some("close") => quit(&app2),
-            _ => {}
-        }
+        handoff_and_minimize(app2, id2, game_hwnd, dirs, is_epic);
     });
     Ok(result)
 }
@@ -710,12 +753,269 @@ pub async fn launch(app: &AppHandle, id: &str) -> Result<Value, String> {
    the launcher never drops to the desktop while a game is still loading.
    Multiplayer games often show a small anti-cheat window first (Easy
    Anti-Cheat, EA Javelin, BattlEye); those don't count. A game window
-   counts once it covers a good part of its screen, or has been up at a
-   normal size for a while. Meanwhile the launcher's Starting… screen stays
-   on top, so the anti-cheat splash opens behind it and is never seen. */
+   counts once it covers the screen (fullscreen/borderless), or has been up
+   at a windowed size for a while. Meanwhile the launcher's Starting… screen
+   stays on top, so pre-fullscreen splashes open behind it and are never seen. */
 static BOOTSTRAP: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)easyanticheat|^eac|eac_|_eac|start_protected_game|eaanticheat|anticheat|battleye|_be$|^be(service|_)|gamelaunchhelper|crashreport|splash").unwrap()
 });
+
+fn game_dirs(g: &Value) -> Vec<String> {
+    let exe = g["exe"]
+        .as_str()
+        .filter(|e| !e.is_empty())
+        .map(str::to_string)
+        .or_else(|| (g["launch"]["type"] == "exe").then(|| g["launch"]["target"].as_str().unwrap_or("").to_string()).filter(|e| !e.is_empty()));
+    let mut dirs: Vec<String> = std::iter::once(g["installDir"].clone())
+        .chain(g["altDirs"].as_array().cloned().unwrap_or_default())
+        .filter_map(|d| d.as_str().filter(|s| !s.is_empty()).map(str::to_string))
+        .collect();
+    if dirs.is_empty() {
+        if let Some(e) = exe {
+            dirs.push(crate::util::dirname(&e));
+        }
+    }
+    dirs
+}
+
+fn is_fullscreen_win(w: &Value, excl_fs: bool) -> bool {
+    let hwnd = w["hwnd"].as_i64().unwrap_or(0) as isize;
+    let mw = if n(w, "mw") != 0.0 { n(w, "mw") } else { 1920.0 };
+    let mh = if n(w, "mh") != 0.0 { n(w, "mh") } else { 1080.0 };
+    if excl_fs && n(w, "w") >= 200.0 && n(w, "h") >= 140.0 {
+        return true;
+    }
+    !winapi::has_caption(hwnd) && n(w, "w") >= 0.90 * mw && n(w, "h") >= 0.90 * mh
+}
+
+fn is_large_win(w: &Value) -> bool {
+    let mw = if n(w, "mw") != 0.0 { n(w, "mw") } else { 1920.0 };
+    let mh = if n(w, "mh") != 0.0 { n(w, "mh") } else { 1080.0 };
+    n(w, "w") * n(w, "h") >= 0.35 * mw * mh
+}
+
+fn best_real_window(real: &[Value], excl_fs: bool) -> Option<Value> {
+    real.iter()
+        .max_by_key(|w| {
+            let fs = u8::from(is_fullscreen_win(w, excl_fs));
+            let fg = u8::from(truthy(&w["fg"]));
+            let area = (n(w, "w").max(0.0) * n(w, "h").max(0.0)) as u64;
+            (fs, fg, area)
+        })
+        .cloned()
+}
+
+fn launch_trace(app: &AppHandle, reset: bool, msg: &str) {
+    if !crate::debug::on() {
+        return;
+    }
+    let p = launcher(app).dirs.data.join("logs").join("launch-trace.log");
+    if let Some(dir) = p.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let line = if reset {
+        format!("\n--- [{}] {} ---\n", now_ms(), msg)
+    } else {
+        format!("[{}] {}\n", now_ms(), msg)
+    };
+    let too_big = reset && std::fs::metadata(&p).is_ok_and(|m| m.len() > 64 * 1024);
+    if too_big {
+        let _ = std::fs::write(&p, line);
+    } else if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) {
+        use std::io::Write;
+        let _ = f.write_all(line.as_bytes());
+    }
+}
+
+fn snap_wins(wins: &[Value]) -> String {
+    wins.iter()
+        .map(|w| {
+            let hwnd = w["hwnd"].as_i64().unwrap_or(0) as isize;
+            format!(
+                "{}:{}x{}/{}x{}:fg={}:ic={}:cap={}:{}",
+                hwnd,
+                w["w"].as_i64().unwrap_or(0),
+                w["h"].as_i64().unwrap_or(0),
+                w["mw"].as_i64().unwrap_or(0),
+                w["mh"].as_i64().unwrap_or(0),
+                truthy(&w["fg"]),
+                truthy(&w["iconic"]),
+                winapi::has_caption(hwnd),
+                w["name"].as_str().unwrap_or("")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" | ")
+}
+
+/// Keep guarding focus across multi-window startup handoffs (Window #1 -> #2 -> #3)
+/// and delay minimizing until the active game window settles cleanly.
+fn handoff_and_minimize(app: AppHandle, id: String, game_hwnd: isize, dirs: Vec<String>, is_epic: bool) {
+    let mode = setting(&app, "onLaunch").as_str().unwrap_or("").to_string();
+    let post_token = launcher(&app).games.launch_watch.load(Ordering::SeqCst);
+    launch_trace(&app, false, &format!("handoff start id={id} hwnd={game_hwnd} mode={mode} epic={is_epic} excl={}", winapi::exclusive_fullscreen()));
+    tauri::async_runtime::spawn(async move {
+        let sys = launcher(&app).system.clone();
+        if mode == "close" {
+            // Give multi-window starters a brief moment to hand off foreground rights before quitting.
+            if game_hwnd != 0 {
+                winapi::allow_set_foreground();
+                let _ = sys.focus_window(game_hwnd).await;
+            }
+            if !winapi::exclusive_fullscreen() {
+                tokio::time::sleep(Duration::from_millis(900)).await;
+            }
+            if launcher(&app).games.launch_watch.load(Ordering::SeqCst) == post_token {
+                quit(&app);
+            }
+            return;
+        }
+        let want_minimize = mode == "minimize";
+        if game_hwnd == 0 && dirs.is_empty() {
+            if want_minimize {
+                tokio::time::sleep(Duration::from_millis(350)).await;
+                if let Some(win) = main_window(&app) {
+                    if !main_focused(&app) && !overlay::visible(&app) {
+                        let _ = win.minimize();
+                    }
+                }
+            }
+            return;
+        }
+        if game_hwnd != 0 {
+            winapi::allow_set_foreground();
+            if winapi::is_iconic(game_hwnd) || winapi::foreground_hwnd() != game_hwnd {
+                let _ = sys.focus_window(game_hwnd).await;
+            }
+        }
+        let start = now_ms();
+        let mut target = game_hwnd;
+        let mut target_was_fs = winapi::exclusive_fullscreen();
+        let mut seen_hwnds: std::collections::HashSet<i64> = std::collections::HashSet::new();
+        if target != 0 {
+            seen_hwnds.insert(target as i64);
+        }
+        let mut stable_since = if target != 0 && winapi::foreground_hwnd() == target && !winapi::is_iconic(target) { start } else { 0i64 };
+        let mut minimized_done = false;
+        let mut minimized_at = 0i64;
+        let mut last_switch_at = start;
+        let mut last_h_snap = String::new();
+        loop {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            let now = now_ms();
+            if now - start > 15_000 {
+                break;
+            }
+            let l = launcher(&app);
+            if l.games.launch_watch.load(Ordering::SeqCst) != post_token || main_window(&app).is_none() || overlay::visible(&app) {
+                break;
+            }
+            let closing_this = {
+                let closing = *l.games.closing_pid.lock().unwrap();
+                l.monitor.get(&id).is_some_and(|r| Some(r.pid) == closing)
+            };
+            if closing_this {
+                break;
+            }
+            let ended = l.games.launch_ended_at.load(Ordering::SeqCst);
+            if ended != 0 && l.monitor.get(&id).is_none() && now - ended > 4000 {
+                break;
+            }
+            let fg_now = winapi::foreground_hwnd();
+            let main_h = main_hwnd(&app);
+            if minimized_done && fg_now == main_h && now - minimized_at > 700 {
+                break;
+            }
+            let excl_fs = winapi::exclusive_fullscreen();
+            if !dirs.is_empty() {
+                if let Ok(v) = sys.request("dirWindows", json!({ "dirs": dirs }), 2000).await {
+                    let wins = v.as_array().cloned().unwrap_or_default();
+                    let snap = snap_wins(&wins);
+                    if snap != last_h_snap {
+                        last_h_snap = snap.clone();
+                        launch_trace(&app, false, &format!("handoff +{}ms target={target} fg={fg_now} excl={excl_fs} min={minimized_done} wins=[{snap}]", now - start));
+                    }
+                    let non_boot: Vec<Value> = wins.into_iter().filter(|w| !BOOTSTRAP.is_match(w["name"].as_str().unwrap_or(""))).collect();
+                    let (min_w, min_h) = if excl_fs { (200.0, 140.0) } else { (320.0, 200.0) };
+                    let real: Vec<Value> = non_boot.iter().filter(|w| !truthy(&w["iconic"]) && n(w, "w") >= min_w && n(w, "h") >= min_h).cloned().collect();
+                    if let Some(t) = non_boot.iter().find(|w| w["hwnd"].as_i64() == Some(target as i64)) {
+                        if is_fullscreen_win(t, excl_fs) {
+                            target_was_fs = true;
+                        }
+                    }
+                    let cand = best_real_window(&real, excl_fs).or_else(|| {
+                        if target == 0 || !winapi::is_window(target) {
+                            non_boot.iter().find(|w| truthy(&w["iconic"])).cloned()
+                        } else {
+                            None
+                        }
+                    });
+                    if let Some(c) = cand {
+                        let c_hwnd = c["hwnd"].as_i64().unwrap_or(0) as isize;
+                        let c_fs = is_fullscreen_win(&c, excl_fs);
+                        let should_switch = c_hwnd != 0
+                            && c_hwnd != target
+                            && (!winapi::is_window(target)
+                                || !winapi::is_visible(target)
+                                || !seen_hwnds.contains(&(c_hwnd as i64))
+                                || (c_fs && !target_was_fs));
+                        if should_switch {
+                            seen_hwnds.insert(c_hwnd as i64);
+                            target = c_hwnd;
+                            target_was_fs = c_fs;
+                            stable_since = 0;
+                            last_switch_at = now;
+                            monitor::follow_window(&app, target).await;
+                            winapi::allow_set_foreground();
+                            let _ = sys.focus_window(target).await;
+                            if !minimized_done {
+                                winapi::place_behind(main_h, target);
+                            }
+                        }
+                    }
+                }
+            }
+            if target != 0 && winapi::is_window(target) {
+                let fg = winapi::foreground_hwnd();
+                let iconic = winapi::is_iconic(target);
+                let launcher_hung_on_top = fg == main_h && (now - last_switch_at <= 2500 || (minimized_done && now - minimized_at <= 700));
+                let bad_fg = fg == 0
+                    || winapi::is_desktop_window(fg)
+                    || (seen_hwnds.contains(&(fg as i64)) && fg != target)
+                    || launcher_hung_on_top;
+                if (iconic && (bad_fg || (minimized_done && now - minimized_at <= 2500))) || (fg != target && bad_fg) {
+                    winapi::allow_set_foreground();
+                    let _ = sys.focus_window(target).await;
+                    if !minimized_done {
+                        winapi::place_behind(main_h, target);
+                    }
+                    stable_since = 0;
+                }
+            }
+            if want_minimize && !minimized_done {
+                let target_ok = target != 0 && winapi::is_window(target) && !winapi::is_iconic(target) && winapi::foreground_hwnd() == target;
+                stable_since = if target_ok { if stable_since == 0 { now } else { stable_since } } else { 0 };
+                let ready = (excl_fs && stable_since != 0 && now - stable_since >= 750)
+                    || (target_was_fs && stable_since != 0 && now - stable_since >= 1200)
+                    || (now - start >= 3200 && target_ok)
+                    || (now - start >= 5000 && !main_focused(&app));
+                if ready && !main_focused(&app) && !overlay::visible(&app) {
+                    if let Some(win) = main_window(&app) {
+                        launch_trace(&app, false, &format!("handoff +{}ms -> win.minimize() target={target} excl={excl_fs} target_was_fs={target_was_fs}", now - start));
+                        let _ = win.minimize();
+                    }
+                    minimized_done = true;
+                    minimized_at = now_ms();
+                    tokio::time::sleep(Duration::from_millis(120)).await;
+                    if target != 0 && winapi::is_window(target) && (winapi::is_iconic(target) || winapi::foreground_hwnd() != target) {
+                        winapi::allow_set_foreground();
+                        let _ = sys.focus_window(target).await;
+                    }
+                }
+            }
+        }
+    });
+}
 
 pub fn set_cover(app: &AppHandle, on: bool) {
     let l = launcher(app);
@@ -747,23 +1047,16 @@ fn n(v: &Value, k: &str) -> f64 {
     crate::util::num(&v[k])
 }
 
-fn when_game_shows(app: &AppHandle, id: &str, then: impl FnOnce() + Send + 'static) {
+fn when_game_shows(app: &AppHandle, id: &str, then: impl FnOnce(isize) + Send + 'static) {
     let l = launcher(app);
     let token = l.games.launch_watch.fetch_add(1, Ordering::SeqCst) + 1;
     *l.games.launch_watch_id.lock().unwrap() = Some(id.to_string());
     l.games.launch_ended_at.store(0, Ordering::SeqCst);
     let g = library::find(app, id).unwrap_or(Value::Null);
-    let exe = g["exe"].as_str().filter(|e| !e.is_empty()).map(str::to_string).or_else(|| (g["launch"]["type"] == "exe").then(|| g["launch"]["target"].as_str().unwrap_or("").to_string()).filter(|e| !e.is_empty()));
-    let mut dirs: Vec<String> = std::iter::once(g["installDir"].clone())
-        .chain(g["altDirs"].as_array().cloned().unwrap_or_default())
-        .filter_map(|d| d.as_str().filter(|s| !s.is_empty()).map(str::to_string))
-        .collect();
-    if dirs.is_empty() {
-        if let Some(e) = exe {
-            dirs.push(crate::util::dirname(&e));
-        }
-    }
+    let dirs = game_dirs(&g);
+    let is_epic = g["source"] == "epic";
     set_cover(app, true);
+    launch_trace(app, true, &format!("watch start id={id} epic={is_epic} dirs={dirs:?} main_hwnd={} overlay_hwnd={}", main_hwnd(app), overlay::hwnd(app)));
     let app = app.clone();
     let id = id.to_string();
     tauri::async_runtime::spawn(async move {
@@ -771,7 +1064,11 @@ fn when_game_shows(app: &AppHandle, id: &str, then: impl FnOnce() + Send + 'stat
         let current = || l.games.launch_watch.load(Ordering::SeqCst) == token;
         let t0 = now_ms();
         let mut first_seen: HashMap<i64, i64> = HashMap::new();
-        let (mut big_since, mut foreign_since, mut away_since) = (0i64, 0i64, 0i64);
+        let mut first_small: HashMap<i64, i64> = HashMap::new();
+        let mut first_iconic: HashMap<i64, i64> = HashMap::new();
+        let (mut fs_since, mut foreign_since, mut away_since) = (0i64, 0i64, 0i64);
+        let mut last_w_snap = String::new();
+        let mut last_fg_log = -1i64;
         let mut then = Some(then);
         let finish = |gave_up: bool| {
             stop_watch(&app);
@@ -779,7 +1076,9 @@ fn when_game_shows(app: &AppHandle, id: &str, then: impl FnOnce() + Send + 'stat
                 send(&app, "game:started", json!({ "id": id, "gaveUp": true }));
             }
         };
-        tokio::time::sleep(Duration::from_millis(600)).await;
+        if !is_epic {
+            tokio::time::sleep(Duration::from_millis(350)).await;
+        }
         loop {
             if !current() || main_window(&app).is_none() {
                 return;
@@ -792,7 +1091,8 @@ fn when_game_shows(app: &AppHandle, id: &str, then: impl FnOnce() + Send + 'stat
             if ended != 0 && l.monitor.get(&id).is_none() && now - ended > 15000 {
                 return finish(true); // it quit and didn't come back
             }
-            if now - t0 > 90_000 {
+            let excl_fs = winapi::exclusive_fullscreen();
+            if now - t0 > 90_000 || excl_fs {
                 set_cover(&app, false);
             }
             let focused = main_focused(&app) && !main_minimized(&app);
@@ -801,25 +1101,99 @@ fn when_game_shows(app: &AppHandle, id: &str, then: impl FnOnce() + Send + 'stat
             let mut game: Option<Value> = None;
             if !dirs.is_empty() {
                 let wins = l.system.request("dirWindows", json!({ "dirs": dirs }), 4000).await.ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
-                let dir_hwnds: Vec<i64> = wins.iter().filter_map(|w| w["hwnd"].as_i64()).collect();
-                let real: Vec<Value> = wins.into_iter().filter(|w| !BOOTSTRAP.is_match(w["name"].as_str().unwrap_or("")) && n(w, "w") >= 320.0 && n(w, "h") >= 200.0).collect();
-                for w in &real {
-                    first_seen.entry(w["hwnd"].as_i64().unwrap_or(0)).or_insert(now);
+                let snap = snap_wins(&wins);
+                let fg_hwnd_dbg = fg.as_ref().and_then(|f| f["hwnd"].as_i64()).unwrap_or(0);
+                if snap != last_w_snap || fg_hwnd_dbg != last_fg_log {
+                    last_w_snap = snap.clone();
+                    last_fg_log = fg_hwnd_dbg;
+                    let fg_name_dbg = fg.as_ref().and_then(|f| f["name"].as_str()).unwrap_or("");
+                    launch_trace(&app, false, &format!("watch +{}ms cover={} excl={excl_fs} fg={fg_hwnd_dbg}({fg_name_dbg}) wins=[{snap}]", now - t0, l.games.cover_on.load(Ordering::SeqCst)));
                 }
-                let big = real
-                    .iter()
-                    .find(|w| {
-                        let mw = if n(w, "mw") != 0.0 { n(w, "mw") } else { 1920.0 };
-                        let mh = if n(w, "mh") != 0.0 { n(w, "mh") } else { 1080.0 };
-                        n(w, "w") * n(w, "h") >= 0.35 * mw * mh
-                    })
-                    .cloned();
-                big_since = if big.is_some() { if big_since == 0 { now } else { big_since } } else { 0 };
-                // A big window that stays for a moment, or a normal-sized one that stays a while (windowed games).
-                game = if big.is_some() && now - big_since >= 900 {
-                    big
+                let dir_hwnds: Vec<i64> = wins.iter().filter_map(|w| w["hwnd"].as_i64()).collect();
+                let non_boot: Vec<Value> = wins.into_iter().filter(|w| !BOOTSTRAP.is_match(w["name"].as_str().unwrap_or(""))).collect();
+                let (min_w, min_h) = if excl_fs { (200.0, 140.0) } else { (320.0, 200.0) };
+                let real: Vec<Value> = non_boot.iter().filter(|w| !truthy(&w["iconic"]) && n(w, "w") >= min_w && n(w, "h") >= min_h).cloned().collect();
+                let mut saw_new_win = false;
+                for w in &real {
+                    let h = w["hwnd"].as_i64().unwrap_or(0);
+                    if let std::collections::hash_map::Entry::Vacant(e) = first_seen.entry(h) {
+                        e.insert(now);
+                        saw_new_win = true;
+                    }
+                }
+                for w in non_boot.iter().filter(|w| !truthy(&w["iconic"]) && n(w, "w") >= 200.0 && n(w, "h") >= 140.0) {
+                    let h = w["hwnd"].as_i64().unwrap_or(0);
+                    if let std::collections::hash_map::Entry::Vacant(e) = first_small.entry(h) {
+                        e.insert(now);
+                        saw_new_win = true;
+                    }
+                }
+                for w in non_boot.iter().filter(|w| truthy(&w["iconic"])) {
+                    let h = w["hwnd"].as_i64().unwrap_or(0);
+                    if let std::collections::hash_map::Entry::Vacant(e) = first_iconic.entry(h) {
+                        e.insert(now);
+                        saw_new_win = true;
+                    }
+                }
+                if saw_new_win {
+                    winapi::allow_set_foreground();
+                }
+                let small_blocked = real.is_empty()
+                    && non_boot.iter().any(|w| {
+                        !truthy(&w["iconic"])
+                            && n(w, "w") >= 200.0
+                            && n(w, "h") >= 140.0
+                            && now - first_small.get(&w["hwnd"].as_i64().unwrap_or(0)).copied().unwrap_or(now) >= 700
+                    });
+                let iconic_blocked = real.is_empty()
+                    && non_boot.iter().any(|w| {
+                        truthy(&w["iconic"])
+                            && now - first_iconic.get(&w["hwnd"].as_i64().unwrap_or(0)).copied().unwrap_or(now) >= 500
+                    });
+                if small_blocked || iconic_blocked {
+                    set_cover(&app, false);
+                }
+                let fs_win = best_real_window(&real, excl_fs).filter(|w| is_fullscreen_win(w, excl_fs));
+                fs_since = if fs_win.is_some() { if fs_since == 0 { now } else { fs_since } } else { 0 };
+                let settle_ms = if excl_fs { 400 } else { 900 };
+                game = if fs_win.is_some() && now - fs_since >= settle_ms {
+                    fs_win
                 } else {
-                    real.iter().find(|w| now - first_seen.get(&w["hwnd"].as_i64().unwrap_or(0)).copied().unwrap_or(now) >= 8000 && n(w, "w") >= 640.0 && n(w, "h") >= 360.0).cloned()
+                    let large_windowed = real
+                        .iter()
+                        .find(|w| is_large_win(w) && now - first_seen.get(&w["hwnd"].as_i64().unwrap_or(0)).copied().unwrap_or(now) >= 12000)
+                        .cloned();
+                    let normal = large_windowed.or_else(|| {
+                        real.iter()
+                            .find(|w| now - first_seen.get(&w["hwnd"].as_i64().unwrap_or(0)).copied().unwrap_or(now) >= 12000 && n(w, "w") >= 640.0 && n(w, "h") >= 360.0)
+                            .cloned()
+                    });
+                    normal
+                        .or_else(|| {
+                            if real.is_empty() {
+                                non_boot
+                                    .iter()
+                                    .find(|w| {
+                                        !truthy(&w["iconic"])
+                                            && n(w, "w") >= 200.0
+                                            && n(w, "h") >= 140.0
+                                            && now - first_small.get(&w["hwnd"].as_i64().unwrap_or(0)).copied().unwrap_or(now) >= 8000
+                                    })
+                                    .cloned()
+                            } else {
+                                None
+                            }
+                        })
+                        .or_else(|| {
+                            if real.is_empty() {
+                                non_boot
+                                    .iter()
+                                    .find(|w| truthy(&w["iconic"]) && now - first_iconic.get(&w["hwnd"].as_i64().unwrap_or(0)).copied().unwrap_or(now) >= 600)
+                                    .cloned()
+                            } else {
+                                None
+                            }
+                        })
                 };
                 // Something outside the game is asking for attention (a store
                 // sign-in, an update, an anti-cheat error): stop covering it.
@@ -839,7 +1213,7 @@ fn when_game_shows(app: &AppHandle, id: &str, then: impl FnOnce() + Send + 'stat
                 // in front for a while, so that is the game.
                 finish(false);
                 if let Some(f) = then.take() {
-                    f();
+                    f(0);
                 }
                 return;
             }
@@ -848,19 +1222,22 @@ fn when_game_shows(app: &AppHandle, id: &str, then: impl FnOnce() + Send + 'stat
             }
             if let Some(w) = game {
                 let hwnd = w["hwnd"].as_i64().unwrap_or(0) as isize;
+                launch_trace(&app, false, &format!("watch +{}ms MATCHED hwnd={hwnd} w={} h={} mw={} mh={} fs={} large={}", now - t0, n(&w, "w"), n(&w, "h"), n(&w, "mw"), n(&w, "mh"), is_fullscreen_win(&w, excl_fs), is_large_win(&w)));
                 monitor::follow_window(&app, hwnd).await;
                 if !current() {
                     return;
                 }
                 finish(false);
+                winapi::allow_set_foreground();
                 l.system.focus_window(hwnd).await;
+                winapi::place_behind(main_hwnd(&app), hwnd);
                 if let Some(f) = then.take() {
-                    f();
+                    f(hwnd);
                 }
                 return;
             }
             monitor::poke(&app, 0);
-            tokio::time::sleep(Duration::from_millis(450)).await;
+            tokio::time::sleep(Duration::from_millis(if is_epic { 120 } else { 200 })).await;
         }
     });
 }
@@ -879,13 +1256,13 @@ pub async fn close(app: &AppHandle, id: &str, from_overlay: bool) -> bool {
         // sat unfocused and fell asleep when a game didn't close).
         overlay::release_focus(app);
         show_launcher(app, Some(json!({ "view": "home" }))).await;
-        tokio::time::sleep(Duration::from_millis(350)).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
         overlay::hide_now(app, false).await;
         let h = main_hwnd(app);
         if h != 0 {
             l.system.focus_window(h).await;
-            if let Some(win) = main_window(app) {
-                crate::webview2::focus_page(&win);
+            if let Some(wv) = app.get_webview_window("main") {
+                crate::webview2::focus_page(&wv);
             }
         }
     }

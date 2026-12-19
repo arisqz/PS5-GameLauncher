@@ -1202,6 +1202,7 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
                 }
                 "toggleFullscreen" => {
                     let fs = !w.is_fullscreen().unwrap_or(false);
+                    games::set_user_windowed(!fs);
                     let _ = w.set_fullscreen(fs);
                     send(&app, "window:state", json!({ "fullscreen": fs, "focused": games::main_focused(&app) }));
                     return Ok(json!({ "fullscreen": fs }));

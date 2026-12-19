@@ -221,6 +221,18 @@ pub fn window_monitor_rect(h: isize) -> Option<(i32, i32, i32, i32)> {
     }
 }
 
+pub fn window_rect(h: isize) -> Option<(i32, i32, i32, i32)> {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+    if h == 0 {
+        return None;
+    }
+    unsafe {
+        let mut r = RECT::default();
+        GetWindowRect(hwnd(h), &mut r).ok().map(|()| (r.left, r.top, r.right - r.left, r.bottom - r.top))
+    }
+}
+
 /// Minimize another program's window without activating anything (posted:
 /// never waits on that program).
 pub fn minimize_quietly(h: isize) {
@@ -263,12 +275,33 @@ pub fn foreground_hwnd() -> isize {
     unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow().0 as isize }
 }
 
+/// Allow any newly spawned process (e.g. a game started by syshelper.exe) to take foreground focus cleanly.
+pub fn allow_set_foreground() {
+    #[link(name = "user32")]
+    extern "system" {
+        fn AllowSetForegroundWindow(pid: u32) -> i32;
+    }
+    unsafe {
+        let _ = AllowSetForegroundWindow(u32::MAX);
+    }
+}
+
 pub fn is_visible(h: isize) -> bool {
     h != 0 && unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(hwnd(h)).as_bool() }
 }
 
 pub fn is_iconic(h: isize) -> bool {
     h != 0 && unsafe { windows::Win32::UI::WindowsAndMessaging::IsIconic(hwnd(h)).as_bool() }
+}
+
+pub fn has_caption(h: isize) -> bool {
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetWindowLongPtrW(h: isize, index: i32) -> isize;
+    }
+    const GWL_STYLE: i32 = -16;
+    const WS_CAPTION: isize = 0x00C0_0000;
+    h != 0 && unsafe { (GetWindowLongPtrW(h, GWL_STYLE) & WS_CAPTION) == WS_CAPTION }
 }
 
 /// The page keeps its size while the window is minimized. Windows sizes a
@@ -396,6 +429,19 @@ pub fn move_top(h: isize) {
     use windows::Win32::UI::WindowsAndMessaging::HWND_TOP;
     unsafe {
         let _ = SetWindowPos(hwnd(h), Some(HWND_TOP), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
+    }
+}
+
+/// Place window `h` immediately below `after` in Z-order without activating it.
+pub fn place_behind(h: isize, after: isize) {
+    use windows::Win32::UI::WindowsAndMessaging::HWND_BOTTOM;
+    if h == 0 || after == 0 || h == after {
+        return;
+    }
+    unsafe {
+        if SetWindowPos(hwnd(h), Some(hwnd(after)), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE).is_err() {
+            let _ = SetWindowPos(hwnd(h), Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
+        }
     }
 }
 
@@ -621,14 +667,54 @@ pub fn local_to_utc_ms(y: i32, mo: i32, d: i32, h: i32, mi: i32, s: i32) -> Opti
     Some((ticks / 10_000) as i64 - 11_644_473_600_000)
 }
 
-/// Sleep (Power › Sleep), as Windows Forms' SetSuspendState("Suspend").
+/// Sleep (Power › Rest Mode): enable SE_SHUTDOWN_NAME and suspend (S3/S0).
 pub fn sleep_pc() {
     std::thread::spawn(|| {
+        #[repr(C)]
+        struct Luid { low: u32, high: i32 }
+        #[repr(C)]
+        struct LuidAndAttrs { luid: Luid, attrs: u32 }
+        #[repr(C)]
+        struct TokenPrivileges { count: u32, privs: [LuidAndAttrs; 1] }
+
+        #[link(name = "advapi32")]
+        extern "system" {
+            fn OpenProcessToken(proc: isize, access: u32, token: *mut isize) -> i32;
+            fn LookupPrivilegeValueW(sys: *const u16, name: *const u16, luid: *mut Luid) -> i32;
+            fn AdjustTokenPrivileges(token: isize, disable_all: i32, new_state: *const TokenPrivileges, buf_len: u32, prev: *mut c_void, ret_len: *mut u32) -> i32;
+        }
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetCurrentProcess() -> isize;
+            fn CloseHandle(h: isize) -> i32;
+        }
         #[link(name = "powrprof")]
         extern "system" {
             fn SetSuspendState(hibernate: u8, force: u8, wake_events_disabled: u8) -> u8;
         }
-        unsafe { SetSuspendState(0, 0, 0) };
+        unsafe {
+            let mut token: isize = 0;
+            // TOKEN_ADJUST_PRIVILEGES (0x20) | TOKEN_QUERY (0x8)
+            if OpenProcessToken(GetCurrentProcess(), 0x28, &mut token) != 0 && token != 0 {
+                let mut luid = Luid { low: 0, high: 0 };
+                let name: Vec<u16> = "SeShutdownPrivilege\0".encode_utf16().collect();
+                if LookupPrivilegeValueW(std::ptr::null(), name.as_ptr(), &mut luid) != 0 {
+                    let tp = TokenPrivileges {
+                        count: 1,
+                        privs: [LuidAndAttrs { luid, attrs: 0x0000_0002 }], // SE_PRIVILEGE_ENABLED
+                    };
+                    AdjustTokenPrivileges(token, 0, &tp, 0, std::ptr::null_mut(), std::ptr::null_mut());
+                }
+                CloseHandle(token);
+            }
+            if SetSuspendState(0, 1, 0) == 0 && SetSuspendState(0, 0, 0) == 0 {
+                use std::os::windows::process::CommandExt;
+                let _ = std::process::Command::new("rundll32.exe")
+                    .args(["powrprof.dll,SetSuspendState", "0,1,0"])
+                    .creation_flags(0x0800_0000)
+                    .spawn();
+            }
+        }
     });
 }
 
