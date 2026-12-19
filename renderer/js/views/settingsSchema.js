@@ -821,6 +821,16 @@ function capturesCategory() {
           items.push(
             {
               type: 'choice',
+              key: 'captureMethod',
+              label: 'Capture Method',
+              options: [
+                { value: 'wgc', label: 'Windows Graphics Capture (Recommended)' },
+                { value: 'game', label: 'Game Capture (Hook)' },
+                { value: 'display', label: 'Display Capture (Fallback)' },
+              ],
+            },
+            {
+              type: 'choice',
               key: 'captureClipLength',
               label: 'Recent Gameplay Length',
               options: [15, 30, 60, 180, 300, 600].map((v) => ({ value: v, label: lengthLabel(v) })),

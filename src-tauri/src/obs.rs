@@ -35,6 +35,54 @@ const NAME: &str = "PS5 Game Launcher"; // profile and scene collection
 const PROFILE_DIR: &str = "PS5_Game_Launcher";
 const SCENE: &str = "Game";
 const CAPTURE: &str = "Game Capture";
+const CAPTURE_AUDIO: &str = "Game Capture (Audio)";
+
+fn capture_method(app: &AppHandle) -> &'static str {
+    match setting(app, "captureMethod").as_str() {
+        Some("game") => "game",
+        Some("display") => "display",
+        _ => "wgc",
+    }
+}
+
+fn desired_input_kind(method: &str) -> &'static str {
+    match method {
+        "game" => "game_capture",
+        "display" => "monitor_capture",
+        _ => "window_capture",
+    }
+}
+
+async fn ensure_capture_input(app: &AppHandle, method: &str, game_only: bool) -> Result<(), String> {
+    let want_kind = desired_input_kind(method);
+    let inputs = req(app, "GetInputList", json!({})).await?;
+    let list = inputs["inputs"].as_array().cloned().unwrap_or_default();
+    let existing = list.iter().find(|i| i["inputName"] == CAPTURE);
+    let same_kind = existing.is_some_and(|i| i["inputKind"] == want_kind);
+    if existing.is_some() && !same_kind {
+        let _ = req(app, "RemoveInput", json!({ "inputName": CAPTURE })).await;
+        o(app).inner.lock().unwrap().target_window = None;
+    }
+    if !same_kind {
+        let settings = match method {
+            "game" => json!({ "capture_mode": "any_fullscreen", "capture_audio": game_only, "hook_rate": 2 }),
+            "display" => json!({ "method": 2, "cursor": true }),
+            _ => json!({ "method": 2, "cursor": true, "priority": 2 }),
+        };
+        req(app, "CreateInput", json!({ "sceneName": SCENE, "inputName": CAPTURE, "inputKind": want_kind, "inputSettings": settings })).await?;
+        let _ = fit_capture(app).await;
+    }
+
+    // Separate process-loopback audio input when using WGC window_capture + game-only audio.
+    let has_audio = list.iter().any(|i| i["inputName"] == CAPTURE_AUDIO);
+    let need_audio = method == "wgc" && game_only;
+    if need_audio && !has_audio {
+        let _ = req(app, "CreateInput", json!({ "sceneName": SCENE, "inputName": CAPTURE_AUDIO, "inputKind": "wasapi_process_output_capture", "inputSettings": { "priority": 2 } })).await;
+    } else if !need_audio && has_audio {
+        let _ = req(app, "RemoveInput", json!({ "inputName": CAPTURE_AUDIO })).await;
+    }
+    Ok(())
+}
 static VIDEO_EXT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\.(mp4|mkv|mov)$").unwrap());
 static IMAGE_EXT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\.(png|jpe?g|webp)$").unwrap());
 
@@ -857,10 +905,9 @@ async fn use_own_setup(app: &AppHandle) -> Result<(), String> {
         req(app, "CreateScene", json!({ "sceneName": SCENE })).await?;
     }
     req(app, "SetCurrentProgramScene", json!({ "sceneName": SCENE })).await?;
-    let inputs = req(app, "GetInputList", json!({})).await?;
-    if !inputs["inputs"].as_array().is_some_and(|a| a.iter().any(|i| i["inputName"] == CAPTURE)) {
-        req(app, "CreateInput", json!({ "sceneName": SCENE, "inputName": CAPTURE, "inputKind": "game_capture", "inputSettings": { "capture_mode": "any_fullscreen", "capture_audio": true } })).await?;
-    }
+    let method = capture_method(app);
+    let game_only = setting(app, "captureGameAudioOnly") != false;
+    ensure_capture_input(app, method, game_only).await?;
     Ok(())
 }
 
@@ -1002,12 +1049,17 @@ async fn apply_settings(app: &AppHandle) -> Result<bool, String> {
         }
     }
     let _ = req(app, "SetRecordDirectory", json!({ "recordDirectory": dir(app).to_string_lossy() })).await;
-    // Audio: game audio through Game Capture, or all of the desktop; the mic optionally.
+    let method = capture_method(app);
     let game_only = s["captureGameAudioOnly"] != false;
-    let _ = req(app, "SetInputSettings", json!({ "inputName": CAPTURE, "inputSettings": { "capture_audio": game_only } })).await;
+    let _ = ensure_capture_input(app, method, game_only).await;
+    // Audio: game audio via Game Capture or WASAPI Process Loopback (for WGC), or full desktop audio.
+    if method == "game" {
+        let _ = req(app, "SetInputSettings", json!({ "inputName": CAPTURE, "inputSettings": { "capture_audio": game_only } })).await;
+    }
+    let mute_desktop = method != "display" && game_only;
     let special = req(app, "GetSpecialInputs", json!({})).await.unwrap_or(json!({}));
     if truthy(&special["desktop1"]) {
-        let _ = req(app, "SetInputMute", json!({ "inputName": special["desktop1"], "inputMuted": game_only })).await;
+        let _ = req(app, "SetInputMute", json!({ "inputName": special["desktop1"], "inputMuted": mute_desktop })).await;
     }
     if truthy(&special["mic1"]) {
         let _ = req(app, "SetInputMute", json!({ "inputName": special["mic1"], "inputMuted": !truthy(&s["captureMic"]) })).await;
@@ -1057,9 +1109,17 @@ async fn window_for(app: &AppHandle, exe: &str) -> Option<String> {
     })
 }
 
-/// Point Game Capture at the running game's window. OBS matches the window by
-/// its executable (priority 2), but it needs a title and a class too.
+/// Point the capture source at the running game's window (or keep full display for Display Capture).
 async fn target(app: &AppHandle, pid: u64, foreground: bool) -> Result<(), String> {
+    let method = capture_method(app);
+    let game_only = setting(app, "captureGameAudioOnly") != false;
+    let _ = ensure_capture_input(app, method, game_only).await;
+    if method == "display" {
+        let mut i = o(app).inner.lock().unwrap();
+        i.target_via = "display".into();
+        i.target_window = Some("display".into());
+        return Ok(());
+    }
     let exe = launcher(app).system.request("procPath", json!({ "pid": pid }), 4000).await.ok().map(|v| crate::util::basename(&crate::util::js_str(&v))).filter(|e| e != "null").unwrap_or_default();
     o(app).inner.lock().unwrap().target_exe = exe.clone();
     let mut window = window_for(app, &exe).await;
@@ -1082,20 +1142,28 @@ async fn target(app: &AppHandle, pid: u64, foreground: bool) -> Result<(), Strin
     if window.is_none() && !exe.is_empty() {
         window = Some(obs_window(&exe, &exe, &exe)); // not open yet: OBS keeps looking for the .exe
     }
-    let input = match &window {
-        Some(w) => json!({ "capture_mode": "window", "window": w, "priority": 2 }),
-        None => json!({ "capture_mode": "any_fullscreen" }),
+    let input = match (method, &window) {
+        ("game", Some(w)) => json!({ "capture_mode": "window", "window": w, "priority": 2, "hook_rate": 2 }),
+        ("game", None) => json!({ "capture_mode": "any_fullscreen", "hook_rate": 2 }),
+        (_, Some(w)) => json!({ "method": 2, "window": w, "priority": 2, "cursor": true }),
+        (_, None) => json!({ "method": 2, "cursor": true, "priority": 2 }),
     };
     {
         let mut i = o(app).inner.lock().unwrap();
         i.target_via = via.into();
-        let key = window.clone().unwrap_or_else(|| "*".into());
+        let key = format!("{method}:{}", window.clone().unwrap_or_else(|| "*".into()));
         if i.target_window.as_deref() == Some(key.as_str()) {
             return Ok(());
         }
         i.target_window = Some(key);
     }
-    req(app, "SetInputSettings", json!({ "inputName": CAPTURE, "inputSettings": input })).await.map(|_| ())
+    req(app, "SetInputSettings", json!({ "inputName": CAPTURE, "inputSettings": input })).await?;
+    if method == "wgc" && game_only {
+        if let Some(w) = &window {
+            let _ = req(app, "SetInputSettings", json!({ "inputName": CAPTURE_AUDIO, "inputSettings": { "window": w, "priority": 2 } })).await;
+        }
+    }
+    Ok(())
 }
 
 /// Scale the capture to fill the canvas, whatever resolution the game runs at.
