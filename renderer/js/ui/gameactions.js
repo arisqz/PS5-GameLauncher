@@ -588,6 +588,20 @@ async function gameOptionsMenu(game, anchor, { extra = [] } = {}) {
       icon: game.favorite ? 'starFill' : 'star',
       run: () => api.updateGame(id, { favorite: !game.favorite }),
     },
+    {
+      label: game.pinnedHome ? 'Unpin from Home' : 'Keep in Home',
+      icon: 'pin',
+      run: async () => {
+        if (!game.pinnedHome) {
+          const pinnedCount = state.games.filter((x) => x.pinnedHome && !x.hidden && isInstalled(x)).length;
+          if (pinnedCount >= 5) {
+            pushNotification({ title: t('Keep in Home'), body: t('You can keep up to 5 games on Home.'), icon: 'pin' });
+            return;
+          }
+        }
+        await api.updateGame(id, { pinnedHome: !game.pinnedHome });
+      },
+    },
     { label: 'Change Artwork', icon: 'image', submenu: true, run: () => changeArtwork(game, anchor) },
     { label: 'Theme Music', icon: 'music', hint: themeMusicLabel(game), submenu: true, run: () => chooseThemeMusic(game, anchor) },
   ];

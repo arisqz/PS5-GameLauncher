@@ -225,8 +225,18 @@ export function isInstalled(g) {
 }
 
 export function homeGames(category) {
+  const limit = state.settings.homeCount || 12;
   const list = gamesIn(category).filter((g) => !g.hidden && isInstalled(g));
-  return sortGames(list, state.settings.homeSort || 'recent').slice(0, state.settings.homeCount || 12);
+  const sorted = sortGames(list, state.settings.homeSort || 'recent');
+  const pinned = sorted.filter((g) => g.pinnedHome);
+  if (!pinned.length || sorted.length <= limit) return sorted.slice(0, limit);
+  const topIds = new Set(sorted.slice(0, limit).map((g) => g.id));
+  const extraPinned = pinned.filter((g) => !topIds.has(g.id));
+  if (!extraPinned.length) return sorted.slice(0, limit);
+  const keepCount = Math.max(0, limit - extraPinned.length);
+  const baseIds = new Set(sorted.slice(0, keepCount).map((g) => g.id));
+  for (const g of extraPinned) baseIds.add(g.id);
+  return sorted.filter((g) => baseIds.has(g));
 }
 
 export function findGame(id) {
