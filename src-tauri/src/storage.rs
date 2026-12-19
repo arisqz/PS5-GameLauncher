@@ -183,6 +183,13 @@ fn locate(g: &Value, games: &[Value], guard: &[String]) -> Option<At> {
         }
         return ok(p);
     }
+    if g["source"] == "epic" {
+        let d = s("installDir");
+        if d.is_empty() || !Path::new(&d).exists() {
+            return None;
+        }
+        return Some(At { root: Some(d), drive: None, deletable: true, reason: None, launcher: None });
+    }
     if let Some(name) = launcher_name(g["source"].as_str().unwrap_or("")) {
         let d = s("installDir");
         if d.is_empty() || !Path::new(&d).exists() {
@@ -408,7 +415,17 @@ pub async fn remove(app: &AppHandle, ids: Vec<Value>) -> Result<Value, String> {
                     if gone.is_ok() || !Path::new(&root).exists() {
                         break;
                     }
-                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    if Path::new(&root).is_dir() {
+                        use std::os::windows::process::CommandExt;
+                        let _ = std::process::Command::new("cmd")
+                            .args(["/c", "rmdir", "/s", "/q", &root])
+                            .creation_flags(0x0800_0000)
+                            .output();
+                        if !Path::new(&root).exists() {
+                            break;
+                        }
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(120));
                 }
                 if Path::new(&root).exists() {
                     Err("Some files are in use.".to_string())
@@ -427,6 +444,46 @@ pub async fn remove(app: &AppHandle, ids: Vec<Value>) -> Result<Value, String> {
                 }
                 if g["source"] == "manual" {
                     library::forget(app, g["id"].as_str().unwrap_or(""));
+                }
+                if g["source"] == "epic" {
+                    let app_name = g["id"].as_str().unwrap_or("").strip_prefix("epic-").unwrap_or("").to_string();
+                    let root_l = lower(&root);
+                    let mdir = crate::scanner::epic_manifests_dir();
+                    if let Ok(rd) = fs::read_dir(&mdir) {
+                        for ent in rd.flatten() {
+                            let path = ent.path();
+                            if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("item")) {
+                                continue;
+                            }
+                            if let Ok(raw) = fs::read_to_string(&path) {
+                                if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+                                    let an = v["AppName"].as_str().unwrap_or("");
+                                    let loc = v["InstallLocation"].as_str().unwrap_or("");
+                                    if (!app_name.is_empty() && an == app_name) || (!root_l.is_empty() && lower(loc) == root_l) {
+                                        let _ = fs::remove_file(&path);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let v2_inst = Path::new(&std::env::var("LOCALAPPDATA").unwrap_or_default()).join("com.epicgames.eglv2").join("installations.jsonl");
+                    if let Ok(raw) = fs::read_to_string(&v2_inst) {
+                        let kept: Vec<&str> = raw
+                            .lines()
+                            .enumerate()
+                            .filter(|(idx, line)| {
+                                if *idx == 0 {
+                                    return true;
+                                }
+                                let Ok(v) = serde_json::from_str::<Value>(line) else { return true };
+                                let an = v["artifactId"].as_str().or_else(|| v["appName"].as_str()).or_else(|| v["AppName"].as_str()).unwrap_or("");
+                                let loc = v["dir"].as_str().or_else(|| v["installLocation"].as_str()).or_else(|| v["InstallLocation"].as_str()).unwrap_or("");
+                                !((!app_name.is_empty() && an == app_name) || (!root_l.is_empty() && lower(loc) == root_l))
+                            })
+                            .map(|(_, line)| line)
+                            .collect();
+                        let _ = fs::write(&v2_inst, kept.join("\n") + if kept.is_empty() { "" } else { "\n" });
+                    }
                 }
                 // Installed through Legendary: it forgets the install too.
                 if g["launch"]["type"] == "legendary" {

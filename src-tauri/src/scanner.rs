@@ -686,7 +686,7 @@ fn scan_epic_v2(catalog: &Value) -> Option<Vec<Value>> {
     Some(games)
 }
 
-fn epic_manifests_dir() -> String {
+pub fn epic_manifests_dir() -> String {
     let mut dir = r"C:\ProgramData\Epic\EpicGamesLauncher\Data\Manifests".to_string();
     if let Some(reg) = reg_value(HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Epic Games\EpicGamesLauncher", "AppDataPath") {
         let m = join(&[&reg, "Manifests"]);
