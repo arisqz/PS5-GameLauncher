@@ -7,7 +7,7 @@
 
 import { h, fmtBytes, escapeHtml } from '../util.js';
 import { icon } from '../icons.js';
-import { api, state, findGame, downloadFor, pushNotification, isInstalled } from '../state.js';
+import { api, state, findGame, downloadFor, pushNotification, isInstalled, on } from '../state.js';
 import { sfx } from '../sound.js';
 import { mouseActive } from '../input.js';
 import { mountOverlay, FocusList } from './overlay.js';
@@ -16,6 +16,33 @@ import { tileArt } from './tiles.js';
 import { t } from '../i18n.js';
 
 export const ACTIVE = new Set(['starting', 'queued', 'downloading', 'installing', 'paused']);
+
+let hadActiveDownloads = false;
+let autoPowerPending = false;
+export function getAfterDownloadsMode() {
+  return localStorage.getItem('ps5.afterDownloads') || 'off';
+}
+export function setAfterDownloadsMode(mode) {
+  localStorage.setItem('ps5.afterDownloads', mode || 'off');
+}
+on('downloads', async () => {
+  const activeCount = (state.downloads.items || []).filter((d) => ACTIVE.has(d.status)).length;
+  if (activeCount > 0) {
+    hadActiveDownloads = true;
+    return;
+  }
+  if (!hadActiveDownloads || autoPowerPending) return;
+  hadActiveDownloads = false;
+  const mode = getAfterDownloadsMode();
+  if (mode !== 'sleep' && mode !== 'shutdown') return;
+  autoPowerPending = true;
+  try {
+    setAfterDownloadsMode('off');
+    await api.power(mode);
+  } finally {
+    autoPowerPending = false;
+  }
+});
 
 /** Steam is working on it right now: the bar gets the PS5's moving glow. */
 export const pulsing = (d) => !!d && (d.status === 'downloading' || d.status === 'installing');

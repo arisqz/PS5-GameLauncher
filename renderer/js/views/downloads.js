@@ -14,7 +14,7 @@ import { FocusList } from '../ui/overlay.js';
 import { optionsMenu, confirmDialog } from '../ui/dialogs.js';
 import { renderHints } from '../ui/glyphs.js';
 import { tileArt } from '../ui/tiles.js';
-import { ACTIVE, statusText, progressOf, sizeLine, fmtSpeed, startUpdate, pulsing } from '../ui/downloads.js';
+import { ACTIVE, statusText, progressOf, sizeLine, fmtSpeed, startUpdate, pulsing, getAfterDownloadsMode, setAfterDownloadsMode } from '../ui/downloads.js';
 import { t } from '../i18n.js';
 
 const SECTIONS = [
@@ -54,7 +54,17 @@ export class DownloadsView {
         h('em', { class: 'dl-count' })
       )
     );
-    this.navNav = new FocusList(this.navEls);
+    this.afterBtn = h(
+      'button',
+      {
+        class: 'dl-nav-item fx',
+        onclick: () => this.pickAfterDownloads(),
+        onmouseenter: () => mouseActive() && this.setZone('nav', 2),
+      },
+      h('span', { text: t('After Downloads') }),
+      h('em', { class: 'dl-count dl-after-val', text: this.afterLabel() })
+    );
+    this.navNav = new FocusList([...this.navEls, this.afterBtn]);
     this.list = h('div', { class: 'dl-list' });
     this.hints = h('div', { class: 'dl-hints' });
     renderHints(this.hints, [
@@ -66,16 +76,42 @@ export class DownloadsView {
       'section',
       { class: 'view dl-view' },
       h('div', { class: 'dl-title', text: t('Downloads') }),
-      h('nav', { class: 'dl-nav' }, this.navEls[0], this.navEls[1]),
+      h('nav', { class: 'dl-nav' }, this.navEls[0], this.navEls[1], this.afterBtn),
       h('div', { class: 'dl-list-wrap' }, this.list),
       this.hints
     );
     // A divider between the sections, like the PS5's.
     this.navEls[0].after(h('i', { class: 'dl-nav-sep' }));
+    this.navEls[1].after(h('i', { class: 'dl-nav-sep' }));
     this.listNav = new FocusList([]);
   }
 
   /* ---------------------------------------------------------------- */
+
+  afterLabel() {
+    const m = getAfterDownloadsMode();
+    return m === 'shutdown' ? t('Turn Off System') : m === 'sleep' ? t('Rest Mode') : t('Do Nothing');
+  }
+
+  async pickAfterDownloads() {
+    sfx.select();
+    const cur = getAfterDownloadsMode();
+    const items = [
+      { value: 'off', label: t('Do Nothing'), checked: cur === 'off' },
+      { value: 'sleep', label: t('Rest Mode'), checked: cur === 'sleep' },
+      { value: 'shutdown', label: t('Turn Off System'), checked: cur === 'shutdown' },
+    ];
+    const choice = await optionsMenu({
+      title: t('After Downloads'),
+      anchor: this.afterBtn,
+      index: Math.max(0, items.findIndex((i) => i.value === cur)),
+      items,
+    });
+    if (!choice) return;
+    setAfterDownloadsMode(choice.value);
+    const val = this.afterBtn.querySelector('.dl-after-val');
+    if (val) val.textContent = this.afterLabel();
+  }
 
   render(keep = false) {
     const prev = keep && this.rows[this.listNav.index] ? this.rows[this.listNav.index].appid : null;
@@ -229,8 +265,10 @@ export class DownloadsView {
       if (action === 'up' || action === 'down') {
         if (this.navNav.move(action === 'up' ? -1 : 1)) {
           sfx.move();
-          this.setSection(SECTIONS[this.navNav.index].id);
+          if (SECTIONS[this.navNav.index]) this.setSection(SECTIONS[this.navNav.index].id);
         } else sfx.bump();
+      } else if (action === 'confirm' && this.navNav.index === 2) {
+        this.pickAfterDownloads();
       } else if (action === 'right' || action === 'confirm') {
         if (this.listNav.els.length) this.setZone('list');
         else sfx.bump();
