@@ -395,19 +395,9 @@ export async function launchGame(game, { from = null } = {}) {
   // Owned on Steam but not on this PC: download it instead.
   if (!isInstalled(game)) return startInstall(game);
   if (state.running.has(game.id)) return continueGame(game, { from });
-  // Only one game at a time: offer to close the one that is running.
+  // Only one game at a time: switch immediately by closing the running game without prompting.
   const other = [...state.running].map((id) => findGame(id)).find(Boolean);
   if (other) {
-    const ok = await confirmDialog({
-      title: t('Close {name}?', { name: other.name }),
-      // (The PS5's words when another streaming game is running.)
-      message: `${t('You’re already playing {name}. Do you want to close it and start {game}?', { name: other.name, game: game.name })}
-${t('You’ll lose any unsaved progress.')}`,
-      confirmLabel: 'Close and Start',
-      cancelLabel: 'Cancel',
-      danger: true,
-    });
-    if (!ok) return;
     const closed = await closeRunningGame(other, { ask: false });
     if (!closed) {
       pushNotification({ error: true, title: other.name, body: "The game didn't close, so the new one wasn't started.", icon: 'info', kind: 'game', gameId: other.id });
