@@ -799,6 +799,26 @@ const loadCapture = () =>
     })
     .catch(() => {});
 
+async function projectDisplay(anchor) {
+  const choice = await optionsMenu({
+    title: t('Monitor Projection'),
+    anchor,
+    items: [
+      { value: 'internal', label: t('PC Screen Only') },
+      { value: 'clone', label: t('Duplicate') },
+      { value: 'extend', label: t('Extend') },
+      { value: 'external', label: t('Second Screen Only') },
+    ],
+  });
+  if (!choice) return;
+  try {
+    await api.displayProject(choice.value);
+    loadHdr();
+  } catch (error) {
+    pushNotification({ error: true, icon: 'display', title: t('Couldn’t change monitor projection'), body: String(error) });
+  }
+}
+
 function capturesCategory() {
   return {
     id: 'captures',
@@ -819,6 +839,17 @@ function capturesCategory() {
             items.push({ type: 'action', icon: 'external', label: 'Download OBS Studio', run: () => api.openExternal('https://obsproject.com/download') });
           }
           items.push(
+            {
+              type: 'choice',
+              key: 'captureMethod',
+              label: 'Capture Method',
+              desc: 'Windows Graphics Capture records the game window. Display Capture records the entire monitor, including other apps and notifications.',
+              options: [
+                { value: 'wgc', label: 'Windows Graphics Capture (Recommended)' },
+                { value: 'game', label: 'Game Capture (Hook)' },
+                { value: 'display', label: 'Display Capture (Fallback)' },
+              ],
+            },
             {
               type: 'choice',
               key: 'captureClipLength',
@@ -1227,6 +1258,7 @@ export function buildSchema(router) {
             clearInterval(nightTimer);
           },
           items: () => [
+            { type: 'action', icon: 'display', label: 'Monitor Projection', desc: 'Choose which displays Windows uses, just like pressing Windows + P.', run: projectDisplay },
             ...hdrDisplays().map((d, _i, all) => ({
               type: 'toggle',
               icon: 'display',

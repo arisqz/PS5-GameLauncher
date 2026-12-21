@@ -389,7 +389,7 @@ async fn finish(app: &AppHandle, e: Entry) {
         }
     }
     if installed {
-        notify(app, json!({ "title": if e.install { "Download complete" } else { "Update complete" }, "body": e.name, "gameId": final_id }));
+        notify(app, json!({ "completedDownload": if e.install || e.pct >= 100.0 { Some(format!("xbox:{}", e.product)) } else { None }, "title": if e.install { "Download complete" } else { "Update complete" }, "body": e.name, "gameId": final_id }));
     } else if e.ours && e.install {
         notify(app, json!({ "error": true, "icon": "info", "title": "Download failed", "body": format!("{} · {}", e.name, error_text(e.hresult)), "gameId": e.game_id }));
     }

@@ -3,7 +3,7 @@
 
 // Launching games and the per-game options ("…") menu.
 
-import { h, sleep } from '../util.js';
+import { h, sleep, fmtBytes } from '../util.js';
 import { api, on, emit, artUrl, state, findGame, pushNotification, downloadFor, isInstalled } from '../state.js';
 import { sfx } from '../sound.js';
 import { optionsMenu, confirmDialog, textDialog, matchDialog, themeTrackDialog } from './dialogs.js';
@@ -598,6 +598,20 @@ async function gameOptionsMenu(game, anchor, { extra = [] } = {}) {
       icon: game.favorite ? 'starFill' : 'star',
       run: () => api.updateGame(id, { favorite: !game.favorite }),
     },
+    {
+      label: game.pinnedHome ? 'Unpin from Home' : 'Keep in Home',
+      icon: 'pin',
+      run: async () => {
+        if (!game.pinnedHome) {
+          const pinnedCount = state.games.filter((x) => x.pinnedHome).length;
+          if (pinnedCount >= 5) {
+            pushNotification({ title: t('Keep in Home'), body: t('You can keep up to 5 games on Home.'), icon: 'pin' });
+            return;
+          }
+        }
+        await api.updateGame(id, { pinnedHome: !game.pinnedHome });
+      },
+    },
     { label: 'Change Artwork', icon: 'image', submenu: true, run: () => changeArtwork(game, anchor) },
     { label: 'Theme Music', icon: 'music', hint: themeMusicLabel(game), submenu: true, run: () => chooseThemeMusic(game, anchor) },
   ];
@@ -692,6 +706,7 @@ function notInstalledOptions(game, anchor, dl) {
         icon: game.favorite ? 'starFill' : 'star',
         run: () => api.updateGame(id, { favorite: !game.favorite }),
       },
+      game.pinnedHome ? { label: 'Unpin from Home', icon: 'pin', run: () => api.updateGame(id, { pinnedHome: false }) } : null,
       { label: 'Change Artwork', icon: 'image', submenu: true, run: () => changeArtwork(game, anchor) },
       // Steam's: the launcher's own Steam Store page; Epic's: its store in the Epic Games Launcher.
       game.source === 'steam' && game.steamAppId ? { label: 'View in Steam Store', icon: 'bag', run: () => emit('open-store', { appid: String(game.steamAppId) }) } : null,
@@ -742,6 +757,9 @@ async function manageGame(game, anchor) {
               if (args !== null) await api.updateGame(id, { launchArgs: args });
             },
           }
+        : null,
+      installed && ['manual', 'folder'].includes(game.source) && game.launch?.type === 'exe' && !state.running.has(id)
+        ? { label: 'Move to Another Drive…', icon: 'storage', run: () => moveGameDriveMenu(findGame(id) || game, anchor) }
         : null,
       // Uninstall: the game's files go (Steam's way for Steam games), see Settings › Storage.
       installed && offersDelete(game) ? { label: game.source === 'epic' ? 'Uninstall' : 'Delete', icon: 'trash', danger: true, run: () => deleteGame(findGame(id) || game) } : null,
@@ -840,5 +858,53 @@ export async function pickPadEmulation(game, anchor, { virtual = false } = {}) {
   if (!Object.keys(change).length) return;
   Object.assign(game, change);
   await api.updateGame(game.id, change);
+}
+
+
+async function moveGameDriveMenu(game, anchor) {
+  let info;
+  try {
+    info = await api.storageInfo();
+  } catch {
+    info = null;
+  }
+  const source = info?.games?.find((g) => g.id === game.id);
+  if (!source?.root || !source.deletable || source.running) {
+    return pushNotification({ title: game.name, body: t('Close the game and make sure it has its own installation folder.'), icon: 'info' });
+  }
+  const curDrive = source.drive;
+  const drives = (info && info.drives ? info.drives : []).filter(
+    (d) => d && /^[A-Z]:[\\/]$/i.test(d.root) && d.root.slice(0, 2).toUpperCase() !== curDrive
+  );
+  if (!drives.length) {
+    pushNotification({ title: game.name, body: t('No other drives available.') });
+    return;
+  }
+  const choice = await optionsMenu({
+    title: t('Choose destination drive'),
+    anchor,
+    items: drives.map((d) => ({
+      value: d.root,
+      label: `${d.root} ${d.label ? `(${d.label})` : ''}`.trim(),
+      desc: d.free ? `${fmtBytes(d.free)} free` : '',
+      icon: 'storage',
+    })),
+  });
+  if (!choice) return;
+  const dest = choice.value + 'Games\\' + source.root.split(/[\\/]/).filter(Boolean).pop();
+  const ok = await confirmDialog({
+    title: t('Move {name}?', { name: game.name }),
+    message: source.root + '\n→ ' + dest + '\n\n' + t('All files in this folder will move. Keep the launcher open until the move finishes.'),
+    confirmLabel: 'Move',
+    danger: true,
+  });
+  if (!ok) return;
+  pushNotification({ title: game.name, body: t('Moving game…') });
+  try {
+    const result = await api.moveGameDrive(game.id, choice.value, source.root);
+    pushNotification({ title: game.name, body: result.warning || result.path, icon: 'storage' });
+  } catch (e) {
+    pushNotification({ title: game.name, body: String((e && e.message) || e || 'Move failed') });
+  }
 }
 

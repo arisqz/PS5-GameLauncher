@@ -355,6 +355,11 @@ impl GameMonitor {
         self.state.lock().unwrap().launches.insert(id.to_string(), now_ms());
     }
 
+    pub fn running_or_starting(&self, id: &str) -> bool {
+        let state = self.state.lock().unwrap();
+        state.running.iter().any(|(game, _)| game == id) || state.launches.get(id).is_some_and(|start| now_ms() - start < 180_000)
+    }
+
     pub fn forget_launch(&self, id: &str) {
         self.state.lock().unwrap().launches.remove(id);
     }

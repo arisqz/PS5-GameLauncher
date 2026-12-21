@@ -508,7 +508,7 @@ fn announce(app: &AppHandle) {
             s.products.iter().any(|(k, p)| k.rsplit(':').next() == Some(app_name) && (p.state == "CanLaunch" || p.state == "Running"))
         };
         if finished && was != "available" {
-            notify(app, json!({ "title": if install { "Download complete" } else { "Update complete" }, "body": name, "gameId": game_id }));
+            notify(app, json!({ "completedDownload": appid, "title": if install { "Download complete" } else { "Update complete" }, "body": name, "gameId": game_id }));
             if install {
                 // A game finished installing: the library picks it up as installed.
                 let app = app.clone();

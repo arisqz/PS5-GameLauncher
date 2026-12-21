@@ -63,7 +63,7 @@ pub fn version(app: &AppHandle) -> u64 {
     launcher(app).lib.version.load(Ordering::SeqCst)
 }
 
-fn bump_version(app: &AppHandle) {
+pub(crate) fn bump_version(app: &AppHandle) {
     launcher(app).lib.version.fetch_add(1, Ordering::SeqCst);
 }
 
@@ -262,6 +262,8 @@ pub async fn scan(app: &AppHandle, silent: bool) -> Value {
 }
 
 async fn scan_inner(app: &AppHandle, silent: bool) -> Value {
+    // Exclude moves during discovery and merge, never while waiting for artwork.
+    let relocation = launcher(app).inner().storage.relocation.lock().await;
     let settings = launcher(app).settings.lock().unwrap().data.clone();
     progress(app, json!({ "active": true, "label": "Scanning for games…", "current": 0, "total": 0 }));
 
@@ -374,6 +376,7 @@ async fn scan_inner(app: &AppHandle, silent: bool) -> Value {
     *launcher(app).lib.info.lock().unwrap() = info;
 
     let added = merge(app, &settings, found);
+    drop(relocation);
     save_now(app);
     publish(app, true);
 
@@ -427,7 +430,13 @@ fn merge(app: &AppHandle, settings: &Value, found: Vec<Value>) -> Vec<Value> {
     let mut seen = HashSet::new();
     let mut added = Vec::new();
 
+    // A standalone game moved outside the original scan folder retains its ID,
+    // artwork and play history even if its new parent is also being scanned.
+    let moved: HashSet<_> = list.iter().filter(|g| g["relocated"] == true).map(|g| s(g, "exe").to_lowercase()).collect();
     for (fi, r) in found.iter().enumerate() {
+        if s(r, "source") == "folder" && !moved.is_empty() && moved.contains(&s(r, "exe").to_lowercase()) {
+            continue;
+        }
         let id = s(r, "id").to_string();
         if excluded.contains(&id) || seen.contains(&id) {
             continue;
@@ -441,11 +450,15 @@ fn merge(app: &AppHandle, settings: &Value, found: Vec<Value>) -> Vec<Value> {
         seen.insert(id.clone());
         if let Some(&i) = index.get(&id) {
             let Some(g) = list[i].as_object_mut() else { continue };
+            let was_uninstalled = g.get("installed") == Some(&Value::Bool(false));
             let own_args = (t(g.get("argsEdited")) && g.get("launch").is_some_and(|l| l["type"] == "exe")).then(|| g["launch"]["args"].clone());
             for k in ["launch", "direct", "directSafe", "storeId", "altDirs", "path", "folder", "installDir", "exe", "sizeOnDisk", "steamPlaytime", "steamLastPlayed", "installed", "epicInstall", "epicSlug", "epicMeta", "legendaryApp", "xboxInstall", "emu", "emulator", "platform", "titleId", "localArt", "emuMeta", "eboot"] {
                 if let Some(v) = r.get(k) {
                     g.insert(k.into(), v.clone());
                 }
+            }
+            if was_uninstalled && r["installed"] == true {
+                g.insert("addedAt".into(), json!(now_ms()));
             }
             // Arguments the user set for a shortcut/.exe game win over the shortcut's own.
             if let Some(args) = own_args {
@@ -468,7 +481,7 @@ fn merge(app: &AppHandle, settings: &Value, found: Vec<Value>) -> Vec<Value> {
             // Already in the library as a shortcut to the emulator: keep its history.
             let old = if s(r, "source") == "emulator" { list.iter().find(|o| rom_shortcut(o) == Some(fi)).cloned() } else { None };
             if let (Some(old), Some(m)) = (&old, ng.as_object_mut()) {
-                for k in ["addedAt", "lastPlayed", "playtime", "launchCount", "favorite", "hidden", "pauseMode", "controllerMode", "padEmulation"] {
+                for k in ["addedAt", "lastPlayed", "playtime", "launchCount", "favorite", "hidden", "pinnedHome", "pauseMode", "controllerMode", "padEmulation"] {
                     if let Some(v) = old.get(k) {
                         m.insert(k.into(), v.clone());
                     }
@@ -1099,6 +1112,9 @@ pub fn update(app: &AppHandle, id: &str, patch: &Value) -> Value {
             if let Some(v) = p.get(k) {
                 g.insert(k.into(), v.clone());
             }
+        }
+        if let Some(pin) = p.get("pinnedHome").and_then(Value::as_bool) {
+            g.insert("pinnedHome".into(), json!(pin));
         }
         // padEmulation: anything else follows the setting.
         if p.contains_key("padEmulation") && !g.get("padEmulation").and_then(|v| v.as_str()).is_some_and(|m| ["dualsense", "dualshock4", "xbox360"].contains(&m)) {

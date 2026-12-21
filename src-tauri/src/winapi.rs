@@ -55,6 +55,19 @@ pub fn read_shortcut(path: &Path) -> Option<Shortcut> {
     }
 }
 
+/// Retarget the existing Windows shortcut while retaining its arguments and properties.
+pub fn retarget_shortcut(path: &Path, target: &str, cwd: &str) -> windows::core::Result<()> {
+    let _com = Com::init();
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+        let file: IPersistFile = link.cast()?;
+        file.Load(&HSTRING::from(path.as_os_str()), STGM_READ)?;
+        link.SetPath(&HSTRING::from(target))?;
+        link.SetWorkingDirectory(&HSTRING::from(cwd))?;
+        file.Save(&HSTRING::from(path.as_os_str()), true)
+    }
+}
+
 /// The executable's icon as a PNG, as Electron's app.getFileIcon(file, { size: 'large' })
 /// gave it: 48 x 48 (the shell's 32 x 32 one when that can't be had).
 pub fn exe_icon_png(path: &Path) -> Option<Vec<u8>> {
@@ -221,6 +234,36 @@ pub fn window_monitor_rect(h: isize) -> Option<(i32, i32, i32, i32)> {
     }
 }
 
+/// Apply one of the four Win+P topologies, using the last saved configuration.
+pub fn project_display(mode: &str) -> Result<(), String> {
+    #[link(name = "user32")]
+    extern "system" {
+        fn SetDisplayConfig(paths: u32, path_info: *mut c_void, modes: u32, mode_info: *mut c_void, flags: u32) -> i32;
+    }
+    const SDC_APPLY: u32 = 0x80;
+    let topology = match mode {
+        "internal" => 1,
+        "clone" => 2,
+        "extend" => 4,
+        "external" => 8,
+        _ => return Err("Invalid projection mode.".into()),
+    };
+    let status = unsafe { SetDisplayConfig(0, std::ptr::null_mut(), 0, std::ptr::null_mut(), SDC_APPLY | topology) };
+    if status == 0 { Ok(()) } else { Err(std::io::Error::from_raw_os_error(status).to_string()) }
+}
+
+pub fn window_rect(h: isize) -> Option<(i32, i32, i32, i32)> {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+    if h == 0 {
+        return None;
+    }
+    unsafe {
+        let mut r = RECT::default();
+        GetWindowRect(hwnd(h), &mut r).ok().map(|()| (r.left, r.top, r.right - r.left, r.bottom - r.top))
+    }
+}
+
 /// Minimize another program's window without activating anything (posted:
 /// never waits on that program).
 pub fn minimize_quietly(h: isize) {
@@ -263,12 +306,35 @@ pub fn foreground_hwnd() -> isize {
     unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow().0 as isize }
 }
 
+/// Allow just the selected game process to take focus during launch.
+pub fn allow_set_foreground(h: isize) {
+    let pid = window_pid(h);
+    if pid == 0 { return; }
+    #[link(name = "user32")]
+    extern "system" {
+        fn AllowSetForegroundWindow(pid: u32) -> i32;
+    }
+    unsafe {
+        let _ = AllowSetForegroundWindow(pid);
+    }
+}
+
 pub fn is_visible(h: isize) -> bool {
     h != 0 && unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(hwnd(h)).as_bool() }
 }
 
 pub fn is_iconic(h: isize) -> bool {
     h != 0 && unsafe { windows::Win32::UI::WindowsAndMessaging::IsIconic(hwnd(h)).as_bool() }
+}
+
+pub fn has_caption(h: isize) -> bool {
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetWindowLongPtrW(h: isize, index: i32) -> isize;
+    }
+    const GWL_STYLE: i32 = -16;
+    const WS_CAPTION: isize = 0x00C0_0000;
+    h != 0 && unsafe { (GetWindowLongPtrW(h, GWL_STYLE) & WS_CAPTION) == WS_CAPTION }
 }
 
 /// The page keeps its size while the window is minimized. Windows sizes a
@@ -396,6 +462,19 @@ pub fn move_top(h: isize) {
     use windows::Win32::UI::WindowsAndMessaging::HWND_TOP;
     unsafe {
         let _ = SetWindowPos(hwnd(h), Some(HWND_TOP), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
+    }
+}
+
+/// Place window `h` immediately below `after` in Z-order without activating it.
+pub fn place_behind(h: isize, after: isize) {
+    use windows::Win32::UI::WindowsAndMessaging::HWND_BOTTOM;
+    if h == 0 || after == 0 || h == after {
+        return;
+    }
+    unsafe {
+        if SetWindowPos(hwnd(h), Some(hwnd(after)), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE).is_err() {
+            let _ = SetWindowPos(hwnd(h), Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
+        }
     }
 }
 
@@ -621,15 +700,38 @@ pub fn local_to_utc_ms(y: i32, mo: i32, d: i32, h: i32, mi: i32, s: i32) -> Opti
     Some((ticks / 10_000) as i64 - 11_644_473_600_000)
 }
 
-/// Sleep (Power › Sleep), as Windows Forms' SetSuspendState("Suspend").
-pub fn sleep_pc() {
-    std::thread::spawn(|| {
-        #[link(name = "powrprof")]
-        extern "system" {
-            fn SetSuspendState(hibernate: u8, force: u8, wake_events_disabled: u8) -> u8;
-        }
-        unsafe { SetSuspendState(0, 0, 0) };
-    });
+/// Only the thread handling this explicit sleep request needs the shutdown privilege.
+/// Revert the thread token on every exit. Never force suspend or fall back to hibernation.
+pub fn sleep_pc() -> Result<(), String> {
+    use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_NOT_ALL_ASSIGNED, HANDLE};
+    use windows::Win32::Security::{
+        AdjustTokenPrivileges, ImpersonateSelf, LookupPrivilegeValueW, RevertToSelf, SecurityImpersonation,
+        SE_PRIVILEGE_ENABLED, SE_SHUTDOWN_NAME, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
+    };
+    use windows::Win32::System::Threading::{GetCurrentThread, OpenThreadToken};
+    #[link(name = "powrprof")]
+    extern "system" {
+        fn SetSuspendState(hibernate: u8, force: u8, wake_events_disabled: u8) -> u8;
+    }
+    unsafe {
+        ImpersonateSelf(SecurityImpersonation).map_err(|e| e.to_string())?;
+        let mut token = HANDLE::default();
+        let result = (|| -> Result<(), String> {
+            OpenThreadToken(GetCurrentThread(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, true, &mut token).map_err(|e| e.to_string())?;
+            let mut privileges = TOKEN_PRIVILEGES { PrivilegeCount: 1, ..Default::default() };
+            LookupPrivilegeValueW(None, SE_SHUTDOWN_NAME, &mut privileges.Privileges[0].Luid).map_err(|e| e.to_string())?;
+            privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+            AdjustTokenPrivileges(token, false, Some(&privileges), 0, None, None).map_err(|e| e.to_string())?;
+            if GetLastError() == ERROR_NOT_ALL_ASSIGNED {
+                return Err("Windows denied permission to enter sleep mode.".into());
+            }
+            if SetSuspendState(0, 0, 0) == 0 { return Err(std::io::Error::last_os_error().to_string()); }
+            Ok(())
+        })();
+        if !token.is_invalid() { let _ = CloseHandle(token); }
+        RevertToSelf().map_err(|e| e.to_string())?;
+        result
+    }
 }
 
 /// Electron's single-instance lock: one launcher per data folder, so a copy

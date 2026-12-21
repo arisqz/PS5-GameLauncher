@@ -983,7 +983,7 @@ fn announce(app: &AppHandle) {
                 let fresh = game.as_ref().is_some_and(|g| g["installed"] == false);
                 notify(
                     app,
-                    json!({ "title": if fresh { "Download complete" } else { "Update complete" }, "body": game.as_ref().map(|g| g["name"].clone()).unwrap_or(json!(a.name)), "gameId": game.as_ref().map(|g| g["id"].clone()) }),
+                    json!({ "completedDownload": appid, "title": if fresh { "Download complete" } else { "Update complete" }, "body": game.as_ref().map(|g| g["name"].clone()).unwrap_or(json!(a.name)), "gameId": game.as_ref().map(|g| g["id"].clone()) }),
                 );
                 if fresh {
                     // A game finished installing: the library picks it up as installed.

@@ -15,7 +15,8 @@ import { renderHints } from './glyphs.js';
 import { tileArt } from './tiles.js';
 import { t } from '../i18n.js';
 
-export const ACTIVE = new Set(['starting', 'queued', 'downloading', 'installing', 'paused']);
+import { ACTIVE } from './downloadBatch.js';
+export { ACTIVE };
 
 /** Steam is working on it right now: the bar gets the PS5's moving glow. */
 export const pulsing = (d) => !!d && (d.status === 'downloading' || d.status === 'installing');

@@ -83,11 +83,13 @@ pub fn save_soon(store: &Shared, ms: u64) {
             if s.gen.load(Ordering::SeqCst) != gen {
                 return;
             }
-            s.snapshot_for_save()
+            s.snapshot_for_save().map(|snapshot| (snapshot, s.gen.clone()))
         };
-        if let Ok((file, text, io_lock)) = snap {
+        if let Ok(((file, text, io_lock), generation)) = snap {
             let _ = tauri::async_runtime::spawn_blocking(move || {
                 let _io = io_lock.lock().unwrap();
+                // A synchronous save (e.g. moving a game) can overtake a queued snapshot.
+                if generation.load(Ordering::SeqCst) != gen { return; }
                 if let Err(e) = crate::util::atomic_write(&file, text) {
                     eprintln!("[store] failed to save {}: {e}", file.display());
                 }

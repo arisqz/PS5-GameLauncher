@@ -1202,7 +1202,9 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
                 }
                 "toggleFullscreen" => {
                     let fs = !w.is_fullscreen().unwrap_or(false);
-                    let _ = w.set_fullscreen(fs);
+                    if w.set_fullscreen(fs).is_ok() {
+                        games::set_user_windowed(!fs);
+                    }
                     send(&app, "window:state", json!({ "fullscreen": fs, "focused": games::main_focused(&app) }));
                     return Ok(json!({ "fullscreen": fs }));
                 }
@@ -1210,16 +1212,30 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             }
             Ok(json!({ "fullscreen": w.is_fullscreen().unwrap_or(false) }))
         }
+        "display:project" => {
+            let mode = arg_str(&args, 0);
+            tauri::async_runtime::spawn_blocking(move || winapi::project_display(&mode)).await.map_err(|e| e.to_string())??;
+            Ok(json!(true))
+        }
+        "game:moveDrive" => storage::move_drive(&app, &arg_str(&args, 0), &arg_str(&args, 1), &arg_str(&args, 2)).await,
         "power:action" => {
             use std::os::windows::process::CommandExt;
-            let run = |cmd: &str, a: &[&str]| {
-                let _ = std::process::Command::new(cmd).args(a).creation_flags(0x0800_0000).spawn();
+            let mode = arg_str(&args, 0);
+            let result = match mode.as_str() {
+                "shutdown" | "restart" => {
+                    let root = std::env::var_os("SystemRoot").ok_or("Windows directory missing")?;
+                    let exe = std::path::PathBuf::from(root).join("System32").join("shutdown.exe");
+                    let action = if mode == "restart" { "/r" } else { "/s" };
+                    tauri::async_runtime::spawn_blocking(move || {
+                        let status = std::process::Command::new(exe).args([action, "/t", "0"]).creation_flags(0x0800_0000).status().map_err(|e| e.to_string())?;
+                        if status.success() { Ok(()) } else { Err("Windows declined the power action.".to_string()) }
+                    }).await.map_err(|e| e.to_string())?
+                }
+                "sleep" => tauri::async_runtime::spawn_blocking(winapi::sleep_pc).await.map_err(|e| e.to_string())?,
+                _ => return Ok(Value::Null),
             };
-            match arg_str(&args, 0).as_str() {
-                "shutdown" => run("shutdown", &["/s", "/t", "0"]),
-                "restart" => run("shutdown", &["/r", "/t", "0"]),
-                "sleep" => winapi::sleep_pc(),
-                _ => {}
+            if let Err(message) = result {
+                send(&app, "notify", json!({"title":"Power action failed","body":message,"icon":"info","error":true}));
             }
             Ok(Value::Null)
         }

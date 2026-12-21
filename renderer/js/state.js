@@ -212,7 +212,10 @@ export function sortGames(list, mode) {
   if (mode === 'name') arr.sort(byName);
   else if (mode === 'added') arr.sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0) || byName(a, b));
   else if (mode === 'playtime') arr.sort((a, b) => playtimeOf(b) - playtimeOf(a) || byName(a, b));
-  else arr.sort((a, b) => lastActive(b) - lastActive(a) || (b.addedAt || 0) - (a.addedAt || 0) || byName(a, b));
+  else {
+    const recency = (g) => Math.max(lastActive(g), g.addedAt || 0);
+    arr.sort((a, b) => recency(b) - recency(a) || byName(a, b));
+  }
   return arr;
 }
 
@@ -222,8 +225,18 @@ export function isInstalled(g) {
 }
 
 export function homeGames(category) {
+  const limit = state.settings.homeCount || 12;
   const list = gamesIn(category).filter((g) => !g.hidden && isInstalled(g));
-  return sortGames(list, state.settings.homeSort || 'recent').slice(0, state.settings.homeCount || 12);
+  const sorted = sortGames(list, state.settings.homeSort || 'recent');
+  const pinned = sorted.filter((g) => g.pinnedHome);
+  if (!pinned.length || sorted.length <= limit) return sorted.slice(0, limit);
+  // Reserve every pinned slot first, then fill the remaining slots in the selected order.
+  const keep = new Set(pinned.slice(0, limit).map((g) => g.id));
+  for (const g of sorted) {
+    if (keep.size >= limit) break;
+    keep.add(g.id);
+  }
+  return sorted.filter((g) => keep.has(g.id));
 }
 
 export function findGame(id) {

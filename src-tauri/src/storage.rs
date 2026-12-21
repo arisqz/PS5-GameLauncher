@@ -19,6 +19,9 @@ use std::{
 };
 use tauri::AppHandle;
 
+mod relocate;
+pub use relocate::{move_drive, moving};
+
 fn launcher_name(source: &str) -> Option<&'static str> {
     match source {
         "epic" => Some("Epic Games Launcher"),
@@ -99,6 +102,8 @@ pub struct Storage {
     measured: Mutex<HashSet<String>>,
     measuring: AtomicBool,
     deleting: AtomicBool,
+    moving: Mutex<Option<String>>,
+    pub(crate) relocation: tokio::sync::Mutex<()>,
 }
 
 impl Storage {
@@ -106,7 +111,7 @@ impl Storage {
         let cache_file = data_dir.join("game-sizes.json");
         let sizes = fs::read_to_string(&cache_file).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| v.as_object().cloned()).unwrap_or_default();
         let sizes = sizes.into_iter().map(|(k, v)| (k, json!(crate::util::num(&v)))).collect();
-        Self { cache_file, sizes: Mutex::new(sizes), measured: Mutex::new(HashSet::new()), measuring: AtomicBool::new(false), deleting: AtomicBool::new(false) }
+        Self { cache_file, sizes: Mutex::new(sizes), measured: Mutex::new(HashSet::new()), measuring: AtomicBool::new(false), deleting: AtomicBool::new(false), moving: Mutex::default(), relocation: tokio::sync::Mutex::default() }
     }
 }
 

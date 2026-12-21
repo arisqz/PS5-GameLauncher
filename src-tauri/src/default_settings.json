@@ -71,6 +71,7 @@
   "notif_capture": "always",
   "notif_downloads": "always",
   "captureEnabled": false,
+  "captureMethod": "wgc",
   "captureDir": "",
   "captureClipLength": 60,
   "captureResolution": 1080,

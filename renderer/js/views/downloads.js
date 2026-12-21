@@ -7,10 +7,11 @@
 
 import { h, escapeHtml, clamp } from '../util.js';
 import { icon } from '../icons.js';
-import { state, on, api, artUrl, findGame } from '../state.js';
+import { state, on, api, artUrl, findGame, pushNotification } from '../state.js';
 import { sfx } from '../sound.js';
 import { mouseActive } from '../input.js';
-import { FocusList } from '../ui/overlay.js';
+import { DownloadBatch } from '../ui/downloadBatch.js';
+import { FocusList, mountOverlay } from '../ui/overlay.js';
 import { optionsMenu, confirmDialog } from '../ui/dialogs.js';
 import { renderHints } from '../ui/glyphs.js';
 import { tileArt } from '../ui/tiles.js';
@@ -33,7 +34,14 @@ export class DownloadsView {
     this.zone = 'nav';
     this.rows = [];
     this.build();
-    on('downloads', () => this.active && this.update());
+    on('downloads', () => {
+      if (this.active) this.update();
+      if (this.batch) this.checkBatch(this.batch.update(state.downloads.items || []));
+    });
+    on('notifications', (n) => {
+      if (this.batch && n.completedDownload) this.checkBatch(this.batch.finish(n.completedDownload));
+    });
+    on('running', () => { if (this.countdown && state.running.size) this.disarm(); });
     on('games', () => this.active && this.render(true));
   }
 
@@ -54,7 +62,17 @@ export class DownloadsView {
         h('em', { class: 'dl-count' })
       )
     );
-    this.navNav = new FocusList(this.navEls);
+    this.afterBtn = h(
+      'button',
+      {
+        class: 'dl-nav-item dl-after fx',
+        onclick: () => this.pickAfterDownloads(),
+        onmouseenter: () => mouseActive() && this.setZone('nav', 2),
+      },
+      h('span', { text: t('After Downloads') }),
+      h('em', { class: 'dl-count dl-after-val', text: this.afterLabel() })
+    );
+    this.navNav = new FocusList([...this.navEls, this.afterBtn]);
     this.list = h('div', { class: 'dl-list' });
     this.hints = h('div', { class: 'dl-hints' });
     renderHints(this.hints, [
@@ -66,16 +84,109 @@ export class DownloadsView {
       'section',
       { class: 'view dl-view' },
       h('div', { class: 'dl-title', text: t('Downloads') }),
-      h('nav', { class: 'dl-nav' }, this.navEls[0], this.navEls[1]),
+      h('nav', { class: 'dl-nav' }, this.navEls[0], this.navEls[1], this.afterBtn),
       h('div', { class: 'dl-list-wrap' }, this.list),
       this.hints
     );
     // A divider between the sections, like the PS5's.
     this.navEls[0].after(h('i', { class: 'dl-nav-sep' }));
+    this.navEls[1].after(h('i', { class: 'dl-nav-sep' }));
     this.listNav = new FocusList([]);
   }
 
   /* ---------------------------------------------------------------- */
+
+  afterLabel() {
+    const m = this.mode || 'off';
+    return m === 'shutdown' ? t('Turn Off System') : m === 'sleep' ? t('Rest Mode') : t('Do Nothing');
+  }
+
+  async pickAfterDownloads() {
+    sfx.select();
+    const cur = this.mode || 'off';
+    const items = [
+      { value: 'off', label: t('Do Nothing'), checked: cur === 'off' },
+      { value: 'sleep', label: t('Rest Mode'), checked: cur === 'sleep' },
+      { value: 'shutdown', label: t('Turn Off System'), checked: cur === 'shutdown' },
+    ];
+    const choice = await optionsMenu({
+      title: t('After Downloads'),
+      anchor: this.afterBtn,
+      index: Math.max(0, items.findIndex((i) => i.value === cur)),
+      items,
+    });
+    if (!choice) return;
+    if (choice.value === 'off') return this.disarm();
+    if (!listFor('downloads').length) {
+      return pushNotification({ title: t('After Downloads'), body: t('Start a download first.'), icon: 'download' });
+    }
+    const ok = await confirmDialog({
+      title: choice.label,
+      message: t('After this queue finishes, a 30-second countdown will start. Save your work first. You can cancel during the countdown.'),
+      confirmLabel: 'Schedule',
+      danger: true,
+    });
+    if (!ok) return;
+    this.disarm();
+    this.mode = choice.value;
+    this.afterBtn.querySelector('.dl-after-val').textContent = this.afterLabel();
+    this.batch = new DownloadBatch();
+    this.checkBatch(this.batch.update(state.downloads.items || []));
+  }
+
+  disarm(reason) {
+    this.mode = 'off';
+    this.batch = null;
+    clearTimeout(this.missing);
+    this.missing = null;
+    clearInterval(this.timer);
+    const dialog = this.countdown;
+    this.countdown = null;
+    dialog?.close();
+    this.afterBtn.querySelector('.dl-after-val').textContent = this.afterLabel();
+    if (reason) pushNotification({ title: t('After Downloads'), body: t(reason), icon: 'download' });
+  }
+
+  checkBatch(status) {
+    if (status === 'failed' || status === 'empty' || (this.countdown && status !== 'ready')) return this.disarm('Power action cancelled.');
+    if (status === 'unconfirmed') {
+      this.missing ??= setTimeout(() => this.disarm('Completion could not be verified. Power action cancelled.'), 60000);
+      return;
+    }
+    clearTimeout(this.missing);
+    this.missing = null;
+    if (status !== 'ready' || this.countdown) return;
+    if (state.running.size) return this.disarm('A game is running. Power action cancelled.');
+
+    const message = h('div', { class: 'dlg-msg' });
+    const cancel = h('button', { class: 'dlg-btn fx focused', text: t('Cancel'), onclick: () => this.disarm() });
+    const root = h('div', { class: 'overlay dialog-overlay' },
+      h('div', { class: 'dialog' }, h('div', { class: 'dlg-title', text: this.afterLabel() }), message, h('div', { class: 'dlg-btns' }, cancel)));
+    const batch = this.batch;
+    this.countdown = mountOverlay(root, (action) => {
+      if (action === 'back' || action === 'confirm') this.disarm();
+      return true;
+    }, { dimApp: true, onClose: () => { if (batch === this.batch) this.disarm(); } });
+    let seconds = 30;
+    const show = () => { message.textContent = t('Downloads complete. {n} seconds remaining.', { n: seconds }); };
+    show();
+    this.timer = setInterval(async () => {
+      if (--seconds > 0) return show();
+      clearInterval(this.timer);
+      try {
+        const [queue, games] = await Promise.all([api.downloadsState(), api.gamesRunning()]);
+        if (batch !== this.batch) return;
+        if (!Array.isArray(queue?.items) || batch.update(queue.items) !== 'ready' || !Array.isArray(games) || games.length || state.running.size) {
+          return this.disarm('Power action cancelled.');
+        }
+        const mode = this.mode;
+        this.disarm();
+        await api.power(mode);
+      } catch {
+        if (batch === this.batch) this.disarm('Power action cancelled.');
+      }
+    }, 1000);
+  }
 
   render(keep = false) {
     const prev = keep && this.rows[this.listNav.index] ? this.rows[this.listNav.index].appid : null;
@@ -208,6 +319,7 @@ export class DownloadsView {
               icon: 'close',
               run: async () => {
                 if (d.install && !(await confirmDialog({ title: t('Cancel the download of {name}?', { name: d.name }), message: 'What has been downloaded so far is deleted.', confirmLabel: 'Cancel Download', cancelLabel: 'Keep Downloading', danger: true }))) return;
+                if (this.batch) this.disarm('Power action cancelled.');
                 api.downloadsControl(d.appid, 'cancel');
               },
             }
@@ -229,8 +341,10 @@ export class DownloadsView {
       if (action === 'up' || action === 'down') {
         if (this.navNav.move(action === 'up' ? -1 : 1)) {
           sfx.move();
-          this.setSection(SECTIONS[this.navNav.index].id);
+          if (SECTIONS[this.navNav.index]) this.setSection(SECTIONS[this.navNav.index].id);
         } else sfx.bump();
+      } else if (action === 'confirm' && this.navNav.index === 2) {
+        this.pickAfterDownloads();
       } else if (action === 'right' || action === 'confirm') {
         if (this.listNav.els.length) this.setZone('list');
         else sfx.bump();

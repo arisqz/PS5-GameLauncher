@@ -1099,7 +1099,7 @@ async fn finish(app: &AppHandle, app_name: &str, ok: bool, err: Option<String>) 
         Some("cancel") => clean_up(app, &job),
         Some(_) => {}
         None if ok => {
-            notify(app, json!({ "title": if job.install { "Download complete" } else { "Update complete" }, "body": job.name, "gameId": job.game_id }));
+            notify(app, json!({ "completedDownload": format!("legendary:{}", job.app), "title": if job.install { "Download complete" } else { "Update complete" }, "body": job.name, "gameId": job.game_id }));
             crate::library::scan(app, true).await;
             // The newest builds again, so a game just brought up to date isn't listed as behind.
             let a = app.clone();
