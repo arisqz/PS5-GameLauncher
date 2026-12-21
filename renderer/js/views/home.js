@@ -16,6 +16,7 @@ import { HubPanel, warmLogos } from '../ui/gamehub.js';
 import { tileDownload, updateTileDownloads } from '../ui/downloads.js';
 import { launchGame, gameOptions, isRunning } from '../ui/gameactions.js';
 import { optionsMenu } from '../ui/dialogs.js';
+import { openAllTrophies } from '../ui/achievements.js';
 import { askExit } from '../power.js';
 import { avatarHtml } from '../ui/avatar.js';
 import { sys, watchMedia, pollMedia, appName } from '../system.js';
@@ -704,11 +705,10 @@ export class HomeView {
       anchor: this.profileBtn,
       // Where the PS5's Home puts it: 118.8rem across, 12.6rem down, 65.2rem wide.
       at: { right: view.left + 184 * rem, top: view.top + 12.6 * rem },
-      // In the PS5's order: Profile, Switch User, then Log Out last (here: Exit
-      // Launcher). Its Online Status and Trophies have nothing to show here;
-      // the launcher's own window options sit before the last one.
+      // In the PS5's order: Profile, Trophies, Switch User, then window options and Exit Launcher last.
       items: [
         { label: 'Profile', icon: 'psUser', run: () => this.router.open('settings', { category: 'users' }) },
+        { label: 'Trophies', icon: 'trophy', run: () => openAllTrophies() },
         { label: 'Switch User', icon: 'user', run: () => emit('switch-user') },
         { label: state.window.fullscreen ? 'Switch to Window' : 'Switch to Full Screen', icon: state.window.fullscreen ? 'windowed' : 'maximize', run: () => api.windowAction('toggleFullscreen') },
         { label: 'Minimize Launcher', icon: 'minimize', run: () => api.windowAction('minimize') },

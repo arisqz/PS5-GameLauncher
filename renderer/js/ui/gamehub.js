@@ -147,7 +147,7 @@ export class HubPanel {
     on('achievements', (e) => {
       if (state.asleep || !this.el.closest('.view.active')) return;
       const g = this.item && this.item.type === 'game' ? this.item.game : null;
-      if (g && String(g.steamAppId) === String(e.appId)) this.loadTrophies(g);
+      if (g && (!e || !e.appId || String(g.steamAppId) === String(e.appId) || `game:${g.id}` === String(e.appId))) this.loadTrophies(g);
     });
   }
 
@@ -214,7 +214,7 @@ export class HubPanel {
 
   buildGame(g) {
     const logo = artUrl(g, 'logo');
-    const desc = (g.meta && g.meta.description) || '';
+    const desc = g.meta?.description || g.epicMeta?.description || '';
     const running = isRunning(g);
     const titleEl = logo ? logoImage(logo, g.name) : h('div', { class: 'hub-title', text: g.name });
     const pt = playtimeOf(g);
@@ -253,7 +253,7 @@ export class HubPanel {
     if (this.dlMode === 'active' && dl.status === 'paused' && isInstalled(g)) this.actionDefs.splice(1, 0, { label: 'Play', icon: 'play', run: (el) => launchGame(findGame(g.id) || g, { from: el }) });
 
     const shots = g.screenshots || [];
-    const m = g.meta || {};
+    const m = { ...g.epicMeta, ...g.meta, description: g.meta?.description || g.epicMeta?.description };
     this.cardDefs = [
       {
         cls: 'card-progress',
@@ -307,7 +307,7 @@ export class HubPanel {
   }
 
   trophyCard(g, d) {
-    return { cls: 'card-trophies', html: trophyCardHtml(d), run: () => openAchievements(findGame(g.id) || g) };
+    return { cls: 'card-trophies', html: trophyCardHtml(d, g), run: () => openAchievements(findGame(g.id) || g) };
   }
 
   /**
@@ -316,7 +316,7 @@ export class HubPanel {
    * changed (focus stays on the same card).
    */
   loadTrophies(g) {
-    achievementsFor(g).then((d) => {
+    achievementsFor(g, { rarity: true }).then((d) => {
       const cur = this.item && this.item.type === 'game' ? this.item.game : null;
       if (!cur || cur.id !== g.id) return;
       const has = !!(d && d.total);
@@ -567,7 +567,7 @@ export class HubPanel {
   }
 
   showDetails(g) {
-    const m = g.meta || {};
+    const m = { ...g.epicMeta, ...g.meta, description: g.meta?.description || g.epicMeta?.description };
     const rows = [
       ['Developer', m.developer],
       ['Publisher', m.publisher],

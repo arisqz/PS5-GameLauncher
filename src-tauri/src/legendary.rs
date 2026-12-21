@@ -467,17 +467,33 @@ pub async fn refresh_library(app: &AppHandle) {
                 continue;
             }
         }
-        // The newest build, from Legendary's own copy of the game's data.
-        let version = read_json(&config_in(&data).join("metadata").join(format!("{app_name}.json"))).and_then(|m| m["asset_infos"]["Windows"]["build_version"].as_str().map(str::to_string)).unwrap_or_default();
+        // The newest build and local metadata, from Legendary's own copy of the game's data.
+        let local_meta = read_json(&config_in(&data).join("metadata").join(format!("{app_name}.json")));
+        let version = local_meta.as_ref().and_then(|m| m["asset_infos"]["Windows"]["build_version"].as_str().map(str::to_string)).unwrap_or_default();
+        let title_str = g["app_title"].as_str().filter(|t| !t.is_empty()).unwrap_or(app_name);
+        let desc = meta["description"]
+            .as_str()
+            .map(str::trim)
+            .filter(|d| !d.is_empty() && !d.eq_ignore_ascii_case(title_str))
+            .unwrap_or("");
+        let developer = meta["developer"].as_str().unwrap_or("").trim();
+        let released = meta["releaseInfo"]
+            .as_array()
+            .and_then(|a| a.first())
+            .and_then(|r| r["dateAdded"].as_str())
+            .and_then(crate::metadata::parse_date_ms);
         games.push(json!({
             "app": app_name,
-            "title": g["app_title"].as_str().filter(|t| !t.is_empty()).unwrap_or(app_name),
+            "title": title_str,
             "namespace": meta["namespace"],
             "item": meta["id"],
             "folder": attr(meta, "FolderName").filter(|f| !f.is_empty()).unwrap_or(app_name),
             "version": version,
             "offline": attr(meta, "CanRunOffline").is_none_or(|v| v.eq_ignore_ascii_case("true")),
             "slug": attr(meta, "com.epicgames.app.productSlug").map(|s| s.trim_end_matches("/home").to_string()),
+            "description": desc,
+            "developer": developer,
+            "released": released,
         }));
     }
     let new = json!({ "account": account_in(&data), "at": now_ms(), "games": games });
@@ -489,6 +505,42 @@ pub async fn refresh_library(app: &AppHandle) {
         crate::library::scan(app, true).await;
     }
     publish(app, true);
+}
+
+/// Build local fallback metadata for an Epic game from Legendary's catalog / metadata/<app>.json.
+fn local_epic_meta(data: &Path, app_name: &str, title: &str, info: Option<&Value>) -> Value {
+    let mut desc = info.and_then(|i| i["description"].as_str()).unwrap_or("").trim().to_string();
+    let mut dev = info.and_then(|i| i["developer"].as_str()).unwrap_or("").trim().to_string();
+    let mut released = info.and_then(|i| i["released"].as_i64());
+    if desc.is_empty() || dev.is_empty() {
+        if let Some(m) = read_json(&config_in(data).join("metadata").join(format!("{app_name}.json"))) {
+            let meta = &m["metadata"];
+            if desc.is_empty() {
+                if let Some(d) = meta["description"].as_str().map(str::trim).filter(|d| !d.is_empty() && !d.eq_ignore_ascii_case(title)) {
+                    desc = d.to_string();
+                }
+            }
+            if dev.is_empty() {
+                if let Some(d) = meta["developer"].as_str().map(str::trim).filter(|d| !d.is_empty()) {
+                    dev = d.to_string();
+                }
+            }
+            if released.is_none() {
+                released = meta["releaseInfo"].as_array().and_then(|a| a.first()).and_then(|r| r["dateAdded"].as_str()).and_then(crate::metadata::parse_date_ms);
+            }
+        }
+    }
+    if desc.is_empty() && dev.is_empty() && released.is_none() {
+        return Value::Null;
+    }
+    json!({
+        "title": title,
+        "description": desc,
+        "developer": dev,
+        "publisher": "",
+        "franchise": "",
+        "released": released,
+    })
 }
 
 /// The Epic games for the library scan. egl: what scanner::scan_epic found
@@ -516,9 +568,10 @@ pub fn scan(data: &Path, egl: Vec<Value>, owned: bool) -> Vec<Value> {
             })
         });
         let info = by_app.get(app_name);
+        let name = tidy_name(e["title"].as_str().filter(|t| !t.is_empty()).unwrap_or(app_name));
         out.push(json!({
             "id": format!("epic-{app_name}"),
-            "name": tidy_name(e["title"].as_str().filter(|t| !t.is_empty()).unwrap_or(app_name)),
+            "name": name,
             "source": "epic",
             "installDir": dir,
             "exe": exe,
@@ -529,6 +582,7 @@ pub fn scan(data: &Path, egl: Vec<Value>, owned: bool) -> Vec<Value> {
             "legendaryApp": app_name,
             "epicInstall": Value::Null,
             "epicSlug": info.map(|i| i["slug"].clone()).unwrap_or(Value::Null),
+            "epicMeta": local_epic_meta(data, app_name, &name, info),
         }));
         seen.insert(app_name.clone());
     }
@@ -541,6 +595,14 @@ pub fn scan(data: &Path, egl: Vec<Value>, owned: bool) -> Vec<Value> {
             continue;
         }
         let mut g = g.clone();
+        let info = by_app.get(app_name);
+        let name = g["name"].as_str().unwrap_or(app_name).to_string();
+        if !crate::util::truthy(&g["epicSlug"]) {
+            if let Some(slug) = info.and_then(|i| i["slug"].as_str()) {
+                g["epicSlug"] = json!(slug);
+            }
+        }
+        g["epicMeta"] = local_epic_meta(data, app_name, &name, info);
         g["legendaryApp"] = Value::Null;
         out.push(g);
         seen.insert(app_name.to_string());
@@ -559,9 +621,10 @@ pub fn scan(data: &Path, egl: Vec<Value>, owned: bool) -> Vec<Value> {
             let slug = info["slug"].as_str().map(|s| json!(s)).or_else(|| egl_g.map(slug_of)).unwrap_or(Value::Null);
             let ns = info["namespace"].as_str().unwrap_or("");
             let item = info["item"].as_str().unwrap_or("");
+            let name = tidy_name(info["title"].as_str().unwrap_or(app_name));
             out.push(json!({
                 "id": format!("epic-{app_name}"),
-                "name": tidy_name(info["title"].as_str().unwrap_or(app_name)),
+                "name": name,
                 "source": "epic",
                 "installDir": "",
                 "sizeOnDisk": 0,
@@ -570,6 +633,7 @@ pub fn scan(data: &Path, egl: Vec<Value>, owned: bool) -> Vec<Value> {
                 "legendaryApp": app_name,
                 "epicInstall": if ns.is_empty() || item.is_empty() { Value::Null } else { json!(crate::scanner::epic_install_uri(ns, item, app_name)) },
                 "epicSlug": slug,
+                "epicMeta": local_epic_meta(data, app_name, &name, Some(info)),
             }));
             seen.insert(app_name.to_string());
         }
@@ -1056,6 +1120,52 @@ pub async fn forget_install(app: &AppHandle, app_name: &str) {
     if installed_in(&data(app)).contains_key(app_name) {
         let _ = run(app, &["-y", "uninstall", app_name, "--keep-files", "--skip-uninstaller"], 60).await;
     }
+}
+
+// Only let Legendary remove its own installation. An EGL catalog ID alone
+// doesn't establish ownership of a directory or an Epic manifest.
+fn validate_install(installs: &serde_json::Map<String, Value>, app_name: &str, dir: &Path) -> Result<(), String> {
+    let mismatch = "The Epic installation has changed. Scan your library again.";
+    if app_name.is_empty() || app_name.starts_with('-') || app_name.contains(['/', '\\']) || !dir.is_absolute() || !dir.is_dir() {
+        return Err(mismatch.into());
+    }
+    let entry = installs.get(app_name).ok_or(mismatch)?;
+    let actual = Path::new(entry["install_path"].as_str().ok_or(mismatch)?);
+    let canonical = std::fs::canonicalize(dir).map_err(|_| mismatch)?;
+    if entry["is_dlc"] == true || !actual.is_absolute() || actual != dir || canonical.parent().is_none()
+        || std::fs::canonicalize(actual).ok().as_ref() != Some(&canonical) {
+        return Err(mismatch.into());
+    }
+    Ok(())
+}
+
+pub async fn uninstall(app: &AppHandle, app_name: &str, install_dir: &str) -> Result<(), String> {
+    if !tool_installed(app) {
+        return Err("Install Legendary in Settings to uninstall this game.".into());
+    }
+    if ST.lock().unwrap().jobs.iter().any(|j| j.app == app_name) {
+        return Err("Finish or cancel the Epic download first.".into());
+    }
+    let data = data(app);
+    validate_install(&installed_in(&data), app_name, Path::new(install_dir))?;
+    let out = run(app, &["-y", "uninstall", app_name, "--skip-uninstaller"], 180).await?;
+    let updated = read_json(&config_in(&data).join("installed.json"));
+    if !out.ok || updated.as_ref().and_then(Value::as_object).is_none_or(|m| m.contains_key(app_name)) {
+        return Err(last_error(&out.stderr).unwrap_or_else(|| "Legendary couldn't confirm the uninstall. Scan your library again.".into()));
+    }
+    publish(app, true);
+    Ok(())
+}
+
+#[test]
+fn uninstall_requires_matching_legendary_installation() {
+    let here = std::env::current_dir().unwrap();
+    let map = json!({"title":{"install_path":here}, "dlc":{"install_path":here,"is_dlc":true}});
+    let installed = map.as_object().unwrap();
+    assert!(validate_install(installed, "title", &here).is_ok());
+    assert!(validate_install(installed, "other", &here).is_err());
+    assert!(validate_install(installed, "title", here.parent().unwrap()).is_err());
+    assert!(validate_install(installed, "dlc", &here).is_err());
 }
 
 /* ---------------------------------------------------------------- */

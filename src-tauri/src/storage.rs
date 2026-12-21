@@ -183,6 +183,29 @@ fn locate(g: &Value, games: &[Value], guard: &[String]) -> Option<At> {
         }
         return ok(p);
     }
+    if g["source"] == "epic" && g["legendaryApp"].as_str().is_some_and(|s| !s.is_empty()) && g["launch"]["type"] == "legendary" {
+        let d = s("installDir");
+        if d.is_empty() || !Path::new(&d).exists() {
+            return None;
+        }
+        let same = |o: &Value| std::ptr::eq(o, g) || (o["id"] == g["id"]);
+        let others: Vec<String> = games
+            .iter()
+            .filter(|o| !same(o) && o["installed"] != false)
+            .flat_map(|o| [o["installDir"].as_str().unwrap_or("").to_string(), exe_of(o)])
+            .filter(|p| !p.is_empty())
+            .collect();
+        let unsafe_ = drive_root(&d).to_lowercase() == format!("{}\\", lower(&d))
+            || guard.iter().any(|p| contains(&d, p) || lower(p) == lower(&d))
+            || others.iter().any(|p| contains(&d, p));
+        return Some(At {
+            root: Some(d),
+            drive: None,
+            deletable: !unsafe_,
+            reason: if unsafe_ { Some("unknown") } else { None },
+            launcher: None,
+        });
+    }
     if let Some(name) = launcher_name(g["source"].as_str().unwrap_or("")) {
         let d = s("installDir");
         if d.is_empty() || !Path::new(&d).exists() {
@@ -353,14 +376,15 @@ fn measure(app: &AppHandle, roots: Vec<String>) {
 /// Bin so the library forgets them. Returns what went and what didn't.
 pub async fn remove(app: &AppHandle, ids: Vec<Value>) -> Result<Value, String> {
     let s = st(app);
-    if s.deleting.load(Ordering::SeqCst) {
-        return Err("Games are being deleted already.".into());
+    if s.deleting.swap(true, Ordering::SeqCst) {
+        return Err("Another storage operation is in progress.".into());
     }
     let games = library::games(app);
     let guard = protected_paths(app);
     let running: HashSet<String> = launcher(app).monitor.list().as_array().into_iter().flatten().filter_map(|r| r["id"].as_str().map(str::to_string)).collect();
     let (mut deleted, mut failed): (Vec<Value>, Vec<Value>) = (Vec::new(), Vec::new());
     let mut steam: Vec<Value> = Vec::new();
+    let mut epic: Vec<(Value, String)> = Vec::new();
     let mut pc: Vec<(Value, String)> = Vec::new();
     for id in ids {
         let g = library::find(app, &crate::util::js_str(&id));
@@ -371,6 +395,8 @@ pub async fn remove(app: &AppHandle, ids: Vec<Value>) -> Result<Value, String> {
                     failed.push(json!({ "id": id, "error": "Close the game first." }));
                 } else if g["source"] == "steam" {
                     steam.push(g);
+                } else if g["source"] == "epic" {
+                    epic.push((g, at.root.unwrap_or_default()));
                 } else {
                     pc.push((g, at.root.unwrap_or_default()));
                 }
@@ -378,7 +404,6 @@ pub async fn remove(app: &AppHandle, ids: Vec<Value>) -> Result<Value, String> {
             _ => failed.push(json!({ "id": id, "error": "It can’t be deleted here." })),
         }
     }
-    s.deleting.store(true, Ordering::SeqCst);
     send(app, "storage:changed", Value::Null);
     if !steam.is_empty() {
         let appids: Vec<String> = steam.iter().map(|g| crate::util::js_str(&g["steamAppId"])).collect();
@@ -397,6 +422,16 @@ pub async fn remove(app: &AppHandle, ids: Vec<Value>) -> Result<Value, String> {
                     failed.push(json!({ "id": g["id"], "error": e }));
                 }
             }
+        }
+    }
+    for (g, root) in epic {
+        let app_name = g["legendaryApp"].as_str().unwrap_or("");
+        match crate::legendary::uninstall(app, app_name, &root).await {
+            Ok(()) => {
+                s.sizes.lock().unwrap().remove(&lower(&root));
+                deleted.push(g["id"].clone());
+            }
+            Err(e) => failed.push(json!({ "id": g["id"], "error": e })),
         }
     }
     for (g, root) in pc {

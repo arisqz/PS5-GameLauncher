@@ -41,6 +41,8 @@ renderer/media/ps5theme/
 renderer/media/ps5focus/
 # The PS5 cold boot's PS button movie and particle textures, made by scripts/ps5-boot.js from a firmware dump (Sony) - local use only, never publish
 renderer/media/ps5boot/
+# PS5 trophy grade and level badge textures, made by scripts/ps5-trophies.js from a firmware dump (Sony) - local use only, never publish
+renderer/media/ps5trophy/
 
 # Local tools and notes - not published
 /AGENTS.md

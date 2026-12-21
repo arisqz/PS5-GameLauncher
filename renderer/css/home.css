@@ -2291,61 +2291,73 @@ html.font-sst .hub-title.big {
   align-items: flex-end;
 }
 
-/* The hub's Achievements card */
-.tc-progress {
+/* A compact version of the game's trophy page, under Play. */
+.hub-card.card-trophies { gap: 1.8rem; }
+.card-trophies .tr-summary { gap: 2rem; }
+.card-trophies .tr-stat { height: 7.2rem; min-width: 7.2rem; gap: .3rem; }
+.card-trophies .tr-stat small { font-size: 1.7rem; }
+.card-trophies .tr-stat b { font-size: 3rem; }
+.card-trophies .tr-tiers { gap: 1rem; margin-left: auto; padding-bottom: .95rem; }
+.card-trophies .tr-tier { gap: .35rem; }
+.card-trophies .tr-tier b { font-size: 1.9rem; }
+.card-trophies .tr-grade { width: 2.8rem; height: 2.8rem; }
+.tc-feature {
+  flex: 1;
   display: flex;
   align-items: center;
-  gap: 2rem;
-  margin-top: 0.4rem;
+  gap: 1.9rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid #ffffff20;
+}
+.tc-art { width: 8rem; height: 8rem; flex: none; display: grid; place-items: center; background: #0004; border-radius: .8rem; }
+.tc-art > img, .tc-art .tr-grade { width: 8rem; height: 8rem; object-fit: contain; border-radius: inherit; }
+.tc-art > svg { width: 4.5rem; height: 4.5rem; }
+.tc-text { display: grid; flex: 1; min-width: 0; gap: .5rem; }
+.tc-text small { font-size: 1.9rem; opacity: .7; }
+.tc-text b { font-weight: 500; font-size: 2.5rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tc-feature > .tr-grade { width: 4.6rem; height: 4.6rem; }
+
+/* Shared PS5 Trophy grade & tier tokens (used in Home hub card and Trophy overlays) */
+.tr-tiers {
+  display: inline-flex;
+  align-items: center;
+  gap: 2.6rem;
 }
 
-.tc-progress b {
-  font-size: 4rem;
+.tr-tier {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.85rem;
+}
+
+.tr-tier b {
+  font-size: 2.6rem;
   font-weight: 300;
-  min-width: 9rem;
+  color: rgba(255, 255, 255, 0.92);
 }
 
-.tc-bar {
-  flex: 1;
-  height: 0.6rem;
-  border-radius: 0.3rem;
-  overflow: hidden;
-  background: rgba(255, 255, 255, 0.18);
-}
-
-.tc-bar i {
-  display: block;
-  height: 100%;
-  background: rgba(255, 255, 255, 0.85);
-}
-
-.tc-icons {
-  display: flex;
-  gap: 1.2rem;
-}
-
-.tc-icon {
-  width: 7rem;
-  height: 7rem;
-  border-radius: 0.6rem;
-  overflow: hidden;
-  display: grid;
+.tr-grade {
+  flex: none;
+  width: 3rem;
+  height: 3rem;
+  display: inline-grid;
   place-items: center;
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--text-3);
 }
 
-.tc-icon img {
+.tr-grade img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
+  display: block;
 }
 
-.tc-icon svg {
-  width: 3.6rem;
-  height: 3.6rem;
+.tr-grade-svg svg {
+  width: 86%;
+  height: 86%;
 }
 
-.tc-icon.locked {
-  opacity: 0.55;
-}
+.tr-grade-platinum { color: #d5ecff; }
+.tr-grade-gold { color: #f0be5b; }
+.tr-grade-silver { color: #cfd6df; }
+.tr-grade-bronze { color: #d48c57; }
+.tr-grade-hidden { color: rgba(255, 255, 255, 0.55); }

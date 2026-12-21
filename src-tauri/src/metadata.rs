@@ -286,6 +286,95 @@ pub fn steam_screenshots(item: &Value) -> Value {
 }
 
 /* ------------------------------------------------------------------ */
+/* Epic Games Store metadata (descriptions for Epic-only / imported)  */
+/* ------------------------------------------------------------------ */
+
+fn epic_slugify(name: &str) -> String {
+    let mut out = String::new();
+    let mut dash = false;
+    for ch in name.replace(['™', '®', '©', '\''], "").chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            dash = false;
+        } else if !dash && !out.is_empty() {
+            out.push('-');
+            dash = true;
+        }
+    }
+    out.trim_matches('-').to_string()
+}
+
+fn clean_epic_text(raw: &str) -> String {
+    static TAGS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]+>").unwrap());
+    static MD_LINK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[([^\]]+)\]\([^)]+\)").unwrap());
+    let s = TAGS.replace_all(raw, " ");
+    let s = MD_LINK.replace_all(&s, "$1");
+    let s = s.replace("**", "").replace("__", "");
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Fetch description, developer, publisher, release date and screenshots for an
+/// Epic Games title from Epic's public store-content endpoint.
+pub async fn fetch_epic_meta(slug: Option<&str>, name: &str) -> Option<(Value, Value)> {
+    let mut slugs: Vec<String> = Vec::new();
+    if let Some(s) = slug.map(|s| s.trim().trim_end_matches("/home").trim_matches('/')).filter(|s| !s.is_empty()) {
+        slugs.push(s.to_string());
+    }
+    let derived = epic_slugify(name);
+    if !derived.is_empty() && !slugs.iter().any(|s| s.eq_ignore_ascii_case(&derived)) {
+        slugs.push(derived);
+    }
+    for cand in slugs {
+        let url = format!("https://store-content-ipv4.ak.epicgames.com/api/en-US/content/products/{}", encode_uri_component(&cand));
+        let Ok(j) = get_json(&url).await else { continue };
+        let Some(pages) = j["pages"].as_array() else { continue };
+        let Some(page) = pages
+            .iter()
+            .find(|p| p["type"] == "productHome" || p["_slug"] == "home")
+            .or_else(|| pages.first()) else { continue };
+        let data = &page["data"];
+        let about = &data["about"];
+        let meta = &data["meta"];
+        let desc = [
+            about["shortDescription"].as_str(),
+            meta["description"].as_str(),
+            about["description"].as_str(),
+        ]
+        .into_iter()
+        .flatten()
+        .map(clean_epic_text)
+        .find(|d| !d.is_empty() && !d.eq_ignore_ascii_case(name))
+        .unwrap_or_default();
+        let dev = meta["developer"].as_str().filter(|s| !s.is_empty()).or_else(|| about["developerAttribution"].as_str()).unwrap_or("").trim().to_string();
+        let pub_ = meta["publisher"].as_str().filter(|s| !s.is_empty()).or_else(|| about["publisherAttribution"].as_str()).unwrap_or("").trim().to_string();
+        let rel = meta["releaseDate"].as_str().or_else(|| about["releaseDate"].as_str()).and_then(parse_date_ms).map(|ms| json!(ms)).unwrap_or(Value::Null);
+        if desc.is_empty() && dev.is_empty() && pub_.is_empty() {
+            continue;
+        }
+        let shots: Vec<Value> = data["gallery"]["galleryImages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|img| img["src"].as_str().filter(|u| u.starts_with("http")))
+            .take(8)
+            .map(|u| json!({ "full": u, "thumb": u }))
+            .collect();
+        return Some((
+            json!({
+                "title": page["productName"].as_str().filter(|s| !s.is_empty()).unwrap_or(name),
+                "description": desc,
+                "developer": dev,
+                "publisher": pub_,
+                "franchise": "",
+                "released": rel,
+            }),
+            Value::Array(shots),
+        ));
+    }
+    None
+}
+
+/* ------------------------------------------------------------------ */
 /* SteamGridDB (the user's key or the launcher's built-in access)     */
 /* ------------------------------------------------------------------ */
 

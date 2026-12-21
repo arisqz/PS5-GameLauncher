@@ -377,7 +377,11 @@ async fn scan_inner(app: &AppHandle, silent: bool) -> Value {
     save_now(app);
     publish(app, true);
 
-    let pending: Vec<String> = games(app).iter().filter(|g| matches!(s(g, "metaStatus"), "pending" | "error")).map(|g| s(g, "id").to_string()).collect();
+    let pending: Vec<String> = games(app)
+        .iter()
+        .filter(|g| matches!(s(g, "metaStatus"), "pending" | "error") || needs_epic_desc(g))
+        .map(|g| s(g, "id").to_string())
+        .collect();
     if !pending.is_empty() {
         fetch_metadata(app, pending, ArtRefresh::Pending).await;
     }
@@ -438,7 +442,7 @@ fn merge(app: &AppHandle, settings: &Value, found: Vec<Value>) -> Vec<Value> {
         if let Some(&i) = index.get(&id) {
             let Some(g) = list[i].as_object_mut() else { continue };
             let own_args = (t(g.get("argsEdited")) && g.get("launch").is_some_and(|l| l["type"] == "exe")).then(|| g["launch"]["args"].clone());
-            for k in ["launch", "direct", "directSafe", "storeId", "altDirs", "path", "folder", "installDir", "exe", "sizeOnDisk", "steamPlaytime", "steamLastPlayed", "installed", "epicInstall", "epicSlug", "legendaryApp", "xboxInstall", "emu", "emulator", "platform", "titleId", "localArt", "emuMeta", "eboot"] {
+            for k in ["launch", "direct", "directSafe", "storeId", "altDirs", "path", "folder", "installDir", "exe", "sizeOnDisk", "steamPlaytime", "steamLastPlayed", "installed", "epicInstall", "epicSlug", "epicMeta", "legendaryApp", "xboxInstall", "emu", "emulator", "platform", "titleId", "localArt", "emuMeta", "eboot"] {
                 if let Some(v) = r.get(k) {
                     g.insert(k.into(), v.clone());
                 }
@@ -604,9 +608,57 @@ pub async fn import_paths(app: &AppHandle, paths: Vec<String>) -> usize {
 /* Artwork and metadata                                              */
 /* ---------------------------------------------------------------- */
 
-/// At startup without a rescan: games still waiting for their artwork.
+fn has_description(meta: &Value) -> bool {
+    meta["description"].as_str().is_some_and(|s| !s.trim().is_empty())
+}
+
+fn needs_epic_desc(g: &Value) -> bool {
+    s(g, "source") == "epic" && !has_description(&g["meta"])
+        && (has_description(&g["epicMeta"]) || now_ms() - g["epicCheckedAt"].as_i64().unwrap_or(0) > 24 * 3600 * 1000)
+}
+
+// Backfilling an imported game must not repeat artwork downloads or clear its existing metadata.
+fn merge_epic_meta(existing: &Value, local: &Value, remote: Option<&Value>) -> Value {
+    let mut result = existing.as_object().cloned().unwrap_or_default();
+    if !has_description(existing) {
+        result.remove("description");
+    }
+    for src in [Some(local), remote].into_iter().flatten() {
+        for key in ["title", "description", "developer", "publisher", "franchise", "released"] {
+            if !result.get(key).is_some_and(truthy) && truthy(&src[key]) {
+                result.insert(key.into(), src[key].clone());
+            }
+        }
+    }
+    Value::Object(result)
+}
+
+async fn epic_details(g: &Value, base: &Value) -> Option<(Value, Value)> {
+    if has_description(base) || has_description(&g["epicMeta"]) { return None; }
+    metadata::fetch_epic_meta(g["epicSlug"].as_str(), s(g, "name")).await
+}
+
+#[test]
+fn epic_metadata_fills_missing_fields_without_overwriting_existing_data() {
+    let existing = json!({"title":"My Game","description":"","developer":"First"});
+    let local = json!({"title":"Other","developer":"Second"});
+    let remote = json!({"description":"Store description","developer":"Third"});
+    let result = merge_epic_meta(&existing, &local, Some(&remote));
+    assert_eq!(result, json!({"title":"My Game","developer":"First","description":"Store description"}));
+    assert!(!needs_epic_desc(&json!({"source":"epic","meta":result})));
+    assert!(needs_epic_desc(&json!({"source":"epic","epicMetaChecked":true})));
+    assert!(!needs_epic_desc(&json!({"source":"epic","epicCheckedAt":now_ms()})));
+}
+
+/// At startup without a rescan: games still waiting for their artwork, plus
+/// Epic games that don't have a description yet.
 pub async fn fetch_pending(app: &AppHandle) {
-    let pending: Vec<String> = with_games(app, |list| list.iter().filter(|g| s(g, "metaStatus") == "pending").map(|g| s(g, "id").to_string()).collect());
+    let pending: Vec<String> = with_games(app, |list| {
+        list.iter()
+            .filter(|g| s(g, "metaStatus") == "pending" || needs_epic_desc(g))
+            .map(|g| s(g, "id").to_string())
+            .collect()
+    });
     fetch_metadata(app, pending, ArtRefresh::Pending).await;
 }
 
@@ -652,10 +704,19 @@ pub async fn fetch_metadata(app: &AppHandle, ids: Vec<String>, refresh: ArtRefre
     let done = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     progress(app, json!({ "active": true, "label": "Finding artwork…", "current": 0, "total": total }));
 
+    // Description-only updates share the four download slots below. Skip matching and
+    // art requests so existing imports keep their artwork, even after a failed lookup.
+    let mut descriptions = HashSet::new();
     // 1. Resolve Steam app ids by name for non-Steam entries (emulated games
     // aren't on Steam: they get Nintendo's art in fetch_art_for).
     for id in &ids {
         let Some(g) = find(app, id) else { continue };
+        if refresh == ArtRefresh::Pending && s(&g, "source") == "epic"
+            && !matches!(s(&g, "metaStatus"), "pending" | "error")
+        {
+            descriptions.insert(id.clone());
+            continue;
+        }
         if t(g.get("steamAppId")) || t(g.get("noSteamMatch")) || t(g.get("platform")) {
             continue;
         }
@@ -678,7 +739,7 @@ pub async fn fetch_metadata(app: &AppHandle, ids: Vec<String>, refresh: ArtRefre
     }
 
     // 2. Batch store lookups.
-    let appids: Vec<String> = ids.iter().filter_map(|id| find(app, id)).map(|g| crate::util::js_str(&g["steamAppId"])).filter(|a| a != "null" && !a.is_empty()).collect();
+    let appids: Vec<String> = ids.iter().filter(|id| !descriptions.contains(*id)).filter_map(|id| find(app, id)).map(|g| crate::util::js_str(&g["steamAppId"])).filter(|a| a != "null" && !a.is_empty()).collect();
     let items = Arc::new(metadata::fetch_store_items(&appids).await);
 
     // 3. Artwork downloads, four at a time.
@@ -687,13 +748,22 @@ pub async fn fetch_metadata(app: &AppHandle, ids: Vec<String>, refresh: ArtRefre
     let mut tasks = tokio::task::JoinSet::new();
     for id in ids {
         let (app, items, done, sem, settings) = (app.clone(), items.clone(), done.clone(), sem.clone(), settings.clone());
+        let description_only = descriptions.contains(&id);
         tasks.spawn(async move {
             let _permit = sem.acquire().await;
             let Some(g) = find(&app, &id) else { return };
-            let label = format!("Downloading artwork · {}", s(&g, "name"));
+            let action = if description_only { "Getting description" } else { "Downloading artwork" };
+            let label = format!("{action} · {}", s(&g, "name"));
             progress(&app, json!({ "active": true, "label": label, "current": done.load(Ordering::SeqCst), "total": total }));
             let item = items.get(&crate::util::js_str(&g["steamAppId"]));
-            if !fetch_art_for(&app, &g, item, refresh, &settings).await {
+            if description_only {
+                let remote = epic_details(&g, &g["meta"]).await;
+                with_game(&app, &id, |current| {
+                    let meta = merge_epic_meta(current.get("meta").unwrap_or(&Value::Null), &g["epicMeta"], remote.as_ref().map(|r| &r.0));
+                    current.insert("meta".into(), meta);
+                    current.insert("epicCheckedAt".into(), json!(now_ms()));
+                });
+            } else if !fetch_art_for(&app, &g, item, refresh, &settings).await {
                 with_game(&app, &id, |g| {
                     g.insert("metaStatus".into(), json!("error"));
                 });
@@ -846,6 +916,13 @@ async fn fetch_art_for(app: &AppHandle, g: &Value, item: Option<&Value>, refresh
     }
 
     let found_sg = sg.is_some();
+    let is_epic = s(g, "source") == "epic";
+    let base = match item {
+        Some(item) if is_epic => merge_epic_meta(&g["meta"], &g["epicMeta"], Some(&metadata::steam_meta(item))),
+        Some(item) => metadata::steam_meta(item),
+        None => g["meta"].clone(),
+    };
+    let epic_remote = if is_epic { epic_details(g, &base).await } else { None };
     with_game(app, &id, |g| {
         // Re-check customArt so a user's concurrent artwork choice is never clobbered.
         for k in ART_KEYS {
@@ -857,8 +934,17 @@ async fn fetch_art_for(app: &AppHandle, g: &Value, item: Option<&Value>, refresh
         }
         g.insert("art".into(), Value::Object(art));
         g.insert("artVersion".into(), json!(now_ms()));
-        if let Some(item) = item {
-            g.insert("meta".into(), metadata::steam_meta(item));
+        if is_epic {
+            let local = g.get("epicMeta").unwrap_or(&Value::Null);
+            let merged = merge_epic_meta(&base, local, epic_remote.as_ref().map(|r| &r.0));
+            g.insert("meta".into(), merged);
+            g.insert("epicCheckedAt".into(), json!(now_ms()));
+            let shots = item.map(metadata::steam_screenshots).or_else(|| epic_remote.as_ref().map(|r| r.1.clone()));
+            if let Some(shots) = shots.filter(|v| v.as_array().is_some_and(|a| !a.is_empty())) {
+                g.insert("screenshots".into(), shots);
+            }
+        } else if let Some(item) = item {
+            g.insert("meta".into(), base);
             g.insert("screenshots".into(), metadata::steam_screenshots(item));
         } else if let Some(n) = &nin {
             let m = emulators::nintendo_meta(n);
@@ -875,7 +961,7 @@ async fn fetch_art_for(app: &AppHandle, g: &Value, item: Option<&Value>, refresh
             g.insert("meta".into(), json!({}));
             g.insert("screenshots".into(), json!([]));
         }
-        let ok = t(g.get("steamAppId")) || found_sg || nin.is_some();
+        let ok = t(g.get("steamAppId")) || found_sg || nin.is_some() || epic_remote.is_some() || (is_epic && g.get("meta").is_some_and(has_description));
         g.insert("metaStatus".into(), json!(if ok { "ok" } else { "notfound" }));
     });
     true

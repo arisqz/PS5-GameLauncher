@@ -38,6 +38,7 @@
       "!renderer/media/ps5theme/**",
       "!renderer/media/ps5focus/**",
       "!renderer/media/ps5boot/**",
+      "!renderer/media/ps5trophy/**",
       "package.json"
     ],
     "asarUnpack": [

@@ -304,12 +304,20 @@ struct TrophyDef {
     desc: String,
     hidden: bool,
     grade: &'static str,
+    group: u32,
+    group_name: Option<String>,
     unlocked: Option<bool>,
     time_ms: Option<i64>,
 }
 
 fn parse_trophy_xml(xml: &str) -> (String, Vec<TrophyDef>) {
     static RE_TROPHY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<trophy\b([^>]*)>(.*?)</trophy>").unwrap());
+    static RE_GROUP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<group\b([^>]*)>(.*?)</group>").unwrap());
+    let groups: HashMap<u32, String> = RE_GROUP.captures_iter(xml).filter_map(|cap| {
+        let id = xml_attr(cap.get(1)?.as_str(), "id")?.parse().ok()?;
+        let name = xml_tag(cap.get(2)?.as_str(), "name");
+        (!name.is_empty()).then_some((id, name))
+    }).collect();
     let title = xml_tag(xml, "title-name");
     let mut out = Vec::new();
     for cap in RE_TROPHY.captures_iter(xml) {
@@ -323,7 +331,10 @@ fn parse_trophy_xml(xml: &str) -> (String, Vec<TrophyDef>) {
         let time_ms = xml_attr(attrs, "timestamp").and_then(parse_sony_or_unix_ts);
         let name = xml_tag(body, "name");
         let desc = xml_tag(body, "detail");
+        let group = xml_attr(attrs, "gid").and_then(|v| v.parse::<u32>().ok()).unwrap_or_default();
         out.push(TrophyDef {
+            group,
+            group_name: groups.get(&group).cloned(),
             id,
             id_str: format!("{id:03}"),
             name: if name.is_empty() { format!("Trophy {id:03}") } else { name },
@@ -559,6 +570,7 @@ fn read_rpcs3(app: &AppHandle, game: &Value, lang: &str) -> Option<(Value, Optio
                 "desc": d.desc,
                 "hidden": d.hidden,
                 "grade": d.grade,
+                "group": d.group, "groupName": d.group_name,
                 "icon": icon,
                 "iconGray": icon,
                 "achieved": achieved,
@@ -608,6 +620,7 @@ fn read_rpcs3(app: &AppHandle, game: &Value, lang: &str) -> Option<(Value, Optio
                 "desc": d.desc,
                 "hidden": d.hidden,
                 "grade": d.grade,
+                "group": d.group, "groupName": d.group_name,
                 "icon": icon,
                 "iconGray": icon,
                 "achieved": false,
@@ -706,6 +719,7 @@ fn read_shadps4(app: &AppHandle, game: &Value) -> Option<(Value, Option<PathBuf>
             "desc": d.desc,
             "hidden": d.hidden,
             "grade": d.grade,
+            "group": d.group, "groupName": d.group_name,
             "icon": icon,
             "iconGray": icon,
             "achieved": achieved,
@@ -1231,7 +1245,8 @@ mod tests {
             <name>Toughest Soul Trophy</name>
             <detail>All Trophies Obtained</detail>
           </trophy>
-          <trophy id="001" hidden="yes" ttype="G" unlocked="true" timestamp="1700000000">
+          <group id="01"><name>Expansion</name></group>
+          <trophy id="001" gid="001" hidden="yes" ttype="G" unlocked="true" timestamp="1700000000">
             <name>Phalanx's Trophy</name>
             <detail>Slayer of Demon &amp; Hero</detail>
           </trophy>
@@ -1243,6 +1258,8 @@ mod tests {
         assert!(!defs[0].hidden);
         assert_eq!(defs[0].unlocked, Some(false));
         assert_eq!(defs[1].grade, "gold");
+        assert_eq!(defs[0].group, 0);
+        assert_eq!(defs[1].group_name.as_deref(), Some("Expansion"));
         assert!(defs[1].hidden);
         assert_eq!(defs[1].unlocked, Some(true));
         assert_eq!(defs[1].desc, "Slayer of Demon & Hero");
