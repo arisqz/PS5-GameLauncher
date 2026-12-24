@@ -433,7 +433,11 @@ pub async fn connect(app: &AppHandle) -> Value {
         url_encode(SCOPES)
     );
     sp.set_state(app, "authorizing", None);
-    crate::winapi::open_external(&auth_url);
+    send(app, "browser:open", json!({
+        "url": auth_url,
+        "title": "Sign in to Spotify",
+        "autoCloseOn": REDIRECT_URI,
+    }));
 
     let app_bg = app.clone();
     tauri::async_runtime::spawn(async move {

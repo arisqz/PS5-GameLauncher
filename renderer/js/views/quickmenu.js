@@ -17,6 +17,7 @@ import { openChat } from '../ui/chat.js';
 import { launchGame, PAD_EMULATION as EMULATION, emulationName, controllerModeLabel, padEmulationLabel, pickControllerMode, pickPadEmulation } from '../ui/gameactions.js';
 import { tileArt, youtubeMark } from '../ui/tiles.js';
 import { youtubeOpen, youtubeVisible, openYouTube, closeYouTube, prepareYouTubeForOverlay, getYouTubeVolume, setYouTubeVolume } from '../ui/tv.js';
+import { openBrowser } from '../ui/browser.js';
 import { designArt } from '../appearance.js';
 import { powerOptions } from '../power.js';
 import { renderHints, glyph } from '../ui/glyphs.js';
@@ -2668,7 +2669,7 @@ export class QuickMenu {
               run: () => {
                 if (n.url) {
                   this.close();
-                  api.openExternal(n.url);
+                  openBrowser(n.url);
                 }
               },
             })),

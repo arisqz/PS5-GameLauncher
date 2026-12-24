@@ -20,7 +20,7 @@ use std::{cell::RefCell, collections::HashMap, sync::LazyLock};
 use tauri::{AppHandle, Manager};
 use tokio::sync::oneshot;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
-use webview2_com::{CallDevToolsProtocolMethodCompletedHandler, CapturePreviewCompletedHandler, CreateCoreWebView2ControllerCompletedHandler, DOMContentLoadedEventHandler, ExecuteScriptCompletedHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler, NewWindowRequestedEventHandler, PermissionRequestedEventHandler, SourceChangedEventHandler, WindowCloseRequestedEventHandler};
+use webview2_com::{CallDevToolsProtocolMethodCompletedHandler, CapturePreviewCompletedHandler, CreateCoreWebView2ControllerCompletedHandler, DOMContentLoadedEventHandler, DocumentTitleChangedEventHandler, ExecuteScriptCompletedHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler, NewWindowRequestedEventHandler, PermissionRequestedEventHandler, SourceChangedEventHandler, WindowCloseRequestedEventHandler};
 use windows::core::{Interface, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, CreateSolidBrush, SetWindowRgn, HBRUSH};
@@ -58,12 +58,24 @@ fn kind_of(partition: &str) -> Option<Kind> {
             hosts: Regex::new(r"(?i)^(?:[a-z0-9-]+\.)*(?:microsoftonline\.com|microsoftonline-p\.com|live\.com|microsoft\.com|msauth\.net|msftauth\.net|xbox\.com|passport\.net|outlook\.com|github\.com|portal\.azure\.com)$").unwrap(),
         }),
         "persist:discord" => Some(Kind { start: Regex::new(r"(?i)^https://discord\.com/developers/").unwrap(), hosts: Regex::new(r"(?i)^(?:www\.)?discord\.com$").unwrap() }),
+        // General PS5-style built-in browser for web settings/auth links (HTTPS + loopback OAuth callback).
+        "persist:browser" => Some(Kind {
+            start: Regex::new(r"(?i)^https://").unwrap(),
+            hosts: Regex::new(r"(?i)^[a-z0-9.-]+$").unwrap(),
+        }),
         _ => None,
     }
 }
 
 fn allowed(hosts: &Regex, url: &str) -> bool {
-    tauri::Url::parse(url).is_ok_and(|u| u.scheme() == "https" && u.host_str().is_some_and(|h| hosts.is_match(h)))
+    tauri::Url::parse(url).is_ok_and(|u| {
+        let host = u.host_str().unwrap_or("");
+        if u.scheme() == "https" {
+            !host.is_empty() && hosts.is_match(host)
+        } else {
+            u.scheme() == "http" && host == "127.0.0.1" && hosts.is_match(host)
+        }
+    })
 }
 
 struct Guest {
@@ -225,6 +237,7 @@ pub async fn create(app: &AppHandle, a: Value) -> Result<Value, String> {
     let radius = crate::util::num(&a["radius"]).round() as i32;
     let visible = a["visible"] != false;
     let profile = partition.trim_start_matches("persist:").to_string();
+    let browser_guest = partition == "persist:browser";
     on_ui(app, move || unsafe {
         let env = env.get();
         let parent = parent.get();
@@ -253,7 +266,7 @@ pub async fn create(app: &AppHandle, a: Value) -> Result<Value, String> {
                 let _ = controller.Close();
                 return Ok(());
             }
-            setup_guest(id, &controller, &core, hosts.clone(), &ua, &src, tv, extension.as_deref());
+            setup_guest(id, &controller, &core, hosts.clone(), &ua, &src, tv, browser_guest, extension.as_deref());
             let pending = with_guest(id, |g| {
                 g.controller = Some(controller.clone());
                 g.core = Some(core.clone());
@@ -294,7 +307,7 @@ impl<T> SendBox<T> {
     }
 }
 
-unsafe fn setup_guest(id: u32, controller: &ICoreWebView2Controller, core: &ICoreWebView2, hosts: Regex, ua: &str, src: &str, tv: bool, extension: Option<&std::path::Path>) {
+unsafe fn setup_guest(id: u32, controller: &ICoreWebView2Controller, core: &ICoreWebView2, hosts: Regex, ua: &str, src: &str, tv: bool, allow_clipboard: bool, extension: Option<&std::path::Path>) {
     let mut token = 0i64;
     if let Ok(settings) = core.Settings() {
         let _ = settings.SetAreDevToolsEnabled(cfg!(debug_assertions));
@@ -357,9 +370,29 @@ unsafe fn setup_guest(id: u32, controller: &ICoreWebView2Controller, core: &ICor
         &mut token,
     );
     let _ = core.add_PermissionRequested(
-        &PermissionRequestedEventHandler::create(Box::new(|_, args| {
+        &PermissionRequestedEventHandler::create(Box::new(move |_, args| {
             if let Some(args) = args {
-                args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
+                let mut kind = COREWEBVIEW2_PERMISSION_KIND_UNKNOWN_PERMISSION;
+                let _ = args.PermissionKind(&mut kind);
+                let state = if allow_clipboard && kind == COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ {
+                    COREWEBVIEW2_PERMISSION_STATE_ALLOW
+                } else {
+                    COREWEBVIEW2_PERMISSION_STATE_DENY
+                };
+                args.SetState(state)?;
+            }
+            Ok(())
+        })),
+        &mut token,
+    );
+    let _ = core.add_DocumentTitleChanged(
+        &DocumentTitleChangedEventHandler::create(Box::new(move |wv, _| {
+            if let Some(wv) = wv {
+                let mut t = PWSTR::null();
+                if wv.DocumentTitle(&mut t).is_ok() {
+                    let title = take_pwstr(t);
+                    event(id, "title", json!({ "title": title }));
+                }
             }
             Ok(())
         })),
@@ -507,6 +540,44 @@ pub async fn navigate(app: &AppHandle, id: u32, url: String) -> Result<Value, St
     })
     .await?;
     Ok(Value::Null)
+}
+
+pub async fn reload(app: &AppHandle, id: u32) -> Result<Value, String> {
+    on_ui(app, move || {
+        when_ready(id, |_, core| unsafe {
+            let _ = core.Reload();
+        });
+    })
+    .await?;
+    Ok(Value::Null)
+}
+
+pub async fn history_nav(app: &AppHandle, id: u32, forward: bool) -> Result<Value, String> {
+    let (tx, rx) = oneshot::channel::<bool>();
+    let tx = SendBox(Some(tx));
+    on_ui(app, move || {
+        let mut tx = tx;
+        let found = with_guest(id, |_| ()).is_some();
+        if !found {
+            if let Some(t) = tx.0.take() {
+                let _ = t.send(false);
+            }
+            return;
+        }
+        when_ready(id, move |_, core| unsafe {
+            let mut can = windows::core::BOOL::default();
+            let ok = if forward {
+                core.CanGoForward(&mut can).is_ok() && can.as_bool() && core.GoForward().is_ok()
+            } else {
+                core.CanGoBack(&mut can).is_ok() && can.as_bool() && core.GoBack().is_ok()
+            };
+            if let Some(t) = tx.0.take() {
+                let _ = t.send(ok);
+            }
+        });
+    })
+    .await?;
+    Ok(json!(rx.await.unwrap_or(false)))
 }
 
 /// executeJavaScript: the script's value (JSON).
@@ -679,6 +750,9 @@ pub async fn dispatch(app: &AppHandle, op: &str, a: Value) -> Result<Value, Stri
         "bounds" => bounds(app, a).await,
         "destroy" => destroy(app, id).await,
         "navigate" => navigate(app, id, a["url"].as_str().unwrap_or("").to_string()).await,
+        "reload" => reload(app, id).await,
+        "back" => history_nav(app, id, false).await,
+        "forward" => history_nav(app, id, true).await,
         "exec" => exec(app, id, a["code"].as_str().unwrap_or("").to_string()).await,
         "zoom" => zoom(app, id, crate::util::num(&a["factor"])).await,
         "input" => input(app, id, a["ev"].clone(), crate::util::num(&a["zoom"])).await,

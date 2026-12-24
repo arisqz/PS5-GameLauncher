@@ -99,7 +99,7 @@ function markCombo(action) {
   if (!markTap || (action !== 'l3' && action !== 'r3')) return;
   const now = performance.now();
   stickAt[action] = now;
-  if (now - stickAt[action === 'l3' ? 'r3' : 'l3'] < 300 && !document.querySelector('.osk')) {
+  if (now - stickAt[action === 'l3' ? 'r3' : 'l3'] < 300 && !document.querySelector('.osk, .psb-overlay')) {
     stickAt.l3 = stickAt.r3 = 0;
     markTap('controller');
   }

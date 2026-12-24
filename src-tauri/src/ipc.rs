@@ -1241,6 +1241,7 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
 
         // The on-screen keyboard's Paste: plain text only, and only when asked.
         "clipboard:text" => Ok(json!(winapi::clipboard_text().chars().take(4096).collect::<String>())),
+        "clipboard:write" => Ok(json!(winapi::set_clipboard_text(&arg_str(&args, 0)))),
         "window:action" => {
             let Some(w) = app.get_webview_window("main") else { return Ok(Value::Null) };
             match arg_str(&args, 0).as_str() {

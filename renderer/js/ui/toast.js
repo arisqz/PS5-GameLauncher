@@ -18,6 +18,7 @@
 
 import { h, escapeHtml } from '../util.js';
 import { icon, ps5Icon } from '../icons.js';
+import { openBrowser } from './browser.js';
 import { batteryIcon, powerLabel } from '../dualsense.js';
 import { on, state, api, artUrl } from '../state.js';
 import { sfx } from '../sound.js';
@@ -135,7 +136,7 @@ export function toast({
   const card = h('div', {
     class: `toast tpl-${tpl}${ps ? ' interactive' : ''}`,
     style: url ? { cursor: 'pointer', pointerEvents: 'auto' } : undefined,
-    onclick: url ? () => api.openExternal(url) : undefined,
+    onclick: url ? () => openBrowser(url) : undefined,
     html: `
       ${iconHtml({ ic, image, art, kind })}
       <div class="toast-text">${tpl === 'A' ? msgHtml + subHtml : subHtml + msgHtml}</div>

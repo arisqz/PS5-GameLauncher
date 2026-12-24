@@ -16,6 +16,7 @@ import { sfx } from '../sound.js';
 import { mouseActive } from '../input.js';
 import { mountOverlay, FocusList } from '../ui/overlay.js';
 import { optionsMenu, confirmDialog } from '../ui/dialogs.js';
+import { openBrowser } from '../ui/browser.js';
 import { browseFiles, showFolder } from '../ui/filebrowser.js';
 import { renderHints } from '../ui/glyphs.js';
 import { rowHtml, activateRow } from '../ui/rows.js';
@@ -742,7 +743,7 @@ export function openEmulatorPage(id, { from = null } = {}) {
         { type: 'action', icon: 'gamepad', label: e.yuzu ? 'Choose the Emulator…' : t('Choose {name}’s Program…', { name: e.name }), value: 'Not set', run: () => chooseProgram(e) },
         { type: 'action', icon: 'search', label: 'Find Emulators on This PC', value: state.emulatorsFinding ? 'Looking…' : '', disabled: !!state.emulatorsFinding, run: () => findEmulators() },
         ...builtRows(info),
-        e.url ? { type: 'action', icon: 'external', label: t('{name} Website', { name: e.name }), value: e.url.replace(/^https:\/\/|\/$/g, ''), run: () => api.openExternal(e.url) } : null,
+        e.url ? { type: 'action', icon: 'external', label: t('{name} Website', { name: e.name }), value: e.url.replace(/^https:\/\/|\/$/g, ''), run: () => openBrowser(e.url, { title: e.name }) } : null,
         { type: 'note', label: e.note || t('Choose {name}’s program ({exe}) or let the launcher find it. Its games join the library, and its settings can be changed here.', { name: e.name, exe: EXE_HINT[id] || 'exe' }) },
       ];
     }

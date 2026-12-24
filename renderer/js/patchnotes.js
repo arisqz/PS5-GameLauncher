@@ -24,6 +24,7 @@ export const NOTES = {
           ['YouTube TV App (4K60, Captions & Speed)', 'Launch YouTube TV directly from the Media tab in an isolated session with verified uBlock Origin Lite and ad-slot filtering. Full 1440p60 and 4K (2160p60) playback, captions, playback speed, shoulder/trigger media keys and Quick Menu volume control are all supported.'],
           ['Smooth Quick Menu Over YouTube', 'Opening the Quick Menu over YouTube now pre-freezes the frame via fast JPEG capture so the full PS5 slide-up animation plays smoothly without stutter, and YouTube appears in the Quick Menu bar to Resume, adjust volume or Close App.'],
           ['Spotify Web API & Connect', 'Sign in with OAuth 2.0 PKCE under Settings › Users and Accounts › Spotify to browse Liked Songs and your playlists right inside Quick Menu › Music and start playback via Spotify Connect (playback control requires Spotify Premium).'],
+          ['Built-in PS5 Web Browser', 'Web links in Settings (RetroAchievements, Steam API Key, Spotify/Discord Developer Portals, SteamGridDB, GitHub, etc.) now open in a PS5-style built-in browser over the launcher with full controller pointer, on-screen keyboard, zoom (L3/R3), reload (△) and clipboard copy/paste support.'],
         ],
       },
       {

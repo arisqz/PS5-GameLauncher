@@ -622,6 +622,40 @@ pub fn clipboard_text() -> String {
     }
 }
 
+/// Write UTF-16 text to the Windows clipboard.
+pub fn set_clipboard_text(text: &str) -> bool {
+    use windows::Win32::Foundation::GlobalFree;
+    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
+    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    const CF_UNICODETEXT: u32 = 13;
+    let utf16: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    let bytes = utf16.len() * std::mem::size_of::<u16>();
+    unsafe {
+        if OpenClipboard(None).is_err() {
+            return false;
+        }
+        let mut ok = false;
+        if EmptyClipboard().is_ok() {
+            if let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, bytes) {
+                let ptr = GlobalLock(hmem) as *mut u16;
+                if !ptr.is_null() {
+                    std::ptr::copy_nonoverlapping(utf16.as_ptr(), ptr, utf16.len());
+                    let _ = GlobalUnlock(hmem);
+                    if SetClipboardData(CF_UNICODETEXT, Some(windows::Win32::Foundation::HANDLE(hmem.0))).is_ok() {
+                        ok = true;
+                    } else {
+                        let _ = GlobalFree(Some(hmem));
+                    }
+                } else {
+                    let _ = GlobalFree(Some(hmem));
+                }
+            }
+        }
+        let _ = CloseClipboard();
+        ok
+    }
+}
+
 /// shell.trashItem: to the Recycle Bin. True when it went.
 pub fn trash(path: &str) -> bool {
     use windows::Win32::UI::Shell::{SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE, SHFILEOPSTRUCTW};

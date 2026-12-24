@@ -21,6 +21,7 @@ import { HubView } from './views/hub.js';
 import { DownloadsView } from './views/downloads.js';
 import { notesFor } from './patchnotes.js';
 import { parkYouTube, openYouTube, closeYouTube } from './ui/tv.js';
+import { openBrowser } from './ui/browser.js';
 import { QuickMenu } from './views/quickmenu.js';
 import { openSearch } from './views/search.js';
 import { GalleryView } from './views/gallery.js';
@@ -381,6 +382,7 @@ async function main() {
   on('open-store', (p) => p && p.appid && router.open('storeapp', { appid: String(p.appid) }));
   quick = new QuickMenu(router);
   api.on('tv:close', closeYouTube);
+  api.on('browser:open', (p) => p && p.url && openBrowser(p.url, p));
   api.tvState?.(false).catch(() => {});
   router.quick = quick;
 

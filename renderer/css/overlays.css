@@ -8,6 +8,193 @@
 }
 
 /* Dialogs ---------------------------------------------------------------- */
+.psb-overlay {
+  display: grid;
+  place-items: center;
+  background: rgba(6, 7, 10, 0.78);
+  opacity: 0;
+  transition: opacity 0.22s var(--ease);
+}
+
+.psb-overlay.open {
+  opacity: 1;
+}
+
+.psb-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1.6rem;
+  transform: scale(0.965);
+  transition: transform 0.28s var(--ease-out);
+}
+
+.psb-overlay.open .psb-stage {
+  transform: none;
+}
+
+.psb-frame {
+  width: min(153.6rem, calc(100vw - 12rem));
+  height: min(81.6rem, calc(100vh - 18rem));
+  border-radius: 0.9rem;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: #0c0e13;
+  box-shadow: 0 2.6rem 7.2rem rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+.psb-head {
+  position: relative;
+  flex: none;
+  background: #0b0d11;
+  padding: 1.5rem 2.2rem 1.35rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.psb-row1,
+.psb-row2 {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.psb-row1 {
+  gap: 1.2rem;
+}
+
+.psb-row2 {
+  gap: 0.85rem;
+  padding-left: 0.2rem;
+}
+
+.psb-www {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255, 255, 255, 0.82);
+  font-size: 2.7rem;
+}
+
+.psb-www svg {
+  width: 2.7rem;
+  height: 2.7rem;
+}
+
+.psb-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 2.3rem;
+  font-weight: 400;
+  color: rgba(255, 255, 255, 0.88);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.psb-zoom {
+  flex: none;
+  padding: 0.25rem 1rem;
+  border-radius: 99rem;
+  background: rgba(255, 255, 255, 0.14);
+  font-size: 1.65rem;
+  color: #fff;
+  opacity: 0;
+  transition: opacity 0.2s var(--ease);
+}
+
+.psb-zoom.show {
+  opacity: 1;
+}
+
+.psb-lock {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.psb-lock svg {
+  width: 1.55rem;
+  height: 1.55rem;
+}
+
+.psb-url {
+  flex: 1;
+  min-width: 0;
+  font-size: 1.65rem;
+  font-weight: 300;
+  color: rgba(255, 255, 255, 0.56);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.psb-loadbar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 0.25rem;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+
+.psb-head.loading .psb-loadbar {
+  opacity: 1;
+}
+
+.psb-loadbar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 35%;
+  background: linear-gradient(90deg, transparent, #fff, transparent);
+  animation: psbLoad 1.1s linear infinite;
+}
+
+@keyframes psbLoad {
+  from { transform: translateX(-110%); }
+  to { transform: translateX(310%); }
+}
+
+.psb-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: #14171f;
+  overflow: hidden;
+}
+
+.psb-body .su-webview {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.psb-hints {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2.8rem;
+  padding-right: 0.6rem;
+  font-size: 2rem;
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.g-slash {
+  margin: 0 0.35rem;
+  opacity: 0.72;
+  font-weight: 300;
+}
+
 .dialog-overlay {
   display: grid;
   place-items: center;

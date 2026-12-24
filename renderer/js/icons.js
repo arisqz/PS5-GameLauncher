@@ -188,6 +188,7 @@ const P = {
   fGuide:
     '<path fill="currentColor" stroke="none" d="M4 4.6C4 3.7 4.7 3 5.6 3H11v16.4c-.9-.7-2-1-3.2-1H5.6c-.9 0-1.6-.7-1.6-1.6zM13 3h5.4c.9 0 1.6.7 1.6 1.6v12.2c0 .9-.7 1.6-1.6 1.6h-2.2c-1.2 0-2.3.3-3.2 1z"/>',
   globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+  browser: '<circle cx="12" cy="12" r="9" stroke-dasharray="1.8 2.4"/><path d="M5 10l1.2 4 1.3-3 1.3 3 1.2-4M10.5 10l1.2 4 1.3-3 1.3 3 1.2-4M16 10l1.2 4 1.3-3 1.3 3 1.2-4" stroke-width="1.3"/>',
   // The PS5's Explore: a ring open at the lower left, a rocket's head flying up
   // and to the right out of it, two trails behind.
   explore:

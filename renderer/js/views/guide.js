@@ -6,6 +6,7 @@
 
 import { api, state } from '../state.js';
 import { addGameFolder } from '../ui/filebrowser.js';
+import { openBrowser } from '../ui/browser.js';
 
 const step = (n, label) => ({ type: 'step', n, label });
 
@@ -61,7 +62,7 @@ export function guideCategory(router) {
           step(5, 'Under Redirects, click Add Redirect, enter http://localhost and click Save Changes.'),
           step(6, 'In the launcher, open Settings › Users and Accounts › Discord. Enter the Client ID and the Client Secret, then choose Connect to Discord.'),
           step(7, 'Discord shows an Authorize window. Click Authorize. From now on the launcher connects by itself whenever Discord is running.'),
-          { type: 'action', icon: 'external', label: 'Open the Discord Developer Portal', run: () => api.openExternal('https://discord.com/developers/applications') },
+          { type: 'action', icon: 'external', label: 'Open the Discord Developer Portal', run: () => openBrowser('https://discord.com/developers/applications', { title: 'Discord Developer Portal' }) },
           { type: 'action', icon: 'party', label: 'Go to Discord Settings', run: go('users', 'Discord') },
         ],
       },
@@ -76,7 +77,7 @@ export function guideCategory(router) {
           step(2, 'Go to your profile Preferences › API and click Generate API Key. Copy the key.'),
           step(3, 'In the launcher, open Settings › Library › Artwork, choose SteamGridDB API Key and paste the key.'),
           step(4, 'Choose Refresh All Artwork on the same page to download the new art for your whole library.'),
-          { type: 'action', icon: 'external', label: 'Open SteamGridDB', run: () => api.openExternal('https://www.steamgriddb.com/profile/preferences/api') },
+          { type: 'action', icon: 'external', label: 'Open SteamGridDB', run: () => openBrowser('https://www.steamgriddb.com/profile/preferences/api', { title: 'SteamGridDB API Key' }) },
           { type: 'action', icon: 'image', label: 'Go to Artwork Settings', run: go('library', 'Artwork') },
         ],
       },
@@ -102,8 +103,8 @@ export function guideCategory(router) {
           step(3, 'In the launcher, open Settings › System › In-Game Overlay and turn on Block Controller in Games While Menus Are Open. The status line should say 1 controller.'),
           step(4, 'Your DualSense briefly disconnects and reconnects by itself, so programs like Steam that already had it open switch to the virtual one. If a game still reacts to it while a menu is open, turn the controller off and on once.'),
           step(5, 'In games, the controller now works as usual, and the quick menu no longer moves you around in the game. Rumble, adaptive triggers, the lightbar, the player lights, HD haptics and the sound for the controller speaker reach your controller.'),
-          { type: 'action', icon: 'external', label: 'Open the HidHide Download Page', run: () => api.openExternal('https://github.com/nefarius/HidHide/releases') },
-          { type: 'action', icon: 'external', label: 'Open the VIIPER Download Page', run: () => api.openExternal('https://github.com/Alia5/VIIPER/releases') },
+          { type: 'action', icon: 'external', label: 'Open the HidHide Download Page', run: () => openBrowser('https://github.com/nefarius/HidHide/releases', { title: 'HidHide Releases' }) },
+          { type: 'action', icon: 'external', label: 'Open the VIIPER Download Page', run: () => openBrowser('https://github.com/Alia5/VIIPER/releases', { title: 'VIIPER Releases' }) },
           { type: 'action', icon: 'settings', label: 'Go to Overlay Settings', run: go('system', 'In-Game Overlay') },
         ],
       },
