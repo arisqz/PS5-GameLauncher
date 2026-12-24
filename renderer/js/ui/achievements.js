@@ -14,6 +14,7 @@ import { glyph, renderHints } from './glyphs.js';
 import { t, language } from '../i18n.js';
 import { overlayLight } from './ps5light.js';
 
+let revision = 0;
 const cache = new Map(); // lookup key -> backend payload
 const pending = new Map();
 let listening = false;
@@ -53,7 +54,10 @@ const GRADE_LABELS = {
 };
 
 /** Clear cached achievements (e.g. after RetroAchievements credentials change). */
+on('profile-changed', clearAchievementsCache);
 export function clearAchievementsCache() {
+  revision++;
+  pending.clear();
   cache.clear();
   emit('achievements', {});
 }
@@ -96,16 +100,18 @@ export function achievementsFor(g, { refresh = false, rarity = false } = {}) {
   listen();
   const id = keyOf(g);
   if (!id || !api.achievements) return Promise.resolve(null);
+  const generation = revision;
   const k = `${id}|${refresh ? 1 : 0}|${rarity ? 1 : 0}`;
   if (pending.has(k)) return pending.get(k).then((d) => forGame(g, d));
   const p = api
     .achievements(id, { lang: language(), refresh, rarity })
     .then((d) => {
+      if (generation !== revision) return null;
       if (d) cache.set(id, d);
       return d || null;
     })
     .catch(() => cache.get(id) || null)
-    .finally(() => pending.delete(k));
+    .finally(() => pending.get(k) === p && pending.delete(k));
   pending.set(k, p);
   return p.then((d) => forGame(g, d));
 }
@@ -858,6 +864,8 @@ export function openAllTrophies() {
       Array.from({ length: Math.min(4, games.length) }, async () => {
         while (revision === generation && next < games.length) {
           const game = games[next++];
+          const cached = cachedAchievements(game);
+          if (!refresh && cached?.list?.length && Date.now() - cached.updated < 60000 && cached.list.every(a => a.rarity != null)) continue;
           const d = await achievementsFor(game, { rarity: true, refresh });
           if (revision !== generation) return;
           remember(game, d);

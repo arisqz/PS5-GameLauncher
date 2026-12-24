@@ -153,13 +153,11 @@ class SystemBridge extends EventEmitter {
     const state = await this.request('media', { app: app || '' });
     if (!state || !state.active) return state || { active: false, sessions: [] };
     const artKey = `${state.app}|${state.key}`;
-    if (this.art.key !== artKey) {
-      try {
-        const withArt = await this.request('media', { app: state.app, art: true });
-        this.art = { key: artKey, data: withArt.art || null };
-      } catch {
-        this.art = { key: artKey, data: null };
-      }
+    const attempts = this.art.key === artKey ? this.art.attempts : 0;
+    if (!attempts || (!this.art.data && attempts < 4 && Date.now() >= this.art.retry)) {
+      const row = await this.request('media', { app: state.app, art: true }).catch(() => null);
+      const data = row?.app === state.app && row.key === state.key ? row.art || null : null;
+      this.art = { key: artKey, data, attempts: attempts + 1, retry: Date.now() + 2000 * (2 ** attempts) };
     }
     state.artKey = this.art.data ? artKey : null;
     if (knownKey !== artKey && this.art.data) state.art = this.art.data;

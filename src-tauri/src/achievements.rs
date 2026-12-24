@@ -166,16 +166,19 @@ fn sorted(m: &Map<String, Value>) -> Vec<(&String, &Value)> {
 
 /* Sources -------------------------------------------------------------- */
 
-async fn paths() -> Result<(PathBuf, Option<String>), String> {
+async fn paths(app: &AppHandle) -> Result<(PathBuf, Option<String>), String> {
     let sp = scanner::find_steam_path_cached().await.ok_or_else(|| "Steam was not found on this PC.".to_string())?;
+    if let Some(acc) = crate::steamowned::linked(app) {
+        return Ok((PathBuf::from(sp).join("appcache").join("stats"),Some(acc)));
+    }
     let sp2 = sp.clone();
     let (active, _) = tauri::async_runtime::spawn_blocking(move || crate::steamowned::steam_accounts(&sp2)).await.unwrap_or((None, 0));
     Ok((PathBuf::from(sp).join("appcache").join("stats"), active))
 }
 
 /// From the Steam client's files: (the list, whether this PC has the account's unlocks).
-async fn local(app_id: &str, lang: &str) -> Result<Option<(Vec<Value>, bool)>, String> {
-    let (dir, account) = paths().await?;
+async fn local(app: &AppHandle, app_id: &str, lang: &str) -> Result<Option<(Vec<Value>, bool)>, String> {
+    let (dir, account) = paths(app).await?;
     let Ok(schema_bytes) = tokio::fs::read(dir.join(format!("UserGameStatsSchema_{app_id}.bin"))).await else { return Ok(None) };
     let schema = read_kv(&schema_bytes).ok_or("Steam’s achievement list couldn’t be read.")?;
     let root = schema.get(app_id).cloned().or_else(|| schema.as_object().and_then(|m| m.values().find(|v| v.is_object()).cloned())).unwrap_or(json!({}));
@@ -244,7 +247,7 @@ async fn api(method: &str, params: &[(&str, String)]) -> Result<Value, WebError>
 /// Which are unlocked, from the Web API (None without a key).
 async fn web_unlocked(app: &AppHandle, app_id: &str) -> Result<Option<HashMap<String, (bool, i64)>>, WebError> {
     let Some(key) = steamfriends::api_key(app) else { return Ok(None) };
-    let me = steamfriends::my_steam_id().await.map_err(|msg| WebError { msg, none: false })?;
+    let me = steamfriends::my_steam_id(app).await.map_err(|msg| WebError { msg, none: false })?;
     let j = api("ISteamUserStats/GetPlayerAchievements/v1", &[("key", key), ("steamid", me), ("appid", app_id.to_string())]).await?;
     let ps = &j["playerstats"];
     if !ps.is_object() || ps["success"] == json!(false) {
@@ -309,7 +312,7 @@ async fn rarity(app: &AppHandle, app_id: &str) -> Option<HashMap<String, f64>> {
 async fn read(app: &AppHandle, app_id: &str, lang: &str, refresh: bool) -> Value {
     let mut error: Option<String> = None;
     let mut source = "local";
-    let loc = match local(app_id, lang).await {
+    let loc = match local(app, app_id, lang).await {
         Ok(l) => l,
         Err(e) => {
             error = Some(e);
@@ -383,7 +386,7 @@ pub async fn get(app: &AppHandle, app_id: &str, opts: &Value) -> Result<Value, S
     }
     let lang = steam_lang(opts["lang"].as_str().unwrap_or("en")).to_string();
     *st(app).lang.lock().unwrap() = lang.clone();
-    let ck = format!("{app_id}|{lang}");
+    let ck = format!("{}|{app_id}|{lang}",crate::steamowned::linked(app).unwrap_or_default());
     let refresh = truthy(&opts["refresh"]);
     let cached = st(app).cache.lock().unwrap().get(&ck).cloned();
     let mut out = match cached {
@@ -439,8 +442,8 @@ pub fn on_running(app: &AppHandle, list: &Value) {
     }
 }
 
-async fn resolve_stats_file(app_id: &str) -> Option<PathBuf> {
-    let (dir, account) = paths().await.ok()?;
+async fn resolve_stats_file(app: &AppHandle, app_id: &str) -> Option<PathBuf> {
+    let (dir, account) = paths(app).await.ok()?;
     let acc = account?;
     Some(dir.join(format!("UserGameStats_{acc}_{app_id}.bin")))
 }
@@ -450,12 +453,13 @@ async fn file_mtime(path: &std::path::Path) -> Option<std::time::SystemTime> {
 }
 
 async fn watch(app: AppHandle, app_id: String, g: Value, stop: Arc<AtomicBool>) {
+    let account = crate::steamowned::linked(&app);
     let lang = cur_lang(&app);
     let first = read(&app, &app_id, &lang, false).await;
     let mut seeded = truthy(&first["known"]);
     let mut have: HashSet<String> = first["list"].as_array().cloned().unwrap_or_default().iter().filter(|a| truthy(&a["achieved"])).filter_map(|a| a["id"].as_str().map(String::from)).collect();
     // Resolve UserGameStats path once so the 2-second poll doesn't re-read loginusers.vdf from disk.
-    let mut stats_file = resolve_stats_file(&app_id).await;
+    let mut stats_file = resolve_stats_file(&app, &app_id).await;
     let mut mtime = match &stats_file {
         Some(p) => file_mtime(p).await,
         None => None,
@@ -468,8 +472,10 @@ async fn watch(app: AppHandle, app_id: String, g: Value, stop: Arc<AtomicBool>) 
             // Steam writes the stats as the game closes, too.
             tokio::time::sleep(Duration::from_secs(5)).await;
         }
+        // A session started under one profile must not announce another account's unlocks.
+        if account != crate::steamowned::linked(&app) { break; }
         if stats_file.is_none() {
-            stats_file = resolve_stats_file(&app_id).await;
+            stats_file = resolve_stats_file(&app, &app_id).await;
         }
         let m = match &stats_file {
             Some(p) => file_mtime(p).await,
@@ -492,11 +498,13 @@ async fn watch(app: AppHandle, app_id: String, g: Value, stop: Arc<AtomicBool>) 
 /// Read the game's achievements again; each one unlocked since pops up.
 async fn check(app: &AppHandle, app_id: &str, g: &Value, have: &mut HashSet<String>, seeded: &mut bool, web: bool) {
     let lang = cur_lang(app);
+    let account = crate::steamowned::linked(app);
     let now = read(app, app_id, &lang, web).await;
+    if account != crate::steamowned::linked(app) {return;}
     if now["total"].as_u64().unwrap_or(0) == 0 || !truthy(&now["known"]) {
         return;
     }
-    st(app).cache.lock().unwrap().insert(format!("{app_id}|{lang}"), now.clone());
+    st(app).cache.lock().unwrap().insert(format!("{}|{app_id}|{lang}",account.unwrap_or_default()), now.clone());
     // If initial read was unknown (Steam hadn't synced yet), seed `have` silently
     // so previously unlocked achievements don't flood trophy pop-ups.
     if !*seeded {

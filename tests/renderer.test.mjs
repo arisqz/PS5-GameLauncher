@@ -51,6 +51,29 @@ test('a held stick or button does not activate Home when the game loses focus', 
   pads.length = 0;
   frame(2900);
   assert.equal(frames.length, 0, 'idle after disconnect');
+
+  // Keep the native helper active until the browser confirms it sees input.
+  // The press that completes the probe must not also be fired by the browser.
+  const fallbackPad = pad(2);
+  pads.push(fallbackPad);
+  let probes = 0;
+  input.setGamepadPolling(false);
+  input.setGamepadProbe(() => {
+    probes++;
+    input.setGamepadProbe(null);
+    input.setGamepadPolling(true);
+  });
+  fallbackPad.buttons[0].pressed = true;
+  frame(3000);
+  assert.equal(probes, 1);
+  assert.deepEqual(actions, ['right', 'right', 'up', 'confirm']);
+  frame(3016);
+  assert.deepEqual(actions, ['right', 'right', 'up', 'confirm']);
+  fallbackPad.buttons[0].pressed = false;
+  frame(3032);
+  fallbackPad.buttons[0].pressed = true;
+  frame(3048);
+  assert.deepEqual(actions, ['right', 'right', 'up', 'confirm', 'confirm']);
 });
 
 globalThis.OffscreenCanvas = class {};
@@ -61,6 +84,61 @@ globalThis.Worker = class {
   terminate() { this.stopped = true; }
   finish() { this.onmessage({ data: { id: this.msg.id } }); }
 };
+
+test('native fallback probes at a bounded rate and resumes one browser polling loop', async () => {
+  const frames = [];
+  globalThis.requestAnimationFrame = (fn) => frames.push(fn);
+  const originalSetTimeout = globalThis.setTimeout;
+  const originalClearTimeout = globalThis.clearTimeout;
+  const originalGetGamepads = navigator.getGamepads;
+  const timers = new Map();
+  let nextTimer = 0;
+  globalThis.setTimeout = (fn, delay) => {
+    const id = ++nextTimer;
+    timers.set(id, { fn, delay });
+    return id;
+  };
+  globalThis.clearTimeout = (id) => timers.delete(id);
+  const pad = { index: 0, connected: true, axes: [0, 0, 0, 0], buttons: [{ pressed: false, value: 0 }] };
+  navigator.getGamepads = () => [pad];
+  const input = await import('../renderer/js/input.js?bounded-probe');
+  let resumed = 0;
+  const frame = (time) => {
+    assert.equal(frames.length, 1, 'one polling frame');
+    frames.shift()(time);
+  };
+  const runTimer = () => {
+    const entry = timers.entries().next().value;
+    assert.ok(entry, 'a probe poll is scheduled');
+    timers.delete(entry[0]);
+    entry[1].fn();
+  };
+
+  try {
+    input.useGamepadApi();
+    input.setGamepadPolling(false);
+    input.setGamepadProbe(() => {
+      resumed++;
+      input.setGamepadPolling(true);
+    });
+    frame(0);
+    assert.deepEqual([...timers.values()].map(({ delay }) => delay), [17]);
+    runTimer();
+    pad.buttons[0].pressed = true;
+    frame(17);
+    assert.equal(resumed, 1);
+    assert.equal(frames.length, 1, 'handover leaves only one browser poll pending');
+    frame(34);
+    assert.equal(frames.length, 1, 'regular polling remains a single loop');
+  } finally {
+    input.setGamepadProbe(null);
+    input.setGamepadPolling(false);
+    while (frames.length) frames.shift()(50);
+    globalThis.setTimeout = originalSetTimeout;
+    globalThis.clearTimeout = originalClearTimeout;
+    navigator.getGamepads = originalGetGamepads;
+  }
+});
 
 test('worker failure releases queued and in-flight requests so callers can fall back', async () => {
   const { preparePicture, picturesSupported } = await import('../renderer/js/ui/pictures.js');
@@ -439,4 +517,31 @@ test('Night Light treats unavailable and legacy replies as unknown and offers on
   assert.equal(await openNightLightSettings(), 'ms-settings:nightlight');
   window.api.getNightLight = async () => { throw Error('helper unavailable'); };
   assert.equal(await loadNightLight(), null);
+});
+
+test('album covers reject broken data, keep playback active and accept late images', async () => {
+  const { sys, pollMedia } = await import('../renderer/js/system.js?art-test');
+  const previous = globalThis.Image;
+  const media = window.api.media;
+  const track = { app: 'Player', key: 'A', active: true, status: 'Playing' };
+  const rows = [
+    { ...track, art: 'ready', artKey: 'Player|A' },
+    { ...track, key: 'B', art: 'corrupt', artKey: 'Player|B' },
+    { ...track, key: 'C', artKey: null },
+    { ...track, key: 'C', art: 'late', artKey: 'Player|C' },
+    { ...track, key: 'C', artKey: 'Player|C' },
+    { active: false },
+  ];
+  try {
+    globalThis.Image = class { async decode() { if (this.src === 'corrupt') throw Error('bad cover'); } };
+    window.api.media = async () => rows.shift();
+    for (const art of ['ready', null, null, 'late', 'late', null]) {
+      const current = await pollMedia();
+      assert.equal(current.active, rows.length > 0);
+      assert.equal(sys.art, art);
+    }
+  } finally {
+    globalThis.Image = previous;
+    window.api.media = media;
+  }
 });

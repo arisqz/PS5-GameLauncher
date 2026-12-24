@@ -176,6 +176,8 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
                 "info": i,
             }))
         }
+        "profile:steamView" => crate::steamowned::profile_view(&app, arg(&args,0).as_str().unwrap_or("view")).await,
+        "profile:steamOpen" => { winapi::open_external("steam://open/main"); Ok(Value::Null) }
         "info:get" => Ok(info(&app)),
         "gpu:getPreference" => crate::gpu::gpu_preference(None),
         "gpu:setPreference" => crate::gpu::gpu_preference(Some(&arg(&args, 0))),
@@ -185,9 +187,37 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
                 let mut s = l.settings.lock().unwrap();
                 let prev = s.data.clone();
                 s.merge(&patch);
-                let _ = s.save();
+                let startup = ["launchAtStartup", "xboxModeStartup"].iter().any(|k| prev[*k] != s.data[*k]);
+                if startup {
+                    if s.data["xboxModeStartup"] == true && prev["xboxModeStartup"] != true {
+                        if let Err(e) = crate::gaming::listen(true) {
+                            s.data = prev;
+                            return Err(e);
+                        }
+                    }
+                    if let Err(e) = crate::startup::set(&s.data) {
+                        if prev["xboxModeStartup"] != true { let _ = crate::gaming::listen(false); }
+                        s.data = prev;
+                        return Err(format!("Couldn't update Windows startup: {e}"));
+                    }
+                }
+                if let Err(e) = s.save() {
+                    if startup {
+                        let _ = crate::startup::set(&prev);
+                        let _ = crate::gaming::listen(prev["xboxModeStartup"] == true);
+                        s.data = prev;
+                        return Err(format!("Couldn't save startup settings: {e}"));
+                    }
+                    if patch.get("profiles").is_some() {
+                        s.data = prev;
+                        return Err(format!("Could not save your profile. {e}"));
+                    }
+                }
                 (prev, s.data.clone())
             };
+            if prev["profileSteamId64"] != saved["profileSteamId64"] {
+                steamfriends::profile_changed(&app);
+            }
             // Keep the other window (launcher <-> overlay) in sync.
             for label in ["main", "overlay"] {
                 if label != from {
@@ -232,10 +262,9 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
                     send(&app, "window:state", json!({ "fullscreen": truthy(fs), "focused": games::main_focused(&app) }));
                 }
             }
-            if let Some(on) = patch.get("launchAtStartup") {
-                if let Err(e) = crate::startup::set(truthy(on)) {
-                    eprintln!("[startup] {e}");
-                }
+            if prev["xboxModeStartup"] != saved["xboxModeStartup"] {
+                if saved["xboxModeStartup"] != true { crate::gaming::listen(false)?; }
+                crate::gaming::refresh_window(&app);
             }
             if ["scanSteam", "scanEpic", "scanXbox", "scanUbisoft", "steamOwned", "epicOwned"].iter().any(|k| patch.get(*k).is_some_and(|v| Some(v) != prev.get(*k))) {
                 let a = app.clone();
@@ -496,7 +525,7 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             let mut next = if cur.is_object() { cur.clone() } else { json!({}) };
             if conf.get("exe").is_some() {
                 let exe = emus::resolve_exe(&id, &s_or_empty(&conf["exe"]));
-                let wrong = emus::which(&exe).filter(|w| *w != id);
+                let wrong = emus::which_any(&exe).filter(|w| *w != id);
                 if !std::path::Path::new(&exe).is_file() || wrong.is_some() {
                     let mut i = emus::detect(&id, &exe).await;
                     i["count"] = json!(0);
@@ -757,7 +786,7 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
 
         /* ---------------- Controller ---------------- */
         "pad:fallback" => {
-            controller::set_fallback(&app, truthy(&arg(&args, 0))).await;
+            controller::set_fallback(&app, truthy(&arg(&args, 0))).await?;
             Ok(Value::Null)
         }
         // live: straight from the helper (its output counters), not the last state it announced.
@@ -906,6 +935,15 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
                 _ => -1,
             };
             Ok(l.system.set_brightness(crate::util::num(&arg(&args, 0)), index).await)
+        }
+        "network:status" => Ok(crate::network::status()),
+        "network:wifi" => {
+            let request = args.into_iter().next().unwrap_or_default();
+            tauri::async_runtime::spawn_blocking(move || crate::network::wifi(request)).await.map_err(|_| "Wi-Fi request failed.")?
+        }
+        "sys:guide" => {
+            let disable = arg_str(&args, 0);
+            tauri::async_runtime::spawn_blocking(move || crate::guide::check(&disable)).await.map_err(|_| "Could not check the Guide button.")?
         }
         "sys:nightLight" => l.system.request("readWindowsNightLight", json!({}), 8000).await,
         "sys:setNightLight" => l.system.request("setWindowsNightLight", json!({ "value": arg(&args, 0) }), 8000).await,
@@ -1131,12 +1169,13 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
         "gamepass:product" => crate::gamepass::product(&s_or_empty(&arg(&args, 0)), &s_or_empty(&arg(&args, 1))).await,
         "cache:size" => Ok(json!(library::cache_size(&app).await)),
         "app:dataDir" => Ok(json!(l.dirs.data.to_string_lossy())),
+        "app:gamingHome" => Ok(crate::gaming::status()),
         "app:openExternal" => {
             static ALLOWED: LazyLock<Regex> = LazyLock::new(|| {
                 Regex::new(r"^(steam://|discord://|com\.epicgames\.launcher://(store|apps)/|https://(store\.steampowered\.com|store\.epicgames\.com|www\.steamgriddb\.com|discord\.com/developers|steamcommunity\.com/dev/apikey|github\.com/nefarius/HidHide|github\.com/Alia5/VIIPER|obsproject\.com)/?)").unwrap()
             });
             let url = s_or_empty(&arg(&args, 0));
-            if url == "ms-settings:nightlight" || ALLOWED.is_match(&url) {
+            if matches!(url.as_str(), "ms-settings:nightlight" | "ms-settings:network-wifi" | "ms-settings:network-status" | "ms-settings:privacy-location" | "ms-settings:gaming-fullscreen" | "ms-settings:startupapps" | "https://vita3k.org/" | "https://azahar-emu.org/") || ALLOWED.is_match(&url) {
                 winapi::open_external(&url);
             }
             Ok(Value::Null)

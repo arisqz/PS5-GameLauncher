@@ -346,11 +346,11 @@ pub struct SteamScan {
 /// Installed Steam games (from the appmanifests). With owned: also the games
 /// the account owns that aren't installed (steamowned.rs), marked
 /// installed: false; they can be downloaded from the launcher.
-pub async fn scan_steam(owned: bool) -> Option<SteamScan> {
-    tauri::async_runtime::spawn_blocking(move || scan_steam_sync(owned)).await.ok().flatten()
+pub async fn scan_steam(owned: bool, all_accounts: bool) -> Option<SteamScan> {
+    tauri::async_runtime::spawn_blocking(move || scan_steam_sync(owned, all_accounts)).await.ok().flatten()
 }
 
-fn scan_steam_sync(owned: bool) -> Option<SteamScan> {
+fn scan_steam_sync(owned: bool, all_accounts: bool) -> Option<SteamScan> {
     let steam_path = find_steam_path()?;
     let mut libs = vec![steam_path.clone()];
     if let Some(lf) = read_text(&join(&[&steam_path, "steamapps", "libraryfolders.vdf"])) {
@@ -402,6 +402,7 @@ fn scan_steam_sync(owned: bool) -> Option<SteamScan> {
                 "id": format!("steam-{appid}"),
                 "name": name,
                 "source": "steam",
+                "steamLastOwner": vdf::str_ci(st, &["LastOwner"]),
                 "steamAppId": appid,
                 "installDir": join(&[&dir, "common", vdf::str_ci(st, &["installdir"]).unwrap_or("")]),
                 "sizeOnDisk": num(vdf::str_ci(st, &["SizeOnDisk"])),
@@ -416,7 +417,7 @@ fn scan_steam_sync(owned: bool) -> Option<SteamScan> {
     let mut owned_error = None;
     if owned {
         let exclude = |id: &str, name: &str| STEAM_EXCLUDED_IDS.contains(&id) || STEAM_EXCLUDED_NAMES.is_match(name);
-        match crate::steamowned::owned_not_installed(&steam_path, &seen, exclude) {
+        match crate::steamowned::owned_not_installed(&steam_path, all_accounts, &seen, exclude) {
             Ok(list) => {
                 for a in list {
                     let (minutes, last) = user.playtime.get(&a.appid).copied().unwrap_or((0, 0));

@@ -100,11 +100,12 @@ fn u32_at(buf: &[u8], at: usize) -> Result<u32, String> {
 }
 
 /// Package id -> app ids, from packageinfo.vdf (format 27 / 28).
-fn read_packages(buf: &[u8]) -> Result<Vec<(u32, Vec<u32>)>, String> {
+fn read_packages(buf: &[u8]) -> Result<Vec<(u32, Vec<u32>, bool)>, String> {
     let magic = u32_at(buf, 0)?;
     if magic != 0x06565527 && magic != 0x06565528 {
         return Err("unknown packageinfo.vdf format".into());
     }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
     let mut r = Reader { buf, pos: 8, strings: None };
     let mut out = Vec::new();
     loop {
@@ -117,7 +118,7 @@ fn read_packages(buf: &[u8]) -> Result<Vec<(u32, Vec<u32>)>, String> {
         let data = r.kv()?;
         let p = data.get(&id.to_string()).or_else(|| data.values().next()).cloned().unwrap_or(json!({}));
         let apps = p["appids"].as_object().map(|a| a.values().map(|v| crate::util::num(v) as u32).collect()).unwrap_or_default();
-        out.push((id, apps));
+        out.push((id, apps, expired(&p, now)));
     }
     Ok(out)
 }
@@ -330,11 +331,11 @@ pub struct Owned {
 }
 
 /// Owned games (and demos) that aren't installed. installed: the app ids that have an appmanifest.
-pub fn owned_not_installed(steam_path: &str, installed: &HashSet<String>, exclude: impl Fn(&str, &str) -> bool) -> Result<Vec<Owned>, String> {
+pub fn owned_not_installed(steam_path: &str, all_accounts: bool, installed: &HashSet<String>, exclude: impl Fn(&str, &str) -> bool) -> Result<Vec<Owned>, String> {
     let cache = Path::new(steam_path).join("appcache");
     let pk = fs::read(cache.join("packageinfo.vdf")).map_err(|e| e.to_string())?;
     let mut owned: HashSet<u32> = HashSet::new();
-    for (id, apps) in read_packages(&pk)? {
+    for (id, apps, _) in read_packages(&pk)? {
         if id != 0 {
             owned.extend(apps);
         }
@@ -344,7 +345,7 @@ pub fn owned_not_installed(steam_path: &str, installed: &HashSet<String>, exclud
     // account's localconfig.vdf only once it's been used (or Steam closes), so
     // one just added to the library would otherwise never show.
     let (active, count) = steam_accounts(steam_path);
-    let mine = match (&active, count > 1) {
+    let mine = match (&active, !all_accounts && count > 1) {
         (Some(a), true) => account_apps(steam_path, a),
         _ => None,
     };
@@ -415,4 +416,138 @@ pub fn app_details(steam_path: &str, appid: &str) -> Option<Value> {
     let name = c["name"].as_str().unwrap_or("").to_string();
     let installdir = found["config"]["installdir"].as_str().filter(|s| !s.is_empty()).map(str::to_string).unwrap_or_else(|| name.clone());
     Some(json!({ "name": name, "installdir": installdir, "size": size, "download": download }))
+}
+
+// Adapted from ByTiku’s v2.1.0 fork (issue #52).
+fn expired(package: &Value, now: u64) -> bool {
+    ["expirytime", "expirytimeclient"].iter().any(|key| {
+        let expiry = vdf::get_ci(package, &["extended", key]).map(crate::util::num).unwrap_or(0.0) as u64;
+        expiry > 0 && expiry < now
+    })
+}
+
+fn account_number(id: &str) -> Option<String> {
+    let n = u32::try_from(id.parse::<u64>().ok()?.checked_sub(ID64_BASE)?).ok()?;
+    (n > 0 && id.len() == 17).then(|| n.to_string())
+}
+
+pub fn linked(app: &tauri::AppHandle) -> Option<String> {
+    account_number(crate::setting(app, "profileSteamId64").as_str()?)
+}
+
+fn accounts(sp: &str) -> Vec<Value> {
+    let Ok(text) = fs::read_to_string(Path::new(sp).join("config/loginusers.vdf")) else {return vec![]};
+    let root = vdf::parse(&text);
+    let Some(users) = vdf::get_ci(&root,&["users"]).and_then(Value::as_object) else {return vec![]};
+    let (active,_) = steam_accounts(sp);
+    users.iter().filter_map(|(id,u)| {
+        let n = account_number(id)?;
+        let name = vdf::str_ci(u,&["PersonaName"]).filter(|s| !s.is_empty()).unwrap_or(id);
+        Some(json!({"id":id,"name":name,"active":Some(n)==active}))
+    }).collect()
+}
+
+fn account_known_apps(steam_path: &str, account: &str, times: &mut Map<String, Value>) -> HashSet<String> {
+    let mut apps = HashSet::new();
+    let base = Path::new(steam_path).join("userdata").join(account);
+    if let Ok(text) = fs::read_to_string(base.join("config").join("localconfig.vdf")) {
+        let root = vdf::parse(&text);
+        if let Some(m) = vdf::get_ci(&root, &["UserLocalConfigStore", "Software", "Valve", "Steam", "apps"]).and_then(|a| a.as_object()) {
+            for (id, app) in m {
+                if id.parse::<u32>().is_err() {continue;}
+                apps.insert(id.clone());
+                let minutes = vdf::str_ci(app,&["Playtime"]).and_then(|s|s.parse::<u32>().ok()).unwrap_or_default();
+                let last = vdf::str_ci(app,&["LastPlayed"]).and_then(|s|s.parse::<u32>().ok()).unwrap_or_default();
+                if minutes>0 || last>0 {times.insert(id.clone(),json!([minutes, u64::from(last)*1000]));}
+            }
+        }
+    }
+    if let Ok(text) = fs::read_to_string(base.join("7").join("remote").join("sharedconfig.vdf")) {
+        let root = vdf::parse(&text);
+        for root_key in ["UserRoamingConfigStore", "UserLocalConfigStore"] {
+            if let Some(m) = vdf::get_ci(&root, &[root_key, "Software", "Valve", "Steam", "apps"]).and_then(|a| a.as_object()) {
+                apps.extend(m.keys().filter(|k| !k.is_empty() && k.chars().all(|c| c.is_ascii_digit())).cloned());
+            }
+        }
+    }
+    let prefix = format!("usergamestats_{account}_");
+    if let Ok(rd) = fs::read_dir(Path::new(steam_path).join("appcache").join("stats")) {
+        for ent in rd.flatten() {
+            if let Ok(name) = ent.file_name().into_string() {
+                let low = name.to_ascii_lowercase();
+                if let Some(rest) = low.strip_prefix(&prefix) {
+                    if let Some(appid) = rest.strip_suffix(".bin") {
+                        if !appid.is_empty() && appid.chars().all(|c| c.is_ascii_digit()) {
+                            apps.insert(appid.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    apps
+}
+
+
+pub async fn profile_view(app: &tauri::AppHandle, mode:&str) -> Result<Value,String> {
+    let Some(sp) = crate::scanner::find_steam_path_cached().await else { return Ok(json!({"accounts":[],"known":[]})) };
+    let id = crate::setting(app,"profileSteamId64").as_str().unwrap_or("").to_string();
+    let path = sp.clone();
+    let list = tauri::async_runtime::spawn_blocking(move || accounts(&path)).await.map_err(|e|e.to_string())?;
+    if mode=="list" { return Ok(json!(list)); }
+    let linked = account_number(&id).filter(|_| list.iter().any(|a| a["id"]==id));
+    let cache = crate::launcher(app).dirs.data.join(format!("steam-owned-{}.json",linked.as_deref().unwrap_or("none")));
+    if mode=="sync" {
+        if linked.is_none(){return Err("Link a local Steam account first.".into());}
+        let key = crate::steamfriends::api_key(app).ok_or("Set a Steam Web API key in Steam Friends first.")?;
+        let data: Value = crate::metadata::client().get("https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/")
+            .query(&[("key",key.as_str()),("steamid",id.as_str()),("include_played_free_games","1")])
+            .timeout(std::time::Duration::from_secs(15)).send().await.ok().and_then(|r|r.error_for_status().ok())
+            .ok_or("Steam could not refresh this account.")?.json().await.map_err(|_|"Invalid response from Steam.")?;
+        let games = data["response"]["games"].as_array().ok_or("Steam did not return this library. Check Game details privacy.")?;
+        let ids:Vec<String> = games.iter().filter_map(|g|g["appid"].as_u64().map(|n|n.to_string())).collect();
+        if ids.len()!=games.len() {return Err("Incomplete Steam library.".into());}
+        let dest = cache.clone();
+        tauri::async_runtime::spawn_blocking(move || crate::util::atomic_write(&dest, serde_json::to_vec(&ids).unwrap()))
+            .await.map_err(|e|e.to_string())??;
+    }
+    let filter = crate::setting(app,"filterExpiredSteam")==true;
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut times = Map::new();
+        let mut known = HashSet::new();
+        let mut others = HashSet::new();
+        let mut expired = HashSet::new();
+        let mut owned:Option<HashSet<String>> = None;
+        if let Some(acc) = linked {
+            known = account_known_apps(&sp,&acc,&mut times);
+            owned = fs::read(cache).ok().and_then(|b|serde_json::from_slice(&b).ok());
+            for a in &list {
+                if let Some(n) = a["id"].as_str().and_then(account_number).filter(|n| n!=&acc) {
+                    others.extend(account_apps(&sp,&n).unwrap_or_default());
+                }
+            }
+            others.retain(|n|!known.contains(n));
+        }
+        if filter {
+            if let Some(packages) = fs::read(Path::new(&sp).join("appcache/packageinfo.vdf")).ok().and_then(|b|read_packages(&b).ok()) {
+                let mut valid = HashSet::new();
+                for (id,apps,old) in packages {
+                    if id==0 {continue;}
+                    if old {expired.extend(apps);} else {valid.extend(apps);}
+                }
+                expired.retain(|i| !valid.contains(i));
+            }
+        }
+        json!({"accounts":list,"times":times,"known":known,"others":others,"expired":expired,"owned":owned})
+    }).await.map_err(|e|e.to_string())
+}
+
+#[test]
+fn profile_ids_and_expiration_are_conservative() {
+    assert_eq!(account_number("76561197960265729").as_deref(),Some("1"));
+    assert_eq!(account_number("../1"),None);
+    assert_eq!(account_number("99999999999999999"),None);
+    assert!(!expired(&json!({"billingtype":2,"extended":{"subscriptionappid":1}}),100));
+    assert!(!expired(&json!({"extended":{"ExpiryTime":101}}),100));
+    assert!(expired(&json!({"extended":{"expirytime":"99"}}),100));
 }

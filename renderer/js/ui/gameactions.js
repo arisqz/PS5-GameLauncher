@@ -4,7 +4,7 @@
 // Launching games and the per-game options ("…") menu.
 
 import { h, sleep, fmtBytes } from '../util.js';
-import { api, on, emit, artUrl, state, findGame, pushNotification, downloadFor, isInstalled } from '../state.js';
+import { refreshRunning, getCollections, createCollection, toggleGameInCollection, deleteCollection, renameCollection, api, on, emit, artUrl, state, findGame, pushNotification, downloadFor, isInstalled } from '../state.js';
 import { sfx } from '../sound.js';
 import { optionsMenu, confirmDialog, textDialog, matchDialog, themeTrackDialog } from './dialogs.js';
 import { mountOverlay } from './overlay.js';
@@ -345,17 +345,25 @@ function arriveUnder(app, wait) {
   Promise.resolve(wait).then(go, go);
 }
 
+const closing = new Set();
 /** Close a running game (asks first). Resolves true once it has closed. */
 export async function closeRunningGame(game, { ask = true } = {}) {
-  if (!game) return false;
+  if (!game || closing.has(game.id)) return false;
   if (ask) {
     const ok = await confirmDialog({ title: t('Close {name}?', { name: game.name }), message: 'You’ll lose any unsaved progress.', confirmLabel: 'Close Game', danger: true });
     if (!ok) return false;
   }
+  if (closing.has(game.id)) return false;
+  closing.add(game.id);
   try {
-    await api.closeGame(game.id);
-  } catch {}
-  return !state.running.has(game.id) || !(await api.gamesRunning()).some((r) => r.id === game.id);
+    const delayed = setTimeout(() => pushNotification({title:game.name,body:t('Closing game…'),icon:'gamepad'}), 1500);
+    try { await api.closeGame(game.id); }
+    finally { clearTimeout(delayed); }
+    await refreshRunning();
+    return !state.running.has(game.id);
+  } catch {
+    return false;
+  } finally { closing.delete(game.id); }
 }
 
 /**
@@ -391,7 +399,7 @@ function watchGameShown(id) {
  * Game button…): the launch screen fades in out of it.
  */
 export async function launchGame(game, { from = null } = {}) {
-  if (!game || launching || continuing) return;
+  if (!game || launching || continuing || closing.size) return;
   // Owned on Steam but not on this PC: download it instead.
   if (!isInstalled(game)) return startInstall(game);
   if (state.running.has(game.id)) return continueGame(game, { from });
@@ -593,6 +601,7 @@ async function gameOptionsMenu(game, anchor, { extra = [] } = {}) {
     dl && (dl.status === 'available' || dl.status === 'error' || dl.status === 'paused')
       ? { label: dl.status === 'paused' ? 'Resume Update' : 'Update', icon: 'download', run: () => startUpdate(findGame(id) || game) }
       : null,
+    { label: 'Add to Collection', icon: 'folder', submenu: true, run: () => pickGameCollection(game, anchor) },
     {
       label: game.favorite ? 'Remove from Favorites' : 'Add to Favorites',
       icon: game.favorite ? 'starFill' : 'star',
@@ -701,6 +710,7 @@ function notInstalledOptions(game, anchor, dl) {
     anchor,
     items: [
       dl ? null : { label: 'Download', icon: 'download', run: () => startInstall(findGame(id) || game) },
+      { label: 'Add to Collection', icon: 'folder', submenu: true, run: () => pickGameCollection(game, anchor) },
       {
         label: game.favorite ? 'Remove from Favorites' : 'Add to Favorites',
         icon: game.favorite ? 'starFill' : 'star',
@@ -783,6 +793,57 @@ async function manageGame(game, anchor) {
       },
     ].filter(Boolean),
   });
+}
+
+// Adapted from ByTiku’s v2.1.0 fork (issue #52).
+async function pickGameCollection(game, anchor) {
+  const cols = getCollections();
+  const choice = await optionsMenu({
+    title: 'Add to Collection',
+    anchor,
+    items: [
+      ...cols.map((c) => ({
+        value: c.id,
+        label: c.name,
+        checked: Array.isArray(c.gameIds) && c.gameIds.includes(game.id),
+      })),
+      cols.length ? { section: true } : null,
+      { value: '__new__', label: 'Create Collection…', icon: 'plus' },
+      cols.length ? { value: '__manage__', label: 'Manage Collections…', icon: 'sliders' } : null,
+    ].filter(Boolean),
+  });
+  if (!choice) return;
+  if (choice.value === '__manage__') {
+    const pick = await optionsMenu({ title: 'Manage Collections', anchor, items: cols.map((c) => ({ value: c.id, label: c.name })) });
+    if (!pick) return;
+    const col = cols.find((c) => c.id === pick.value);
+    if (!col) return;
+    const act = await optionsMenu({
+      title: col.name,
+      anchor,
+      items: [
+        { value: 'rename', label: 'Rename Collection', icon: 'edit' },
+        { value: 'delete', label: 'Delete Collection', icon: 'trash', danger: true },
+      ],
+    });
+    if (act && act.value === 'rename') {
+      const nm = await textDialog({ title: 'Rename Collection', value: col.name, capitalize: true });
+      if (nm && nm.trim()) renameCollection(col.id, nm);
+    } else if (act && act.value === 'delete') {
+      const ok = await optionsMenu({ title: t('Delete {name}?', { name: col.name }), anchor, items: [{ value: 'yes', label: 'Delete', icon: 'trash', danger: true }, { value: 'no', label: 'Cancel' }] });
+      if (ok && ok.value === 'yes') deleteCollection(col.id);
+    }
+    return;
+  }
+  if (choice.value === '__new__') {
+    const name = await textDialog({ title: 'Create Collection', placeholder: t('Collection name'), capitalize: true });
+    if (name && name.trim()) {
+      const col = createCollection(name);
+      if (col) toggleGameInCollection(col.id, game.id);
+    }
+    return;
+  }
+  toggleGameInCollection(choice.value, game.id);
 }
 
 export function isRunning(game) {

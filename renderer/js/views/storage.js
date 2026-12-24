@@ -209,6 +209,7 @@ export function openGamesAndApps(letter, { from = null } = {}) {
   const picked = new Set();
   let zone = 'list';
   let busy = false;
+  let progress = "";
   let done = false;
 
   const title = h('div', { class: 'sel-title ga-title', text: t('Games and Apps') });
@@ -221,10 +222,11 @@ export function openGamesAndApps(letter, { from = null } = {}) {
   const btnDefs = [
     { label: 'Select All', run: () => setAll(true), disabled: () => !games.some(canDelete) },
     { label: 'Deselect All', run: () => setAll(false), disabled: () => !picked.size },
+    { label:'Move to Another Drive…', run:moveSelected, disabled:() => busy || !picked.size || !games.filter(g => picked.has(g.id)).every(movable) },
     { label: 'Delete', run: () => remove(), disabled: () => !picked.size || busy },
   ];
   const btns = btnDefs.map((b, i) => {
-    const el = h('button', { class: `ga-btn fx${i === 2 ? ' ga-delete' : ''}`, text: t(b.label) });
+    const el = h('button', { class: `ga-btn fx${i === 3 ? ' ga-delete' : ''}`, text: t(b.label) });
     el.addEventListener('mouseenter', () => mouseActive() && !el.classList.contains('disabled') && focus('side', i));
     el.addEventListener('click', () => {
       focus('side', i);
@@ -236,7 +238,7 @@ export function openGamesAndApps(letter, { from = null } = {}) {
   const meterBar = h('div', { class: 'ga-meter-bar', html: '<i></i><b></b>' });
   const meterFree = h('div', { class: 'ga-meter-free' });
   const selected = h('div', { class: 'ga-selected' });
-  const side = h('div', { class: 'ga-side' }, btns[0], btns[1], h('div', { class: 'ga-meter' }, meterName, meterBar, meterFree), selected, btns[2]);
+  const side = h('div', { class: 'ga-side' }, btns[0], btns[1], h('div', { class: 'ga-meter' }, meterName, meterBar, meterFree), selected, btns[2], btns[3]);
   const hints = h('div', { class: 'gal-hints ga-hints' });
   renderHints(hints, [
     ['l1', 'Drive'],
@@ -349,7 +351,7 @@ export function openGamesAndApps(letter, { from = null } = {}) {
       meterBar.querySelector('b').style.left = `${d.total ? ((used - Math.min(sel, used)) / d.total) * 100 : 0}%`;
       meterFree.textContent = t('Available: {size}', { size: fmtSize(d.free) });
     }
-    selected.textContent = busy ? t('Deleting…') : t('Selected: {size}', { size: fmtSize(sel) });
+    selected.textContent = busy ? progress || t('Deleting…') : t('Selected: {size}', { size: fmtSize(sel) });
     btns.forEach((el, i) => el.classList.toggle('disabled', !!btnDefs[i].disabled()));
     if (zone === 'side' && btns[btnNav.index].classList.contains('disabled')) {
       const ok = btns.findIndex((el) => !el.classList.contains('disabled'));
@@ -420,6 +422,7 @@ export function openGamesAndApps(letter, { from = null } = {}) {
   }
 
   function toggle(i) {
+    if (busy) return;
     const g = games[i];
     if (!g) return;
     if (!canDelete(g)) return sfx.bump();
@@ -430,16 +433,57 @@ export function openGamesAndApps(letter, { from = null } = {}) {
   }
 
   function setAll(on) {
+    if (busy) return;
     if (on) games.filter(canDelete).forEach((g) => picked.add(g.id));
     else picked.clear();
     paint();
   }
 
   function press() {
+    if (busy) return;
     const b = btnDefs[btnNav.index];
     if (!b || btns[btnNav.index].classList.contains('disabled')) return sfx.bump();
     sfx.select();
     b.run();
+  }
+
+  function movable(g) {
+    return canDelete(g) && !!g.root && ['manual', 'folder'].includes(findGame(g.id)?.source);
+  }
+
+  async function moveSelected() {
+    const queue = games.filter(g => picked.has(g.id));
+    if (busy || !queue.length || !queue.every(movable)) return;
+    const targets = state.storage.drives.filter(d => /^[a-z]:[\\/]$/i.test(d.root) && d.letter !== drive);
+    if (!targets.length) return pushNotification({title:'No other drives available.',icon:'storage'});
+    const minimum = queue.reduce((total, g) => total + (g.size || 0), 0);
+    const target = await optionsMenu({title:'Choose destination drive',items:targets.map(d => ({
+      value:d.root,label:d.root + ' ' + (d.label || ''), disabled:d.free != null && minimum > d.free,
+      hint:fmtSize(d.free) + ' free',icon:'storage'
+    }))});
+    if (!target || busy) return;
+    const names = queue.map(g => g.name).slice(0,5).join(', ') + (queue.length > 5 ? '…' : '');
+    if (!await confirmDialog({title:'Move ' + queue.length + ' to ' + target.value + 'Games?',
+      message:names + '\n\nAll files in these folders will move. Keep the launcher open. If a move fails, the remaining games stay in place.',
+      confirmLabel:'Move',danger:true})) return;
+    busy = true;
+    let count = 0;
+    try {
+      for (const g of queue) {
+        progress = 'Moving ' + (count + 1) + ' / ' + queue.length;
+        paint();
+        await api.moveGameDrive(g.id, target.value, g.root);
+        count++;
+        picked.delete(g.id);
+      }
+      pushNotification({title:'Move complete',body:names,icon:'storage'});
+    } catch (e) {
+      pushNotification({error:true,title:'Moved ' + count + ' of ' + queue.length,body:queue[count].name + ' · ' + String(e)});
+    } finally {
+      progress = '';
+      busy = false;
+      if (!done) build();
+    }
   }
 
   async function remove() {
@@ -478,6 +522,7 @@ export function openGamesAndApps(letter, { from = null } = {}) {
   document.body.classList.add('ga-open');
 
   const ctl = mountOverlay(root, (action) => {
+    if (busy && progress) return true;
     if (action === 'back') {
       sfx.back();
       close();

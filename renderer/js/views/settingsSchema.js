@@ -11,6 +11,10 @@ import { ytdlp, loadYtdlp } from '../thememusic.js';
 import { epicItems, loadEpic } from '../epic.js';
 import { xboxItems, loadXbox } from '../xbox.js';
 import { AVATARS } from '../ui/avatar.js';
+import { designRows } from './designPicker.js';
+import { networkCategory } from './network.js';
+import { profileRows } from './profileSettings.js';
+import { checkGuide, guideRows } from './guideButton.js';
 import { guideCategory } from './guide.js';
 import { openSoundStore } from './soundstore.js';
 import { withBuiltinPacks } from '../sound.js';
@@ -59,6 +63,58 @@ import {
 import { party, loadDiscord, discordSetup, discordConnect, discordDisconnect, discordForget, statusText } from '../discord.js';
 import { steam, loadFriends, setFriendsKey, forgetFriendsKey } from '../steamfriends.js';
 import { t } from '../i18n.js';
+
+async function saveStartup(key, value) {
+  const previous = state.settings[key];
+  try {
+    await setSetting(key, value);
+  } catch (error) {
+    if (state.settings[key] === value) {
+      state.settings = { ...state.settings, [key]: previous };
+      emit('settings', key);
+    }
+    await infoDialog({ title: 'Couldn’t change startup settings', html: escapeHtml(String(error?.message || error)) });
+  }
+}
+
+async function gamingHomeMenu(anchor) {
+  let mode;
+  try {
+    mode = await api.gamingHome();
+  } catch (error) {
+    return infoDialog({ title: 'Xbox Mode', html: escapeHtml(String(error?.message || error)) });
+  }
+  const enabled = !!state.settings.xboxModeStartup;
+  const title = mode.active ? 'Xbox Mode · Active' : mode.supported ? 'Xbox Mode' : 'Xbox Mode · Unavailable';
+  const choice = await optionsMenu({
+    anchor, title, wide: true,
+    items: [
+      { id: 'toggle', label: enabled ? 'Stop Opening in Xbox Mode' : 'Open in Xbox Mode', disabled: !enabled && !mode.supported },
+      { id: 'windows', label: 'Xbox Mode Settings' },
+      { id: 'startup', label: 'Windows Startup Apps' },
+      { id: 'help', label: 'How It Works' },
+    ],
+  });
+  if (!choice) return;
+  if (choice.id === 'toggle') {
+    if (!enabled && !await confirmDialog({
+      title: 'Open in Xbox Mode?',
+      message: 'At sign-in, the launcher will wait in the background. When you enter Xbox Mode, it opens full screen. This leaves your Windows Home app unchanged.',
+      confirmLabel: 'Enable',
+    })) return;
+    return saveStartup('xboxModeStartup', !enabled);
+  }
+  if (choice.id === 'windows') return api.openExternal('ms-settings:gaming-fullscreen');
+  if (choice.id === 'startup') return api.openExternal('ms-settings:startupapps');
+  const steps = [
+    !mode.supported && 'Windows currently reports that Xbox Mode is unavailable. Check Windows Update and Xbox Mode settings.',
+    'In Windows Settings, go to Gaming → Xbox mode. Turn on Enable Xbox mode or, if you see Choose home app, keep a Home app selected.',
+    'Press Win + F11 to enter Xbox Mode. The launcher opens full screen unless a game is already running.',
+    'On handhelds, choose Start at log in for PS5 Game Launcher in Windows Startup Apps.',
+    'Leave Start with Windows off to open only in Xbox Mode. Quitting the launcher stops listening until you open it or sign in again.',
+  ];
+  await infoDialog({ title, html: steps.filter(Boolean).map(s => '<p>' + escapeHtml(t(s)) + '</p>').join('') });
+}
 
 const onOff = (key, label, desc) => ({ type: 'toggle', key, label, desc });
 
@@ -967,6 +1023,7 @@ export function buildSchema(router) {
   };
   const cats = [
     guideCategory(router),
+    networkCategory,
     notificationsCategory(),
     {
       id: 'library',
@@ -1118,6 +1175,16 @@ export function buildSchema(router) {
               key: 'homeCount',
               label: 'Games on Home',
               options: [6, 8, 10, 12, 15, 20, 30].map((n) => ({ value: n, label: String(n) })),
+            },
+            {
+              type: 'choice',
+              key: 'homeGameTitle',
+              label: 'Game Title',
+              options: [
+                { value: 'full', label: 'Title and Store Badge' },
+                { value: 'title', label: 'Title Only' },
+                { value: 'off', label: 'Off' },
+              ],
             },
             {
               type: 'choice',
@@ -1353,6 +1420,7 @@ export function buildSchema(router) {
           },
         },
         layoutSection(passthroughToggle, () => passthroughItems()[0]),
+        { label: 'Guide Button', items: guideRows, onEnter: checkGuide },
         { label: 'DualSense', items: dualsenseItems, onEnter: () => refreshDualsense() },
         {
           label: 'Shortcuts',
@@ -1410,10 +1478,10 @@ export function buildSchema(router) {
               label: 'Design',
               icon: 'sparkle',
               options: APPEARANCES.map((a) => ({ value: a.value, label: a.label })),
-              desc: 'Pick a design from your favourite generation of PlayStation, as in the PS5’s 30th Anniversary update. It changes the background light and the colours, and the art on Home and the quick menu. Sound effects stay as set in Sound › Sound Effects.',
+              desc: 'Choose a PlayStation design or select Custom to change the background, light rays and particle colours.',
             },
             // With a design picked: what else it may change.
-            ...(appearance() === 'ps5'
+            ...(appearance() === 'custom' ? designRows() : appearance() === 'ps5'
               ? []
               : [
                   onOff('designFocus', 'Design Colours on Focus and Menus', 'Also colour the focus, its glint, and menus such as a game’s Options in the design’s colours. The PS5 keeps these as in its own design.'),
@@ -1424,7 +1492,13 @@ export function buildSchema(router) {
         {
           label: 'Startup',
           items: () => [
-            onOff('launchAtStartup', 'Start with Windows', 'Start the launcher when you sign in to Windows.'),
+            { ...onOff('launchAtStartup', 'Start with Windows', 'Open the launcher every time you sign in to Windows.'), get: () => !!state.settings.launchAtStartup, set: v => saveStartup('launchAtStartup', v) },
+            api.gamingHome && {
+              type: 'action', icon: 'gamepad', label: 'Xbox Full Screen Experience',
+              value: state.settings.xboxModeStartup ? 'On' : 'Off',
+              desc: 'Open the launcher full screen when you enter Windows 11 Xbox Mode. This leaves your Windows Home app unchanged.',
+              run: gamingHomeMenu,
+            },
             onOff('coldBoot', 'Cold Boot Animation', 'When Windows starts the launcher, play the PS5’s start-up: its particles and light, then “Press the PS button on your controller.” Opening the launcher yourself goes straight in.'),
             onOff('welcomeScreen', 'Show Welcome Screen', 'Choose a user each time the launcher starts.'),
             { type: 'action', icon: 'restart', label: 'Run Setup Again', run: async () => (await import('./setup.js')).runSetup() },
@@ -1483,6 +1557,7 @@ export function buildSchema(router) {
           label: 'Profile',
           items: () => [
             { type: 'text', key: 'profileName', label: 'Profile Name' },
+            ...profileRows(),
             {
               type: 'choice',
               key: 'avatar',
@@ -1594,7 +1669,7 @@ export function buildSchema(router) {
   // Video, Accessories, Saved Data and Game/App Settings, Notifications,
   // Captures and Broadcasts). The launcher's own go where they fit: Bluetooth
   // with Accessories, Library and Home Screen in the games' place, About last.
-  const order = ['guide', 'users', 'system', 'storage', 'sound', 'screen', 'accessories', 'bluetooth', 'library', 'home', 'notifications', 'captures', 'about'];
+  const order = ['guide', 'network', 'users', 'system', 'storage', 'sound', 'screen', 'accessories', 'bluetooth', 'library', 'home', 'notifications', 'captures', 'about'];
   return order.map((id) => cats.find((c) => c.id === id)).filter(Boolean);
 }
 

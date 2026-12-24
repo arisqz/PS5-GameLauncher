@@ -51,6 +51,7 @@ const DEFAULT_SETTINGS = {
   // Home
   homeCount: 12,
   homeSort: 'recent',
+  homeGameTitle: 'full',
   showStore: true,
   background: 'animated',
   heroMotion: true,
@@ -100,6 +101,7 @@ const DEFAULT_SETTINGS = {
   // System › Appearance: ps5, or a PS5 30th Anniversary design: ps1 | ps2 | ps3 | ps4
   // (the background light, the colours, and the art made by scripts/ps5-themes.js)
   appearance: 'ps5',
+  designColors: [],
   // With a design: also colour the focus ring, its glint and the menus (the
   // PS5 keeps those as in its own design), and show its band across Home.
   designFocus: false,

@@ -209,10 +209,7 @@ fn on_win_event(kind: winapi::WinEvent, hwnd: isize) {
 fn on_blur(app: &AppHandle) {
     crate::debug::note("focus", serde_json::json!({ "focused": false }));
     watch_occlusion(app);
-    {
-        let app = app.clone();
-        tauri::async_runtime::spawn(async move { controller::update_passthrough_mute(&app) });
-    }
+    controller::update_passthrough_mute(app);
     push_state(app);
     schedule_pause(app);
     update_sleep(app);
@@ -677,6 +674,24 @@ pub async fn launch(app: &AppHandle, id: &str) -> Result<Value, String> {
     if crate::storage::moving(app, id) {
         return Err("Wait for this game to finish moving.".into());
     }
+    if let Some(emu) = g["emu"].as_str().filter(|_| g["source"] == "emulator") {
+        let exe = g["launch"]["target"].as_str().unwrap_or("").to_string();
+        let path = g["path"].as_str().unwrap_or("").to_string();
+        let check_boot = matches!(emu, "kyty" | "shadps4" | "vita3k");
+        let problem = tauri::async_runtime::spawn_blocking(move || {
+            if !std::path::Path::new(&exe).is_file() {
+                Some(("INVALID_EXECUTABLE_PATH", "The emulator is missing. Choose its program again in Settings › Library › Emulators."))
+            } else if !std::path::Path::new(&path).exists() {
+                Some(("GAME_NOT_FOUND", "The game has moved or its drive is unavailable. Check your game folders and scan again."))
+            } else if check_boot && !std::path::Path::new(&path).join("eboot.bin").is_file() {
+                Some(("INVALID_GAME_STRUCTURE", "This installation is missing eboot.bin. Check the game folder and scan again."))
+            } else { None }
+        }).await.map_err(|e| e.to_string())?;
+        if let Some((code, message)) = problem {
+            crate::debug::note("emulatorLaunch", json!({"emulator":emu, "stage":"validation", "error":code}));
+            return Err(message.into());
+        }
+    }
     l.monitor.note_launch(id);
     controller::note_launching(app, id);
     controller::apply_emulation(app);
@@ -696,6 +711,12 @@ pub async fn launch(app: &AppHandle, id: &str) -> Result<Value, String> {
     if g["source"] == "emulator" && g["emu"].is_string() {
         let note = match controller::prepare_emu_launch(app, &g).await {
             Ok(n) => n,
+            Err(e) if g["emu"] == "kyty" => {
+                l.monitor.forget_launch(id);
+                controller::clear_launching(app, id);
+                crate::debug::note("emulatorLaunch", json!({"emulator":"kyty","stage":"script","ok":false}));
+                return Err(format!("Couldn't prepare the Kyty launch script: {e}"));
+            }
             Err(e) => {
                 eprintln!("[emu launch] {e}");
                 Some(e)
@@ -716,7 +737,11 @@ pub async fn launch(app: &AppHandle, id: &str) -> Result<Value, String> {
     let prefer_direct = truthy(&setting(app, "preferDirect"));
     // Play time, "running" state and returning to the launcher are handled by
     // the game monitor, which also sees games started through Steam / Epic.
-    let result = match crate::launcher::launch_game(app, &l.system, &g, prefer_direct).await {
+    let handoff = crate::launcher::launch_game(app, &l.system, &g, prefer_direct).await;
+    if crate::debug::on() && g["source"] == "emulator" {
+        crate::debug::note("emulatorLaunch", json!({"emulator":g["emu"], "stage":"handoff", "ok":handoff.is_ok()}));
+    }
+    let result = match handoff {
         Ok(v) => v,
         Err(e) => {
             l.monitor.forget_launch(id);

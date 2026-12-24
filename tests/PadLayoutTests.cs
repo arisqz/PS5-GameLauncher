@@ -148,6 +148,20 @@ namespace PS5GameLauncher
             var bt = new byte[78];
             bt[0] = 0x31;
             Array.Copy(usb, 1, bt, 2, 63);
+            var shortBt = new byte[78];
+            shortBt[0] = 1;
+            shortBt[1] = shortBt[2] = shortBt[3] = shortBt[4] = 128;
+            shortBt[5] = 0x28; shortBt[7] = 1; shortBt[8] = 255;
+            var shortFrame = (byte[])Call("State", shortBt, shortBt.Length, true);
+            var shortRaw = (byte[])Call("RawReport", shortBt, shortBt.Length, true);
+            Check(shortFrame[4] == 32 && shortFrame[6] == 0 && shortFrame[9] == 255, "padded Bluetooth report before calibration");
+            Check(shortRaw[8] == 0x28 && shortRaw[10] == 0 && shortRaw[5] == 255, "short Bluetooth report reserves PS");
+            foreach (var name in new[] { "IdleDualSense", "IdleDS4" })
+            {
+                var idle = typeof(Passthrough).GetField(name, BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+                foreach (var field in idle.GetType().GetFields(BindingFlags.Instance | BindingFlags.Public))
+                    Check(Convert.ToInt32(field.GetValue(idle)) == (field.Name == "AccelZ" ? -8192 : 0), "muted state " + field.Name);
+            }
             foreach (var report in new[] { usb, bt })
             {
                 var frame = (byte[])Call("State", report, report.Length, report == bt);

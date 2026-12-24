@@ -35,6 +35,8 @@ export const EMULATORS = [
   { id: 'rpcs3', name: 'RPCS3', console: 'PlayStation 3', badge: 'PS3', tone: 'ps3', logo: 'media/emulators/rpcs3.svg', fullLogo: true, family: 'PlayStation', players: 4, url: 'https://rpcs3.net/', formats: 'Game folders (PS3_GAME, or installed with USRDIR) and games installed in RPCS3' },
   { id: 'shadps4', name: 'shadPS4', console: 'PlayStation 4', badge: 'PS4', tone: 'ps4', logo: 'media/emulators/shadps4.png', fullLogo: true, family: 'PlayStation', players: 0, url: 'https://shadps4.net/', formats: 'Game folders (eboot.bin with sce_sys\\param.sfo)' },
   { id: 'kyty', name: 'Kyty', console: 'PlayStation 5', badge: 'PS5', tone: 'ps5', logo: 'media/emulators/kyty.svg', fullLogo: true, family: 'PlayStation', players: 0, url: 'https://github.com/InoriRus/Kyty', formats: 'Game folders (eboot.bin with sce_sys\\param.sfo)' },
+  { id: 'vita3k', name: 'Vita3K', console: 'PlayStation Vita', badge: 'VITA', tone: 'ps3', family: 'PlayStation', players: 0, url: 'https://vita3k.org/', formats: 'Installed games in ux0/app', note: 'Choose Vita3K.exe. Install games in Vita3K first. If your games are missing, add the ux0/app folder from your Vita3K data directory.' },
+  { id: 'azahar', name: 'Azahar', console: 'Nintendo 3DS', badge: '3DS', tone: 'wiiu', family: 'Nintendo', players: 0, url: 'https://azahar-emu.org/', formats: '.cci, .cxi, .3dsx, .3ds, .zcci, .bcci, .z3dsx', note: 'Choose azahar.exe. The launcher scans your Azahar game folders. You can also add a folder of 3DS games here.' },
   { id: 'dolphin', name: 'Dolphin', console: 'GameCube and Wii', badge: 'GC · Wii', tone: 'gc', logo: 'media/emulators/dolphin.svg', family: 'Nintendo', players: 4, url: 'https://dolphin-emu.org/', formats: '.iso, .rvz, .wbfs, .ciso, .gcz, .wia, .gcm, .dol, .elf, .wad' },
   { id: 'cemu', name: 'Cemu', console: 'Wii U', badge: 'Wii U', tone: 'wiiu', logo: 'media/emulators/cemu.svg', fullLogo: true, family: 'Nintendo', players: 0, url: 'https://cemu.info/', formats: '.wua, .wud, .wux, .rpx, game folders (code, content, meta) and games installed in Cemu' },
   {
@@ -804,6 +806,10 @@ export function openEmulatorPage(id, { from = null } = {}) {
     const info = infoOf(id);
     const list = GRAPHICS[id] || [];
     if (!info) return [{ type: 'note', label: t('Set up {name} first (Overview).', { name: e.yuzu ? e.console : e.name }) }];
+    if (!list.length && !e.yuzu) return [
+      { type: 'note', label: t('Change graphics settings in {name}.', { name: e.name }) },
+      { type: 'action', icon: 'external', label: t('Open {name}', { name: e.name }), run: () => openOwn() },
+    ];
     if (values === null) {
       loadValues();
       return [{ type: 'info', label: 'Graphics', value: 'Checking…' }];
@@ -898,6 +904,8 @@ export function openEmulatorPage(id, { from = null } = {}) {
     if (!e.players) {
       const how = {
         shadps4: 'shadPS4 uses the first controller (with controller passthrough, the launcher’s virtual one). Its buttons are set in shadPS4’s own window (Settings › Controller).',
+        vita3k: 'Set up your controller in Vita3K.',
+        azahar: 'Set up your controller in Azahar.',
         kyty: 'Kyty uses the first controller it finds.',
         cemu: 'Cemu’s controllers are set in its own window (Options › Input Settings): pick the Wii U GamePad or Pro Controller and a controller for each player there.',
       }[id];
@@ -1167,6 +1175,8 @@ const EXE_HINT = {
   kyty: 'fc_script.exe',
   dolphin: 'Dolphin.exe',
   cemu: 'Cemu.exe',
+  vita3k: 'Vita3K.exe',
+  azahar: 'azahar.exe',
 };
 
 /** Same value, as the emulator writes it ("2" vs "2.000000", "True" vs "true"). */

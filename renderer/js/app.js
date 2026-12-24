@@ -152,6 +152,8 @@ const INTRO = 2;
 
 // Another app is playing media (Spotify, a video…): the menu and theme music wait.
 let otherMedia = false;
+let trailerAudio = false;
+on('trailer-audio', playing => { trailerAudio = playing; updateAmbient(); });
 let mediaTimer = null;
 
 async function startBootMusic(scene = 'boot') {
@@ -190,8 +192,8 @@ function updateAmbient() {
   const own = bootMusic && !ambientReady && ps5BootMusic();
   const want = focused && (!!s.ambient || own);
   // A game's theme music plays instead of the menu music (see thememusic.js), on Home only.
-  setAmbient(want && !otherMedia && !themeActive(), (s.ambientVolume ?? 35) / 100);
-  setThemeConditions({ ready: ambientReady, otherMedia });
+  setAmbient(want && !trailerAudio && !otherMedia && !themeActive(), (s.ambientVolume ?? 35) / 100);
+  setThemeConditions({ ready: ambientReady, otherMedia: otherMedia || trailerAudio });
   // Watch Windows media sessions only while either music would play.
   const watch = focused && (!!s.ambient || own || s.themeMusic === true);
   if (watch && !mediaTimer) {
@@ -440,7 +442,25 @@ async function main() {
   const setPadFallback = (on) => {
     if (padFallback === on) return;
     padFallback = on;
-    api.padFallback(on).catch(() => {});
+    api.padFallback(on).catch((err) => {
+      if (on !== padFallback || state.passthrough?.enabled) return;
+      if (on) {
+        padFallback = false;
+        setGamepadProbe(null);
+        setGamepadPolling(true);
+      }
+      pushNotification({ error: true, title: t('Controller input'), icon: 'gamepad', kind: 'controller',
+        body: t("Couldn't update controller input mode: {reason}", { reason: String(err?.message || err) }) });
+    });
+  };
+  const useNativePadFallback = () => {
+    useGamepadApi();
+    setGamepadPolling(false);
+    setPadFallback(true);
+    setGamepadProbe(() => {
+      setPadFallback(false);
+      setGamepadPolling(true);
+    });
   };
 
   // Controller passthrough: the browser would only see the (muted) virtual
@@ -456,19 +476,14 @@ async function main() {
       setPadFallback(false);
     } else if (was) {
       // Keep using the helper until the browser delivers a press itself.
-      useGamepadApi();
-      setPadFallback(true);
-      setGamepadProbe(() => {
-        setPadFallback(false);
-        setGamepadPolling(true);
-      });
+      useNativePadFallback();
     } else if (!padFallback) {
-      // Passthrough is off, or it couldn't start: the launcher reads controllers itself.
-      // (Right after startup it isn't on yet either; then it is about to start.)
+      // Passthrough is off, or it couldn't start: use the helper until the
+      // browser confirms it can read a controller (Bluetooth can lag behind USB).
       const starting = state.settings.controllerPassthrough && st && !st.error && !['missing', 'nodriver', 'error', 'denied'].includes(st.viiper) && !['missing', 'denied', 'error'].includes(st.hidhide);
       passthroughStarting = starting;
-      if (!starting) useGamepadApi();
-      setGamepadPolling(true);
+      if (!starting) useNativePadFallback();
+      else setGamepadPolling(true);
     }
     emit('passthrough');
   };
@@ -522,7 +537,11 @@ async function main() {
     if (!g || e.shortLived) return;
     pushNotification({ title: g.name, body: e.minutes ? t(e.minutes === 1 ? 'You played for 1 minute.' : 'You played for {n} minutes.', { n: e.minutes }) : 'Session ended.', icon: 'gamepad', kind: 'game', gameId: g.id });
   });
-  on('gamepad', (e) => controllerNotice(e));
+  on('gamepad', (e) => {
+    controllerNotice(e);
+    if (!e.connected && !padFallback && !passthroughStarting && !state.passthrough?.enabled &&
+        !Array.from(navigator.getGamepads?.() || []).some(p => p?.connected)) useNativePadFallback();
+  });
 
   setupDragDrop();
   window.__app = { router, state };
@@ -539,7 +558,7 @@ async function main() {
   // The first-time setup comes first (and again after its language step reloads the window).
   const resumeSetup = reopen && typeof reopen.setup === 'number' ? reopen.setup : null;
   const needSetup = resumeSetup !== null || !state.settings.setupDone;
-  const welcome = state.settings.welcomeScreen !== false && !reopen && !needSetup;
+  const welcome = !needSetup && (!!state.settings.profilePasscodeHash || (state.settings.welcomeScreen !== false && !reopen));
   // The PS5's cold boot: when Windows started the launcher (the Run key's
   // --autostart), not when it's opened by hand; and once when this intro is
   // new to the install (INTRO): a new install's first start, where it leads

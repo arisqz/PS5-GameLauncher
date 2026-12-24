@@ -104,6 +104,13 @@ const MAP = {
   palette: 'appearance',
   globe: 'language',
   wifi: 'network',
+  ethernet: 'ethernet',
+  wifiFull: 'wifi',
+  wifiMid: 'wifi_mid',
+  wifiLow: 'wifi_low',
+  wifiWeak: 'wifi_lowest',
+  wifiOffline: 'wifi_disconnected_status',
+  networkLock: 'lock',
   // Media and captures
   play: 'control_play',
   playSolid: 'control_play',

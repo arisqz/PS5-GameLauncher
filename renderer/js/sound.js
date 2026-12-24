@@ -43,12 +43,23 @@ function newContext() {
   return c;
 }
 function makeContext() {
-  if (graphRate) return new AudioContext({ sampleRate: graphRate });
+  if (graphRate) {
+    try {
+      return new AudioContext({ sampleRate: graphRate });
+    } catch {
+      graphRate = 0;
+    }
+  }
   const c = new AudioContext();
   if (c.sampleRate <= 48000) return c;
   graphRate = Math.max(48000, c.sampleRate / 2);
   c.close().catch(() => {});
-  return new AudioContext({ sampleRate: graphRate });
+  try {
+    return new AudioContext({ sampleRate: graphRate });
+  } catch {
+    graphRate = 0;
+    return new AudioContext();
+  }
 }
 
 function ensure() {
@@ -61,7 +72,7 @@ function ensure() {
     sfxBus.gain.value = volume;
     sfxBus.connect(master);
   }
-  if (ctx.state === 'suspended') ctx.resume();
+  if (ctx.state === 'suspended') ctx.resume().catch(() => {});
   return ctx;
 }
 

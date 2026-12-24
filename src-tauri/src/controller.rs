@@ -28,7 +28,7 @@ pub struct ControllerState {
     /// controller through the helper meanwhile.
     pub starting: AtomicBool,
     want: Mutex<Option<bool>>,
-    last_mute: Mutex<Option<bool>>,
+    last_mute: tokio::sync::Mutex<Option<bool>>,
     applied_emulation: Mutex<Option<Value>>,
     launching_pad: Mutex<Option<(String, i64)>>,
     last_guide: AtomicI64,
@@ -374,7 +374,7 @@ pub fn start_passthrough(app: &AppHandle) {
     if truthy(&setting(app, "controllerPassthrough")) {
         l.controller.starting.store(true, Ordering::SeqCst);
         let sys = l.system.clone();
-        tauri::async_runtime::spawn(async move { sys.keep_pad_forward(true).await });
+        tauri::async_runtime::spawn(async move { if let Err(e) = sys.keep_pad_forward(true).await { eprintln!("[controller] {e}"); } });
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -398,7 +398,7 @@ pub async fn apply_passthrough(app: &AppHandle, force: bool) -> Value {
     }
     let rate = |k: &str| crate::util::num(&setting(app, k)) as i64;
     let config = pad_config(app);
-    let args = json!({ "value": want, "mode": config["mode"], "layouts": config["layouts"], "rateUsb": rate("padRateUsb"), "rateBt": rate("padRateBt"), "gain": vibration_gain(app) });
+    let args = json!({ "value": want, "muted": overlay::visible(app) || main_active(app), "mode": config["mode"], "layouts": config["layouts"], "rateUsb": rate("padRateUsb"), "rateBt": rate("padRateBt"), "gain": vibration_gain(app) });
     *l.controller.applied_emulation.lock().unwrap() = Some(config);
     *l.system.passthrough_args.lock().unwrap() = want.then(|| args.clone());
     let mut st = l.system.request("passthrough", args, 15000).await.unwrap_or_else(|e| json!({ "enabled": false, "error": e }));
@@ -412,31 +412,58 @@ pub async fn apply_passthrough(app: &AppHandle, force: bool) -> Value {
     if enabled { apply_emulation(app); }
     *l.controller.state.lock().unwrap() = st.clone();
     l.controller.starting.store(false, Ordering::SeqCst);
-    l.system.keep_pad_forward(enabled || l.controller.fallback.load(Ordering::SeqCst)).await;
+    if let Err(e) = l.system.keep_pad_forward(enabled || l.controller.fallback.load(Ordering::SeqCst)).await {
+        report_input_error(app, &e);
+    }
     send(app, "passthrough:state", st.clone());
-    *l.controller.last_mute.lock().unwrap() = None;
-    update_passthrough_mute(app);
+    *l.controller.last_mute.lock().await = None;
+    if let Err(e) = sync_mute(app).await {
+        report_input_error(app, &e);
+    }
     st
 }
 
-/// The virtual controller goes quiet while the launcher or the quick menu is in front.
+pub fn report_input_error(app: &AppHandle, error: &str) {
+    eprintln!("[controller] {error}");
+    send(app, "notify", json!({"title":"Controller input","body":error,"icon":"gamepad","kind":"controller","error":true}));
+}
+
 pub fn update_passthrough_mute(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = sync_mute(&app).await {
+            report_input_error(&app, &e);
+        }
+    });
+}
+
+// A pending write is not an acknowledgement. Serialize focus changes with
+// menu transitions and sample the latest desired state inside the lock.
+pub async fn sync_mute(app: &AppHandle) -> Result<(), String> {
     let l = launcher(app);
+    let mut last = l.controller.last_mute.lock().await;
     if !l.controller.enabled.load(Ordering::SeqCst) {
-        return;
+        *last = None;
+        return Ok(());
     }
     let muted = overlay::visible(app) || main_active(app);
-    {
-        let mut last = l.controller.last_mute.lock().unwrap();
-        if *last == Some(muted) {
-            return;
-        }
-        *last = Some(muted);
+    // The bridge replays these settings if syshelper restarts mid-menu.
+    if let Some(args) = l.system.passthrough_args.lock().unwrap().as_mut() {
+        args["muted"] = Value::Bool(muted);
     }
-    let sys = l.system.clone();
-    tauri::async_runtime::spawn(async move {
-        let _ = sys.request("passthroughMute", json!({ "value": muted }), 8000).await;
-    });
+    if *last == Some(muted) {
+        return Ok(());
+    }
+    *last = None;
+    let action = if muted { "block game input" } else { "restore game input" };
+    match l.system.request("passthroughMute", json!({ "value": muted }), 2000).await {
+        Ok(Value::Bool(true)) => {
+            *last = Some(muted);
+            Ok(())
+        }
+        Ok(_) => Err(format!("The virtual controller did not confirm it could {action}.")),
+        Err(e) => Err(format!("Couldn't {action}: {e}")),
+    }
 }
 
 /// Settings › Accessories › Controllers › Vibration Intensity, as a gain (the
@@ -494,11 +521,11 @@ pub async fn status(app: &AppHandle, live: bool) -> Value {
     launcher(app).system.request("passthroughStatus", json!({}), 3000).await.unwrap_or(Value::Null)
 }
 
-pub async fn set_fallback(app: &AppHandle, on: bool) {
+pub async fn set_fallback(app: &AppHandle, on: bool) -> Result<(), String> {
     let l = launcher(app);
     l.controller.fallback.store(on, Ordering::SeqCst);
     let keep = l.controller.enabled.load(Ordering::SeqCst) || on;
-    l.system.keep_pad_forward(keep).await;
+    l.system.keep_pad_forward(keep).await
 }
 
 /// refresh: read firmware and MAC from the controllers again.

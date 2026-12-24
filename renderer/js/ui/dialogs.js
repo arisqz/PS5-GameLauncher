@@ -990,18 +990,66 @@ export function themeTrackDialog(game) {
 /* Screenshot viewer                                                   */
 /* ------------------------------------------------------------------ */
 
+const loadedShots = new Set();
+
+export function preloadShot(url) {
+  if (!url || loadedShots.has(url)) return;
+  const loader = new Image();
+  loader.onload = () => loadedShots.add(url);
+  loader.src = url;
+}
+
 export function screenshotViewer(shots, index = 0) {
   let i = index;
+  let seq = 0;
+  let spinTimer = 0;
   const img = h('img', { class: 'viewer-img', alt: '' });
+  const spin = h('div', { class: 'viewer-spin' });
   const counter = h('div', { class: 'viewer-count' });
   const hints = h('div', { class: 'viewer-hints' });
   renderHints(hints, [['back', 'Close']]);
-  const root = h('div', { class: 'overlay viewer-overlay' }, img, counter, hints, h('button', { class: 'viewer-nav prev', html: icon('chevronLeft'), onclick: () => go(-1) }), h('button', { class: 'viewer-nav next', html: icon('chevronRight'), onclick: () => go(1) }));
+  const root = h('div', { class: 'overlay viewer-overlay' }, img, spin, counter, hints, h('button', { class: 'viewer-nav prev', html: icon('chevronLeft'), onclick: () => go(-1) }), h('button', { class: 'viewer-nav next', html: icon('chevronRight'), onclick: () => go(1) }));
   const show = () => {
-    img.classList.remove('in');
-    img.src = shots[i].full;
-    img.onload = () => img.classList.add('in');
+    const id = ++seq;
+    const item = shots[i] || {};
+    const fullUrl = item.full || item.thumb || '';
+    const thumbUrl = item.thumb || fullUrl;
+    clearTimeout(spinTimer);
+    spin.classList.remove('on');
     counter.textContent = `${i + 1} / ${shots.length}`;
+
+    if (loadedShots.has(fullUrl)) {
+      img.src = fullUrl;
+      img.classList.add('in');
+    } else {
+      // Show already-cached thumbnail immediately (0ms), then upgrade cleanly to full-res.
+      if (thumbUrl) {
+        img.src = thumbUrl;
+        img.classList.add('in');
+      } else {
+        img.classList.remove('in');
+      }
+      if (fullUrl && fullUrl !== thumbUrl) {
+        spinTimer = setTimeout(() => { if (id === seq) spin.classList.add('on'); }, 150);
+        const loader = new Image();
+        loader.onload = () => {
+          loadedShots.add(fullUrl);
+          if (id !== seq) return;
+          clearTimeout(spinTimer);
+          spin.classList.remove('on');
+          img.src = fullUrl;
+          img.classList.add('in');
+        };
+        loader.onerror = () => {
+          if (id !== seq) return;
+          clearTimeout(spinTimer);
+          spin.classList.remove('on');
+        };
+        loader.src = fullUrl;
+      }
+    }
+    if (shots[i + 1]?.full) preloadShot(shots[i + 1].full);
+    if (shots[i - 1]?.full) preloadShot(shots[i - 1].full);
   };
   const go = (d) => {
     const n = i + d;
@@ -1019,7 +1067,7 @@ export function screenshotViewer(shots, index = 0) {
       ctl.close();
     }
     return true;
-  });
+  }, { onClose: () => clearTimeout(spinTimer) });
   root.addEventListener('click', (e) => {
     if (e.target === root || e.target === img) ctl.close();
   });

@@ -21,6 +21,9 @@ export const NOTES = {
         icon: 'sparkle',
         title: 'Highlights',
         items: [
+          ['Profiles and Collections', 'Set a local login passcode, link Steam accounts and organise games in personal collections.'],
+          ['YouTube', 'Launch YouTube directly from its app tile on the Media tab.'],
+          ['Store, Storage and Capture', 'Watch Steam trailers, move multiple standalone PC games and retry OBS replay startup. Includes work adapted from ByTiku’s fork in issue #52.'],
           ['Controller Layout Editor', 'Full button remapping, stick dead zones (Circle, Cross, Square), anti-dead zone, custom response curves, outer-ring commands and trigger thresholds — configurable globally or per game for both DualSense and Xbox controllers, with a live visual tester.'],
           ['Zero-Login PC Game Pass Store', 'Browse Most Popular, Recently Added, Leaving Soon, Coming Soon and All PC Game Pass titles directly in the Store tab (and Store Search) and download them straight through Windows’ Microsoft Store service without signing in.'],
           ['Social & Discord Quick Menu Overhaul', 'Unified the Social tab with the Quick Menu’s PS5 light-mat panel, smoothed Steam Friends scrolling, aligned focus rings, animated Search Friends transitions and replaced Discord volume pop-ups with inline PS5 sliders.'],

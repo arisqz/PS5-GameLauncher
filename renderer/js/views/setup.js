@@ -32,6 +32,8 @@ import { WebPointer } from '../ui/webpointer.js';
 import { EPIC_LOGIN, epicCodeOn, xboxResultOn } from '../ui/weblogin.js';
 import { epic, loadEpic, epicItems, epicLoginWithCode } from '../epic.js';
 import { xbox, loadXbox, xboxItems, xboxLoginWith, xboxDeviceSignIn, xboxAppIdRow } from '../xbox.js';
+import { profileRows } from './profileSettings.js';
+import { checkGuide, guideRows } from './guideButton.js';
 import { APPEARANCES, appearance, designPreview } from '../appearance.js';
 
 const DISCORD_APPS = 'https://discord.com/developers/applications';
@@ -167,13 +169,32 @@ const STEPS = [
     done: () => true,
     desc: () => 'It changes the background light and the colours, and the art on Home and in the quick menu. You can change it at any time in Settings › System › Appearance.',
     rows: () =>
-      APPEARANCES.map((a) => ({
+      APPEARANCES.filter(a => a.value !== 'custom').map((a) => ({
         type: 'radio',
         label: a.label,
         design: a.value,
         get: () => appearance() === a.value,
         set: () => setSetting('appearance', a.value),
       })),
+  },
+  {
+    id: 'guideButton',
+    section: 2,
+    title: 'Guide Button',
+    sub: 'The Guide or PS button opens the Quick Menu. Other apps can take over this button.',
+    art: 'guideButton',
+    rows: guideRows,
+    onEnter: checkGuide,
+    done: () => true,
+  },
+  {
+    id: 'localProfile',
+    section: 2,
+    title: 'Your Profile',
+    sub: 'Choose a name. You can also set a local login passcode and link a Steam account on this PC.',
+    art: 'accounts',
+    rows: () => profileRows(true),
+    done: () => true,
   },
   {
     id: 'discord',
@@ -296,6 +317,7 @@ const STEPS = [
 
 // Line drawings beside the rows, in the spirit of the PS5's setup pictures.
 const ART = {
+  guideButton: '<g fill="none" stroke="currentColor" stroke-width="2.4"><path d="M37 33C20 29 15 53 11 77C8 95 18 98 32 78L40 70H80L88 78C102 98 112 95 109 77C105 53 100 29 83 33Q60 37 37 33Z"/><circle cx="60" cy="51" r="8"/><path d="M26 50H42M34 42V58"/><circle cx="85" cy="45" r="2"/><circle cx="92" cy="52" r="2"/></g>',
   appearance:
     '<rect x="10" y="22" width="84" height="56" rx="5"/><path class="open thin" d="M10 64c22-10 46-12 84-4"/><rect x="26" y="40" width="22" height="16" rx="2.5"/><rect x="52" y="40" width="22" height="16" rx="2.5"/><path class="thin" d="M30 72h44"/><circle cx="96" cy="86" r="16"/><path class="open thin" d="M88 86a8 8 0 0 1 16 0M96 78v-3M86 80l-2-2M106 80l2-2"/>',
   artwork:
@@ -384,7 +406,7 @@ class Setup {
       this.updateSide();
       this.renderRows(true);
     };
-    for (const evt of ['settings', 'games', 'discord', 'epic', 'xbox', 'soundpacks', 'ytdlp', 'info']) this.offs.push(on(evt, rerender));
+    for (const evt of ['settings', 'games', 'discord', 'epic', 'xbox', 'soundpacks', 'ytdlp', 'info', 'guide-button']) this.offs.push(on(evt, rerender));
     this.offs.push(on('appearance-art', () => this.onRowFocus()));
     this.offs.push(on('device', () => this.renderHints()));
     this.show(0);

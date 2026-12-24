@@ -137,7 +137,7 @@ function beamsAt(t) {
   }
 }
 
-export function lightBackground() {
+export function lightBackground(getColors = () => null) {
   const el = document.createElement('canvas');
   el.className = 'set-bg';
   el.width = W;
@@ -154,6 +154,20 @@ export function lightBackground() {
     if (!field) build();
     beamsAt(t);
     const { still, lit, depth, angle, beams } = field;
+    const custom = getColors();
+    if (custom) {
+      const bg = custom[5].map(c => 255 * c ** (1 / 2.2));
+      const ray = custom[0].map(c => (c / 0.143728) ** (1 / 2.2));
+      for (let k = 0, o = 0, c = 0; k < W * H; k++, o += 4, c += 3) {
+        const f = 1 + depth[k] * beams[angle[k]];
+        const light = Math.max(0, still[c] - 12) + lit[c] * f;
+        px[o] = bg[0] + ray[0] * light;
+        px[o+1] = bg[1] + ray[1] * light;
+        px[o+2] = bg[2] + ray[2] * light;
+      }
+      ctx.putImageData(image, 0, 0);
+      return;
+    }
     for (let k = 0, o = 0, c = 0; k < W * H; k++, o += 4, c += 3) {
       const f = 1 + depth[k] * beams[angle[k]];
       px[o] = still[c] + lit[c] * f;

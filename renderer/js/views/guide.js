@@ -31,6 +31,25 @@ export function guideCategory(router) {
         ],
       },
       {
+        label: 'Profiles and Collections',
+        items: () => [
+          step(1, 'Open Users and Accounts to set a four-digit login passcode. Enter it with the buttons shown or use the number keys. Keep a copy somewhere safe. The passcode only locks this launcher profile.'),
+          step(2, 'Choose Steam Account to link a local Steam user. The launcher checks local game history. For a more complete list, set a Steam Web API key in Steam Friends and choose Refresh Owned Steam Games.'),
+          step(3, 'Family sharing and subscription access are managed by Steam. If the wrong account is active, use Change Account in Steam.'),
+          step(4, 'Open Options on a game and choose Add to Collection. Use Options on the collection tab to rename or delete it. Deleting a collection keeps your games.'),
+          step(5, 'To move standalone PC games, select them in Storage, choose Move to Another Drive and confirm. Leave the launcher open until it finishes.'),
+          { type: 'action', icon: 'settings', label: 'Open Profile Settings', run: go('users', 'Profile') },
+        ],
+      },
+      {
+        label: 'YouTube and Store Videos',
+        items: () => [
+          step(1, 'Select the YouTube tile on the Media tab or choose Start. Use the D-pad to browse, Confirm to play and Options or Escape to exit.'),
+          step(2, 'The first launch downloads uBlock Origin Lite from its official GitHub release. Filtering is limited to this TV window. Some ads may still play.'),
+          step(3, 'In the Steam Store, open a game and choose a trailer under Media. Background previews start muted. Reduce Motion turns off automatic previews.'),
+        ],
+      },
+      {
         label: 'Connect Discord',
         items: () => [
           { type: 'header', label: 'Control your voice call from the quick menu' },
@@ -92,8 +111,9 @@ export function guideCategory(router) {
         label: 'Controller',
         items: () => [
           { type: 'header', label: 'If the Guide / PS button does nothing' },
-          step(1, 'Steam can take over the button. In Steam, open Settings › Controller and turn off the Guide button chord, or close Steam to test.'),
-          step(2, 'The Xbox Game Bar can open on the Xbox button. In Windows Settings › Gaming › Game Bar, turn off "Open Game Bar using this button on a controller".'),
+          step(1, 'Check the Steam and Xbox Game Bar shortcuts in Accessories. Turn off any that use the Guide button.'),
+          { type: 'action', icon: 'gamepad', label: 'Guide Button', run: go('accessories', 'Guide Button') },
+          step(2, 'If a controller remapper is running, check its Guide button binding too.'),
           step(3, 'In games, the quick menu also opens with Ctrl+Alt+Home on the keyboard. You can turn the overlay and the shortcut on or off in Settings › System › In-Game Overlay.'),
           { type: 'action', icon: 'settings', label: 'Go to Overlay Settings', run: go('system', 'In-Game Overlay') },
         ],

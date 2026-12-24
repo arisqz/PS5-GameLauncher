@@ -23,7 +23,7 @@
 // picture of their own (half floats), which the light's pass (ui/ps5light.js)
 // adds in before its gamma, so the canvas then shows light and particles.
 
-import { Ps5LightPass, currentLightTheme } from './ps5light.js';
+import { Ps5LightPass, currentLightTheme, particleColors } from './ps5light.js';
 
 const MAX_ID = 6000;
 const FOV_Y = 1.207107; // 1 / tan(fovY / 2), the PS5's projection (fovY 79.3 deg)
@@ -423,6 +423,7 @@ uniform vec4 uDark;   // begin, end, intensity, on
 uniform vec3 uDarkW;
 uniform int uGroup;
 uniform int uPattern;
+uniform vec3 uCustom[3];
 
 const vec3 PS[4] = vec3[4](vec3(0.913725, 0.329412, 0.435294), vec3(0.788235, 0.498039, 0.701961), vec3(0.0, 0.627451, 0.533333), vec3(0.345098, 0.501961, 0.756863));
 const vec3 WARM[3] = vec3[3](vec3(0.693767, 0.459286, 0.204934), vec3(0.420054, 0.187302, 0.075132), vec3(0.501961, 0.329412, 0.211765));
@@ -459,7 +460,7 @@ void main() {
     spec += e.x * pow(abs(rv), e.y) * ib * spot;
   }
   int k3 = vId % 3;
-  vec3 col = uPattern != 0 ? PS[vId % 4] : (uGroup == 6 && k3 == 2 ? vec3(0.420054, 0.2549, 0.142295) : WARM[k3]);
+  vec3 col = uPattern == 2 ? uCustom[k3] : uPattern == 1 ? PS[vId % 4] : (uGroup == 6 && k3 == 2 ? vec3(0.420054, 0.2549, 0.142295) : WARM[k3]);
   // The disc's edge: the flake's outline when sharp, the soft boundary when blurred.
   vec2 dir = r < 1e-6 ? vec2(0.0) : uv / r;
   float eSharp = inversesqrt(dot(abs(vUV.zw) * dir, abs(vUV.zw) * dir) + 1e-6);
@@ -482,6 +483,12 @@ function compile(gl, type, src) {
   gl.compileShader(s);
   if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(`ps5particles shader: ${gl.getShaderInfoLog(s)}`);
   return s;
+}
+
+export function setParticleColors(gl, program) {
+  const palette = particleColors();
+  gl.uniform1i(program.u('uPattern'), palette ? 2 : currentLightTheme() > 0 ? 1 : 0);
+  if (palette) gl.uniform3fv(program.u('uCustom[0]'), palette);
 }
 
 function program(gl, vs, fs, feedback = null) {
@@ -863,7 +870,7 @@ export class Ps5Particles {
     // The shader's colorPatternFlag: the four PlayStation symbol colours
     // instead of the bronze ones. The PS5 sets it with the 30th Anniversary
     // designs (its login screen's particles take the symbols' colours).
-    gl.uniform1i(p.u('uPattern'), currentLightTheme() > 0 ? 1 : 0);
+    setParticleColors(gl, p);
     gl.bindVertexArray(this.drawVao);
     DRAW.forEach((d, i) => {
       const count = drawn[i];

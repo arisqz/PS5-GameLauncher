@@ -5,8 +5,7 @@
 // Explorer (which open on top of the launcher): pick a file or a folder, or
 // look at where something is, all with the controller.
 //
-//   A window over the screen (which stays in sight, dimmed), on Settings'
-//   background: places on the left (This PC, the user's folders, every
+//   Full-screen picker on the Settings background. Places are on the left (This PC, the user's folders, every
 //   drive), the folder's contents on the right, the path above. Square goes
 //   up a level, Options has Go to a Path…, New Folder, Sort and the way out to
 //   File Explorer. Into a folder and back, the contents change as Settings'
@@ -105,7 +104,7 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
     const hints = h('div', { class: 'fb-hints' });
     const foot = h('div', { class: 'fb-foot' }, h('div', { class: 'fb-btns' }, ...btns), hints);
     const win = h('div', { class: 'fb-win' }, titleEl, crumbs, placesEl, listWrap, empty, filter, foot);
-    const root = h('div', { class: 'overlay fb-overlay' }, h('div', { class: 'fb-dim' }), win);
+    const root = h('div', { class: 'overlay fb-overlay' }, win);
     overlayLight.use(win);
 
     let rowEls = [];

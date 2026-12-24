@@ -43,20 +43,33 @@ const fmtDuration = (s) => {
   return `${String(m).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`;
 };
 
+const videoObserver = new IntersectionObserver((entries) => {
+  for (const entry of entries) {
+    if (!entry.isIntersecting) continue;
+    const v = entry.target;
+    if (v.dataset.vsrc) {
+      v.src = v.dataset.vsrc;
+      delete v.dataset.vsrc;
+    }
+    videoObserver.unobserve(v);
+  }
+}, { rootMargin: '250px' });
+
 function previewHtml(c) {
   // A screenshot is full size: decoded and scaled in a worker (ui/pictures.js),
   // shown as a canvas. As an <img> the frame waited on its decode (38 ms
   // opening the gallery, debug mode). fillPreviews() fills these in.
   if (c.kind === 'image') return `<canvas data-pic="${escapeHtml(url(c.url))}"></canvas>`;
   if (c.thumbUrl) return `<img src="${escapeHtml(url(c.thumbUrl))}" alt="" loading="lazy" decoding="async">`;
-  // No saved thumbnail: the browser shows the video's first frame.
-  return `<video src="${escapeHtml(url(c.url))}#t=0.5" preload="metadata" muted></video>`;
+  // No saved thumbnail: defer metadata decode until the tile nears the viewport.
+  return `<video data-vsrc="${escapeHtml(url(c.url))}#t=0.5" preload="metadata" muted></video>`;
 }
 
 /** Release video decoders and canvas backing stores inside a container. */
 function releaseMedia(el) {
   if (!el) return;
   el.querySelectorAll('video').forEach((v) => {
+    videoObserver.unobserve(v);
     v.pause();
     v.removeAttribute('src');
     v.load();
@@ -67,9 +80,10 @@ function releaseMedia(el) {
   });
 }
 
-/** The screenshots in a tile made by previewHtml, once they near the screen. */
+/** The screenshots and deferred video previews in a tile, once near the screen. */
 function fillPreviews(el) {
   el.querySelectorAll('canvas[data-pic]').forEach((c) => fillPicture(c, c.dataset.pic, { lazy: true }));
+  el.querySelectorAll('video[data-vsrc]').forEach((v) => videoObserver.observe(v));
   return el;
 }
 
@@ -97,7 +111,13 @@ export class GalleryView {
     this.loading = true;
     this.build();
     // A clip or screenshot saved while the gallery is open shows up right away.
-    on('notifications', (n) => n && n.kind === 'capture' && this.active && setTimeout(() => this.load(true), 400));
+    on('notifications', (n) => {
+      if (!n || n.kind !== 'capture' || !this.active) return;
+      clearTimeout(this.notifTimer);
+      this.notifTimer = setTimeout(() => {
+        if (this.active) this.load(true);
+      }, 400);
+    });
   }
 
   build() {
@@ -163,16 +183,20 @@ export class GalleryView {
 
   async load(keep = false) {
     const my = (this.loadGen = (this.loadGen || 0) + 1);
+    const prevSig = this._loadedSig;
     try {
       const list = await api.captureList();
       if (my !== this.loadGen) return;
       this.all = list;
+      this._loadedSig = JSON.stringify(list);
     } catch {
       if (my !== this.loadGen) return;
       this.all = [];
+      this._loadedSig = null;
     }
+    const wasLoading = this.loading;
     this.loading = false;
-    if (this.active) this.render(keep);
+    if (this.active && (wasLoading || this._loadedSig !== prevSig || !this.grid.childElementCount)) this.render(keep);
   }
 
   /** Captures passing the media filter, sorted. */
@@ -629,6 +653,7 @@ export class GalleryView {
 
   hide() {
     this.active = false;
+    clearTimeout(this.notifTimer);
     clearTimeout(this.staggerTimer);
     clearTimeout(this.hideTimer);
     // Free tile canvases and video decoders once the view exit finishes.

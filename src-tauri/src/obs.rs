@@ -53,6 +53,99 @@ fn desired_input_kind(method: &str) -> &'static str {
     }
 }
 
+// Adapted from ByTiku’s v2.1.0 fork (issue #52).
+async fn wait_replay_state(app: &AppHandle, want_active: bool, timeout_ms: u64) -> bool {
+    let end = crate::util::now_ms() + timeout_ms as i64;
+    while crate::util::now_ms() < end {
+        if !connected(app) {
+            return false;
+        }
+        if let Ok(rb) = req(app, "GetReplayBufferStatus", json!({})).await {
+            if truthy(&rb["outputActive"]) == want_active {
+                return true;
+            }
+        }
+        sleep(160).await;
+    }
+    false
+}
+
+async fn start_replay_reliable(app: &AppHandle) -> Result<bool, String> {
+    let game = o(app).inner.lock().unwrap().game.clone();
+    let mut last_err: Option<String> = None;
+    for _ in 0..3 {
+        {
+            let i = o(app).inner.lock().unwrap();
+            if !i.own_setup || game.is_none() || i.game != game {return Ok(false);}
+        }
+        if !connected(app) || !truthy(&setting(app,"captureEnabled")) {return Ok(false);}
+        if req(app, "GetSceneCollectionList", json!({})).await?["currentSceneCollectionName"] != NAME {
+            return Err("Switch to the launcher scene collection first.".into());
+        }
+        if let Ok(cur) = req(app, "GetReplayBufferStatus", json!({})).await {
+            if truthy(&cur["outputActive"]) {
+                return Ok(true);
+            }
+        }
+        if let Err(e) = req(app, "StartReplayBuffer", json!({})).await {
+            let low = e.to_lowercase();
+            last_err = Some(e);
+            if !low.contains("active") && !low.contains("running") && !low.contains("started") {
+                sleep(600).await;
+            }
+        }
+        if wait_replay_state(app, true, 3500).await {
+            return Ok(true);
+        }
+        sleep(450).await;
+    }
+    if let Some(e) = last_err {
+        return Err(format!("OBS could not start the replay buffer ({e})."));
+    }
+    Err("OBS did not start the replay buffer in time.".into())
+}
+
+async fn ensure_display_monitor(app: &AppHandle) {
+    let cur = req(app, "GetInputSettings", json!({ "inputName": CAPTURE })).await.ok();
+    let cur_id = cur
+        .as_ref()
+        .and_then(|v| v["inputSettings"]["monitor_id"].as_str())
+        .unwrap_or("");
+    if !cur_id.is_empty() && cur_id != "DUMMY" {
+        return;
+    }
+    let Ok(props) = req(
+        app,
+        "GetInputPropertiesListPropertyItems",
+        json!({ "inputName": CAPTURE, "propertyName": "monitor_id" }),
+    )
+    .await
+    else {
+        return;
+    };
+    let first_id = props["propertyItems"].as_array().and_then(|arr| {
+        arr.iter()
+            .filter(|it| it["itemEnabled"] != false)
+            .filter_map(|it| it["itemValue"].as_str())
+            .find(|val| !val.is_empty() && *val != "DUMMY")
+            .map(str::to_string)
+    });
+    if let Some(monitor_id) = first_id {
+        let _ = req(
+            app,
+            "SetInputSettings",
+            json!({
+                "inputName": CAPTURE,
+                "inputSettings": { "monitor_id": monitor_id },
+                "overlay": true
+            }),
+        )
+        .await;
+        sleep(150).await;
+        let _ = fit_capture(app).await;
+    }
+}
+
 async fn ensure_capture_input(app: &AppHandle, method: &str, game_only: bool) -> Result<(), String> {
     // Never edit an identically named input in the user's own collection.
     if req(app, "GetSceneCollectionList", json!({})).await?["currentSceneCollectionName"] != NAME {
@@ -78,6 +171,7 @@ async fn ensure_capture_input(app: &AppHandle, method: &str, game_only: bool) ->
         let _ = fit_capture(app).await;
     }
 
+    if method == "display" { ensure_display_monitor(app).await; }
     // Window and display sources both need process-loopback audio for game-only sound.
     let has_audio = list.iter().any(|i| i["inputName"] == CAPTURE_AUDIO);
     let need_audio = method != "game" && game_only;
@@ -1286,15 +1380,16 @@ async fn ensure(app: &AppHandle) {
         }
         let busy = apply_settings(app).await?;
         let _ = fit_capture(app).await;
+        let mut replay_error = None;
         if game.is_some() {
             watch(app);
             if !busy {
-                let _ = req(app, "StartReplayBuffer", json!({})).await;
+                replay_error = start_replay_reliable(app).await.err();
             }
         }
         let rb = req(app, "GetReplayBufferStatus", json!({})).await?;
         let rec = req(app, "GetRecordStatus", json!({})).await?;
-        set_state(app, json!({ "status": "ready", "error": null, "replay": truthy(&rb["outputActive"]), "recording": truthy(&rec["outputActive"]) }));
+        set_state(app, json!({ "status": "ready", "error": replay_error, "replay": truthy(&rb["outputActive"]), "recording": truthy(&rec["outputActive"]) }));
         Ok(())
     }
     .await;
@@ -1475,7 +1570,9 @@ pub async fn save_clip(app: &AppHandle) -> Result<Value, String> {
     ensure_loaded(app);
     let game = ready(app)?;
     if state_of(app, "replay") != true {
-        let _ = req(app, "StartReplayBuffer", json!({})).await;
+        if !start_replay_reliable(app).await? {return Err("Replay capture is no longer active.".into());}
+        set_state(app,json!({"replay":true}));
+        return Err("Replay buffer started. Play for a few seconds and try again.".into());
     }
     let (tx, rx) = oneshot::channel();
     o(app).replay_waiters.lock().unwrap().push(tx);

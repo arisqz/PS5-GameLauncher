@@ -65,6 +65,8 @@
   const CHANNELS = {
     getState: 'state:get',
     getInfo: 'info:get',
+    steamProfileView: 'profile:steamView',
+    openSteamClient: 'profile:steamOpen',
     setSettings: 'settings:set',
     getGpuPreference: 'gpu:getPreference',
     setGpuPreference: 'gpu:setPreference',
@@ -210,6 +212,9 @@
     setAudioInput: 'sys:setAudioInput',
     getBrightness: 'sys:brightness',
     setBrightness: 'sys:setBrightness',
+    guideButton: 'sys:guide',
+    networkStatus: 'network:status',
+    wifi: 'network:wifi',
     getNightLight: 'sys:nightLight',
     setNightLight: 'sys:setNightLight',
     getHdr: 'sys:hdr',
@@ -238,6 +243,7 @@
     emulatorsFind: 'emulators:find',
     emulatorsConfig: 'emulators:config',
     emulatorsOpen: 'emulators:open',
+    gamingHome: 'app:gamingHome',
     openExternal: 'app:openExternal',
     windowAction: 'window:action',
     clipboardText: 'clipboard:text',
@@ -268,7 +274,7 @@
         throw e instanceof Error ? e : new Error(typeof e === 'string' ? e : (e && e.message) || String(e));
       });
     // Debug mode (debug.js) times every request.
-    const own = channel.startsWith('debug:');
+    const own = channel.startsWith('debug:') || channel.startsWith('network:');
     api[name] = (...args) => {
       const tap = !own && window.__ipcTap;
       if (!tap) return call(...args);
@@ -583,7 +589,10 @@
       if (!el._made && src) {
         el._made = true;
         el._url = src;
-        webCall('create', { id: el._id, src, partition: el.getAttribute('partition') || '', ua: el.getAttribute('useragent') || '', rect, radius: Math.round(radius * dpr), visible: false });
+        webCall('create', { id: el._id, src, partition: el.getAttribute('partition') || '', ua: el.getAttribute('useragent') || '', rect, radius: Math.round(radius * dpr), visible: false }).then(ok => {
+          if (!el.isConnected) return webCall('destroy', { id: el._id });
+          if (!ok) el.dispatchEvent(new Event('did-fail-load'));
+        }).catch(() => el.dispatchEvent(new Event('did-fail-load')));
         continue;
       }
       if (!el._made) continue;
@@ -599,7 +608,7 @@
           requestAnimationFrame(() => requestAnimationFrame(() => img.remove()));
         }
       }
-      if (live) {
+      if (live && !box.classList.contains('yt-page')) {
         const ck = cursorKey(el, box);
         if (ck !== el._lastCursorKey) {
           el._lastCursorKey = ck;

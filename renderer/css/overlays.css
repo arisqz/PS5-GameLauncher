@@ -2105,44 +2105,19 @@ html.font-sst .cm-item {
   opacity: 0.4;
 }
 
-/* File browser (ui/filebrowser.js): the launcher's own, instead of Explorer.
-   A window over the screen, 65% of it each way, on Settings' background (the
-   PS5's light, put in by ps5light.js overlayLight); the screen stays in sight
-   behind, dimmed. It comes and goes as the PS5's pop-ups (PUI
-   PushPopupShowing / PopPopupHiding): fading in and growing from 0.97 over
-   0.5 s after 0.1 s, and out to 0.97 in 0.2 s after 0.1 s (Smooth Breeze). */
-.fb-dim {
+/* Full-screen file picker with the same light background as Settings. */
+.fb-win {
   position: absolute;
   inset: 0;
-  background: rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+  background: #10131c;
   opacity: 0;
   transition: opacity var(--popup-out);
 }
 
-.fb-overlay.open .fb-dim {
-  opacity: 1;
-  transition: opacity var(--popup-in);
-}
-
-.fb-win {
-  position: absolute;
-  left: 17.5%;
-  top: 17.5%;
-  width: 65%;
-  height: 65%;
-  border-radius: 1.6rem;
-  overflow: hidden;
-  background: #121219;
-  box-shadow: 0 2.4rem 8rem rgba(0, 0, 0, 0.6);
-  opacity: 0;
-  scale: 0.97;
-  transition: opacity var(--popup-out), scale var(--popup-out);
-}
-
 .fb-overlay.open .fb-win {
   opacity: 1;
-  scale: 1;
-  transition: opacity var(--popup-in), scale var(--popup-in);
+  transition: opacity var(--popup-in);
 }
 
 .fb-title {

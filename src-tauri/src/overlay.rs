@@ -163,7 +163,10 @@ pub fn destroy(app: &AppHandle) {
         let _ = w.destroy();
     }
     state(app).ready.store(false, Ordering::SeqCst);
-    state(app).visible.store(false, Ordering::SeqCst);
+    if state(app).visible.swap(false, Ordering::SeqCst) {
+        crate::controller::update_passthrough_mute(app);
+        sync_forwarding(app);
+    }
 }
 
 /// Shown: full speed. Hidden: the page counts as hidden (no animation frames),
@@ -284,6 +287,17 @@ pub async fn show(app: &AppHandle, info: Value) {
     let _ = win.set_ignore_cursor_events(false);
     o.leaving.store(false, Ordering::SeqCst);
     o.covered.store(false, Ordering::SeqCst);
+    // Block game input before capture, renderer dispatch or presentation.
+    if let Err(e) = crate::controller::sync_mute(app).await {
+        if current() {
+            hide_now(app, false).await;
+            crate::controller::report_input_error(app, &e);
+        }
+        return;
+    }
+    if !current() {
+        return;
+    }
     let (mut rect, mut prev) = target_rect(app).await;
     if !current() {
         return;
@@ -372,10 +386,7 @@ pub async fn show(app: &AppHandle, info: Value) {
     }
     winapi::show_topmost_at(hwnd, rect);
     winapi::move_top(hwnd);
-    {
-        let sys = l.system.clone();
-        tauri::async_runtime::spawn(async move { sys.set_pad_forward(true).await });
-    }
+    sync_forwarding(app);
     on_visibility(app, true).await;
     // Ready to take the game's picture (Home's wave starts from it): the
     // capture device is made once, here, rather than when Home is pressed.
@@ -581,12 +592,12 @@ pub async fn hide_now(app: &AppHandle, restore_focus: bool) {
     let gen = o.hide_gen.fetch_add(1, Ordering::SeqCst) + 1;
     o.leaving.store(false, Ordering::SeqCst);
     o.covered.store(false, Ordering::SeqCst);
-    let Some(win) = app.get_webview_window(LABEL) else { return };
+    sync_forwarding(app);
+    let Some(win) = app.get_webview_window(LABEL) else {
+        on_visibility(app, false).await;
+        return;
+    };
     o.focus_gen.fetch_add(1, Ordering::SeqCst);
-    {
-        let sys = l.system.clone();
-        tauri::async_runtime::spawn(async move { sys.set_pad_forward(false).await });
-    }
     // Back to a game that was in exclusive fullscreen: the game first, onto
     // its own monitor, while this window still shows its picture (the
     // desktop never shows in between); this window goes once it's back.
@@ -658,10 +669,25 @@ pub async fn toggle(app: &AppHandle, info: Value) {
     }
 }
 
+fn sync_forwarding(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = launcher(&app).system.set_pad_forward(visible(&app)).await {
+            crate::controller::report_input_error(&app, &e);
+        }
+    });
+}
+
 /// main.js onVisibility: mute the virtual controller, sleep, pause / resume the game.
 async fn on_visibility(app: &AppHandle, shown: bool) {
     crate::debug::note("overlay", serde_json::json!({ "shown": shown }));
-    crate::controller::update_passthrough_mute(app);
+    if !shown {
+        if let Err(e) = crate::controller::sync_mute(app).await {
+            crate::controller::report_input_error(app, &e);
+            crate::controller::update_passthrough_mute(app);
+        }
+        if visible(app) { return; }
+    }
     games::update_sleep(app);
     if shown {
         games::schedule_pause(app);

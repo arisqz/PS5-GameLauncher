@@ -143,7 +143,13 @@ export function tileArt(game, style = state.settings.tileStyle || 'auto', lazy =
   return placeholder(game);
 }
 
+export function youtubeMark() {
+  return h('span', { class: 'yt-mark', 'aria-hidden': 'true',
+    html: '<svg viewBox="0 0 90 64"><path fill="#ff0033" d="M88.1 10.1a11.5 11.5 0 0 0-8-8.1C73 0 45 0 45 0S17 0 9.9 2a11.5 11.5 0 0 0-8 8.1C0 17.2 0 32 0 32s0 14.8 1.9 21.9a11.5 11.5 0 0 0 8 8.1C17 64 45 64 45 64s28 0 35.1-2a11.5 11.5 0 0 0 8-8.1C90 46.8 90 32 90 32s0-14.8-1.9-21.9Z"/><path fill="#fff" d="m36 18 24 14-24 14Z"/></svg>' });
+}
+
 export function specialArt(kind) {
+  if (kind === 'youtube') return h('div', { class: 'tile-art special youtube-art', 'aria-label':'YouTube' }, youtubeMark());
   if (kind === 'library') {
     return h('div', { class: 'tile-art special library-art', html: icon('psLibrary') });
   }

@@ -132,6 +132,23 @@ pub fn forget(app: &AppHandle) -> Value {
     public_state(app)
 }
 
+pub fn profile_changed(app:&AppHandle) {
+    stop(app);
+    set_state(app, |s| {
+        for (k,v) in [("self",Value::Null),("friends",json!([])),("online",json!(0)),("updated",json!(0)),("error",Value::Null)] {
+            s.insert(k.into(),v);
+        }
+    });
+    push(app);
+    if truthy(&public_state(app)["configured"]) {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            drop(sf(&app).busy.lock().await);
+            refresh(&app,true).await;
+        });
+    }
+}
+
 pub fn start(app: &AppHandle) {
     if truthy(&public_state(app)["configured"]) {
         let app = app.clone();
@@ -171,16 +188,16 @@ pub(crate) fn api_key(app: &AppHandle) -> Option<String> {
 }
 
 /// The signed-in Steam account as a SteamID64, for achievements.rs.
-pub(crate) async fn my_steam_id() -> Result<String, String> {
-    steam_id().await.map(|(id, _)| id).map_err(|e| e.msg)
+pub(crate) async fn my_steam_id(app:&AppHandle) -> Result<String, String> {
+    steam_id(app).await.map(|(id, _)| id).map_err(|e| e.msg)
 }
 
 /// The signed-in Steam account as a SteamID64.
-async fn steam_id() -> Result<(String, String), ApiError> {
+async fn steam_id(app:&AppHandle) -> Result<(String, String), ApiError> {
     let sp = scanner::find_steam_path_cached().await.ok_or_else(|| "Steam was not found on this PC.".to_string())?;
     let sp2 = sp.clone();
     let (active, _) = tauri::async_runtime::spawn_blocking(move || crate::steamowned::steam_accounts(&sp2)).await.unwrap_or((None, 0));
-    let active = active.ok_or_else(|| "Sign in to Steam once on this PC.".to_string())?;
+    let active = crate::steamowned::linked(app).or(active).ok_or_else(|| "Sign in to Steam once on this PC.".to_string())?;
     Ok(((active.parse::<u64>().unwrap_or(0) + STEAM64).to_string(), sp))
 }
 
@@ -259,8 +276,9 @@ pub async fn refresh(app: &AppHandle, force: bool) {
         });
         push(app);
     }
+    let account = crate::steamowned::linked(app);
     let r: Result<(), ApiError> = async {
-        let (me, sp) = steam_id().await?;
+        let (me, sp) = steam_id(app).await?;
         let mut source = "steam";
         let ids: Vec<String> = match api(app, "GetFriendList/v1", &[("steamid", me.clone()), ("relationship", "friend".into())]).await {
             Ok(list) => list["friendslist"]["friends"].as_array().into_iter().flatten().map(|f| crate::util::js_str(&f["steamid"])).collect(),
@@ -302,6 +320,7 @@ pub async fn refresh(app: &AppHandle, force: bool) {
                 }
             })
         });
+        if account != crate::steamowned::linked(app) {return Ok(());}
         let online = friends.iter().filter(|f| f["state"] != "offline").count();
         set_state(app, |s| {
             for (k, v) in [("status", json!("ready")), ("error", Value::Null), ("source", json!(source)), ("self", self_.unwrap_or(Value::Null)), ("friends", Value::Array(friends)), ("online", json!(online)), ("updated", json!(now_ms()))] {
@@ -311,6 +330,7 @@ pub async fn refresh(app: &AppHandle, force: bool) {
         Ok(())
     }
     .await;
+    if account != crate::steamowned::linked(app) {return;}
     if let Err(e) = r {
         let updated = public_state(app)["updated"].as_i64().unwrap_or(0);
         set_state(app, |s| {

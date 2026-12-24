@@ -44,6 +44,27 @@ struct Queue {
     waiters: Vec<oneshot::Sender<Value>>,
 }
 
+#[derive(Default)]
+struct CoverCache {
+    key: String,
+    art: Option<Value>,
+    attempts: u8,
+    retry: Option<std::time::Instant>,
+}
+
+impl CoverCache {
+    fn needs_fetch(&self, key: &str) -> bool {
+        self.key != key || (self.art.is_none() && self.attempts < 4 && self.retry.is_none_or(|t| t <= std::time::Instant::now()))
+    }
+
+    fn store(&mut self, key: &str, art: Option<Value>) {
+        self.attempts = if self.key == key { self.attempts.saturating_add(1) } else { 1 };
+        self.key = key.to_owned();
+        self.art = art;
+        self.retry = Some(std::time::Instant::now() + Duration::from_secs(1 << self.attempts.min(3)));
+    }
+}
+
 pub struct SystemBridge {
     exe: PathBuf,
     proc: Mutex<Option<Proc>>,
@@ -55,10 +76,11 @@ pub struct SystemBridge {
     /// Re-sent when the helper (re)starts.
     pub forward: AtomicBool,
     pub keep_forward: AtomicBool,
+    forward_gate: tokio::sync::Mutex<()>,
     pub passthrough_args: Mutex<Option<Value>>,
     pub capture_button: AtomicBool,
     queues: Mutex<HashMap<String, Arc<Mutex<Queue>>>>,
-    art: Mutex<(Option<String>, Option<Value>)>,
+    art: Mutex<CoverCache>,
 }
 
 /// What the helper writes to stderr: only something going wrong, such as a
@@ -90,10 +112,11 @@ impl SystemBridge {
             on_event: Mutex::new(None),
             forward: AtomicBool::new(false),
             keep_forward: AtomicBool::new(false),
+            forward_gate: Default::default(),
             passthrough_args: Mutex::new(None),
             capture_button: AtomicBool::new(false),
             queues: Mutex::new(HashMap::new()),
-            art: Mutex::new((None, None)),
+            art: Mutex::default(),
         }
     }
 
@@ -192,7 +215,7 @@ impl SystemBridge {
             tokio::time::sleep(Duration::from_millis(300)).await;
             if me.forward.load(Ordering::SeqCst) || me.keep_forward.load(Ordering::SeqCst) {
                 let me2 = me.clone();
-                tauri::async_runtime::spawn(async move { me2.set_pad_forward(me2.forward.load(Ordering::SeqCst)).await });
+                tauri::async_runtime::spawn(async move { let _ = me2.sync_pad_forward().await; });
             }
             if me.capture_button.load(Ordering::SeqCst) {
                 let me2 = me.clone();
@@ -312,22 +335,23 @@ impl SystemBridge {
             return Ok(if state.is_null() || state == false { json!({ "active": false, "sessions": [] }) } else { state });
         }
         let art_key = format!("{}|{}", crate::util::js_str(&state["app"]), crate::util::js_str(&state["key"]));
-        let cached = self.art.lock().unwrap().0.clone();
-        if cached.as_deref() != Some(art_key.as_str()) {
-            let data = self
-                .request("media", json!({ "app": state["app"], "art": true }), 8000)
-                .await
-                .ok()
-                .and_then(|w| w.get("art").cloned())
-                .filter(|a| !a.is_null() && a != "" && a != false);
-            *self.art.lock().unwrap() = (Some(art_key.clone()), data);
+        // Some players publish metadata first, then the image several seconds later.
+        let fetch = self.art.lock().unwrap().needs_fetch(&art_key);
+        if fetch {
+            let data = self.request("media", json!({ "app": state["app"], "art": true }), 8000).await.ok()
+                .filter(|w| w["app"] == state["app"] && w["key"] == state["key"])
+                .map(|mut w| w["art"].take())
+                .filter(|v| v.as_str().is_some_and(|s| s.starts_with("data:image/")));
+            self.art.lock().unwrap().store(&art_key, data);
         }
-        let art = self.art.lock().unwrap().1.clone();
-        state["artKey"] = if art.is_some() { json!(art_key) } else { Value::Null };
-        if known_key != art_key {
-            if let Some(a) = art {
-                state["art"] = a;
+        let cached = self.art.lock().unwrap();
+        if cached.key == art_key && cached.art.is_some() {
+            if known_key != art_key {
+                state["art"] = cached.art.clone().unwrap_or_default();
             }
+            state["artKey"] = json!(art_key);
+        } else {
+            state["artKey"] = Value::Null;
         }
         Ok(state)
     }
@@ -345,16 +369,24 @@ impl SystemBridge {
         self.coalesce(&format!("brightness:{index}"), "setBrightness", json!({ "value": crate::util::js_round(v), "index": index }), 15000).await
     }
 
-    pub async fn set_pad_forward(self: &Arc<Self>, on: bool) {
-        self.forward.store(on, Ordering::SeqCst);
-        let value = on || self.keep_forward.load(Ordering::SeqCst);
-        let _ = self.request("padForward", json!({ "value": value }), 8000).await;
+    // Each caller owns only its own flag. Read both after earlier writes finish.
+    async fn sync_pad_forward(self: &Arc<Self>) -> Result<(), String> {
+        let _guard = self.forward_gate.lock().await;
+        let value = self.forward.load(Ordering::SeqCst) || self.keep_forward.load(Ordering::SeqCst);
+        match self.request("padForward", json!({ "value": value }), 8000).await? {
+            Value::Bool(true) => Ok(()),
+            _ => Err("The helper did not confirm controller forwarding.".into()),
+        }
     }
 
-    /// Keep controller buttons coming even without the overlay (controller passthrough).
-    pub async fn keep_pad_forward(self: &Arc<Self>, on: bool) {
+    pub async fn set_pad_forward(self: &Arc<Self>, on: bool) -> Result<(), String> {
+        self.forward.store(on, Ordering::SeqCst);
+        self.sync_pad_forward().await
+    }
+
+    pub async fn keep_pad_forward(self: &Arc<Self>, on: bool) -> Result<(), String> {
         self.keep_forward.store(on, Ordering::SeqCst);
-        self.set_pad_forward(self.forward.load(Ordering::SeqCst)).await;
+        self.sync_pad_forward().await
     }
 
     pub async fn foreground(self: &Arc<Self>) -> Option<Value> {
@@ -399,4 +431,20 @@ pub fn helper_path() -> PathBuf {
     } else {
         std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.join("syshelper.exe"))).unwrap_or_default()
     }
+}
+
+#[test]
+fn cover_cache_retries_late_art_without_polling_forever() {
+    let mut cache = CoverCache::default();
+    for _ in 0..4 {
+        assert!(cache.needs_fetch("A"));
+        cache.store("A", None);
+        assert!(!cache.needs_fetch("A"));
+        cache.retry = None;
+    }
+    assert!(!cache.needs_fetch("A"));
+    assert!(cache.needs_fetch("B"));
+    cache.store("B", Some(json!("image")));
+    cache.retry = None;
+    assert!(!cache.needs_fetch("B"));
 }

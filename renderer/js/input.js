@@ -276,7 +276,7 @@ let pollScheduled = false;
 let connectedCount = 0;
 
 function ensurePolling() {
-  if (!gamepadApi || pollScheduled) return;
+  if (!gamepadApi || pollScheduled || slowPoll) return;
   if (!pollPads && !probe) return;
   if (connectedCount === 0 && !probe) return;
   if (document.hidden || state.asleep) return;
@@ -381,7 +381,9 @@ function pollAgain(focused) {
     pollScheduled = false;
     return;
   }
-  if (focused) {
+  // A probe callback may have already scheduled the regular polling loop.
+  if (pollScheduled) return;
+  if (focused && pollPads) {
     pollScheduled = true;
     requestAnimationFrame(poll);
   } else {
@@ -390,7 +392,7 @@ function pollAgain(focused) {
       slowPoll = setTimeout(() => {
         slowPoll = 0;
         ensurePolling();
-      }, 250);
+      }, focused && probe ? 17 : 250);
     }
   }
 }
@@ -536,7 +538,7 @@ export function useGamepadApi() {
   window.addEventListener('gamepadconnected', (e) => {
     connectedCount = 1;
     emit('gamepad', { connected: true, pad: e.gamepad, kind: kindOf(e.gamepad) });
-    ensurePolling();
+    pollNow();
   });
   window.addEventListener('gamepaddisconnected', (e) => {
     prevButtons.delete(e.gamepad.index);

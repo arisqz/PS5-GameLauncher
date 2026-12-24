@@ -41,6 +41,9 @@ custom-protocol = ["tauri/custom-protocol"]
 version = "0.62"
 features = [
   "Wdk_System_Threading",
+  "Networking_Connectivity",
+  "Win32_NetworkManagement_WiFi",
+  "Win32_NetworkManagement_Ndis",
   "Win32_Foundation",
   "Win32_Graphics_Dxgi",
   "Win32_Graphics_Dxgi_Common",

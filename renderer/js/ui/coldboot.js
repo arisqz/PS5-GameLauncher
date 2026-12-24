@@ -24,8 +24,7 @@
 // The colour map is the PS5's own when scripts/ps5-boot.js has made it
 // (media/ps5boot/particle0.png, gitignored); otherwise a look-alike of it.
 
-import { SIM_VS, SIM_FS, DRAW_VS, DRAW_FS, program, STRIDE, FOV_Y } from './ps5particles.js';
-import { currentLightTheme } from './ps5light.js';
+import { setParticleColors, SIM_VS, SIM_FS, DRAW_VS, DRAW_FS, program, STRIDE, FOV_Y } from './ps5particles.js';
 
 /** Where the sequence starts: the first second is black on the PS5 too (its discs start at brightness 0). */
 export const COLD_START = 1;
@@ -464,7 +463,7 @@ export class ColdBootLayer {
     gl.uniform3f(F.u('uDarkW'), 0, 0, 1);
     gl.uniform4f(F.u('uDark'), 0, 1, 0, 0);
     gl.uniform4fv(F.u('uL'), FLAKE_LIGHTS);
-    gl.uniform1i(F.u('uPattern'), currentLightTheme() > 0 ? 1 : 0);
+    setParticleColors(gl, F);
     FLAKE_DRAW.forEach((d, i) => {
       const count = drawn[i];
       if (!count) return;

@@ -17,8 +17,11 @@ import { t } from '../i18n.js';
 /** The row's inside: its label, and its value or switch. */
 export function rowHtml(d) {
   const s = state.settings;
+  // Network names are untrusted literal strings, never translation keys.
+  if (d.networkName) return `<span class="si-label">${icon(d.icon)}<bdi class="net-name">${escapeHtml(d.label)}</bdi></span>${d.locked ? icon('networkLock', 'net-lock') : ''}<span class="si-value dim ${d.connected ? 'ok' : ''}">${escapeHtml(t(d.value))}</span><span class="si-chev">${icon('chevronRight')}</span>`;
+  const swatch = d.swatch && /^#[0-9a-f]{6}$/i.test(d.swatch) ? `<i class="design-sample" style="background:${d.swatch}"></i>` : '';
   // dot: a coloured dot before the label (Storage's key to its bar).
-  const label = `<span class="si-label">${d.dot ? `<b class="si-dot ${d.dot}"></b>` : ''}${d.icon ? icon(d.icon) : ''}<span>${escapeHtml(t(d.label))}</span></span>`;
+  const label = `<span class="si-label">${swatch}${d.dot ? `<b class="si-dot ${d.dot}"></b>` : ''}${d.icon ? icon(d.icon) : ''}<span>${escapeHtml(t(d.label))}</span></span>`;
   switch (d.type) {
     case 'toggle':
       return `${label}<span class="switch${(d.get ? d.get() : s[d.key]) ? ' on' : ''}"><i></i></span>`;

@@ -45,6 +45,12 @@
 }
 
 .lib-tabs {
+  right: 12rem;
+  padding: 1rem 3.2rem;
+  margin: -1rem -3.2rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+  white-space: nowrap;
   position: absolute;
   top: 12.23rem;
   left: 17.4rem;
@@ -56,7 +62,9 @@
 /* The focused tab's ring, measured on a PS5 screenshot: 26.3 x 8.2rem round
    "Your Collection", square-ish corners (0.4rem), 3rem from the name to its
    outer edge; the names keep their places. */
+.lib-tab-name { max-width: 34rem; overflow: hidden; text-overflow: ellipsis; }
 .lib-tab {
+  flex: none;
   position: relative;
   display: grid;
   align-items: center;
@@ -1230,7 +1238,7 @@ body.ga-back .settings-view .set-page {
 }
 
 .ga-meter {
-  margin-top: 19rem;
+  margin-top: 8rem;
   display: flex;
   flex-direction: column;
   gap: 1.4rem;
@@ -1381,6 +1389,7 @@ body.ach-back #views {
 .tro-list, .tr-rail, .tr-scroll i {
   transition: transform calc(.28s * var(--spd)) var(--ease-out);
 }
+.tro-row:not(.focused) { content-visibility: auto; }
 .tro-row {
   --fx-r: .5rem;
   display: flex;

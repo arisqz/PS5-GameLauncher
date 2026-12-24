@@ -396,7 +396,7 @@
 
 .st-grid-wrap {
   position: relative;
-  padding: 2.6rem 17.2rem 9rem;
+  padding: 2.6rem 17.2rem 26rem;
   transition: transform calc(0.5s * var(--spd, 1)) var(--ease-out);
 }
 
@@ -771,4 +771,431 @@ body.reduce-motion .st-track,
 body.reduce-motion .st-grid-wrap,
 body.reduce-motion .sa-scroller {
   transition: none;
+}
+
+
+/* -------------------------------------------------------------------------- */
+/* 1:1 PS5 Store Trailers: Hero Background Video, Cards & Fullscreen Player   */
+/* -------------------------------------------------------------------------- */
+.storeapp-view::before {
+  z-index: 1;
+}
+
+.storeapp-view > .sa-scroller,
+.storeapp-view > .st-hints {
+  position: relative;
+  z-index: 2;
+}
+
+.storeapp-view > .st-hints {
+  position: absolute;
+}
+
+.sa-trailer-bg {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.85s var(--ease);
+}
+
+.sa-trailer-bg.playing {
+  opacity: 1;
+}
+
+.storeapp-view.st-deep .sa-trailer-bg {
+  opacity: 0;
+}
+
+.sa-trailer-vid {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scale(1.02);
+}
+
+.sa-trailer-bar {
+  position: absolute;
+  z-index: 3;
+  right: 7rem;
+  bottom: 5.4rem;
+  display: flex;
+  align-items: center;
+  gap: 1.2rem;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(0.8rem);
+  transition: opacity 0.3s var(--ease), transform 0.3s var(--ease-out);
+}
+
+.sa-trailer-bar.show {
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+}
+
+.storeapp-view.st-deep .sa-trailer-bar {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.sa-tr-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.8rem;
+  padding: 0.9rem 1.7rem;
+  border-radius: 99rem;
+  background: rgba(16, 20, 30, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(1.2rem);
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 1.75rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.18s, transform 0.18s, border-color 0.18s;
+}
+
+.sa-tr-pill-btn:hover {
+  background: rgba(255, 255, 255, 0.92);
+  color: #10141e;
+  border-color: #fff;
+  transform: scale(1.03);
+}
+
+.sa-tr-pill-btn svg {
+  width: 1.9rem;
+  height: 1.9rem;
+}
+
+.sa-shot.sa-trailer-card {
+  overflow: visible;
+}
+
+.sa-tr-scrim {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background:
+    radial-gradient(circle at center, rgba(0, 0, 0, 0.15) 0%, rgba(0, 0, 0, 0.5) 100%),
+    linear-gradient(180deg, rgba(0, 0, 0, 0.05) 35%, rgba(0, 0, 0, 0.82) 100%);
+  pointer-events: none;
+}
+
+.sa-tr-play {
+  position: absolute;
+  left: 50%;
+  top: 46%;
+  transform: translate(-50%, -50%);
+  width: 6rem;
+  height: 6rem;
+  border-radius: 50%;
+  background: rgba(14, 18, 28, 0.78);
+  border: 0.22rem solid rgba(255, 255, 255, 0.92);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 0.8rem 2.4rem rgba(0, 0, 0, 0.55);
+  transition: transform 0.22s var(--ease-out), background 0.22s, color 0.22s;
+  pointer-events: none;
+}
+
+.sa-tr-play svg {
+  width: 2.5rem;
+  height: 2.5rem;
+  margin-left: 0.25rem;
+}
+
+.sa-shot.sa-trailer-card.focused .sa-tr-play {
+  transform: translate(-50%, -50%) scale(1.1);
+  background: #fff;
+  color: #0e121c;
+}
+
+.sa-tr-badge {
+  position: absolute;
+  top: 1.1rem;
+  left: 1.2rem;
+  padding: 0.3rem 0.9rem;
+  border-radius: 0.5rem;
+  background: rgba(12, 16, 26, 0.8);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 1.35rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+
+.sa-tr-name {
+  position: absolute;
+  left: 1.4rem;
+  right: 1.4rem;
+  bottom: 1.1rem;
+  font-size: 1.75rem;
+  font-weight: 500;
+  color: #fff;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow: 0 0.15rem 0.6rem rgba(0, 0, 0, 0.8);
+  pointer-events: none;
+}
+
+.smv-overlay {
+  background: rgba(4, 6, 10, 0.96);
+  display: block;
+}
+
+.smv-stage {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+
+.smv-img {
+  display: none;
+}
+
+.smv-overlay.is-shot .smv-img {
+  display: block;
+}
+
+.smv-video {
+  display: none;
+  max-width: 92vw;
+  max-height: 84vh;
+  width: 100%;
+  height: auto;
+  border-radius: 1.2rem;
+  background: #000;
+  box-shadow: 0 2.4rem 9rem rgba(0, 0, 0, 0.85);
+}
+
+.smv-overlay.is-trailer .smv-video {
+  display: block;
+}
+
+.smv-spin {
+  left: 50%;
+  bottom: auto;
+  top: 50%;
+  width: 4.4rem;
+  height: 4.4rem;
+  margin: -2.2rem 0 0 -2.2rem;
+  border-width: 0.36rem;
+}
+
+.smv-state {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%) scale(0.8);
+  width: 8.6rem;
+  height: 8.6rem;
+  border-radius: 50%;
+  background: rgba(14, 18, 28, 0.78);
+  border: 0.2rem solid rgba(255, 255, 255, 0.25);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.smv-state svg {
+  width: 3.6rem;
+  height: 3.6rem;
+}
+
+.smv-state.pop {
+  animation: smvStatePop 0.55s var(--ease-out) forwards;
+}
+
+@keyframes smvStatePop {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(0.75); }
+  22% { opacity: 1; transform: translate(-50%, -50%) scale(1.04); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.18); }
+}
+
+.smv-top,
+.smv-bottom {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 3;
+  transition: opacity 0.28s var(--ease);
+}
+
+.smv-top {
+  top: 0;
+  padding: 3.2rem 6rem 4.5rem;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.78) 0%, rgba(0, 0, 0, 0) 100%);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 2.4rem;
+  pointer-events: none;
+}
+
+.smv-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.smv-title {
+  font-size: 2.8rem;
+  font-weight: 500;
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.smv-sub {
+  font-size: 1.85rem;
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.smv-count {
+  font-size: 2.1rem;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.78);
+  flex: none;
+}
+
+.smv-bottom {
+  bottom: 0;
+  padding: 4.5rem 6rem 3.4rem;
+  background: linear-gradient(0deg, rgba(0, 0, 0, 0.86) 0%, rgba(0, 0, 0, 0) 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 1.8rem;
+}
+
+.smv-overlay.is-shot .smv-progress {
+  display: none;
+}
+
+.smv-progress {
+  display: flex;
+  align-items: center;
+  gap: 1.8rem;
+}
+
+.smv-btn {
+  width: 4.8rem;
+  height: 4.8rem;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  flex: none;
+  cursor: pointer;
+  transition: background 0.18s, color 0.18s, transform 0.18s;
+}
+
+.smv-btn:hover {
+  background: #fff;
+  color: #0e121c;
+  transform: scale(1.06);
+}
+
+.smv-btn svg {
+  width: 2.2rem;
+  height: 2.2rem;
+}
+
+.smv-time {
+  font-size: 1.85rem;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.84);
+  min-width: 5.2rem;
+  text-align: center;
+  flex: none;
+}
+
+.smv-bar {
+  position: relative;
+  flex: 1;
+  height: 0.75rem;
+  border-radius: 99rem;
+  background: rgba(255, 255, 255, 0.2);
+  cursor: pointer;
+  overflow: visible;
+}
+
+.smv-bar-buf,
+.smv-bar-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-radius: 99rem;
+  pointer-events: none;
+}
+
+.smv-bar-buf {
+  background: rgba(255, 255, 255, 0.25);
+  width: 0%;
+}
+
+.smv-bar-fill {
+  background: linear-gradient(90deg, #2d9cff, #78d6ff);
+  width: 0%;
+}
+
+.smv-bar-fill::after {
+  content: "";
+  position: absolute;
+  right: -0.75rem;
+  top: 50%;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+  background: #fff;
+  transform: translateY(-50%);
+  box-shadow: 0 0 1.2rem rgba(255, 255, 255, 0.7);
+}
+
+.smv-hints {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.smv-overlay.hud-hide .smv-top,
+.smv-overlay.hud-hide .smv-bottom,
+.smv-overlay.hud-hide .viewer-nav {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Store grid & tall tile price polish (prevents long currencies like COL$ from clipping the final price) */
+.st-tile:not(.wide) .st-price {
+  flex-wrap: wrap;
+  row-gap: 0.2rem;
+  column-gap: 0.65rem;
+  font-size: 1.75rem;
+  white-space: normal;
+  overflow: visible;
+}
+
+.st-tile:not(.wide) .st-price .sp-disc {
+  order: 1;
+}
+
+.st-tile:not(.wide) .st-price .sp-final {
+  order: 2;
+}
+
+.st-tile:not(.wide) .st-price .sp-orig {
+  order: 3;
+  font-size: 0.82em;
 }

@@ -290,6 +290,7 @@ namespace PS5GameLauncher
                 case "padInfo": return Pad.Info();
                 case "passthroughRate": return Passthrough.SetRate(Int(req, "usb", 0), Int(req, "bt", 0));
                 case "passthrough":
+                    if (!Passthrough.Enabled && req.ContainsKey("muted")) Passthrough.Muted = Bool(req, "muted");
                     Passthrough.SetLayouts(req);
                     if (req.ContainsKey("rateUsb")) Passthrough.SetRate(Int(req, "rateUsb", 0), Int(req, "rateBt", 0));
                     if (req.ContainsKey("gain")) Passthrough.SetGain(Dbl(req, "gain", 1));
@@ -634,6 +635,38 @@ namespace PS5GameLauncher
             return cur ?? sessions[0];
         }
 
+        // Media sessions may expose a Windows bitmap or an incorrect MIME type.
+        // Decode once per track and bound IPC size for large album covers.
+        static string Cover(Windows.Storage.Streams.IRandomAccessStream st)
+        {
+            st.Seek(0);
+            var decoder = Await(Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(st));
+            uint w = decoder.PixelWidth, h = decoder.PixelHeight;
+            if (w == 0 || h == 0 || (ulong)w * h > 32000000) return null;
+            double scale = Math.Min(1.0, 768.0 / Math.Max(w, h));
+            var transform = new Windows.Graphics.Imaging.BitmapTransform {
+                ScaledWidth = (uint)Math.Max(1, Math.Round(w * scale)),
+                ScaledHeight = (uint)Math.Max(1, Math.Round(h * scale))
+            };
+            using (var bmp = Await(decoder.GetSoftwareBitmapAsync(Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8,
+                Windows.Graphics.Imaging.BitmapAlphaMode.Ignore, transform, Windows.Graphics.Imaging.ExifOrientationMode.RespectExifOrientation,
+                Windows.Graphics.Imaging.ColorManagementMode.ColorManageToSRgb)))
+            using (var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream())
+            {
+                var enc = Await(Windows.Graphics.Imaging.BitmapEncoder.CreateAsync(Windows.Graphics.Imaging.BitmapEncoder.JpegEncoderId, stream));
+                enc.SetSoftwareBitmap(bmp);
+                Async.Run(enc.FlushAsync(), 3000);
+                using (var reader = new Windows.Storage.Streams.DataReader(stream.GetInputStreamAt(0)))
+                {
+                    uint n = (uint)stream.Size;
+                    if (n == 0 || Await(reader.LoadAsync(n)) != n) return null;
+                    var bytes = new byte[n];
+                    reader.ReadBytes(bytes);
+                    return "data:image/jpeg;base64," + Convert.ToBase64String(bytes);
+                }
+            }
+        }
+
         public static object State(string app, bool withArt)
         {
             var d = new Dictionary<string, object>();
@@ -678,13 +711,9 @@ namespace PS5GameLauncher
                 try
                 {
                     using (var st = Await(p.Thumbnail.OpenReadAsync()))
-                    using (var reader = new Windows.Storage.Streams.DataReader(st))
                     {
-                        var n = Await(reader.LoadAsync((uint)st.Size));
-                        var bytes = new byte[n];
-                        reader.ReadBytes(bytes);
-                        var type = string.IsNullOrEmpty(st.ContentType) ? "image/png" : st.ContentType;
-                        d["art"] = "data:" + type + ";base64," + Convert.ToBase64String(bytes);
+                        if (st.Size > 0 && st.Size <= 16 * 1024 * 1024)
+                            d["art"] = Cover(st);
                     }
                 }
                 catch { }
@@ -847,7 +876,7 @@ namespace PS5GameLauncher
 
     static class Audio
     {
-        static void ReleaseCom(object o)
+        public static void ReleaseCom(object o)
         {
             if (o != null) try { Marshal.ReleaseComObject(o); } catch { }
         }
@@ -1567,16 +1596,18 @@ namespace PS5GameLauncher
 
                 // Classic Bluetooth (speakers, headsets, controllers, keyboards…)
                 var classic = Async.Await(DeviceInformation.FindAllAsync(Windows.Devices.Bluetooth.BluetoothDevice.GetDeviceSelectorFromPairingState(true)), 8000);
-                foreach (var info in classic)
+                // Bounded Bluetooth lookup adapted from ByTiku (issue #52).
+                var classicItems = new Dictionary<string, object>[classic.Count];
+                System.Threading.Tasks.Parallel.For(0, classic.Count, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = 3 }, i =>
                 {
+                    var info = classic[i];
                     try
                     {
                         using (var dev = Async.Await(Windows.Devices.Bluetooth.BluetoothDevice.FromIdAsync(info.Id), 5000))
                         {
-                            if (dev == null || string.IsNullOrWhiteSpace(dev.Name)) continue;
+                            if (dev == null || string.IsNullOrWhiteSpace(dev.Name)) return;
                             var hex = Hex(dev.BluetoothAddress);
-                            names.Add(dev.Name);
-                            list.Add(new Dictionary<string, object>
+                            classicItems[i] = new Dictionary<string, object>
                             {
                                 { "id", info.Id },
                                 { "name", dev.Name },
@@ -1585,25 +1616,34 @@ namespace PS5GameLauncher
                                 { "le", false },
                                 { "kind", Kind(dev.Name, dev.ClassOfDevice.MajorClass, (int)dev.ClassOfDevice.RawValue >> 2 & 0x3F) },
                                 { "audio", audio.Contains(hex) },
-                            });
+                            };
                         }
                     }
                     catch { }
+                });
+                for (int i = 0; i < classicItems.Length; i++)
+                {
+                    var item = classicItems[i];
+                    if (item == null) continue;
+                    names.Add((string)item["name"]);
+                    list.Add(item);
                 }
 
                 // Bluetooth LE (mice, keyboards, some headphones)
                 try
                 {
                     var le = Async.Await(DeviceInformation.FindAllAsync(Windows.Devices.Bluetooth.BluetoothLEDevice.GetDeviceSelectorFromPairingState(true)), 8000);
-                    foreach (var info in le)
+                    var leItems = new Dictionary<string, object>[le.Count];
+                    System.Threading.Tasks.Parallel.For(0, le.Count, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = 3 }, i =>
                     {
+                        var info = le[i];
                         try
                         {
                             using (var dev = Async.Await(Windows.Devices.Bluetooth.BluetoothLEDevice.FromIdAsync(info.Id), 5000))
                             {
-                                if (dev == null || string.IsNullOrWhiteSpace(dev.Name) || names.Contains(dev.Name)) continue;
+                                if (dev == null || string.IsNullOrWhiteSpace(dev.Name)) return;
                                 var hex = Hex(dev.BluetoothAddress);
-                                list.Add(new Dictionary<string, object>
+                                leItems[i] = new Dictionary<string, object>
                                 {
                                     { "id", info.Id },
                                     { "name", dev.Name },
@@ -1612,10 +1652,16 @@ namespace PS5GameLauncher
                                     { "le", true },
                                     { "kind", Kind(dev.Name, 0, 0) },
                                     { "audio", audio.Contains(hex) },
-                                });
+                                };
                             }
                         }
                         catch { }
+                    });
+                    for (int i = 0; i < leItems.Length; i++)
+                    {
+                        var item = leItems[i];
+                        if (item == null || names.Contains((string)item["name"])) continue;
+                        list.Add(item);
                     }
                 }
                 catch { }
@@ -1689,34 +1735,50 @@ namespace PS5GameLauncher
         public static List<Dictionary<string, object>> AudioFilters()
         {
             var result = new List<Dictionary<string, object>>();
-            var en = (IMMDeviceEnumerator)new MMDeviceEnumerator();
-            IMMDeviceCollection col;
-            if (en.EnumAudioEndpoints(2, 0x1 | 0x4 | 0x8, out col) != 0) return result;
-            uint count;
-            col.GetCount(out count);
-            var seen = new HashSet<string>();
-            for (uint i = 0; i < count; i++)
+            IMMDeviceEnumerator en = null;
+            IMMDeviceCollection col = null;
+            try
             {
-                try
+                en = (IMMDeviceEnumerator)new MMDeviceEnumerator();
+                if (en.EnumAudioEndpoints(2, 0x1 | 0x4 | 0x8, out col) != 0 || col == null) return result;
+                uint count;
+                col.GetCount(out count);
+                var seen = new HashSet<string>();
+                for (uint i = 0; i < count; i++)
                 {
-                    IMMDevice dev;
-                    if (col.Item(i, out dev) != 0) continue;
-                    var iid = typeof(IDeviceTopology).GUID;
-                    object o;
-                    if (dev.Activate(ref iid, 23, IntPtr.Zero, out o) != 0) continue;
-                    var topo = (IDeviceTopology)o;
-                    IConnector conn;
-                    if (topo.GetConnector(0, out conn) != 0) continue;
-                    string ksId;
-                    if (conn.GetDeviceIdConnectedTo(out ksId) != 0 || string.IsNullOrEmpty(ksId)) continue;
-                    var low = ksId.ToLowerInvariant();
-                    if (!low.Contains("bth") || !seen.Add(low)) continue;
-                    var m = System.Text.RegularExpressions.Regex.Match(low, "[#&_]([0-9a-f]{12})(?:_|#|&|$)");
-                    int state;
-                    dev.GetState(out state);
-                    result.Add(new Dictionary<string, object> { { "ks", ksId }, { "address", m.Success ? m.Groups[1].Value : "" }, { "state", state } });
+                    IMMDevice dev = null;
+                    object o = null;
+                    IDeviceTopology topo = null;
+                    IConnector conn = null;
+                    try
+                    {
+                        if (col.Item(i, out dev) != 0 || dev == null) continue;
+                        var iid = typeof(IDeviceTopology).GUID;
+                        if (dev.Activate(ref iid, 23, IntPtr.Zero, out o) != 0 || o == null) continue;
+                        topo = (IDeviceTopology)o;
+                        if (topo.GetConnector(0, out conn) != 0 || conn == null) continue;
+                        string ksId;
+                        if (conn.GetDeviceIdConnectedTo(out ksId) != 0 || string.IsNullOrEmpty(ksId)) continue;
+                        var low = ksId.ToLowerInvariant();
+                        if (!low.Contains("bth") || !seen.Add(low)) continue;
+                        var m = System.Text.RegularExpressions.Regex.Match(low, "[#&_]([0-9a-f]{12})(?:_|#|&|$)");
+                        int state;
+                        dev.GetState(out state);
+                        result.Add(new Dictionary<string, object> { { "ks", ksId }, { "address", m.Success ? m.Groups[1].Value : "" }, { "state", state } });
+                    }
+                    catch { }
+                    finally
+                    {
+                        Audio.ReleaseCom(conn);
+                        Audio.ReleaseCom(topo != null ? (object)topo : o);
+                        Audio.ReleaseCom(dev);
+                    }
                 }
-                catch { }
+            }
+            finally
+            {
+                Audio.ReleaseCom(col);
+                Audio.ReleaseCom(en);
             }
             return result;
         }
@@ -1725,20 +1787,37 @@ namespace PS5GameLauncher
         {
             var key = Norm(address);
             if (key.Length == 0) throw new ArgumentException("address required");
-            var en = (IMMDeviceEnumerator)new MMDeviceEnumerator();
+            IMMDeviceEnumerator en = null;
             int sent = 0;
-            foreach (var f in AudioFilters())
+            try
             {
-                if ((string)f["address"] != key) continue;
-                IMMDevice ks;
-                if (en.GetDevice((string)f["ks"], out ks) != 0) continue;
-                var iid = typeof(IKsControl).GUID;
-                object o;
-                if (ks.Activate(ref iid, 23, IntPtr.Zero, out o) != 0) continue;
-                var ctl = (IKsControl)o;
-                var prop = new KSPROPERTY { Set = KsPropSetBtAudio, Id = connect ? 0u : 1u, Flags = 1 /* KSPROPERTY_TYPE_GET */ };
-                uint ret;
-                if (ctl.KsProperty(ref prop, (uint)Marshal.SizeOf(typeof(KSPROPERTY)), IntPtr.Zero, 0, out ret) >= 0) sent++;
+                en = (IMMDeviceEnumerator)new MMDeviceEnumerator();
+                foreach (var f in AudioFilters())
+                {
+                    if ((string)f["address"] != key) continue;
+                    IMMDevice ks = null;
+                    object o = null;
+                    IKsControl ctl = null;
+                    try
+                    {
+                        if (en.GetDevice((string)f["ks"], out ks) != 0 || ks == null) continue;
+                        var iid = typeof(IKsControl).GUID;
+                        if (ks.Activate(ref iid, 23, IntPtr.Zero, out o) != 0 || o == null) continue;
+                        ctl = (IKsControl)o;
+                        var prop = new KSPROPERTY { Set = KsPropSetBtAudio, Id = connect ? 0u : 1u, Flags = 1 /* KSPROPERTY_TYPE_GET */ };
+                        uint ret;
+                        if (ctl.KsProperty(ref prop, (uint)Marshal.SizeOf(typeof(KSPROPERTY)), IntPtr.Zero, 0, out ret) >= 0) sent++;
+                    }
+                    finally
+                    {
+                        Audio.ReleaseCom(ctl != null ? (object)ctl : o);
+                        Audio.ReleaseCom(ks);
+                    }
+                }
+            }
+            finally
+            {
+                Audio.ReleaseCom(en);
             }
             if (sent == 0) throw new InvalidOperationException(connect ? "This device can't be connected from the PC. Turn it on to connect it." : "This device can't be disconnected from the PC.");
             return sent;
@@ -2692,7 +2771,6 @@ namespace PS5GameLauncher
 
         static void Destroy(Virtual v)
         {
-            if (v.XSlot < 0) { RemoveDevice(v); return; }
             lock (v)
             {
                 RemoveDevice(v);
@@ -2895,14 +2973,6 @@ namespace PS5GameLauncher
             return f;
         }
 
-        /// <summary>Same motion, nothing pressed, sticks centred.</summary>
-        static byte[] Neutral(byte[] last)
-        {
-            var f = new byte[33];
-            Array.Copy(last, 21, f, 21, 12);
-            return f;
-        }
-
         public static void OnReport(string path, string pid, byte[] buf, int n)
         {
             if (!Enabled || (pid != "0ce6" && pid != "0df2")) return;
@@ -3003,18 +3073,10 @@ namespace PS5GameLauncher
             };
         }
 
-        /// <summary>The same report with nothing pressed, sticks centred (motion kept).</summary>
-        static byte[] NeutralRaw(byte[] raw)
-        {
-            var r = (byte[])raw.Clone();
-            r[1] = r[2] = r[3] = r[4] = 0x80;
-            r[5] = r[6] = 0;
-            r[8] = 0x08; // d-pad released, no face buttons
-            r[9] = r[10] = 0;
-            r[33] |= 0x80;
-            r[37] |= 0x80;
-            return r;
-        }
+        // Resting flat. A muted controller must not steer a gyro-enabled game.
+        // These are passed by value, so neutral reports require no buffer clones.
+        static readonly Lib.DsState IdleDualSense = new Lib.DsState { AccelZ = -8192 };
+        static readonly Lib.Ds4State IdleDS4 = new Lib.Ds4State { AccelZ = -8192 };
 
         static volatile PadLayout psLayout, xboxLayout;
 
@@ -3090,26 +3152,28 @@ namespace PS5GameLauncher
         }
 
         /// <summary>Send the pad's current state (or a neutral one while muted) in its type's format.</summary>
-        static void Push(Virtual v)
+        static bool Push(Virtual v)
         {
+            // Complete any in-flight report before acknowledging a neutral one.
+            lock (v)
             try
             {
+                if (v.Dev == UIntPtr.Zero) return true; // disconnected
                 bool muted = Muted;
                 var layout = muted ? null : psLayout;
                 if (IsDualSense(v))
                 {
                     var raw = v.Raw;
-                    if (raw == null) return;
-                    if (muted) raw = NeutralRaw(raw);
-                    else if (Holding(v))
+                    if (raw == null) return !muted || Lib.SetDualSenseDeviceState(v.Dev, IdleDualSense);
+                    if (!muted && Holding(v))
                     {
                         LetGo(v, v.Last);
                         if (Holding(v)) raw = HeldRaw(v, raw);
                     }
-                    var s = DsStateOf(raw);
+                    var s = muted ? IdleDualSense : DsStateOf(raw);
                     if (layout != null)
                         layout.PlayStation(ref s.LX, ref s.LY, ref s.RX, ref s.RY, ref s.Buttons, ref s.DPad, ref s.L2, ref s.R2);
-                    Lib.SetDualSenseDeviceState(v.Dev, s);
+                    if (!Lib.SetDualSenseDeviceState(v.Dev, s)) return false;
                     // The battery games see (state reports leave it out).
                     if (raw[53] != v.Battery)
                     {
@@ -3121,26 +3185,26 @@ namespace PS5GameLauncher
                 else if (v.XSlot >= 0)
                 {
                     var x = xboxLayout;
-                    lock (v)
-                    {
-                        if (v.Dev == UIntPtr.Zero) return;
-                        if (v.Kind == "dualshock4")
-                            Lib.SetDS4DeviceState(v.Dev, muted ? new Lib.Ds4State() : XboxToDs4(HeldX(v, v.XLast), x));
-                        else
-                            Lib.SetXbox360DeviceState(v.Dev, muted ? new Lib.X360State() : MapXbox(HeldX(v, v.XLast), x));
-                    }
+                    bool sent = v.Kind == "dualshock4"
+                        ? Lib.SetDS4DeviceState(v.Dev, muted ? IdleDS4 : XboxToDs4(HeldX(v, v.XLast), x))
+                        : Lib.SetXbox360DeviceState(v.Dev, muted ? new Lib.X360State() : MapXbox(HeldX(v, v.XLast), x));
                     v.XLayout = x;
-                    v.XSent = true;
+                    v.XSent = sent;
+                    return sent;
                 }
                 else
                 {
-                    var f = muted ? Neutral(v.Last) : Held(v, v.Last);
+                    if (muted) return v.Kind == "dualshock4"
+                        ? Lib.SetDS4DeviceState(v.Dev, IdleDS4)
+                        : Lib.SetXbox360DeviceState(v.Dev, new Lib.X360State());
+                    var f = Held(v, v.Last);
                     if (layout != null) f = MapSonyFrame(f, layout);
-                    if (v.Kind == "dualshock4") Lib.SetDS4DeviceState(v.Dev, Ds4State(ToDs4(f)));
-                    else Lib.SetXbox360DeviceState(v.Dev, X360State(ToX360(f)));
+                    if (v.Kind == "dualshock4") return Lib.SetDS4DeviceState(v.Dev, Ds4State(ToDs4(f)));
+                    return Lib.SetXbox360DeviceState(v.Dev, X360State(ToX360(f)));
                 }
+                return true;
             }
-            catch { }
+            catch { v.XSent = false; return false; }
         }
 
         /* ---------------- Our own virtual Xbox 360 pads ----------------
@@ -4799,12 +4863,13 @@ namespace PS5GameLauncher
                 if (m) v.HoldDpad = v.HoldL2 = v.HoldR2 = v.HoldLeft = v.HoldRight = false;
             }
             Muted = m;
+            bool confirmed = true;
             foreach (var v in all)
             {
                 if (v.XSlot >= 0) v.XMuted = m;
-                Push(v);
+                confirmed &= Push(v);
             }
-            return true;
+            return confirmed;
         }
 
         /* ---- Held through an unmute ---- */

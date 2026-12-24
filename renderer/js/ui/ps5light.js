@@ -18,6 +18,7 @@
 // video of the PS5's Settings to 2.4 levels in 255 (rms). lightbg.js stays
 // for machines without WebGL2.
 
+import { rgb, customLight } from './designColors.js';
 import { lightBackground, prepareLightBackground } from './lightbg.js';
 
 /*
@@ -52,23 +53,36 @@ const THEMES = [
 
 /** The table entry for a theme and state (see THEMES). */
 export function lightEntry(theme = 0, { dim = false, highContrast = false } = {}) {
-  return Math.min(4, Math.max(0, theme | 0)) * 4 + (dim ? 1 : 0) + (highContrast ? 2 : 0);
+  return Math.min(THEMES.length / 4 - 1, Math.max(0, theme | 0)) * 4 + (dim ? 1 : 0) + (highContrast ? 2 : 0);
 }
 
 // The theme every light follows (System › Appearance: 0 the PS5's, 1-4 the
 // PS1-PS4 designs), and the lights there are now.
 let lightTheme = 0;
+let customKey = '';
+let palette = null;
+export function particleColors() { return palette; }
+export function fallbackColors() { return lightTheme === 5 ? THEMES[20] : null; }
 const passes = new Set();
 
-/** Change every light to a theme (0-4), over 0.3 s as on the PS5. */
-export function setLightTheme(theme) {
-  theme = Math.min(4, Math.max(0, theme | 0));
-  if (theme === lightTheme) return;
+/** Slot 5 is built only when the custom palette changes. */
+export function setLightTheme(theme, colors = null) {
+  const key = colors ? colors.join('') : '';
+  if (theme === lightTheme && key === customKey) return;
+  customKey = key;
+  if (colors) {
+    theme = 5;
+    for (let i = 0; i < 4; i++) THEMES[20 + i] = customLight(colors, THEMES[i]);
+    palette = new Float32Array(colors.slice(2).flatMap(rgb));
+  } else {
+    theme = Math.min(4, Math.max(0, theme | 0));
+    palette = null;
+  }
   lightTheme = theme;
   for (const p of passes) p.setEntry(lightEntry(theme, p.mode));
 }
 
-/** The theme the lights follow now (0 the PS5's, 1-4 the PS1-PS4 designs). */
+/** The theme the lights follow now (0 the PS5, 1-4 legacy, 5 custom). */
 export function currentLightTheme() {
   return lightTheme;
 }
@@ -384,7 +398,7 @@ export class Ps5LightPass {
 
 /** Settings' background: the PS5's light, or without WebGL2 the one worked out on the CPU. */
 export function settingsLight() {
-  return ps5LightBackground() || lightBackground();
+  return ps5LightBackground() || lightBackground(fallbackColors);
 }
 
 /**

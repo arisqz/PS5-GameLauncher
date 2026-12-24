@@ -93,7 +93,17 @@ export async function pollMedia() {
       else st.status = pending.status;
     }
     syncClock(st);
-    if (st.art) sys.art = st.art;
+    if (st.art) {
+      // Never mount a broken image in Home, the media card or the full player.
+      const cover = new Image();
+      cover.src = st.art;
+      try {
+        await cover.decode();
+        sys.art = st.art;
+      } catch {
+        sys.art = null;
+      }
+    }
     if ((st.artKey || null) !== sys.artKey) {
       sys.artKey = st.artKey || null;
       if (!st.artKey) sys.art = null;

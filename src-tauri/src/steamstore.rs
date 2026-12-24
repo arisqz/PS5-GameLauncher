@@ -113,6 +113,176 @@ fn str_of<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
     v[k].as_str().filter(|s| !s.is_empty())
 }
 
+fn https_url(s: &str) -> String {
+    if let Some(rest) = s.strip_prefix("http://") {
+        format!("https://{rest}")
+    } else {
+        s.to_string()
+    }
+}
+
+fn resolve_trailer_url(fmt: &str, filename: &str) -> String {
+    let f = filename.trim();
+    if f.starts_with("https://") || f.starts_with("http://") {
+        return https_url(f);
+    }
+    let raw = if fmt.contains("${FILENAME}") {
+        fmt.replace("${FILENAME}", f)
+    } else if !fmt.is_empty() {
+        format!("{}/{}", fmt.trim_end_matches('/'), f.trim_start_matches('/'))
+    } else {
+        f.to_string()
+    };
+    if raw.starts_with("https://") || raw.starts_with("http://") {
+        https_url(&raw)
+    } else if raw.starts_with("store_trailers/") {
+        format!("https://video.akamai.steamstatic.com/{raw}")
+    } else if raw.starts_with("steam/") {
+        format!("{ASSETS}{raw}")
+    } else {
+        format!("{ASSETS}{}", raw.trim_start_matches('/'))
+    }
+}
+
+fn resolve_adaptive_url(cdn_path: &str) -> String {
+    let p = cdn_path.trim();
+    if p.starts_with("https://") || p.starts_with("http://") {
+        https_url(p)
+    } else if p.starts_with("store_trailers/") {
+        format!("https://video.akamai.steamstatic.com/{p}")
+    } else if p.starts_with("steam/") {
+        format!("{ASSETS}{p}")
+    } else {
+        format!("https://video.akamai.steamstatic.com/store_trailers/{}", p.trim_start_matches('/'))
+    }
+}
+
+fn pick_video_variant(arr: Option<&Vec<Value>>, fmt: &str, ext: &str) -> Option<String> {
+    let list = arr?;
+    for v in list {
+        let Some(fname) = v["filename"].as_str().filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let mime = v["type"].as_str().unwrap_or("");
+        if fname.to_ascii_lowercase().contains(ext) || mime.to_ascii_lowercase().contains(ext.trim_start_matches('.')) {
+            return Some(resolve_trailer_url(fmt, fname));
+        }
+    }
+    None
+}
+
+fn parse_browse_trailers(item: &Value) -> Vec<Value> {
+    let mut out = Vec::new();
+    let tr_obj = &item["trailers"];
+    if !tr_obj.is_object() {
+        return out;
+    }
+    for (group_key, is_hl) in [("highlights", true), ("other_trailers", false)] {
+        for tr in tr_obj[group_key].as_array().into_iter().flatten() {
+            let fmt = str_of(tr, "trailer_url_format").unwrap_or("");
+            let id = tr["trailer_id"]
+                .as_i64()
+                .or_else(|| tr["trailer_base_id"].as_i64())
+                .map(|n| n.to_string())
+                .unwrap_or_default();
+            let name = str_of(tr, "trailer_name").unwrap_or("Trailer").to_string();
+            let thumb = str_of(tr, "screenshot_full")
+                .or_else(|| str_of(tr, "screenshot_medium"))
+                .map(|f| resolve_trailer_url(fmt, f));
+            let mp4 = pick_video_variant(tr["trailer_max"].as_array(), fmt, ".mp4");
+            let mp4_480 = pick_video_variant(tr["trailer_480p"].as_array(), fmt, ".mp4");
+            let webm = pick_video_variant(tr["trailer_max"].as_array(), fmt, ".webm");
+            let webm_480 = pick_video_variant(tr["trailer_480p"].as_array(), fmt, ".webm");
+            let micro = pick_video_variant(tr["microtrailer"].as_array(), fmt, ".mp4")
+                .or_else(|| pick_video_variant(tr["microtrailer"].as_array(), fmt, ".webm"));
+            let mut hls: Option<String> = None;
+            for ad in tr["adaptive_trailers"].as_array().into_iter().flatten() {
+                let enc = ad["encoding"].as_str().unwrap_or("").to_ascii_lowercase();
+                if let Some(p) = ad["cdn_path"].as_str().filter(|s| !s.is_empty()) {
+                    if enc.contains("hls") && (enc.contains("264") || hls.is_none()) {
+                        hls = Some(resolve_adaptive_url(p));
+                    }
+                }
+            }
+            if mp4.is_none() && mp4_480.is_none() && webm.is_none() && webm_480.is_none() && micro.is_none() && hls.is_none() {
+                continue;
+            }
+            out.push(json!({
+                "id": id,
+                "name": name,
+                "thumb": thumb,
+                "mp4": mp4,
+                "mp4_480": mp4_480,
+                "webm": webm,
+                "webm_480": webm_480,
+                "micro": micro,
+                "hls": hls,
+                "highlight": is_hl,
+            }));
+        }
+    }
+    out
+}
+
+fn parse_appdetails_movies(d: &Value) -> Vec<Value> {
+    let mut out = Vec::new();
+    for m in d["movies"].as_array().into_iter().flatten() {
+        let id = m["id"]
+            .as_i64()
+            .map(|n| n.to_string())
+            .or_else(|| m["id"].as_str().map(str::to_string))
+            .unwrap_or_default();
+        let name = str_of(m, "name").unwrap_or("Trailer").to_string();
+        let thumb = str_of(m, "thumbnail").map(https_url);
+        let mp4 = str_of(&m["mp4"], "max").map(https_url);
+        let mp4_480 = str_of(&m["mp4"], "480").map(https_url);
+        let webm = str_of(&m["webm"], "max").map(https_url);
+        let webm_480 = str_of(&m["webm"], "480").map(https_url);
+        let hls = str_of(m, "hls_h264").map(https_url);
+        if mp4.is_none() && mp4_480.is_none() && webm.is_none() && webm_480.is_none() && hls.is_none() {
+            continue;
+        }
+        out.push(json!({
+            "id": id,
+            "name": name,
+            "thumb": thumb,
+            "mp4": mp4,
+            "mp4_480": mp4_480,
+            "webm": webm,
+            "webm_480": webm_480,
+            "micro": Value::Null,
+            "hls": hls,
+            "highlight": m["highlight"] == true,
+        }));
+    }
+    out
+}
+
+fn merge_trailers(mut primary: Vec<Value>, extra: Vec<Value>) -> Vec<Value> {
+    for tr in extra {
+        let tid = tr["id"].as_str().unwrap_or("");
+        let tname = tr["name"].as_str().unwrap_or("");
+        let existing = primary.iter_mut().find(|p| {
+            let pid = p["id"].as_str().unwrap_or("");
+            let pname = p["name"].as_str().unwrap_or("");
+            (!tid.is_empty() && !pid.is_empty() && pid == tid)
+                || (!tname.is_empty() && pname.eq_ignore_ascii_case(tname))
+        });
+        if let Some(p) = existing {
+            for k in ["thumb", "mp4", "mp4_480", "webm", "webm_480", "micro", "hls"] {
+                if p[k].is_null() && !tr[k].is_null() {
+                    p[k] = tr[k].clone();
+                }
+            }
+        } else {
+            primary.push(tr);
+        }
+    }
+    primary.truncate(10);
+    primary
+}
+
+
 /// An item as the page uses it: name, art (Steam CDN URLs), price, rating.
 fn slim(item: &Value) -> Option<Value> {
     let appid = item["appid"].as_i64()?;
@@ -184,6 +354,7 @@ fn slim(item: &Value) -> Option<Value> {
             "full": format!("{ASSETS}{f}"),
             "thumb": format!("{ASSETS}{}", f.replacen(".jpg", ".600x338.jpg", 1)),
         })).collect::<Vec<_>>()),
+        "trailers": if item["trailers"].is_object() { json!(parse_browse_trailers(item)) } else { Value::Null },
         "editions": item["purchase_options"].as_array().map(|l| l.iter().filter(|o| o["package_group"] == "default" || o["is_edition"] == true).map(|o| json!({
             "packageid": o["packageid"],
             "bundleid": o["bundleid"],
@@ -401,9 +572,12 @@ pub async fn app(appid: &str, l: &str) -> Result<Value, String> {
         }
     }
     let list = |k: &str, f: &str| d[k].as_array().map(|a| a.iter().filter_map(|x| x[f].as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default();
+    let browse_trailers = item.as_ref().and_then(|it| it["trailers"].as_array().cloned()).unwrap_or_default();
+    let trailers = merge_trailers(parse_appdetails_movies(&d), browse_trailers);
     Ok(json!({
         "appid": appid,
         "item": item,
+        "trailers": trailers,
         "name": d["name"],
         "type": d["type"],
         "free": d["is_free"] == true,

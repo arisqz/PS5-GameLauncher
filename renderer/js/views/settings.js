@@ -45,6 +45,8 @@ export class SettingsView {
     on('nightlight', () => this.active && this.cat && this.cat.id === 'screen' && rerender());
     on('hdr', () => this.active && this.cat && this.cat.id === 'screen' && rerender());
     on('bluetooth', () => this.active && this.cat && this.cat.id === 'bluetooth' && rerender());
+    on('network', () => this.active && this.cat?.id === 'network' && rerender());
+    on('guide-button', () => this.active && this.cat?.id === 'accessories' && rerender());
     on('dualsense', () => this.active && this.cat && this.cat.id === 'accessories' && rerender());
     on('storage', () => this.active && this.cat && this.cat.id === 'storage' && rerender());
     on('emulators', () => this.active && this.cat && this.cat.id === 'library' && rerender());

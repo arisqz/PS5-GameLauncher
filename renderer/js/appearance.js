@@ -17,6 +17,7 @@
 // Interface sounds stay as chosen in Sound › Sound Effects.
 
 import { state, emit } from './state.js';
+import { designColors } from './ui/designColors.js';
 import { setLightTheme } from './ui/ps5light.js';
 
 // In the PS5's order, oldest first; the value is the light's theme number.
@@ -26,9 +27,10 @@ export const APPEARANCES = [
   { value: 'ps3', label: 'PlayStation 3', light: 3 },
   { value: 'ps4', label: 'PlayStation 4', light: 4 },
   { value: 'ps5', label: 'PlayStation 5', light: 0 },
+  { value: 'custom', label: 'Custom', light: 5 },
 ];
 
-/** The chosen design's id (ps1-ps5). */
+/** The chosen design's id (ps1-ps5 or custom). */
 export function appearance() {
   const v = state.settings && state.settings.appearance;
   return APPEARANCES.some((a) => a.value === v) ? v : 'ps5';
@@ -73,5 +75,5 @@ export function applyAppearance() {
   // The PS5 leaves the focus and the menus alone; this colours them too.
   if (state.settings && state.settings.designFocus) root.dataset.designUi = '';
   else delete root.dataset.designUi;
-  setLightTheme(APPEARANCES.find((a) => a.value === id).light);
+  setLightTheme(APPEARANCES.find((a) => a.value === id).light, id === 'custom' ? designColors(state.settings) : null);
 }

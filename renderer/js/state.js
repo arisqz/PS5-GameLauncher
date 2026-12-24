@@ -4,6 +4,7 @@
 // Central app state + a tiny event bus. Everything that talks to the main
 // process goes through window.api (see main/preload.js).
 
+import { steamFilter } from './steamView.js';
 import { t } from './i18n.js';
 
 export const api = window.api;
@@ -49,24 +50,61 @@ export function emit(evt, data) {
   }
 }
 
+let library = [];
+let visibleGame = null;
+let viewGeneration = 0;
+function projectLibrary() {
+  if (!visibleGame) { state.games = library; return; }
+  const times = state.settings.profileSteamId64 && state.steamView?.times;
+  state.games = [];
+  for (const g of library) {
+    if (!state.running.has(g.id) && !visibleGame(g)) continue;
+    if (times && g.source === 'steam') {
+      const [steamPlaytime, steamLastPlayed] = times[g.steamAppId] || [0, 0];
+      state.games.push({...g, steamPlaytime, steamLastPlayed});
+    } else state.games.push(g);
+  }
+}
+export async function refreshSteamView(mode = 'view') {
+  const gen = ++viewGeneration;
+  const s = state.settings;
+  const view = (s.profileSteamId64 || s.filterExpiredSteam) && api.steamProfileView
+    ? await api.steamProfileView(mode).catch(e => {
+        if (mode === 'sync') throw e;
+        return {};
+      }) : null;
+  if (gen !== viewGeneration) return;
+  state.steamView = view;
+  visibleGame = view ? steamFilter(s, view) : null;
+  projectLibrary();
+  emit('games');
+}
 export async function loadState() {
   const s = await api.getState();
   state.settings = s.settings;
-  state.games = s.games;
+  library = s.games;
+  await refreshSteamView();
   state.info = s.info;
   setRunning(s.running || []);
   if (s.window) state.window = s.window;
 
   api.on('library:changed', (games) => {
-    state.games = games;
+    library = games;
+    projectLibrary();
     emit('games');
   });
   api.on('settings:changed', (settings) => {
+    const previous = state.settings;
     state.settings = settings;
+    if (previous.profileSteamId64 !== settings.profileSteamId64 || previous.filterExpiredSteam !== settings.filterExpiredSteam) {
+      refreshSteamView();
+      emit('profile-changed');
+    }
     emit('settings', null);
   });
   api.on('scan:progress', (p) => {
     state.scan = p;
+    if (p?.active === false && (state.settings.profileSteamId64 || state.settings.filterExpiredSteam)) refreshSteamView();
     emit('scan', p);
   });
   api.on('game:running', (list) => {
@@ -107,9 +145,19 @@ export async function loadState() {
   });
 }
 
+let runningRevision = 0;
+export async function refreshRunning() {
+  const revision = runningRevision;
+  const list = await api.gamesRunning();
+  if (revision !== runningRevision || !Array.isArray(list)) return;
+  setRunning(list);
+  emit('running');
+}
 function setRunning(list) {
+  runningRevision++;
   const items = (list || []).map((x) => (typeof x === 'string' ? { id: x, since: Date.now() } : x));
   state.running = new Set(items.map((x) => x.id));
+  if (visibleGame) projectLibrary();
   state.runningSince = Object.fromEntries(items.map((x) => [x.id, x.since]));
 }
 
@@ -178,8 +226,8 @@ export function playtimeOf(g) {
 }
 
 // Emulated consoles: the badge on a game, and the console's name.
-const PLATFORM_LABELS = { switch: 'SWITCH', switch2: 'SWITCH 2', ps1: 'PS1', ps2: 'PS2', ps3: 'PS3', ps4: 'PS4', ps5: 'PS5', gc: 'GAMECUBE', wii: 'WII', wiiu: 'WII U' };
-const CONSOLE_NAMES = { ps1: 'PlayStation', ps2: 'PlayStation 2', ps3: 'PlayStation 3', ps4: 'PlayStation 4', ps5: 'PlayStation 5', gc: 'Nintendo GameCube', wii: 'Wii', wiiu: 'Wii U' };
+const PLATFORM_LABELS = { switch: 'SWITCH', switch2: 'SWITCH 2', ps1: 'PS1', ps2: 'PS2', ps3: 'PS3', ps4: 'PS4', ps5: 'PS5', vita: 'PS VITA', '3ds': '3DS', gc: 'GAMECUBE', wii: 'WII', wiiu: 'WII U' };
+const CONSOLE_NAMES = { ps1: 'PlayStation', ps2: 'PlayStation 2', ps3: 'PlayStation 3', ps4: 'PlayStation 4', ps5: 'PlayStation 5', vita: 'PlayStation Vita', '3ds': 'Nintendo 3DS', gc: 'Nintendo GameCube', wii: 'Wii', wiiu: 'Wii U' };
 
 export function sourceLabel(g) {
   if (g.source === 'steam') return 'STEAM';
@@ -189,6 +237,56 @@ export function sourceLabel(g) {
   if (g.source === 'emulator') return PLATFORM_LABELS[g.platform] || 'EMULATOR';
   if (g.launch && /^steam:/.test(g.launch.target || '')) return 'STEAM';
   return 'PC';
+}
+
+// Adapted from ByTiku’s v2.1.0 fork (issue #52).
+export function getCollections() {
+  try {
+    const arr = JSON.parse(localStorage.getItem('ps5.collections.' + (state.settings.profileId || 'p1')) || '[]');
+    return Array.isArray(arr) ? arr.filter((c) => c && /^col_[a-z0-9]+$/.test(c.id) && typeof c.name === "string" && Array.isArray(c.gameIds)) : [];
+  } catch { return []; }
+}
+
+export function saveCollections(cols) {
+  try { localStorage.setItem('ps5.collections.' + (state.settings.profileId || 'p1'), JSON.stringify(cols)); } catch {}
+  emit('collections');
+}
+
+export function createCollection(name) {
+  const clean = (name || '').trim();
+  if (!clean) return null;
+  const cols = getCollections();
+  const existing = cols.find((c) => c.name.toLowerCase() === clean.toLowerCase());
+  if (existing) return existing;
+  const col = { id: 'col_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name: clean, gameIds: [] };
+  cols.push(col);
+  saveCollections(cols);
+  return col;
+}
+
+export function toggleGameInCollection(colId, gameId) {
+  const cols = getCollections();
+  const col = cols.find((c) => c.id === colId);
+  if (!col) return false;
+  if (!Array.isArray(col.gameIds)) col.gameIds = [];
+  const idx = col.gameIds.indexOf(gameId);
+  const added = idx < 0;
+  if (added) col.gameIds.push(gameId);
+  else col.gameIds.splice(idx, 1);
+  saveCollections(cols);
+  return added;
+}
+
+export function deleteCollection(colId) {
+  saveCollections(getCollections().filter((c) => c.id !== colId));
+}
+
+export function renameCollection(colId, newName) {
+  const clean = (newName || '').trim();
+  if (!clean) return;
+  const cols = getCollections();
+  const col = cols.find((c) => c.id === colId);
+  if (col) { col.name = clean; saveCollections(cols); }
 }
 
 export function sourceName(g) {

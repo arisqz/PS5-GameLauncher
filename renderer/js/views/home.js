@@ -99,7 +99,7 @@ export class HomeView {
     on('running', () => this.refresh());
     on('downloads', () => updateTileDownloads(this.carousel));
     on('settings', (k) => {
-      if (k === null || ['homeCount', 'homeSort', 'tileStyle', 'profileName', 'avatar', 'homeStore'].includes(k)) this.refresh(true);
+      if (k === null || ['homeCount', 'homeSort', 'homeGameTitle', 'tileStyle', 'profileName', 'avatar', 'homeStore'].includes(k)) this.refresh(true);
       else if (k === 'exploreBackground') this.updateHero();
       if (k === null || k === 'appearance' || k === 'designBanner') this.updateBanner();
     });
@@ -191,6 +191,7 @@ export class HomeView {
         if (how === 'hover' && this.zone !== 'widgets') return;
         this.focusZone('widgets', i, true);
       },
+      openTV: () => this.openTV(),
       openView: (name, params) => this.router.open(name, params),
       openQuick: (id, tab) => this.router.quick && this.router.quick.openTo(id, tab),
       // Explore's Recently Played: its tile on Home, or its game hub when it isn't there.
@@ -248,16 +249,16 @@ export class HomeView {
       for (const g of list) items.push({ type: 'game', key: `g:${g.id}`, game: g });
     } else {
       const list = homeGames('media');
+      items.push({ type: 'youtube', key: 'youtube' });
       if (sys.media && sys.media.active) items.push({ type: 'nowplaying', key: 'nowplaying' });
       for (const g of list) items.push({ type: 'game', key: `g:${g.id}`, game: g });
-      if (!list.length && !items.length) items.push({ type: 'media-empty', key: 'media-empty' });
     }
     items.push({ type: 'library', key: 'library' });
     return items;
   }
 
   defaultIndex(items) {
-    const i = items.findIndex((it) => it.type === 'explore' || it.type === 'game' || it.type === 'add' || it.type === 'media-empty' || it.type === 'nowplaying');
+    const i = items.findIndex((it) => it.type === 'explore' || it.type === 'game' || it.type === 'add' || it.type === 'youtube' || it.type === 'nowplaying');
     return i >= 0 ? i : 0;
   }
 
@@ -326,7 +327,7 @@ export class HomeView {
               ? sys.art
                 ? h('div', { class: 'tile-art cover' }, h('img', { class: 'ta-img', src: sys.art, alt: '' }))
                 : specialArt('media')
-              : specialArt(it.type === 'media-empty' ? 'media' : it.type);
+              : specialArt(it.type);
         const inner = h('div', { class: 'tile-inner' }, art);
         el = h('div', { class: `tile tile-${it.type} fx` }, inner);
         if (it.game && isRunning(it.game)) el.append(h('div', { class: 'tile-running' }));
@@ -412,13 +413,18 @@ export class HomeView {
     const it = this.items[this.sel];
     let html = '';
     if (it) {
-      // A game: its name alone, as on the PS5 (no store tag).
-      // Where it's from, after its name.
-      if (it.type === 'game') html = `<span class="tt-name"></span><span class="badge">${sourceLabel(it.game)}</span>`;
-      else if (it.type === 'nowplaying') html = `<span class="badge">${t('NOW PLAYING')}</span><span class="tt-name"></span>`;
+      if (it.type === 'game') {
+        const mode = state.settings.homeGameTitle;
+        if (mode !== 'off') html = '<span class="tt-name"></span>';
+        if (mode !== 'off' && mode !== 'title') html += '<span class="badge"></span>';
+      } else if (it.type === 'nowplaying') html = `<span class="badge">${t('NOW PLAYING')}</span><span class="tt-name"></span>`;
       else html = '<span class="tt-name"></span>';
     }
     this.titleEl.innerHTML = html;
+    if (it?.type === 'game') {
+      const badge = this.titleEl.querySelector('.badge');
+      if (badge) badge.textContent = sourceLabel(it.game);
+    }
     const nameEl = this.titleEl.querySelector('.tt-name');
     if (nameEl) {
       nameEl.textContent =
@@ -426,7 +432,7 @@ export class HomeView {
           ? it.game.name
           : it.type === 'nowplaying'
             ? appName(sys.media && sys.media.app)
-            : t({ library: 'Game Library', explore: 'Explore', store: 'Steam Store', add: 'Add Games', 'media-empty': 'Media' }[it.type] || '');
+            : t({ library: 'Game Library', explore: 'Explore', store: 'Steam Store', add: 'Add Games', youtube: 'YouTube' }[it.type] || '');
     }
     // The title children are new on every selection, so their animation
     // restarts without flushing the entire carousel's pending layout.
@@ -438,6 +444,7 @@ export class HomeView {
     const it = this.items[this.sel];
     const dir = this.heroDir;
     this.heroDir = 0;
+    this.el.classList.toggle('youtube-selected', it?.type === 'youtube');
     themeFocus(it && it.type === 'game' ? it.game : null);
     if (it && it.type === 'nowplaying') {
       heroBg.set(sys.art, { blur: true, dir });
@@ -658,6 +665,13 @@ export class HomeView {
     });
   }
 
+  openTV() {
+    if (!this.active || this.tab !== 'media') return;
+    import('../ui/tv.js').then(m => {
+      if (this.active && this.tab === 'media') m.openYouTube();
+    });
+  }
+
   switchTab(tab) {
     if (tab === this.tab) return;
     this.selByTab[this.tab] = this.items[this.sel]?.key;
@@ -709,6 +723,7 @@ export class HomeView {
       items: [
         { label: 'Profile', icon: 'psUser', run: () => this.router.open('settings', { category: 'users' }) },
         { label: 'Trophies', icon: 'trophy', run: () => openAllTrophies() },
+        { label:'Steam Account', icon:'steam',run:() => import('./profileSettings.js').then(m => m.linkSteam()) },
         { label: 'Switch User', icon: 'user', run: () => emit('switch-user') },
         { label: state.window.fullscreen ? 'Switch to Window' : 'Switch to Full Screen', icon: state.window.fullscreen ? 'windowed' : 'maximize', run: () => api.windowAction('toggleFullscreen') },
         { label: 'Minimize Launcher', icon: 'minimize', run: () => api.windowAction('minimize') },
@@ -734,9 +749,8 @@ export class HomeView {
     else if (it.type === 'store') {
       sfx.select();
       this.router.open('store');
-    } else if (it.type === 'media-empty') {
-      sfx.select();
-      this.router.open('library', { tab: 'media' });
+    } else if (it.type === 'youtube') {
+      this.openTV();
     } else if (it.type === 'explore') {
       this.focusZone('widgets');
     } else if (it.type === 'add') {

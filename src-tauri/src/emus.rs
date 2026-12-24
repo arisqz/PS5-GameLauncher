@@ -1,6 +1,6 @@
 //! The emulators beside the Switch ones (emulators.rs): DuckStation (PS1),
 //! PCSX2 (PS2), RPCS3 (PS3), shadPS4 (PS4), Kyty (PS5), Dolphin (GameCube and
-//! Wii) and Cemu (Wii U). The user picks each one's program (or the launcher
+//! Wii), Cemu (Wii U), Vita3K (PS Vita) and Azahar (3DS). The user picks each one's program (or the launcher
 //! finds it on the PC); its games come from the game folders set in the
 //! emulator itself plus folders added in the launcher, and join the library.
 //!
@@ -25,7 +25,7 @@ use std::{
 };
 
 /// The emulators, in the order their games are scanned.
-pub const IDS: [&str; 7] = ["duckstation", "pcsx2", "rpcs3", "shadps4", "kyty", "dolphin", "cemu"];
+pub const IDS: [&str; 9] = ["duckstation", "pcsx2", "rpcs3", "shadps4", "kyty", "dolphin", "cemu", "vita3k", "azahar"];
 
 pub fn name_of(id: &str) -> &'static str {
     match id {
@@ -36,6 +36,8 @@ pub fn name_of(id: &str) -> &'static str {
         "kyty" => "Kyty",
         "dolphin" => "Dolphin",
         "cemu" => "Cemu",
+        "vita3k" => "Vita3K",
+        "azahar" => "Azahar",
         _ => "Emulator",
     }
 }
@@ -50,6 +52,8 @@ pub fn platform_of(id: &str) -> &'static str {
         "kyty" => "ps5",
         "dolphin" => "gc",
         "cemu" => "wiiu",
+        "vita3k" => "vita",
+        "azahar" => "3ds",
         _ => "",
     }
 }
@@ -79,6 +83,8 @@ pub fn which(exe: &str) -> Option<&'static str> {
         "fc_script" => "kyty",
         "dolphin" => "dolphin",
         "cemu" => "cemu",
+        "vita3k" => "vita3k",
+        "azahar" | "azahar-qt" => "azahar",
         _ => return None,
     })
 }
@@ -87,9 +93,7 @@ pub fn which(exe: &str) -> Option<&'static str> {
 pub fn resolve_exe(id: &str, exe: &str) -> String {
     if id == "kyty" && basename(exe).eq_ignore_ascii_case("launcher.exe") {
         let script = join(&[&dirname(exe), "fc_script.exe"]);
-        if Path::new(&script).exists() {
-            return script;
-        }
+        return script;
     }
     exe.to_string()
 }
@@ -147,6 +151,18 @@ pub(crate) fn user_dir(id: &str, exe: &str) -> Option<(String, bool)> {
             first(vec![join(&[&documents(), "PCSX2"])])
         }
         "rpcs3" | "kyty" => Some((dir, true)),
+        "vita3k" => {
+            if here("config.yml") || here("ux0") || here("portable") {
+                return Some((dir, true));
+            }
+            first(vec![join(&[&env("APPDATA"), "Vita3K", "Vita3K"]), join(&[&env("APPDATA"), "Vita3K"])]).or(Some((dir, true)))
+        }
+        "azahar" => {
+            if here("user") {
+                return Some((join(&[&dir, "user"]), true));
+            }
+            Some((join(&[&env("APPDATA"), "Azahar"]), false))
+        }
         "shadps4" => {
             if here("user") {
                 return Some((join(&[&dir, "user"]), true));
@@ -175,6 +191,8 @@ pub(crate) fn user_dir(id: &str, exe: &str) -> Option<(String, bool)> {
 /// The settings files the launcher may read and change, under the user folder.
 pub fn config_files(id: &str) -> &'static [&'static str] {
     match id {
+        "vita3k" => &["config.yml"],
+        "azahar" => &["config/qt-config.ini"],
         "duckstation" => &["settings.ini"],
         "pcsx2" => &["inis/PCSX2.ini"],
         "rpcs3" => &["config/config.yml"],
@@ -456,6 +474,37 @@ pub async fn detect(id: &str, exe: &str) -> Value {
 fn own_game_dirs(id: &str, user_dir: &str) -> Vec<(String, bool)> {
     let mut out = Vec::new();
     match id {
+        "vita3k" => {
+            let config = read(&join(&[user_dir, "config.yml"]));
+            let pref = config.lines().find_map(|s| s.trim().strip_prefix("pref-path:"))
+                .map(|s| serde_json::from_str::<String>(s.trim()).unwrap_or_else(|_| s.trim().trim_matches(['\'', '"']).to_string()))
+                .filter(|s| !s.is_empty() && s != "~" && s != "null");
+            let roots = match pref {
+                Some(p) if Path::new(&p).is_absolute() => vec![p],
+                Some(p) => vec![join(&[user_dir, &p])],
+                None => vec![user_dir.to_string(), join(&[user_dir, "portable"]), join(&[&env("APPDATA"), "Vita3K", "Vita3K"])],
+            };
+            for root in roots {
+                let p = join(&[&root, "ux0", "app"]);
+                if is_dir(&p) {
+                    out.push((p, false));
+                    break;
+                }
+            }
+        }
+        "azahar" => {
+            let text = read(&join(&[user_dir, "config", "qt-config.ini"]));
+            let paths = crate::emulators::ini_section(&text, "UI");
+            let count = paths.get(r"Paths\gamedirs\size").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0).min(512);
+            for i in 1..=count {
+                let Some(p) = paths.get(&format!(r"Paths\gamedirs\{i}\path")) else { continue };
+                let p = p.replace("%CITRA_USER_DIR%", user_dir);
+                if Path::new(&p).is_absolute() {
+                    let deep = paths.get(&format!(r"Paths\gamedirs\{i}\deep_scan")).is_some_and(|v| v == "true");
+                    out.push((p, deep));
+                }
+            }
+        }
         "duckstation" | "pcsx2" => {
             let file = if id == "pcsx2" { join(&[user_dir, "inis", "PCSX2.ini"]) } else { join(&[user_dir, "settings.ini"]) };
             let text = read(&file);
@@ -541,7 +590,7 @@ pub fn detect_sync(id: &str, exe: &str) -> Value {
         out["error"] = json!("The program isn’t there any more.");
         return out;
     }
-    if let Some(other) = which(exe).filter(|w| *w != id) {
+    if let Some(other) = which_any(exe).filter(|w| *w != id) {
         out["error"] = json!(format!("This is {}, not {}.", name_of(other), name_of(id)));
         return out;
     }
@@ -598,11 +647,16 @@ pub fn read_sfo(b: &[u8]) -> HashMap<String, String> {
         return out;
     }
     let (keys, data, count) = (u32le(b, 8) as usize, u32le(b, 12) as usize, u32le(b, 16).min(512) as usize);
+    if keys < 20 + count * 16 || keys > data || data > b.len() || u32le(b, 16) > 512 {
+        return out;
+    }
     for i in 0..count {
         let e = 20 + i * 16;
         let (koff, fmt, len, doff) = (u16le(b, e) as usize, u16le(b, e + 2), u32le(b, e + 4) as usize, u32le(b, e + 12) as usize);
-        let Some(kb) = b.get(keys + koff..) else { continue };
-        let key = String::from_utf8_lossy(&kb[..kb.iter().position(|&c| c == 0).unwrap_or(kb.len())]).into_owned();
+        let Some(kb) = b.get(keys + koff..data) else { continue };
+        let Some(end) = kb.iter().position(|&c| c == 0).filter(|n| (1..=128).contains(n)) else { continue };
+        if (fmt == 0x0404 && len != 4) || len > 65536 { continue; }
+        let key = String::from_utf8_lossy(&kb[..end]).into_owned();
         let Some(v) = b.get(data + doff..data + doff + len) else { continue };
         let val = if fmt == 0x0404 { u32le(v, 0).to_string() } else { String::from_utf8_lossy(v).trim_end_matches('\0').trim().to_string() };
         out.insert(key, val);
@@ -819,13 +873,17 @@ enum Found {
 fn is_game_folder(id: &str, dir: &str) -> bool {
     match id {
         "rpcs3" => is_file(&join(&[dir, "PS3_GAME", "PARAM.SFO"])) || (is_file(&join(&[dir, "PARAM.SFO"])) && is_dir(&join(&[dir, "USRDIR"]))),
-        "shadps4" | "kyty" => is_file(&join(&[dir, "eboot.bin"])) && is_file(&join(&[dir, "sce_sys", "param.sfo"])),
+        // Add-ons can have only metadata. Classify them without descending
+        // through thousands of content files and exhausting the scan budget.
+        "shadps4" | "kyty" => is_file(&join(&[dir, "sce_sys", "param.sfo"])),
+        "vita3k" => is_file(&join(&[dir, "eboot.bin"])) && is_file(&join(&[dir, "sce_sys", "param.sfo"])),
         "cemu" => is_dir(&join(&[dir, "code"])) && is_file(&join(&[dir, "meta", "meta.xml"])),
         _ => false,
     }
 }
 
 fn walk(id: &str, dir: &str, deep: bool, depth: u32, budget: &mut u32, out: &mut Vec<Found>) {
+    if *budget > 40000 { return; }
     if is_game_folder(id, dir) {
         out.push(Found::Folder(dir.to_string()));
         return;
@@ -834,6 +892,7 @@ fn walk(id: &str, dir: &str, deep: bool, depth: u32, budget: &mut u32, out: &mut
         "duckstation" => &PS1_EXT,
         "pcsx2" => &PS2_EXT,
         "dolphin" => &NINTENDO_EXT,
+        "azahar" => &[".3ds", ".cci", ".cxi", ".3dsx", ".zcci", ".bcci", ".z3dsx"],
         "cemu" => &WIIU_EXT,
         _ => &[],
     };
@@ -854,8 +913,9 @@ fn walk(id: &str, dir: &str, deep: bool, depth: u32, budget: &mut u32, out: &mut
         }
     }
     // Game folders are looked for a level or two down even without a deep scan (PS3/PS4/Wii U).
-    let folder_based = matches!(id, "rpcs3" | "shadps4" | "kyty" | "cemu");
+    let folder_based = matches!(id, "rpcs3" | "shadps4" | "kyty" | "cemu" | "vita3k");
     for sub in subdirs {
+        if *budget > 40000 { break; }
         if (deep && depth < 6) || (folder_based && depth < 2) {
             walk(id, &sub, deep, depth + 1, budget, out);
         }
@@ -872,6 +932,8 @@ fn launch_args(id: &str, exe: &str, rom: &str, fullscreen: bool) -> String {
         "duckstation" | "pcsx2" => format!("-batch{} -- {}", if fullscreen { " -fullscreen" } else { "" }, quote(rom)),
         "rpcs3" => format!("--no-gui{} {}", if fullscreen { " --fullscreen" } else { "" }, quote(rom)),
         "shadps4" => format!("-g {} -f {}", quote(rom), fullscreen),
+        "vita3k" => format!("{}-r {}", if fullscreen { "-F " } else { "" }, quote(rom)),
+        "azahar" => format!("{} {}", if fullscreen { "--fullscreen" } else { "--windowed" }, quote(rom)),
         "kyty" => quote(&join(&[&dirname(exe), KYTY_SCRIPT])),
         "dolphin" => format!("-b -C Dolphin.Display.Fullscreen={} -e {}", if fullscreen { "True" } else { "False" }, quote(rom)),
         "cemu" => format!("-g {}{}", quote(rom), if fullscreen { " -f" } else { "" }),
@@ -917,11 +979,15 @@ pub fn scan_sync(id: &str, conf: &Value) -> (Option<Value>, Vec<Value>) {
         }
     }
     let mut found: Vec<Found> = Vec::new();
-    let mut budget = 0;
+    let mut limited = 0;
     let mut seen_dirs = HashSet::new();
+    // An explicitly added folder may also be a non-recursive emulator entry.
+    dirs.sort_by_key(|(_, deep)| !*deep);
     for (d, deep) in &dirs {
         if seen_dirs.insert(d.to_lowercase()) {
+            let mut budget = 0;
             walk(id, d, *deep, 0, &mut budget, &mut found);
+            if budget > 40000 { limited += 1; }
         }
     }
     // Games the emulator installed itself: RPCS3's dev_hdd0 and its list of disc games, Cemu's MLC.
@@ -962,6 +1028,10 @@ pub fn scan_sync(id: &str, conf: &Value) -> (Option<Value>, Vec<Value>) {
     let name = name_of(id);
     let mut games = Vec::new();
     let mut seen = HashSet::new();
+    let mut extras: HashMap<String, Vec<Value>> = HashMap::new();
+    let mut reasons = HashMap::<&str, usize>::new();
+    let mut ps_dirs = HashSet::new();
+    let mut reject = |reason| *reasons.entry(reason).or_default() += 1;
     for f in found {
         let mut g = Map::new();
         let (path, launch_path, game_name, key, plat): (String, String, String, Option<String>, String);
@@ -1036,12 +1106,60 @@ pub fn scan_sync(id: &str, conf: &Value) -> (Option<Value>, Vec<Value>) {
                     key = keys.get("TITLE_ID").cloned().filter(|t| !t.is_empty());
                     plat = platform.into();
                 }
-                "shadps4" | "kyty" => {
+                "vita3k" => {
                     let keys = sfo_file(&join(&[&dir, "sce_sys", "param.sfo"]));
-                    let cat = keys.get("CATEGORY").map(|c| c.to_lowercase()).unwrap_or_default();
-                    if cat.starts_with("gp") || cat == "ac" || basename(&dir).to_lowercase().ends_with("-update") || basename(&dir).to_lowercase().ends_with("-patch") {
+                    let Some(tid) = keys.get("TITLE_ID") else { continue };
+                    // Vita3K -r resolves an installed app by ID under ux0/app.
+                    if !tid.eq_ignore_ascii_case(&basename(&dir)) || tid.len() != 9 || !tid.bytes().all(|c| c.is_ascii_alphanumeric())
+                        || tid.starts_with("CUSA") || tid.starts_with("PPSA") || keys.get("CATEGORY").is_some_and(|c| c != "gd" && c != "gda") {
                         continue;
                     }
+                    if Path::new(&dir).parent().is_some_and(|p| p.ends_with("patch") || p.ends_with("addcont")) { continue; }
+                    for (k, f) in [("grid", "icon0.png"), ("hero", "pic0.png")] {
+                        let p = join(&[&dir, "sce_sys", f]);
+                        if is_file(&p) { local_art.insert(k.into(), json!(p)); }
+                    }
+                    path = dir;
+                    game_name = keys.get("TITLE").map(|t| tidy_name(&t.replace(['\n', '\r'], " "))).filter(|t| !t.is_empty()).unwrap_or_else(|| tid.clone());
+                    key = Some(tid.clone());
+                    launch_path = tid.clone();
+                    plat = platform.into();
+                }
+                "shadps4" | "kyty" => {
+                    if !ps_dirs.insert(dir.to_lowercase()) { continue; }
+                    let keys = sfo_file(&join(&[&dir, "sce_sys", "param.sfo"]));
+                    let cat = keys.get("CATEGORY").map(|c| c.to_lowercase()).unwrap_or_default();
+                    let tid = keys.get("TITLE_ID").map(|v| v.to_ascii_uppercase()).filter(|v| !v.is_empty());
+                    if keys.is_empty() || (tid.is_none() && cat.is_empty()) {
+                        reject("invalidMetadata");
+                        continue;
+                    }
+                    if tid.as_deref().is_some_and(|s| s.starts_with("PPSA") && id == "shadps4" || s.starts_with("PCS") || s.starts_with("VIT")) {
+                        reject("wrongPlatform");
+                        continue;
+                    }
+                    let folder = basename(&dir).to_lowercase();
+                    let update = cat.starts_with("gp") || (cat.is_empty() && (folder.ends_with("-update") || folder.ends_with("-patch")));
+                    if update || cat == "ac" {
+                        reject(if update { "updates" } else { "addOns" });
+                        if let Some(tid) = tid {
+                            extras.entry(tid).or_default().push(json!({
+                                "category": cat, "version": keys.get("APP_VER"), "contentId": keys.get("CONTENT_ID")
+                            }));
+                        }
+                        continue;
+                    }
+                    if !is_file(&join(&[&dir, "eboot.bin"])) {
+                        reject("missingExecutable");
+                        continue;
+                    }
+                    // Kyty can also run PS4 software. The selected emulator
+                    // alone must not relabel an identified PS4 title as PS5.
+                    let ps4 = tid.as_deref().is_some_and(|s| s.starts_with("CUSA"));
+                    g.insert("psContent".into(), json!({
+                        "category": cat, "version": keys.get("APP_VER"), "systemVersion": keys.get("SYSTEM_VER"),
+                        "contentId": keys.get("CONTENT_ID"), "related": []
+                    }));
                     for (k, f) in [("grid", "icon0.png"), ("hero", "pic1.png"), ("banner", "pic0.png")] {
                         let p = join(&[&dir, "sce_sys", f]);
                         if is_file(&p) {
@@ -1051,8 +1169,8 @@ pub fn scan_sync(id: &str, conf: &Value) -> (Option<Value>, Vec<Value>) {
                     path = dir.clone();
                     launch_path = join(&[&dir, "eboot.bin"]);
                     game_name = keys.get("TITLE").map(|t| tidy_name(&t.replace(['\n', '\r'], " "))).filter(|t| !t.is_empty()).unwrap_or_else(|| basename(&dir));
-                    key = keys.get("TITLE_ID").cloned().filter(|t| !t.is_empty());
-                    plat = platform.into();
+                    key = tid;
+                    plat = if ps4 { "ps4" } else { platform }.into();
                 }
                 "cemu" => {
                     let Some(rpx) = first_rpx(&dir) else { continue };
@@ -1070,11 +1188,15 @@ pub fn scan_sync(id: &str, conf: &Value) -> (Option<Value>, Vec<Value>) {
                 _ => continue,
             },
         }
+        // Keep existing Kyty IDs stable so local artwork, play time and
+        // custom arguments survive a corrected platform label.
+        let id_prefix = if id == "kyty" { platform } else { &plat };
         let gid = match &key {
-            Some(k) => format!("{plat}-{}", k.to_lowercase().replace(['_', ' '], "-")),
+            Some(k) => format!("{id_prefix}-{}", k.to_lowercase().replace(['_', ' '], "-")),
             None => hash_id(&plat, &path),
         };
         if !seen.insert(gid.clone()) {
+            reject("duplicate");
             continue;
         }
         g.insert("id".into(), json!(gid));
@@ -1095,6 +1217,20 @@ pub fn scan_sync(id: &str, conf: &Value) -> (Option<Value>, Vec<Value>) {
             g.insert("emuMeta".into(), meta);
         }
         games.push(Value::Object(g));
+    }
+    if matches!(id, "shadps4" | "kyty") {
+        for game in &mut games {
+            if let Some(related) = game["titleId"].as_str().and_then(|tid| extras.remove(tid)) {
+                game["psContent"]["related"] = Value::Array(related);
+            }
+        }
+        if crate::debug::on() {
+            crate::debug::note("emulatorScan", json!({
+                "emulator": id, "metadataFolders": ps_dirs.len(), "games": games.len(),
+                "skipped": reasons, "unmatchedContent": extras.values().map(Vec::len).sum::<usize>(),
+                "scanLimitedFolders": limited
+            }));
+        }
     }
     (Some(info), games)
 }
@@ -1571,5 +1707,111 @@ mod tests {
         assert!(t[p2..p3].contains("DualSense"), "{t}");
         assert!(t[p3..].contains("XInput"), "{t}");
         let _ = fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(test)]
+mod scan_tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    struct Fixture(PathBuf);
+    impl Fixture {
+        fn new(tag: &str) -> Self {
+            let path = std::env::temp_dir().join(format!("psgl-{tag}-{}-{}", std::process::id(), crate::util::now_ms()));
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+
+        fn file(&self, name: &str, data: &[u8]) -> String {
+            let p = self.0.join(name);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(&p, data).unwrap();
+            p.to_string_lossy().to_string()
+        }
+
+        fn title(&self, dir: &str, tid: &str, category: &str, boot: bool) {
+            let fields = [("TITLE_ID", tid), ("TITLE", "Test Game"), ("CATEGORY", category), ("APP_VER", "01.03"), ("CONTENT_ID", "CONTENT")];
+            let mut sfo = vec![0u8; 20 + 16 * fields.len()];
+            let start = sfo.len();
+            sfo[..4].copy_from_slice(b"\0PSF");
+            sfo[8..12].copy_from_slice(&(start as u32).to_le_bytes());
+            sfo[16..20].copy_from_slice(&(fields.len() as u32).to_le_bytes());
+            let mut data = Vec::new();
+            for (i, (k, v)) in fields.iter().enumerate() {
+                let pos = 20 + i * 16;
+                let offset = (sfo.len() - start) as u16;
+                sfo[pos..pos + 2].copy_from_slice(&offset.to_le_bytes());
+                sfo[pos + 2..pos + 4].copy_from_slice(&0x0204u16.to_le_bytes());
+                sfo[pos + 4..pos + 8].copy_from_slice(&((v.len() + 1) as u32).to_le_bytes());
+                sfo[pos + 12..pos + 16].copy_from_slice(&(data.len() as u32).to_le_bytes());
+                sfo.extend_from_slice(k.as_bytes());
+                sfo.push(0);
+                data.extend_from_slice(v.as_bytes());
+                data.push(0);
+            }
+            let offset = sfo.len() as u32;
+            sfo[12..16].copy_from_slice(&offset.to_le_bytes());
+            sfo.extend(data);
+            self.file(&format!("{dir}/sce_sys/param.sfo"), &sfo);
+            if boot { self.file(&format!("{dir}/eboot.bin"), &[]); }
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+    }
+
+    #[test]
+    fn vita_uses_installed_id_and_custom_storage() {
+        let f = Fixture::new("vita");
+        let exe = f.file("Vita3K.exe", &[]);
+        f.file("config.yml", b"pref-path: \"My Storage\"\n");
+        f.title("My Storage/ux0/app/PCSA00001", "PCSA00001", "gd", true);
+        f.title("My Storage/ux0/app/PCSA00002", "PCSA00002", "gp", true);
+        f.title("My Storage/ux0/app/PCSA00003", "PCSA00003", "gd", false);
+        assert_eq!(which_any(&exe), Some("vita3k"));
+        let (_, games) = scan_sync("vita3k", &json!({"exe":exe}));
+        assert_eq!(games.len(), 1);
+        assert_eq!(games[0]["id"], "vita-pcsa00001");
+        assert_eq!(games[0]["launch"]["args"], "-F -r \"PCSA00001\"");
+    }
+
+    #[test]
+    fn azahar_scans_qt_paths_only_for_launchable_files() {
+        let f = Fixture::new("azahar");
+        let exe = f.file("azahar.exe", &[]);
+        let rom = normalize(&f.file("3DS Games/Sub/Test.cci", &[]));
+        f.file("3DS Games/installer.cia", &[]);
+        f.file("user/config/qt-config.ini", format!("[UI]\nPaths\\gamedirs\\size=2\nPaths\\gamedirs\\1\\path=INSTALLED\nPaths\\gamedirs\\2\\path={}/3DS Games\nPaths\\gamedirs\\2\\deep_scan=true\n", f.0.to_string_lossy().replace('\\', "/")).as_bytes());
+        assert_eq!(which_any(&exe), Some("azahar"));
+        let (_, games) = scan_sync("azahar", &json!({"exe":exe, "fullscreen":false}));
+        assert_eq!(games.len(), 1);
+        assert_eq!(games[0]["platform"], "3ds");
+        assert_eq!(games[0]["launch"]["args"], format!("--windowed \"{rom}\""));
+    }
+
+    #[test]
+    fn ps4_groups_content_by_id_and_preserves_kyty_identity() {
+        let f = Fixture::new("ps4");
+        let exe = f.file("shadPS4.exe", &[]);
+        f.file("user/config.json", b"{}");
+        f.title("games/sub/game-update", "CUSA00001", "gd", true);
+        f.title("games/other", "CUSA00001", "gp", true);
+        f.title("games/addon", "CUSA00001", "ac", false);
+        f.title("games/another", "CUSA00002", "ac", false);
+        f.title("games/incomplete", "CUSA00003", "gd", false);
+        f.file("games/bad/sce_sys/param.sfo", b"\0PSF");
+        f.file("games/bad/eboot.bin", &[]);
+        let dirs = json!([f.0.join("games"), f.0.join("games/sub")]);
+        let (_, games) = scan_sync("shadps4", &json!({"exe":exe, "dirs":dirs}));
+        assert_eq!(games.len(), 1);
+        assert_eq!(games[0]["id"], "ps4-cusa00001");
+        assert_eq!(games[0]["psContent"]["related"].as_array().unwrap().len(), 2);
+        let kyty = f.file("fc_script.exe", &[]);
+        assert!(detect_sync("shadps4", &kyty)["error"].is_string());
+        let (_, other) = scan_sync("kyty", &json!({"exe":kyty, "dirs":dirs}));
+        assert_eq!(other[0]["id"], "ps5-cusa00001");
+        assert_eq!(other[0]["platform"], "ps4");
     }
 }

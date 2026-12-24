@@ -571,7 +571,7 @@ pub fn webview_processes(own: u32) -> (Vec<u32>, Vec<u32>) {
 
 /* ---------------- Shell, clipboard, time ---------------- */
 
-fn wide(s: &str) -> Vec<u16> {
+pub(crate) fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 

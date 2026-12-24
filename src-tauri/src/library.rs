@@ -279,7 +279,8 @@ async fn scan_inner(app: &AppHandle, silent: bool) -> Value {
     let mut found = Vec::new();
     let mut info = launcher(app).lib.info.lock().unwrap().clone();
     if scan_steam {
-        let st = scanner::scan_steam(owned).await;
+        let linked = settings["profiles"].as_array().is_some_and(|rows| rows.iter().any(|p|p["steamId64"].is_string()));
+        let st = scanner::scan_steam(owned, linked).await;
         info.steam = st.as_ref().map(|st| {
             json!({ "path": st.path, "persona": st.persona, "count": st.installed_count, "owned": st.games.len() - st.installed_count, "ownedError": st.owned_error })
         });
@@ -452,7 +453,7 @@ fn merge(app: &AppHandle, settings: &Value, found: Vec<Value>) -> Vec<Value> {
             let Some(g) = list[i].as_object_mut() else { continue };
             let was_uninstalled = g.get("installed") == Some(&Value::Bool(false));
             let own_args = (t(g.get("argsEdited")) && g.get("launch").is_some_and(|l| l["type"] == "exe")).then(|| g["launch"]["args"].clone());
-            for k in ["launch", "direct", "directSafe", "storeId", "altDirs", "path", "folder", "installDir", "exe", "sizeOnDisk", "steamPlaytime", "steamLastPlayed", "installed", "epicInstall", "epicSlug", "epicMeta", "legendaryApp", "xboxInstall", "emu", "emulator", "platform", "titleId", "localArt", "emuMeta", "eboot"] {
+            for k in ["launch", "direct", "directSafe", "storeId", "altDirs", "path", "folder", "installDir", "exe", "sizeOnDisk", "steamPlaytime", "steamLastPlayed", "installed", "epicInstall", "epicSlug", "epicMeta", "legendaryApp", "xboxInstall", "emu", "emulator", "steamLastOwner", "platform", "titleId", "localArt", "emuMeta", "psContent", "eboot"] {
                 if let Some(v) = r.get(k) {
                     g.insert(k.into(), v.clone());
                 }

@@ -81,7 +81,7 @@ fn uri_decode(s: &str) -> String {
 }
 
 /// One section of a QSettings .ini file as key -> value.
-fn ini_section(text: &str, name: &str) -> HashMap<String, String> {
+pub(crate) fn ini_section(text: &str, name: &str) -> HashMap<String, String> {
     let mut out = HashMap::new();
     let mut inside = false;
     static SEC: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*\[(.+)\]\s*$").unwrap());

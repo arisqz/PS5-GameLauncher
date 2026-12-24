@@ -14,6 +14,9 @@ mod encoders;
 mod files;
 mod gamepass;
 mod games;
+mod gaming;
+mod guide;
+mod tv;
 mod gpu;
 mod ipc;
 mod jsruntime;
@@ -22,6 +25,7 @@ mod legendary;
 mod library;
 mod metadata;
 mod monitor;
+mod network;
 mod obs;
 mod overlay;
 mod protocol;
@@ -154,15 +158,20 @@ pub fn blank_url() -> WebviewUrl {
 #[tauri::command]
 async fn ipc(app: tauri::AppHandle, webview: tauri::Webview, channel: String, args: Vec<Value>) -> Result<Value, String> {
     let mut args = args;
-    args.iter_mut().for_each(util::app_urls);
     let from = webview.label().to_string();
+    let network = channel.starts_with("network:");
+    if (network || channel.starts_with("web:") || channel == "sys:guide" || channel.starts_with("profile:steam")) && ((from != "main" && !(from == "overlay" && channel == "profile:steamView" && args.first().and_then(Value::as_str)==Some("view"))) || !webview.url().is_ok_and(|url| stay_in_app(&url))) {
+        return Err("Only available from launcher settings.".into());
+    }
+    // SSIDs and passphrases are literal data, including any URL-like strings.
+    if !network { args.iter_mut().for_each(util::app_urls); }
     let started = std::time::Instant::now();
     let mut r = ipc::dispatch(app, from.clone(), &channel, args).await;
-    if debug::on() {
+    if !network && debug::on() {
         debug::ipc(&from, &channel, started, &r);
     }
-    if let Ok(v) = &mut r {
-        util::web_urls(v);
+    if !network {
+        if let Ok(v) = &mut r { util::web_urls(v); }
     }
     r
 }
@@ -208,7 +217,10 @@ static APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
 
 /// Another start of the launcher on this data folder (Electron's second-instance).
 fn bring_forward() {
-    let Some(app) = APP.get() else { return };
+    let Some(app) = APP.get() else {
+        gaming::manual_start();
+        return;
+    };
     let a = app.clone();
     let _ = app.run_on_main_thread(move || {
         if let Some(w) = a.get_webview_window("main") {
@@ -238,6 +250,10 @@ fn main() {
     let had_settings = settings_file.exists();
     let mut settings = JsonStore::load(settings_file.clone(), defaults);
     let mut save_settings = false;
+    if startup::mode_only() && settings.data["launchAtStartup"] != true
+        && (settings.data["xboxModeStartup"] != true || !gaming::wait_at_login()) {
+        return;
+    }
     // People who used the launcher before the first-time setup existed skip it.
     if had_settings && !std::fs::read_to_string(&settings_file).unwrap_or_default().contains("\"setupDone\"") {
         settings.data["setupDone"] = json!(true);
@@ -269,9 +285,7 @@ fn main() {
         settings.data["passthroughAutoOn"] = json!(false);
         save_settings = true;
     }
-    if settings.data["launchAtStartup"] == true {
-        startup::refresh();
-    }
+    startup::refresh(&settings.data);
     let settings = settings.shared();
     if save_settings {
         let _ = settings.lock().unwrap().save();
@@ -323,6 +337,11 @@ fn main() {
         .setup(|app| {
             let handle = app.handle().clone();
             let _ = APP.set(handle.clone());
+            if setting(&handle, "xboxModeStartup") == true {
+                if let Err(e) = gaming::listen(true) {
+                    eprintln!("[xbox-mode] {e}");
+                }
+            }
             create_window(&handle)?;
             debug::apply(&handle);
             let l = launcher(&handle);
@@ -392,6 +411,7 @@ fn main() {
                 }
             }
             RunEvent::Exit => {
+                let _ = gaming::listen(false);
                 if debug::on() {
                     debug::shutdown();
                 }
@@ -416,7 +436,8 @@ fn main() {
 
 fn create_window(app: &tauri::AppHandle) -> tauri::Result<WebviewWindow> {
     let fullscreen = setting(app, "fullscreen");
-    let fullscreen = util::truthy(&fullscreen) && !std::env::args().any(|a| a == "--windowed");
+    let fullscreen = !std::env::args().any(|a| a == "--windowed")
+        && gaming::initial_fullscreen(util::truthy(&fullscreen), setting(app, "xboxModeStartup") == true);
     let builder = WebviewWindowBuilder::new(app, "main", blank_url())
         .title("PS5 Game Launcher")
         .inner_size(1600.0, 900.0)

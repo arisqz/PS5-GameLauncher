@@ -16,7 +16,8 @@ import { BootStage } from '../ui/bootstage.js';
 import { COLD_START } from '../ui/coldboot.js';
 import { WhatsNew } from '../ui/whatsnew.js';
 import { optionsMenu, confirmDialog, textDialog } from '../ui/dialogs.js';
-import { profiles, activeProfileId, useProfile, addProfile, updateProfile, removeProfile, pickProfileImage } from '../profiles.js';
+import { promptUnlockPasscode, manageProfilePasscode } from '../ui/passcode.js';
+import { hasPasscode, profiles, activeProfileId, useProfile, addProfile, updateProfile, removeProfile, pickProfileImage } from '../profiles.js';
 import { t } from '../i18n.js';
 import { powerOptions } from '../power.js';
 
@@ -250,7 +251,7 @@ class Welcome {
     const keep = new Map((this.itemEls || []).map((el) => [el._key, el]));
     this.itemEls = this.items.map((it, i) => {
       let el = keep.get(it.key);
-      const sig = it.profile ? `${it.profile.name}|${it.profile.avatar}|${it.profile.image}` : 'add';
+      const sig = it.profile ? `${it.profile.name}|${it.profile.avatar}|${it.profile.image}|${hasPasscode(it.profile)}` : 'add';
       if (!el || el._sig !== sig) {
         if (el) el.remove();
         const av = h('button', {
@@ -262,7 +263,8 @@ class Welcome {
           { class: `ws-item ws-${it.type}` },
           h('div', { class: 'ws-pad', html: `<span>1</span>${icon('gamepad')}` }),
           av,
-          h('div', { class: 'ws-name', text: it.type === 'add' ? t('Add User') : it.profile.name }),
+          h('div', { class: 'ws-name' }, hasPasscode(it.profile) ? h('span',{class:'ws-lock',html:icon('lock')}) : null,
+            h('span', {text: it.type === 'add' ? t('Add User') : it.profile.name})),
           h('div', { class: 'ws-opt', html: `<span data-glyph="options">${glyph('options')}</span><span>${t('Options')}</span>` })
         );
         el._key = it.key;
@@ -349,10 +351,20 @@ class Welcome {
       return;
     }
     this.busy = true;
+    if (hasPasscode(it.profile)) {
+      this.el.classList.add('pc-entering');
+      const ok = await promptUnlockPasscode(it.profile, {inline:true});
+      this.el.classList.remove('pc-entering');
+      if (!ok) { this.busy = false; return; }
+    }
     this.leaving = true;
     sfx.select();
     this.picked();
-    if (it.profile.id !== activeProfileId()) await useProfile(it.profile.id);
+    if (it.profile.id !== activeProfileId()) {
+      try { await useProfile(it.profile.id); }
+      catch { this.leaving = this.busy = false; this.render(false); sfx.error(); return; }
+    }
+    if (state.settings.steamSwitchPrompt) await import('./profileSettings.js').then(m => m.checkSteamAccount(true));
     this.offSettings();
     await this.leave();
     this.resolve();
@@ -364,11 +376,16 @@ class Welcome {
     sfx.select();
     this.busy = true;
     const p = it.profile;
+    if (!(await promptUnlockPasscode(p))) { this.busy = false; return; }
     const anchor = this.itemEls[this.sel].querySelector('.ws-av');
     await optionsMenu({
       title: p.name,
       anchor,
       items: [
+        {
+          label: 'Login Passcode', icon: 'lock', run: () => manageProfilePasscode(p, anchor)
+        },
+        { label: 'Steam Account', icon: 'steam', run: () => import('./profileSettings.js').then(m => m.linkSteam(p,anchor)) },
         {
           label: 'Change Name…',
           icon: 'edit',

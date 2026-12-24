@@ -26,6 +26,10 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, CreateSolidBrush, SetWindowRgn, HBRUSH};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 48 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
 struct Kind {
     start: Regex,
     hosts: Regex,
@@ -33,6 +37,10 @@ struct Kind {
 
 fn kind_of(partition: &str) -> Option<Kind> {
     match partition {
+        p if p.starts_with("persist:tv-") && valid_id(&p[11..]) => Some(Kind {
+            start: Regex::new(r"^https://www\.youtube\.com/tv$").unwrap(),
+            hosts: Regex::new(r"^(?:(?:www|accounts|consent)\.)?youtube\.com$|^(?:accounts|consent)\.google\.com$").unwrap(),
+        }),
         "persist:sgdb" => Some(Kind {
             start: Regex::new(r"(?i)^https://(www\.)?steamgriddb\.com/").unwrap(),
             hosts: Regex::new(r"(?i)^(?:www\.)?steamgriddb\.com$|^steamcommunity\.com$|^(?:[a-z0-9-]+\.)*steampowered\.com$").unwrap(),
@@ -184,6 +192,21 @@ pub async fn create(app: &AppHandle, a: Value) -> Result<Value, String> {
     let parent = SendBox(HWND(main.hwnd().map_err(|e| e.to_string())?.0));
     // The launcher's own WebView2 environment (one browser process for all).
     let (etx, erx) = oneshot::channel::<SendBox<Option<ICoreWebView2Environment>>>();
+    let tv = partition.starts_with("persist:tv-");
+    let extension = if tv { crate::tv::extension(app).await } else { None };
+    if tv {
+        let path = crate::launcher(app).dirs.data.join("TVWebView");
+        on_ui(app, move || unsafe {
+            let options = webview2_com::CoreWebView2EnvironmentOptions::default();
+            options.set_are_browser_extensions_enabled(true);
+            let options: ICoreWebView2EnvironmentOptions = options.into();
+            let handler = webview2_com::CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(move |_, env| {
+                let _ = etx.send(SendBox(env));
+                Ok(())
+            }));
+            CreateCoreWebView2EnvironmentWithOptions(PCWSTR::null(), &HSTRING::from(path.as_os_str()), &options, &handler)
+        }).await?.map_err(|e| e.to_string())?;
+    } else {
     let mut etx = Some(etx);
     main.with_webview(move |w| unsafe {
         let env = w.controller().CoreWebView2().ok().and_then(|c| c.cast::<ICoreWebView2_2>().ok()).and_then(|c| c.Environment().ok());
@@ -192,9 +215,10 @@ pub async fn create(app: &AppHandle, a: Value) -> Result<Value, String> {
         }
     })
     .map_err(|e| e.to_string())?;
+    }
     let env = erx.await.map_err(|e| e.to_string())?.get().ok_or("no WebView2 environment")?;
     let env = SendBox(env);
-    let ua = a["ua"].as_str().unwrap_or("").to_string();
+    let ua = if tv { crate::tv::AGENT } else { a["ua"].as_str().unwrap_or("") }.to_string();
     let rect = rect_of(&a["rect"]);
     let radius = crate::util::num(&a["radius"]).round() as i32;
     let visible = a["visible"] != false;
@@ -217,6 +241,7 @@ pub async fn create(app: &AppHandle, a: Value) -> Result<Value, String> {
         let hosts = kind.hosts;
         let handler = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(move |err, controller| {
             if err.is_err() {
+                event(id, "did-fail-load", json!({}));
                 return Ok(());
             }
             let Some(controller) = controller else { return Ok(()) };
@@ -226,7 +251,7 @@ pub async fn create(app: &AppHandle, a: Value) -> Result<Value, String> {
                 let _ = controller.Close();
                 return Ok(());
             }
-            setup_guest(id, &controller, &core, hosts.clone(), &ua, &src);
+            setup_guest(id, &controller, &core, hosts.clone(), &ua, &src, tv, extension.as_deref());
             let pending = with_guest(id, |g| {
                 g.controller = Some(controller.clone());
                 g.core = Some(core.clone());
@@ -249,7 +274,8 @@ pub async fn create(app: &AppHandle, a: Value) -> Result<Value, String> {
             }
             env10.CreateCoreWebView2ControllerWithOptions(container, &opts, &handler)
         })();
-        if made.is_err() {
+        if tv && made.is_err() { event(id, "did-fail-load", json!({})); }
+        else if made.is_err() {
             let _ = env.CreateCoreWebView2Controller(container, &handler);
         }
     })
@@ -266,7 +292,7 @@ impl<T> SendBox<T> {
     }
 }
 
-unsafe fn setup_guest(id: u32, controller: &ICoreWebView2Controller, core: &ICoreWebView2, hosts: Regex, ua: &str, src: &str) {
+unsafe fn setup_guest(id: u32, controller: &ICoreWebView2Controller, core: &ICoreWebView2, hosts: Regex, ua: &str, src: &str, tv: bool, extension: Option<&std::path::Path>) {
     let mut token = 0i64;
     if let Ok(settings) = core.Settings() {
         let _ = settings.SetAreDevToolsEnabled(cfg!(debug_assertions));
@@ -386,7 +412,45 @@ unsafe fn setup_guest(id: u32, controller: &ICoreWebView2Controller, core: &ICor
     // in its place, and with none added they fail quietly.
     cdp(core, "WebAuthn.enable", r#"{"enableUI":false}"#, |_| {});
     let _ = controller.SetIsVisible(true);
+    if tv {
+        if let Some(path) = extension {
+            let install = || -> windows::core::Result<()> {
+                let profile = core.cast::<ICoreWebView2_13>()?.Profile()?.cast::<ICoreWebView2Profile7>()?;
+                let view = core.clone();
+                let url = HSTRING::from(src);
+                let handler = webview2_com::ProfileAddBrowserExtensionCompletedHandler::create(Box::new(move |err, ext| {
+                    let mut enabled = windows::core::BOOL::default();
+                    if let Some(e) = ext { let _ = e.IsEnabled(&mut enabled); }
+                    if err.is_err() || !enabled.as_bool() { event(id, "filter-unavailable", json!({})); }
+                    navigate_tv(id, &view, &url);
+                    Ok(())
+                }));
+                profile.AddBrowserExtension(&HSTRING::from(path.as_os_str()), &handler)
+            };
+            if install().is_ok() { return; }
+        }
+        event(id, "filter-unavailable", json!({}));
+        navigate_tv(id, core, &HSTRING::from(src));
+        return;
+    }
     let _ = core.Navigate(&HSTRING::from(src));
+}
+
+// Register the TV-specific format check before the first player script runs.
+// No script is registered on the launcher or sign-in guest controllers.
+unsafe fn navigate_tv(id: u32, core: &ICoreWebView2, url: &HSTRING) {
+    if !GUESTS.with(|g| g.borrow().contains_key(&id)) { return; }
+    let view = core.clone();
+    let target = url.clone();
+    let handler = webview2_com::AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |_, _| {
+        if GUESTS.with(|g| g.borrow().contains_key(&id)) {
+            let _ = view.Navigate(&target);
+        }
+        Ok(())
+    }));
+    if core.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(crate::tv::TV_COMPAT), &handler).is_err() {
+        let _ = core.Navigate(url);
+    }
 }
 
 unsafe fn cdp(core: &ICoreWebView2, method: &str, params: &str, done: impl FnOnce(String) + 'static) {
@@ -486,6 +550,11 @@ pub async fn input(app: &AppHandle, id: u32, ev: Value, zoom: f64) -> Result<Val
     let x = crate::util::num(&ev["x"]) / z;
     let y = crate::util::num(&ev["y"]) / z;
     let (method, params) = match ev["type"].as_str().unwrap_or("") {
+        "keyDown" | "keyUp" => {
+            let key = ev["key"].as_str().unwrap_or("");
+            let vk = match key { "Enter" => 13, "Escape" => 27, "ArrowLeft" => 37, "ArrowUp" => 38, "ArrowRight" => 39, "ArrowDown" => 40, "Backspace" => 8, _ => return Ok(Value::Null) };
+            ("Input.dispatchKeyEvent", json!({"type":ev["type"], "key":key, "code":key, "windowsVirtualKeyCode":vk, "nativeVirtualKeyCode":vk}))
+        }
         "mouseMove" => ("Input.dispatchMouseEvent", json!({ "type": "mouseMoved", "x": x, "y": y })),
         "mouseDown" => ("Input.dispatchMouseEvent", json!({ "type": "mousePressed", "x": x, "y": y, "button": ev["button"].as_str().unwrap_or("left"), "buttons": 1, "clickCount": ev["clickCount"].as_i64().unwrap_or(1) })),
         "mouseUp" => ("Input.dispatchMouseEvent", json!({ "type": "mouseReleased", "x": x, "y": y, "button": ev["button"].as_str().unwrap_or("left"), "clickCount": ev["clickCount"].as_i64().unwrap_or(1) })),
