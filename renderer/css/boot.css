@@ -196,7 +196,7 @@ body.booting.views-ready .boot-stage {
 
 .ws-av {
   position: absolute;
-  top: 40rem;
+  top: 39rem;
   left: 0;
   width: 29rem;
   height: 29rem;
@@ -205,7 +205,7 @@ body.booting.views-ready .boot-stage {
   transform: scale(0.724);
   transition: transform 0.45s var(--ease-out), scale 0.3s var(--ease);
   --fx-r: 14.5rem;
-  --fx-gap: 0.75rem;
+  --fx-gap: 0.5rem;
 }
 
 .ws-item.sel .ws-av {
@@ -271,6 +271,10 @@ body.booting.views-ready .boot-stage {
   transition: opacity 0.25s var(--ease);
 }
 
+.ws-opt > span:last-child { padding-bottom: .15rem; }
+.ws-opt > span { display: inline-flex; align-items: center; line-height: 1; }
+.ws-opt [data-glyph] > * { margin: 0; vertical-align: middle; }
+
 .ws-pad {
   position: absolute;
   top: 32.6rem;
@@ -332,81 +336,61 @@ body.booting.views-ready .boot-stage {
   font-weight: 600;
 }
 
-/* Build-in: the title, then the avatars pop up one by one, then the rest. */
-.welcome .ws-title,
-.welcome .ws-sub,
-.welcome .ws-clock,
-.welcome .ws-name,
-.welcome .ws-power,
-.welcome .ws-select,
-.welcome .ws-av {
+/* Welcome is mounted 800 ms after the PS button. Keep the row small
+   through the stagger. The ring appears separately as the photo fills it. */
+.welcome.in:not(.ready) .ws-title { animation: wsFade .32s ease-out .1s backwards; }
+.welcome.in:not(.ready) .ws-clock { animation: wsFade .35s ease-out .55s backwards; }
+.welcome.in:not(.ready) .ws-item {
+  animation: wsArrive .4s var(--ease-out) calc(.2s + var(--i) * .075s) backwards;
+}
+.welcome.in:not(.ready) .ws-item.sel .ws-av {
+  animation: wsEnlarge .4s cubic-bezier(.18,.75,.22,1) .8s backwards;
+}
+.welcome.in:not(.ready) .ws-item.sel .ws-av::before {
+  animation: wsRing .22s ease-out .98s backwards;
+}
+.welcome.in:not(.ready) :is(.ws-sub, .ws-name, .ws-power, .ws-select),
+.welcome.in:not(.ready) .ws-item.ws-user.sel :is(.ws-pad, .ws-opt) {
+  animation: wsFade .49s ease-in-out .75s backwards;
+}
+@keyframes wsFade { from { opacity: 0; } }
+@keyframes wsArrive {
+  from { opacity: 0; translate: var(--entry) 0; }
+  to { opacity: 1; translate: 0 0; }
+}
+.welcome.in:not(.ready) .ws-item .ws-av > :first-child {
+  animation: wsPop .35s var(--ease-out) calc(.2s + var(--i) * .075s) backwards;
+}
+@keyframes wsPop { from { scale: .13; } }
+@keyframes wsEnlarge { from { transform: scale(.724); } to { transform: scale(1); } }
+@keyframes wsRing { from { scale: 1.12; } to { scale: 1; } }
+
+/* X sends neighboring users out while the selected photo grows in place. */
+.welcome.ready .ws-item { transition: transform .5s var(--ease-out), opacity .17s ease-out, translate .17s ease-out; }
+.welcome.chosen .ws-item:not(.sel) {
   opacity: 0;
+  translate: calc(var(--side) * 11rem) 0;
+  transition: opacity .1s ease-in, translate .14s ease-out;
 }
-
-.welcome.in .ws-title,
-.welcome.in .ws-sub,
-.welcome.in .ws-clock,
-.welcome.in .ws-name,
-.welcome.in .ws-power,
-.welcome.in .ws-select,
-.welcome.in .ws-av {
-  opacity: 1;
+.welcome.chosen .ws-item:not(.sel) .ws-av {
+  scale: .32;
+  transition: scale .14s ease-in;
 }
-
-.welcome.in .ws-title {
-  animation: wsFade 0.7s var(--ease) 0.35s backwards;
-}
-
-.welcome.in .ws-av {
-  animation: wsPop 0.62s var(--ease-out) calc(0.55s + var(--i) * 0.07s) backwards;
-}
-
-.welcome.in .ws-sub,
-.welcome.in .ws-clock,
-.welcome.in .ws-name,
-.welcome.in .ws-power,
-.welcome.in .ws-select {
-  animation: wsFade 0.5s var(--ease) 0.85s backwards;
-}
-
-.welcome:not(.ready) .ws-opt,
-.welcome:not(.ready) .ws-pad,
-.welcome:not(.ready) .fx::before {
+.welcome.chosen :is(.ws-name, .ws-opt, .ws-pad) {
   opacity: 0 !important;
+  transition: opacity .105s ease-out;
 }
-
-@keyframes wsFade {
-  from { opacity: 0; }
-  to { opacity: 1; }
+.welcome.ready :is(.ws-title, .ws-sub, .ws-clock, .ws-power, .ws-select) {
+  transition: opacity .19s ease-out;
 }
-
-@keyframes wsPop {
-  from { opacity: 0; scale: 0.45; }
-  to { opacity: 1; scale: 1; }
+.welcome.out :is(.ws-title, .ws-sub, .ws-clock, .ws-power, .ws-select),
+.welcome.out .ws-item.sel { opacity: 0; }
+.welcome.chosen .ws-item.sel .ws-av {
+  scale: 1.24;
+  transition: scale .15s cubic-bezier(.29,.12,.17,1);
 }
-
-/* Leaving: the other users go first, then the chosen one and the text. */
-.welcome.chosen .ws-item:not(.sel),
-.welcome.chosen .ws-name,
-.welcome.chosen .ws-opt,
-.welcome.chosen .ws-pad {
-  opacity: 0 !important;
-  transition: opacity 0.15s var(--ease);
-}
-
-.welcome.out .ws-title,
-.welcome.out .ws-sub,
-.welcome.out .ws-clock,
-.welcome.out .ws-power,
-.welcome.out .ws-select,
-.welcome.out .ws-item.sel {
-  opacity: 0;
-  transition: opacity 0.3s var(--ease);
-}
-
-.welcome.out .ws-item.sel .ws-av {
-  scale: 0.9;
-}
+.welcome.chosen .ws-av::before, .welcome.chosen .ws-av::after { display: none; }
+.welcome.chosen, .welcome.chosen * { pointer-events: none; }
 
 /* Drag & drop */
 .drop-hint {

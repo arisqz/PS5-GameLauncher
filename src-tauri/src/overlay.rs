@@ -371,6 +371,10 @@ pub async fn show(app: &AppHandle, info: Value) {
         *o.backdrop.lock().unwrap() = frame;
         crate::debug::note("overlay", serde_json::json!({ "exclusive": true, "picture": o.backdrop.lock().unwrap().is_some() }));
     }
+    if crate::tv::OPEN.load(std::sync::atomic::Ordering::Acquire) {
+        if !info.is_object() { info = serde_json::json!({}); }
+        info["youtube"] = Value::Bool(true);
+    }
     send_to(app, LABEL, "overlay:open", info);
     if exclusive {
         // Shown once the page has the picture up (0.3 s at most).

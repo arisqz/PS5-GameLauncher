@@ -1551,6 +1551,9 @@ html.font-sst .qm-panel:not(.gamebase) .qp-section {
 }
 
 /* ---- Running game in the bar ----------------------------------------- */
+.yt-page.parked { visibility: hidden; pointer-events: none; }
+.qm-youtube .qm-ic .yt-mark { display: grid; place-items: center; width: 4.8rem; }
+.qm-youtube .yt-mark svg { width: 100%; height: auto; stroke: none; }
 .qm-game-ic {
   width: 5.6rem;
   height: 5.6rem;

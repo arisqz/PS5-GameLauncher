@@ -127,10 +127,12 @@ fn place(g: &Guest) {
     let (x, y, w, h) = g.rect;
     unsafe {
         let _ = SetWindowPos(g.container, Some(HWND_TOP), x, y, w.max(1), h.max(1), SWP_NOACTIVATE | if g.visible { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW });
-        let r = g.radius * 2;
-        let rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, r, r);
-        if SetWindowRgn(g.container, Some(rgn), true) == 0 {
-            let _ = windows::Win32::Graphics::Gdi::DeleteObject(windows::Win32::Graphics::Gdi::HGDIOBJ(rgn.0));
+        if g.radius > 0 {
+            let r = g.radius * 2;
+            let rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, r, r);
+            if SetWindowRgn(g.container, Some(rgn), true) == 0 {
+                let _ = windows::Win32::Graphics::Gdi::DeleteObject(windows::Win32::Graphics::Gdi::HGDIOBJ(rgn.0));
+            }
         }
         if let Some(c) = &g.controller {
             let _ = c.SetBounds(RECT { left: 0, top: 0, right: w, bottom: h });
@@ -552,7 +554,21 @@ pub async fn input(app: &AppHandle, id: u32, ev: Value, zoom: f64) -> Result<Val
     let (method, params) = match ev["type"].as_str().unwrap_or("") {
         "keyDown" | "keyUp" => {
             let key = ev["key"].as_str().unwrap_or("");
-            let vk = match key { "Enter" => 13, "Escape" => 27, "ArrowLeft" => 37, "ArrowUp" => 38, "ArrowRight" => 39, "ArrowDown" => 40, "Backspace" => 8, _ => return Ok(Value::Null) };
+            let vk = match key {
+                "Enter" => 13,
+                "Escape" => 27,
+                "ArrowLeft" => 37,
+                "ArrowUp" => 38,
+                "ArrowRight" => 39,
+                "ArrowDown" => 40,
+                "Backspace" => 8,
+                "MediaTrackNext" => 176,
+                "MediaTrackPrevious" => 177,
+                "MediaPlayPause" => 179,
+                "MediaRewind" => 227,
+                "MediaFastForward" => 228,
+                _ => return Ok(Value::Null),
+            };
             ("Input.dispatchKeyEvent", json!({"type":ev["type"], "key":key, "code":key, "windowsVirtualKeyCode":vk, "nativeVirtualKeyCode":vk}))
         }
         "mouseMove" => ("Input.dispatchMouseEvent", json!({ "type": "mouseMoved", "x": x, "y": y })),
@@ -634,12 +650,12 @@ pub async fn snapshot(app: &AppHandle, id: u32) -> Result<Value, String> {
                 }
                 Ok(())
             }));
-            let _ = core.CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, &stream, &handler);
+            let _ = core.CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG, &stream, &handler);
         }
     })
     .await?;
-    let bytes = tokio::time::timeout(std::time::Duration::from_secs(5), rx).await.ok().and_then(|r| r.ok()).flatten();
-    Ok(bytes.map(|b| json!(format!("data:image/png;base64,{}", crate::util::base64(&b)))).unwrap_or(Value::Null))
+    let bytes = tokio::time::timeout(std::time::Duration::from_secs(2), rx).await.ok().and_then(|r| r.ok()).flatten();
+    Ok(bytes.map(|b| json!(format!("data:image/jpeg;base64,{}", crate::util::base64(&b)))).unwrap_or(Value::Null))
 }
 
 unsafe fn read_stream(stream: &windows::Win32::System::Com::IStream) -> Option<Vec<u8>> {

@@ -3,7 +3,7 @@
 
   const REPO = 'arisqz/PS5-GameLauncher';
   const RELEASES_PAGE = `https://github.com/${REPO}/releases/latest`;
-  const FALLBACK_VERSION = '2.0.2';
+  const FALLBACK_VERSION = '2.0.5';
 
   /* -----------------------------------------------------------------------
    * 1. Live GitHub Releases Hydration (All downloads strictly through GitHub)

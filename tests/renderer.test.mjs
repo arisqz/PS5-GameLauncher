@@ -338,6 +338,35 @@ test('library navigation handles a short final row, changes in scale and return 
   library.dropTiles();
 });
 
+test('library grid adapts columns automatically for ultrawide displays and respects manual override', async () => {
+  stubViews();
+  const { LibraryView } = await import('../renderer/js/views/library.js');
+  const { state } = await import('../renderer/js/state.js');
+  const prev = state.settings.libraryColumns;
+  const origCs = globalThis.getComputedStyle;
+  try {
+    state.settings.libraryColumns = 'auto';
+    globalThis.getComputedStyle = () => ({ fontSize: '10px' });
+    const make = (w) => Object.assign(Object.create(LibraryView.prototype), { gridWrap: { clientWidth: w } });
+    // 16:9 (1920x1080 -> 192rem): keeps exact 5-column default
+    assert.deepEqual(make(1920).gridLayout(), { cols: 5, tile: 29.6, pitch: 32.1 });
+    // 21:9 (258rem): expands to 7 full-size columns
+    assert.deepEqual(make(2580).gridLayout(), { cols: 7, tile: 29.6, pitch: 32.1 });
+    // 32:9 (384rem): expands to 10 full-size columns
+    assert.deepEqual(make(3840).gridLayout(), { cols: 10, tile: 29.6, pitch: 32.1 });
+    // Manual override fits cleanly without overflowing
+    state.settings.libraryColumns = 8;
+    const m16 = make(1920).gridLayout();
+    assert.equal(m16.cols, 8);
+    assert.ok(m16.cols * m16.tile + (m16.cols - 1) * 2.5 <= 158.01);
+    const m32 = make(3840).gridLayout();
+    assert.deepEqual(m32, { cols: 8, tile: 29.6, pitch: 32.1 });
+  } finally {
+    state.settings.libraryColumns = prev;
+    globalThis.getComputedStyle = origCs;
+  }
+});
+
 test('an early exit dismisses Starting and allows a retry that resumes an existing game', async (t) => {
   stubViews();
   globalThis.requestAnimationFrame = (fn) => fn();

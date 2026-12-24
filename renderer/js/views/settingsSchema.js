@@ -61,6 +61,7 @@ import {
   setInput,
 } from '../system.js';
 import { party, loadDiscord, discordSetup, discordConnect, discordDisconnect, discordForget, statusText } from '../discord.js';
+import { spotify, loadSpotify, spotifySetup, spotifyConnect, spotifyDisconnect, spotifyForget, spotifyStatusText } from '../spotify.js';
 import { steam, loadFriends, setFriendsKey, forgetFriendsKey } from '../steamfriends.js';
 import { t } from '../i18n.js';
 
@@ -220,6 +221,47 @@ function discordItems() {
     type: 'note',
     label:
       'One-time setup: in the Discord Developer Portal create a New Application (any name). Under OAuth2, copy the Client ID and reset/copy the Client Secret, and add the redirect http://localhost. Enter both here and choose Connect — Discord asks you to authorize the launcher. Only you can use this application, which is what lets it control your voice.',
+  });
+  return items;
+}
+
+function spotifyItems() {
+  const st = spotify.state;
+  const items = [{ type: 'info', label: 'Status', value: spotifyStatusText(st), valueClass: st && st.status === 'ready' ? 'ok' : '' }];
+  items.push({
+    type: 'text',
+    label: 'Client ID',
+    placeholder: 'From the Spotify Developer Dashboard',
+    get: () => (st && st.clientId) || '',
+    set: async (v) => {
+      try {
+        await spotifySetup(v);
+      } catch (e) {
+        await infoDialog({ title: 'Spotify', html: escapeHtml(String(e?.message || e)) });
+      }
+    },
+  });
+  if (st && st.configured) {
+    if (st.status === 'ready') items.push({ type: 'action', icon: 'close', label: 'Disconnect', run: () => spotifyDisconnect() });
+    else if (st.status === 'connecting' || st.status === 'authorizing') items.push({ type: 'action', icon: 'music', label: 'Connecting…', disabled: true });
+    else items.push({ type: 'action', icon: 'link', label: st.authorized ? 'Reconnect to Spotify' : 'Connect to Spotify', run: () => spotifyConnect() });
+  }
+  items.push({ type: 'action', icon: 'external', label: 'Open Spotify Developer Dashboard', run: () => api.openExternal('https://developer.spotify.com/dashboard') });
+  if (st && st.configured) {
+    items.push({
+      type: 'action',
+      icon: 'trash',
+      label: 'Remove Spotify Setup',
+      danger: true,
+      run: async () => {
+        if (await confirmDialog({ title: 'Remove the Spotify setup?', message: 'The Client ID and sign-in tokens are deleted from this PC.', confirmLabel: 'Remove', danger: true })) await spotifyForget();
+      },
+    });
+  }
+  items.push({
+    type: 'note',
+    label:
+      'One-time setup: in the Spotify Developer Dashboard create an app (check Web API), add Redirect URI http://127.0.0.1:43821/callback, and copy the Client ID here (no Client Secret is needed). Browsing playlists works on any account; starting playback through Spotify Connect requires Spotify Premium.',
   });
   return items;
 }
@@ -1113,6 +1155,21 @@ export function buildSchema(router) {
           ],
         },
         {
+          label: 'Layout',
+          items: () => [
+            {
+              type: 'choice',
+              key: 'libraryColumns',
+              label: 'Grid Columns',
+              desc: 'Automatically adds columns on ultrawide displays (21:9, 32:9), or choose a fixed column count for the Game Library and Steam Store.',
+              options: [
+                { value: 'auto', label: 'Automatic' },
+                ...[5, 6, 7, 8, 9, 10, 12].map((n) => ({ value: n, label: String(n) })),
+              ],
+            },
+          ],
+        },
+        {
           label: 'Artwork',
           items: () => [
             {
@@ -1586,6 +1643,7 @@ export function buildSchema(router) {
           ],
         },
         { label: 'Discord', items: discordItems, onEnter: () => loadDiscord() },
+        { label: 'Spotify', items: spotifyItems, onEnter: () => loadSpotify() },
         { label: 'Steam Friends', items: steamFriendsItems, onEnter: () => loadFriends() },
         { label: 'Achievements', items: achievementItems, onEnter: () => loadRa() },
         {

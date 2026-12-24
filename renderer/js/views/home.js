@@ -99,7 +99,7 @@ export class HomeView {
     on('running', () => this.refresh());
     on('downloads', () => updateTileDownloads(this.carousel));
     on('settings', (k) => {
-      if (k === null || ['homeCount', 'homeSort', 'homeGameTitle', 'tileStyle', 'profileName', 'avatar', 'homeStore'].includes(k)) this.refresh(true);
+      if (k === null || ['homeCount', 'homeSort', 'homeGameTitle', 'tileStyle', 'libraryColumns', 'uiScale', 'profileName', 'avatar', 'homeStore'].includes(k)) this.refresh(true);
       else if (k === 'exploreBackground') this.updateHero();
       if (k === null || k === 'appearance' || k === 'designBanner') this.updateBanner();
     });
@@ -509,8 +509,11 @@ export class HomeView {
   renderLibraryPreview() {
     const lib = this.router.views.library;
     if (!lib || !lib.preview) return;
-    const p = lib.preview(10);
-    const sig = `${p.total}|${p.sort}|${state.settings.tileStyle}|` + p.games.map((g) => `${g.id}:${g.artVersion}:${g.name}`).join(',');
+    const layout = lib.gridLayout ? lib.gridLayout() : { cols: 5, tile: 29.6 };
+    this.libPreview.style.setProperty('--lib-cols', String(layout.cols));
+    this.libPreview.style.setProperty('--lib-tile', `${layout.tile}rem`);
+    const p = lib.preview(layout.cols * 2);
+    const sig = `${p.total}|${p.sort}|${state.settings.tileStyle}|${layout.cols}|${layout.tile}|` + p.games.map((g) => `${g.id}:${g.artVersion}:${g.name}`).join(',');
     if (sig === this.previewSig) return;
     this.previewSig = sig;
     this.previewGames = p.games;

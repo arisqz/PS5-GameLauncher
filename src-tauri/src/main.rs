@@ -33,6 +33,7 @@ mod scanner;
 mod secure;
 mod sgdb;
 mod soundpacks;
+mod spotify;
 mod startup;
 mod steamdownloads;
 mod steamfriends;
@@ -70,6 +71,7 @@ pub struct Launcher {
     pub overlay: overlay::OverlayState,
     pub controller: controller::ControllerState,
     pub discord: discord::Discord,
+    pub spotify: spotify::Spotify,
     pub obs: obs::ObsState,
     pub downloads: steamdownloads::Downloads,
     pub friends: steamfriends::SteamFriends,
@@ -321,6 +323,7 @@ fn main() {
             overlay: overlay::OverlayState::default(),
             controller: controller::ControllerState::default(),
             discord: discord::Discord::new(dirs.data.join("discord.json")),
+            spotify: spotify::Spotify::new(dirs.data.join("spotify.json")),
             obs: obs::ObsState::default(),
             downloads: steamdownloads::Downloads::new(&dirs.data),
             friends: steamfriends::SteamFriends::new(dirs.data.join("steamfriends.json")),
@@ -357,6 +360,7 @@ fn main() {
             // hiding left over from a crash.
             controller::start_passthrough(&handle);
             discord::start(&handle);
+            spotify::start(&handle);
             {
                 let h = handle.clone();
                 tauri::async_runtime::spawn(async move {

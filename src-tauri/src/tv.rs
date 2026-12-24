@@ -3,22 +3,17 @@
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
-pub const AGENT: &str = "Mozilla/5.0 (SMART-TV; Linux; Tizen 7.0) AppleWebKit/537.36 (KHTML, like Gecko) 94.0.4606.31/7.0 TV Safari/537.36";
+// The in-game overlay is a separate webview. Only the main window owns
+// the TV session, never add it to the process monitor's running games.
+pub static OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub const AGENT: &str = "Mozilla/5.0 (PS4; Leanback Shell) Cobalt/24.lts.13.1032728-gold v8/8.8.278.8-jit gles Starboard/14";
 // Chromium accepts unknown MIME parameters. YouTube TV tests for meaningful
-// frame-rate support with an impossible 9999 fps query. Passing that probe
-// disables 60 fps variants. Preserve the actual codec checks for every stream.
-pub const TV_COMPAT: &str = r#"
-(() => {
-  if (self !== top || location.origin !== 'https://www.youtube.com' ||
-      !/^\/tv(?:\/|$)/.test(location.pathname) || !window.MediaSource) return;
-  const supports = MediaSource.isTypeSupported;
-  if (!supports.call(MediaSource, 'video/webm; codecs="vp9"; framerate=9999')) return;
-  MediaSource.isTypeSupported = function isTypeSupported(type) {
-    if (typeof type === 'string' && /;\s*framerate\s*=\s*"?9999"?(?:\s*;|\s*$)/i.test(type)) return false;
-    return supports.apply(this, arguments);
-  };
-})();
-"#;
+// width, height, frame-rate, bitrate, EOTF and codec-option support with
+// impossible sentinel probes (width=99999, height=99999, framerate=9999, etc.).
+// Passing those probes caps playback at 1080p and disables 60 fps / 4K variants.
+// Validate the extended parameters while preserving real codec checks.
+pub const TV_COMPAT: &str = include_str!("youtube-tv.js");
 
 const VERSION: &str = "2026.1223.54";
 const HASH: &str = "aafc18859c7945eb4d1c93d6833c2e8f97a9328867b6dc0105eff4cd9235bef7";
@@ -234,11 +229,12 @@ fn webview_tv_runtime() {
                 let (tx, rx) = mpsc::channel();
                 let view = core.clone();
                 // This optional check runs only in the isolated, muted test profile.
-                // With a video fixture, use the public guest UI and select 1080p.
+                // With a video fixture, use the public guest UI and select 4K (or 1080p).
                 let script = r#"(() => {
                     const id = __TEST_VIDEO__;
                     if (!document.querySelector('ytlr-app')) return false;
                     if (MediaSource.isTypeSupported('video/webm; codecs="vp9"; framerate=9999')) return false;
+                    if (MediaSource.isTypeSupported('video/webm; codecs="vp9"; width=99999')) return false;
                     if (!id) return true;
                     if (document.body.classList.contains('WEB_PAGE_TYPE_ACCOUNT_SELECTOR')) {
                         const guest = Array.from(document.querySelectorAll('*'))
@@ -262,10 +258,13 @@ fn webview_tv_runtime() {
                     if (!v?.videoHeight || !levels?.includes('hd1080')) return [document.activeElement?.tagName,levels,v?.videoHeight];
                     if (!window.testSelected) {
                         window.testSelected = true;
-                        player.setPlaybackQualityRange?.('hd1080', 'hd1080');
-                        player.setPlaybackQuality?.('hd1080');
+                        const want = levels.includes('hd2160') ? 'hd2160' : 'hd1080';
+                        player.setPlaybackQualityRange?.(want, want);
+                        player.setPlaybackQuality?.(want);
                     }
-                    if (v.videoHeight !== 1080 || v.videoWidth !== 1920 || !v.currentTime) return [v.videoHeight,levels];
+                    const wantH = levels.includes('hd2160') ? 2160 : 1080;
+                    const wantW = levels.includes('hd2160') ? 3840 : 1920;
+                    if (v.videoHeight !== wantH || v.videoWidth !== wantW || !v.currentTime) return [v.videoWidth,v.videoHeight,levels];
                     const frames = v.getVideoPlaybackQuality().totalVideoFrames;
                     const start = window.testSample ??= { t:v.currentTime, frames };
                     const elapsed = v.currentTime - start.t;
@@ -294,7 +293,7 @@ fn webview_tv_runtime() {
                     break;
                 }
                 if video.is_some() && matches!(last.parse::<u32>(), Ok(58..=62)) {
-                    println!("TV playback verified at 1920x1080, {last} fps");
+                    println!("TV playback verified at {last} fps");
                     verified = true;
                     break;
                 }

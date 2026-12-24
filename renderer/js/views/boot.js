@@ -78,7 +78,7 @@ export async function runBoot({ welcome, setHandler, intro, setup = null, quiet 
   if (!welcome) {
     picked();
     stage.dimParticles();
-    await sleep(700);
+    if (!document.body.classList.contains('reduce-motion')) await sleep(coldBoot ? 1710 : 700);
     await intro(stage);
     return;
   }
@@ -224,6 +224,7 @@ class Welcome {
       emit('clock');
       this.items = this.buildItems();
       this.sel = Math.max(0, this.items.findIndex((it) => it.profile && it.profile.id === activeProfileId()));
+      this.building = !document.body.classList.contains('reduce-motion');
       this.render(true);
       this.offSettings = on('settings', () => {
         if (this.leaving) return;
@@ -234,12 +235,20 @@ class Welcome {
         this.render(false);
       });
       this.setHandler((action) => this.handle(action));
-      // Build-in: title, then the avatars, then everything else. Input waits
-      // until the row is in place.
-      this.busy = true;
-      requestAnimationFrame(() => this.el.classList.add('in'));
-      setTimeout(() => this.el.classList.add('ready'), 1000);
-      setTimeout(() => (this.busy = false), 1300);
+      // Relative to the end of the PS button: first the small portraits,
+      // then the selected portrait expands and meets its focus ring.
+      this.busy = this.building;
+      const ready = () => {
+        this.el.classList.add('ready');
+        this.busy = false;
+      };
+      this.el.classList.add('in');
+      if (!this.building) return ready();
+      setTimeout(() => {
+        this.building = false;
+        this.layout();
+      }, 915);
+      setTimeout(ready, 1350);
     });
   }
 
@@ -263,8 +272,7 @@ class Welcome {
           { class: `ws-item ws-${it.type}` },
           h('div', { class: 'ws-pad', html: `<span>1</span>${icon('gamepad')}` }),
           av,
-          h('div', { class: 'ws-name' }, hasPasscode(it.profile) ? h('span',{class:'ws-lock',html:icon('lock')}) : null,
-            h('span', {text: it.type === 'add' ? t('Add User') : it.profile.name})),
+          h('div', { class: 'ws-name', text: it.type === 'add' ? t('Add User') : it.profile.name }),
           h('div', { class: 'ws-opt', html: `<span data-glyph="options">${glyph('options')}</span><span>${t('Options')}</span>` })
         );
         el._key = it.key;
@@ -281,7 +289,8 @@ class Welcome {
         el.querySelector('.ws-opt').addEventListener('click', () => !this.busy && this.options());
         this.rowEl.append(el);
       }
-      el.style.setProperty('--i', i);
+      el.style.setProperty('--i', Math.min(4, Math.abs(i - this.sel + 1)));
+      el.style.setProperty('--entry', i < this.sel ? '9rem' : '11rem');
       return el;
     });
     for (const [key, el] of keep) if (!this.items.some((it) => it.key === key)) el.remove();
@@ -290,9 +299,10 @@ class Welcome {
 
   layout() {
     this.itemEls.forEach((el, i) => {
+      el.style.setProperty('--side', Math.sign(i - this.sel));
       el.style.setProperty('--x', `${(i - this.sel) * STEP}rem`);
       el.classList.toggle('sel', i === this.sel);
-      el.querySelector('.ws-av').classList.toggle('focused', i === this.sel && this.zone === 'row');
+      el.querySelector('.ws-av').classList.toggle('focused', !this.building && i === this.sel && this.zone === 'row');
     });
     this.powerBtn.classList.toggle('focused', this.zone === 'power');
   }
@@ -351,22 +361,35 @@ class Welcome {
       return;
     }
     this.busy = true;
-    if (hasPasscode(it.profile)) {
-      this.el.classList.add('pc-entering');
-      const ok = await promptUnlockPasscode(it.profile, {inline:true});
-      this.el.classList.remove('pc-entering');
-      if (!ok) { this.busy = false; return; }
+    const reduce = document.body.classList.contains('reduce-motion');
+    const protectedUser = hasPasscode(it.profile);
+    const restore = () => {
+      this.el.classList.remove('chosen', 'out');
+      this.leaving = this.busy = false;
+      this.render(false);
+    };
+    sfx.select();
+    this.el.classList.add('chosen');
+    if (!reduce) await sleep(125);
+    this.el.classList.add('out');
+    if (!reduce) await sleep(235);
+    if (protectedUser && !await promptUnlockPasscode(it.profile, { inline: true })) {
+      restore();
+      return;
     }
     this.leaving = true;
-    sfx.select();
-    this.picked();
     if (it.profile.id !== activeProfileId()) {
       try { await useProfile(it.profile.id); }
-      catch { this.leaving = this.busy = false; this.render(false); sfx.error(); return; }
+      catch { restore(); sfx.error(); return; }
     }
+    this.picked();
     if (state.settings.steamSwitchPrompt) await import('./profileSettings.js').then(m => m.checkSteamAccount(true));
     this.offSettings();
-    await this.leave();
+    this.el.remove();
+    // The last stars disappear first. Fade the particles into the existing
+    // rays, then hold the light alone before Home plays its tile cue.
+    this.stage.dimParticles();
+    if (!reduce) await sleep(1710);
     this.resolve();
   }
 
@@ -425,16 +448,5 @@ class Welcome {
       items: powerOptions().map(({ label, icon: ic, run }) => ({ label, icon: ic, run })),
     });
     this.busy = false;
-  }
-
-  /** The other users and the text go first, then the chosen avatar, then the particles. */
-  async leave() {
-    this.el.classList.add('chosen');
-    await sleep(140);
-    this.el.classList.add('out');
-    await sleep(320);
-    this.stage.dimParticles();
-    await sleep(380);
-    this.el.remove();
   }
 }

@@ -80,52 +80,8 @@ pub fn on_helper_event(app: &AppHandle, event: &str, msg: Value) {
         }
         "passthrough" => {
             let next = msg["state"].clone();
-            let prev = {
-                let l = launcher(app);
-                let mut g = l.controller.state.lock().unwrap();
-                let old = g.clone();
-                *g = next.clone();
-                old
-            };
-            let prev_slot = prev["xboxSlot"].as_i64().unwrap_or(-1);
-            let next_slot = next["xboxSlot"].as_i64().unwrap_or(-1);
-            let prev_reclaim = truthy(&prev["xboxReclaiming"]);
-            let next_reclaim = truthy(&next["xboxReclaiming"]);
-            let is_x360 = next["xboxOutput"].as_str() == Some("xbox360");
-            if !prev_reclaim && next_reclaim && prev_slot != 0 {
-                send(
-                    app,
-                    "notify",
-                    json!({
-                        "title": "Player 1 slot reserved",
-                        "body": "Reconnect your Xbox controller now to bind it to Player 1.",
-                        "icon": "gamepad",
-                        "kind": "controller"
-                    }),
-                );
-            } else if is_x360 && next_slot > 0 && prev_slot <= 0 {
-                send(
-                    app,
-                    "notify",
-                    json!({
-                        "title": format!("Virtual Xbox controller is in Player {}", next_slot + 1),
-                        "body": "Unplug and reconnect your Xbox controller once to move it to Player 1, or switch Virtual Controller to DualShock 4.",
-                        "icon": "gamepad",
-                        "kind": "controller"
-                    }),
-                );
-            } else if is_x360 && next_slot == 0 && (prev_slot > 0 || prev_reclaim) {
-                send(
-                    app,
-                    "notify",
-                    json!({
-                        "title": "Virtual Xbox controller is now Player 1",
-                        "body": "Ready for games with Xbox prompts and custom layouts.",
-                        "icon": "gamepad",
-                        "kind": "controller"
-                    }),
-                );
-            }
+            // Slot changes are visible in Accessories. Keep automatic reclaim silent.
+            *launcher(app).controller.state.lock().unwrap() = next.clone();
             send(app, "passthrough:state", next);
         }
         // DualSense info for Settings › Accessories and the quick menu's battery.

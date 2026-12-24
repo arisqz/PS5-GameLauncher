@@ -207,7 +207,7 @@ window.addEventListener(
     if (!action) return;
     e.preventDefault();
     setDevice('keyboard');
-    handler(action, { source: 'keyboard', repeat: e.repeat });
+    handler(action, { source: 'keyboard', key: e.key, repeat: e.repeat });
   },
   true
 );

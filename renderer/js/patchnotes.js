@@ -7,6 +7,58 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.0.5': {
+    from: '2.0.2',
+    summary: [
+      ['YouTube TV in 4K60 & Spotify Playlists', 'Watch YouTube TV at up to 4K 60fps with captions, playback speed and Quick Menu volume, and browse/play Spotify playlists from Quick Menu › Music.'],
+      ['PS5 Trophies & Profiles Overhaul', 'Full PS5 trophy cards, Bronze–Platinum grades, Trophy Level & rank badges, plus profile login passcodes and personal collections.'],
+      ['Ultrawide Grid Columns & Home Pinning', 'Game Library and Steam Store automatically expand for 21:9/32:9 monitors (or pick 5–12 columns), plus pin games on Home and hide titles.'],
+      ['Xbox Mode, Wi-Fi, Epic & Emulators', 'Auto-open in Windows Xbox Mode, manage Wi-Fi, get Epic descriptions & Legendary uninstall, plus Vita3K, Azahar and virtual DS4 audio fixes.'],
+    ],
+    sections: [
+      {
+        id: 'media',
+        icon: 'music',
+        title: 'YouTube TV & Spotify',
+        items: [
+          ['YouTube TV App (4K60, Captions & Speed)', 'Launch YouTube TV directly from the Media tab in an isolated session with verified uBlock Origin Lite and ad-slot filtering. Full 1440p60 and 4K (2160p60) playback, captions, playback speed, shoulder/trigger media keys and Quick Menu volume control are all supported.'],
+          ['Smooth Quick Menu Over YouTube', 'Opening the Quick Menu over YouTube now pre-freezes the frame via fast JPEG capture so the full PS5 slide-up animation plays smoothly without stutter, and YouTube appears in the Quick Menu bar to Resume, adjust volume or Close App.'],
+          ['Spotify Web API & Connect', 'Sign in with OAuth 2.0 PKCE under Settings › Users and Accounts › Spotify to browse Liked Songs and your playlists right inside Quick Menu › Music and start playback via Spotify Connect (playback control requires Spotify Premium).'],
+        ],
+      },
+      {
+        id: 'trophies',
+        icon: 'sparkle',
+        title: 'Trophies, Profiles & Customization',
+        items: [
+          ['PS5 Trophy System Overhaul', 'Bronze, Silver, Gold and Platinum grades, PS5 Trophy Level (1–999) and rank badges, rarity pyramids, redesigned Game Hub trophy cards, horizontal Game Trophy pages with sort/grade filters & hidden-trophy reveal, and a library-wide Profile › Trophies overview.'],
+          ['Ultrawide & Custom Grid Columns (#56)', 'Set Settings › Library › Layout › Grid Columns to Automatic (expands cleanly on 21:9 and 32:9 monitors while keeping the standard 16:9 layout) or pick 5–12 columns manually for both Game Library and Steam Store.'],
+          ['Profiles, Passcodes & Collections', 'Protect profiles with a PS5-style 4-digit login passcode (with a static non-revealing keypad), link Steam accounts, organize games into personal collections, pin games on Home, pick custom theme colors and optionally hide Home game titles (#42).'],
+        ],
+      },
+      {
+        id: 'stores',
+        icon: 'download',
+        title: 'Stores, Emulators & Capture',
+        items: [
+          ['Epic Games Descriptions & Uninstall', 'Epic Games titles now fetch official store descriptions and metadata automatically and can be uninstalled directly from Options › Delete or Settings › Storage via Legendary.'],
+          ['Store Trailers & Batch Move', 'Watch Steam trailers on Store pages and move multiple standalone PC games between drives in Settings › Storage.'],
+          ['Vita3K, Azahar & PlayStation Scanning', 'Added Vita3K (PS Vita) and Azahar (3DS) emulator support alongside improved PlayStation scan filtering and launch diagnostics (#53).'],
+          ['OBS Capture Modes & Recovery', 'Added OBS capture mode controls and automatic replay buffer recovery.'],
+        ],
+      },
+      {
+        id: 'system',
+        icon: 'check',
+        title: 'System, Controllers & Fixes',
+        items: [
+          ['Windows Xbox Mode & Wi-Fi', 'Opt-in listener to open full screen when Windows enters Xbox Mode, plus built-in Wi-Fi management and Guide button conflict checks in Settings.'],
+          ['Virtual DualShock 4 Audio Fix', 'Disabled unused virtual DualShock 4 audio endpoints and restored Windows default Playback/Recording devices so switching to virtual DS4 never steals system audio.'],
+          ['Controller & Overlay Reliability', 'Added DualSense native fallback (#54), waited for virtual controller mute confirmation before opening the in-game Quick Menu (#55), fixed white-square artwork glitches, retried late album art (#50) and fixed Simplified Chinese Xbox/Game Pass fallback (#49).'],
+        ],
+      },
+    ],
+  },
   '2.0.2': {
     from: '2.0.1',
     summary: [

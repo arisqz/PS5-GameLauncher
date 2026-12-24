@@ -198,6 +198,8 @@ const MAP = {
   psStickL: 'controller_key_analog_stick_l',
   psStickR: 'controller_key_analog_stick_r',
   psDpad: 'controller_key_arrow',
+  psUp: 'controller_key_arrow_up',
+  psDown: 'controller_key_arrow_down',
   psLeft: 'controller_key_arrow_left',
   psRight: 'controller_key_arrow_right',
 };

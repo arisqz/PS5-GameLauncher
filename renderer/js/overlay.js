@@ -152,6 +152,7 @@ async function main() {
       }
       return;
     }
+    quick.youtubeRunning = !!info?.youtube;
     if (!quick.ctl) quick.open();
     startClock();
   });

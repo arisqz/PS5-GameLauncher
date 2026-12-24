@@ -1,49 +1,43 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Adapted from ByTiku’s v2.1.0 fork (issue #52).
-// 1:1 PS5 Login Passcode screen ("Establecer clave de inicio de sesión de PS5"):
-// Top-left header, centered prompt, side-by-side user avatar (left) and 4 underline
-// asterisk slots + dark translucent 3x4 DualSense keypad (right) with the authentic
-// PS5 button mapping: 1=Left, 2=Up, 3=Right, 4=Down, 5=R1, 6=R2, 7=L1, 8=L2, 9=Triangle, 0=Square.
+// The same four-slot pad is used for sign-in and profile settings.
 
 import { h, sleep } from '../util.js';
-import { pushNotification } from '../state.js';
+import { on, state, pushNotification } from '../state.js';
 import { sfx } from '../sound.js';
 import { overlayLight } from './ps5light.js';
-import { mountOverlay } from './overlay.js';
+import { mountOverlay, playWave } from './overlay.js';
 import { avatarHtml } from './avatar.js';
-import { renderHints } from './glyphs.js';
+import { renderHints, glyph } from './glyphs.js';
+import { ps5Icon } from '../icons.js';
+import { getPromptStyle } from '../input.js';
 import { optionsMenu } from './dialogs.js';
 import { hasPasscode, verifyProfilePasscode, setProfilePasscode, clearProfilePasscode } from '../profiles.js';
 import { t } from '../i18n.js';
 
-// Authentic PS5 monochrome silver-pill keycap badges
-const BADGE_DPAD = (dir) => {
-  const rot = { left: 180, up: 270, right: 0, down: 90 }[dir] || 0;
-  return `<span class="pc-pill pc-pill-rect"><svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="8,6 18,12 8,18" fill="currentColor" transform="rotate(${rot} 12 12)"/></svg></span>`;
-};
+// Five broad strokes as in the shared passcode texture.
+const ASTERISK_SVG = '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 16V1M16 16L2 11M16 16l-9 12M16 16l9 12M16 16l14-5" stroke="currentColor" stroke-width="7"/></svg>';
 
-const BADGE_TEXT = (txt) => `<span class="pc-pill pc-pill-rect pc-pill-txt">${txt}</span>`;
-
-const BADGE_TRIANGLE = `<span class="pc-pill pc-pill-circ"><svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="12,5.5 19,17.5 5,17.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round"/></svg></span>`;
-
-const BADGE_SQUARE = `<span class="pc-pill pc-pill-circ"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11" rx="1.2" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span>`;
-
-// Authentic 6-pointed PS5 asterisk glyph for entered digits
-const ASTERISK_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"/></svg>`;
-
-// Exact 1:1 PS5 3x4 keypad layout & DualSense button mapping
+// D-pad glyphs are shared by both layouts. Older local asset packs
+// have only the horizontal pair, so keep a rotated version as fallback.
 const KEYPAD_ITEMS = [
-  { digit: '1', action: 'left',  badge: BADGE_DPAD('left') },
-  { digit: '2', action: 'up',    badge: BADGE_DPAD('up') },
-  { digit: '3', action: 'right', badge: BADGE_DPAD('right') },
-  { digit: '4', action: 'down',  badge: BADGE_DPAD('down') },
-  { digit: '5', action: 'r1',    badge: BADGE_TEXT('R1') },
-  { digit: '6', action: 'r2',    badge: BADGE_TEXT('R2') },
-  { digit: '7', action: 'l1',    badge: BADGE_TEXT('L1') },
-  { digit: '8', action: 'l2',    badge: BADGE_TEXT('L2') },
-  { digit: '9', action: 'y',     badge: BADGE_TRIANGLE },
-  { digit: '0', action: 'x',     badge: BADGE_SQUARE, zero: true },
-];
+  ['1', 'left', 'psLeft', '◀'], ['2', 'up', 'psUp', '▲'], ['3', 'right', 'psRight', '▶'],
+  ['4', 'down', 'psDown', '▼'], ['5', 'r1', 'psR1', 'R1'], ['6', 'r2', 'psR2', 'R2'],
+  ['7', 'l1', 'psL1', 'L1'], ['8', 'l2', 'psL2', 'L2'], ['9', 'y', 'psTriangle', '△'],
+  ['0', 'x', 'psSquare', '□'],
+].map(([digit, action, icon, fallback]) => ({ digit, action, icon, fallback }));
+
+function badge(it) {
+  const dpad = Number(it.digit) >= 1 && Number(it.digit) <= 4;
+  if (!dpad && getPromptStyle(state.settings.prompts) === 'xbox') return glyph(it.action);
+  const original = ps5Icon(it.icon);
+  if (original) return original;
+  if (it.icon === 'psUp' || it.icon === 'psDown') {
+    const arrow = ps5Icon('psRight', it.icon === 'psUp' ? 'pc-up' : 'pc-down');
+    if (arrow) return arrow;
+  }
+  return '<span class="pc-fallback">' + it.fallback + '</span>';
+}
 
 const ACTION_TO_DIGIT = {};
 for (const it of KEYPAD_ITEMS) ACTION_TO_DIGIT[it.action] = it.digit;
@@ -64,7 +58,7 @@ function runPasscodeModal({ profile, header = 'PS5 Login Passcode', prompt = 'En
     const errEl = h('div', { class: 'pc-error' });
 
     const slots = Array.from({ length: 4 }, () =>
-      h('div', { class: 'pc-slot' }, h('span', { class: 'pc-star', html: ASTERISK_SVG }))
+      h('div', { class: 'pc-slot fx no-wave' }, h('span', { class: 'pc-star', html: ASTERISK_SVG }))
     );
     const slotsRow = h('div', { class: 'pc-slots' }, ...slots);
 
@@ -76,17 +70,25 @@ function runPasscodeModal({ profile, header = 'PS5 Login Passcode', prompt = 'En
         const btn = h(
           'button',
           {
-            class: `pc-key${it.zero ? ' pc-key-zero' : ''}`,
+            class: `pc-key${it.digit === '0' ? ' pc-key-zero' : ''}`,
             type: 'button',
+            tabindex: '-1',
+            onmousedown: (e) => e.preventDefault(),
             onclick: () => pushDigit(it.digit),
           },
           h('span', { class: 'pc-knum', text: it.digit }),
-          h('span', { class: 'pc-kbadge', html: it.badge })
+          h('span', { class: 'pc-kbadge', html: badge(it) })
         );
         keyByDigit.set(it.digit, btn);
         return btn;
       })
     );
+
+    const offDevice = on('device', () => {
+      for (const item of KEYPAD_ITEMS) {
+        keyByDigit.get(item.digit).querySelector('.pc-kbadge').innerHTML = badge(item);
+      }
+    });
 
     const userCol = h(
       'div',
@@ -107,25 +109,19 @@ function runPasscodeModal({ profile, header = 'PS5 Login Passcode', prompt = 'En
 
     const root = h('div', { class: `overlay pc-overlay${inline ? ' pc-inline' : ''}` }, headerEl, stage, hints);
 
+    let previousSlot = -1;
     const paintSlots = () => {
+      const current = locked ? -1 : digits.length;
       slots.forEach((s, idx) => {
         const filled = idx < digits.length;
-        const active = !locked && idx === digits.length;
-        const latest = filled && idx === digits.length - 1;
         s.classList.toggle('filled', filled);
-        s.classList.toggle('latest', latest);
-        s.classList.toggle('active', active);
+        s.classList.toggle('focused', idx === current);
       });
-    };
-
-    const flashKey = (d) => {
-      const el = keyByDigit.get(d);
-      if (!el) return;
-      el.classList.remove('hit');
-      void el.offsetWidth;
-      el.classList.add('hit');
-      clearTimeout(el._t);
-      el._t = setTimeout(() => el.classList.remove('hit'), 200);
+      if (slots[current] && slots[previousSlot] && previousSlot !== current) {
+        slots[previousSlot].querySelector('.fx-wave')?.remove();
+        playWave(slots[current], current > previousSlot ? 0 : Math.PI);
+      }
+      previousSlot = current;
     };
 
     const finish = (result) => {
@@ -141,7 +137,7 @@ function runPasscodeModal({ profile, header = 'PS5 Login Passcode', prompt = 'En
       errEl.textContent = '';
       slotsRow.classList.remove('error');
       digits.push(String(d));
-      flashKey(String(d));
+      // Keep every key visually identical. Only the masked slots show progress.
       sfx.move();
       paintSlots();
       if (digits.length < 4) return;
@@ -159,8 +155,9 @@ function runPasscodeModal({ profile, header = 'PS5 Login Passcode', prompt = 'En
 
       if (res.done) {
         slotsRow.classList.add('ok');
-        sfx.select();
-        await sleep(inline ? 150 : 240);
+        if (!inline) sfx.select();
+        if (inline) root.classList.add('unlocked');
+        await sleep(inline ? 165 : 240);
         finish(res.value !== undefined ? res.value : true);
         return;
       }
@@ -209,29 +206,20 @@ function runPasscodeModal({ profile, header = 'PS5 Login Passcode', prompt = 'En
         if (!e.repeat) pushDigit(e.key);
         return;
       }
-      if (e.key === 'Backspace') {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        if (!e.repeat) popOrCancel();
-        return;
-      }
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        if (!e.repeat) {
-          sfx.back();
-          finish(false);
-        }
-      }
     };
 
-    overlayLight.use(root);
+    if (!inline) overlayLight.use(root);
     const ctl = mountOverlay(
       root,
       (action, meta) => {
         if (done) return true;
-        if (performance.now() - openedAt < 220) return true;
-        if (meta && meta.repeat) return true;
+        if (locked || meta?.repeat) return true;
+        if (meta?.key === 'Escape') {
+          sfx.back();
+          finish(false);
+          return true;
+        }
+        if (meta?.source !== 'keyboard' && performance.now() - openedAt < 220) return true;
         if (action === 'back') {
           popOrCancel();
           return true;
@@ -246,7 +234,8 @@ function runPasscodeModal({ profile, header = 'PS5 Login Passcode', prompt = 'En
       {
         closeDelay: 220,
         onClose: () => {
-          setTimeout(() => overlayLight.release(root), 240);
+          offDevice();
+          if (!inline) setTimeout(() => overlayLight.release(root), 240);
           if (!done) { done = true; resolve(false); }
           window.removeEventListener('keydown', onKeyDown, true);
         },
@@ -254,7 +243,7 @@ function runPasscodeModal({ profile, header = 'PS5 Login Passcode', prompt = 'En
     );
 
     paintSlots();
-    sfx.open();
+    if (!inline) sfx.open();
     window.addEventListener('keydown', onKeyDown, true);
   });
 }
@@ -264,7 +253,7 @@ export async function promptUnlockPasscode(
   profile,
   {
     inline = false,
-    header = inline ? 'Enter your PS5 login passcode' : 'PS5 Login Passcode',
+    header = inline ? 'Enter Your PS5 Login Passcode' : 'PS5 Login Passcode',
     title = inline ? '' : 'Enter your login passcode.',
   } = {}
 ) {

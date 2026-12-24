@@ -706,6 +706,14 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
         "game:close" => Ok(json!(games::close(&app, &arg_str(&args, 0), from == "overlay").await)),
 
         /* ---------------- In-game overlay ---------------- */
+        "tv:state" if from == "main" => {
+            crate::tv::OPEN.store(arg(&args, 0) == true, std::sync::atomic::Ordering::Release);
+            Ok(Value::Null)
+        }
+        "tv:close" if from == "overlay" => {
+            crate::util::send_to(&app, "main", "tv:close", Value::Null);
+            Ok(Value::Null)
+        }
         "overlay:closed" => {
             // (Its menu closed because something opens in the launcher: that hides it.)
             if !overlay::leaving(&app) {
@@ -999,6 +1007,14 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             discord::close_chat(&app);
             Ok(Value::Null)
         }
+        "spotify:state" => Ok(l.spotify.public_state()),
+        "spotify:setup" => crate::spotify::setup(&app, &arg(&args, 0)),
+        "spotify:connect" => Ok(crate::spotify::connect(&app).await),
+        "spotify:disconnect" => Ok(crate::spotify::disconnect(&app)),
+        "spotify:forget" => Ok(crate::spotify::forget(&app)),
+        "spotify:playlists" => crate::spotify::playlists(&app).await,
+        "spotify:tracks" => crate::spotify::tracks(&app, &arg_str(&args, 0)).await,
+        "spotify:play" => crate::spotify::play(&app, &arg(&args, 0)).await,
         "discord:openInDiscord" => Ok(json!(discord::open_in_discord(&app, &arg_str(&args, 0), &arg(&args, 1)))),
 
         /* ---------------- Steam downloads and storage ---------------- */

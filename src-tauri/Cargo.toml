@@ -1,6 +1,6 @@
 [package]
 name = "ps5-game-launcher"
-version = "2.0.2"
+version = "2.0.5"
 description = "A controller-first game launcher for Windows with a PS5-style interface"
 authors = ["Aris"]
 license = "AGPL-3.0-only"

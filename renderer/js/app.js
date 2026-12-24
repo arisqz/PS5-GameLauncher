@@ -20,6 +20,7 @@ import { SettingsView } from './views/settings.js';
 import { HubView } from './views/hub.js';
 import { DownloadsView } from './views/downloads.js';
 import { notesFor } from './patchnotes.js';
+import { parkYouTube, openYouTube, closeYouTube } from './ui/tv.js';
 import { QuickMenu } from './views/quickmenu.js';
 import { openSearch } from './views/search.js';
 import { GalleryView } from './views/gallery.js';
@@ -52,6 +53,7 @@ export const router = {
     return this.views[this.stack[this.stack.length - 1]] || null;
   },
   open(name, params = {}) {
+    parkYouTube();
     const prev = this.current;
     if (prev && prev.name === name) {
       prev.show(params, 'same');
@@ -70,6 +72,7 @@ export const router = {
     return true;
   },
   home(params = {}) {
+    parkYouTube();
     if (this.current && this.current.name === 'home') {
       this.current.show(params, 'same');
       return;
@@ -79,6 +82,7 @@ export const router = {
     transition(prev, this.current, params, 'back');
   },
   openSearch() {
+    parkYouTube();
     openSearch(router);
   },
 };
@@ -376,6 +380,8 @@ async function main() {
   // A Steam game's page in the store (Options › View in Steam Store).
   on('open-store', (p) => p && p.appid && router.open('storeapp', { appid: String(p.appid) }));
   quick = new QuickMenu(router);
+  api.on('tv:close', closeYouTube);
+  api.tvState?.(false).catch(() => {});
   router.quick = quick;
 
   setHandler((action, meta) => {
@@ -502,8 +508,10 @@ async function main() {
     const playing = [...state.running].find((id) => id !== exited) || null;
     const gameId = exited || playing;
     lastExit = null;
+    parkYouTube();
     while (topOverlay()) topOverlay().close();
-    if (nav.view === 'home') router.home({ focusGame: gameId, ...nav.params });
+    if (nav.view === 'youtube') openYouTube();
+    else if (nav.view === 'home') router.home({ focusGame: gameId, ...nav.params });
     else if (nav.view === 'search') {
       router.home();
       router.openSearch();
@@ -674,6 +682,7 @@ async function main() {
   // screen stays drawn behind the stage (it's already painted).
   on('switch-user', async () => {
     if (booting) return;
+    closeYouTube();
     let o = topOverlay();
     for (let n = 0; o && n < 8; n++, o = topOverlay()) o.close();
     router.home();

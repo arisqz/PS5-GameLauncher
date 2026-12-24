@@ -28,6 +28,23 @@ export function mountOverlay(el, handle, { onClose, closeDelay = 320, dimApp = f
     el,
     handle,
     dimApp,
+    // A native child can stay mounted while Home takes back input.
+    suspend() {
+      const i = stack.indexOf(o);
+      if (closed || i < 0) return;
+      stack.splice(i, 1);
+      el.classList.add('parked');
+      syncDim();
+      emit('overlay', stack.length);
+    },
+    resume() {
+      if (closed || stack.includes(o)) return;
+      root.append(el);
+      el.classList.remove('parked');
+      stack.push(o);
+      syncDim();
+      emit('overlay', stack.length);
+    },
     close(result) {
       if (closed) return;
       closed = true;

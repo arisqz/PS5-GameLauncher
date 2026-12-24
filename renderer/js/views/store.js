@@ -456,9 +456,30 @@ class GridPage {
       : null;
     this.el = h('div', { class: 'st-page grid' }, this.filterBtn, this.wrap);
     this.nav = new FocusList([]);
+    this.syncColumns();
+    new ResizeObserver(() => this.syncColumns()).observe(this.el);
+    on('settings', (k) => (k === 'libraryColumns' || k === 'uiScale' || k === null) && this.syncColumns());
+  }
+
+  syncColumns() {
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 10;
+    const wrapPx = this.el.clientWidth || window.innerWidth || 1920;
+    const gap = 3.2;
+    const defaultTile = 23.6;
+    const usable = Math.max(157.6, wrapPx / rem - 34.4);
+    const setting = state.settings.libraryColumns;
+    const manual = typeof setting === 'number' ? setting : Number(setting);
+    const cols = Number.isInteger(manual) && manual >= 5 && manual <= 12
+      ? manual
+      : Math.max(6, Math.min(14, Math.floor((usable + gap + 0.05) / (defaultTile + gap))));
+    const tile = Math.min(defaultTile, Math.max(12, Math.floor(((usable - (cols - 1) * gap) / cols) * 100) / 100));
+    this.cols = cols;
+    this.grid.style.setProperty('--st-cols', String(cols));
+    this.grid.style.setProperty('--st-tile', `${tile}rem`);
   }
 
   async reload() {
+    this.syncColumns();
     this.items = [];
     this.els = [];
     this.total = 0;
@@ -534,6 +555,7 @@ class GridPage {
   }
 
   focus() {
+    this.syncColumns();
     if (!this.els.length && this.filterBtn) this.zone = 'filter';
     this.setZone(this.zone);
     this.place();

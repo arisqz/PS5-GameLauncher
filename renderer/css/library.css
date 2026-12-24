@@ -193,7 +193,7 @@ html.font-sst .lib-tab-name.sel {
    (centred 29.8rem down), the first row at 33.8rem, 32rem apart. */
 .lib-grid {
   display: grid;
-  grid-template-columns: repeat(5, 29.6rem);
+  grid-template-columns: repeat(var(--lib-cols, 5), var(--lib-tile, 29.6rem));
   gap: 2.5rem;
   padding: 2.6rem 17.4rem 14rem;
   transition: transform calc(0.5s * var(--spd)) var(--ease-out);
@@ -223,8 +223,8 @@ html.font-sst .lib-count {
 .lib-tile {
   position: relative;
   display: block;
-  width: 29.6rem;
-  height: 29.6rem;
+  width: var(--lib-tile, 29.6rem);
+  height: var(--lib-tile, 29.6rem);
   border-radius: 0.6rem;
   text-align: left;
   --fx-r: 0.6rem;

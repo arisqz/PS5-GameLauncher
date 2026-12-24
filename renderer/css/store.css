@@ -410,7 +410,7 @@
 
 .st-grid {
   display: grid;
-  grid-template-columns: repeat(6, 23.6rem);
+  grid-template-columns: repeat(var(--st-cols, 6), var(--st-tile, 23.6rem));
   column-gap: 3.2rem;
   row-gap: 2rem;
 }

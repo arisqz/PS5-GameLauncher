@@ -17,9 +17,11 @@ import { addGamesMenu } from '../ui/gamehub.js';
 import { tileDownload, updateTileDownloads } from '../ui/downloads.js';
 import { t } from '../i18n.js';
 
-const COLS = 5;
-// The 29.6rem cover plus its 2.5rem gap (also used by Home's preview).
-const PITCH = 32.1;
+const DEFAULT_COLS = 5;
+const DEFAULT_TILE = 29.6;
+const GAP = 2.5;
+const PAD_LEFT = 17.4;
+const PAD_RIGHT = 16.6;
 const SORTS = [
   { value: 'recent', label: 'Recently Played' },
   { value: 'added', label: 'Recently Added' },
@@ -62,13 +64,21 @@ export class LibraryView {
     this.games = [];
     this.tiles = new Map();
     this.gridIndex = 0;
+    this.cols = DEFAULT_COLS;
+    this.tileSize = DEFAULT_TILE;
+    this.pitch = DEFAULT_TILE + GAP;
     this.visibleRows = 3;
     this.build();
+    this.applyGridLayout();
     new ResizeObserver(([entry]) => {
       if (!this.active || !entry.contentRect.height) return;
-      const pitch = PITCH * parseFloat(getComputedStyle(document.documentElement).fontSize);
-      const rows = Math.ceil(entry.contentRect.height / pitch);
-      if (rows > 0 && rows !== this.visibleRows) {
+      const layoutChanged = this.applyGridLayout();
+      const pitchPx = this.pitch * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 10);
+      const rows = Math.ceil(entry.contentRect.height / pitchPx);
+      if (layoutChanged) {
+        if (rows > 0) this.visibleRows = rows;
+        this.render(true);
+      } else if (rows > 0 && rows !== this.visibleRows) {
         this.visibleRows = rows;
         this.scrollToFocus(true);
       }
@@ -77,7 +87,33 @@ export class LibraryView {
     on('games', () => this.active && this.render(true));
     on('running', () => this.active && this.render(true));
     on('downloads', () => this.active && updateTileDownloads(this.grid));
-    on('settings', (k) => (k === 'tileStyle' || k === null) && this.active && this.render(true));
+    on('settings', (k) => (k === 'tileStyle' || k === 'libraryColumns' || k === 'uiScale' || k === null) && this.active && this.render(true));
+  }
+
+  gridLayout() {
+    const rem = (typeof getComputedStyle === 'function' && parseFloat(getComputedStyle(document.documentElement)?.fontSize)) || 10;
+    const wrapPx = (this.gridWrap && this.gridWrap.clientWidth) || (typeof window !== 'undefined' && window.innerWidth) || 1920;
+    const usable = Math.max(158, wrapPx / rem - PAD_LEFT - PAD_RIGHT);
+    const setting = state.settings.libraryColumns;
+    const manual = typeof setting === 'number' ? setting : Number(setting);
+    const cols = Number.isInteger(manual) && manual >= 5 && manual <= 12
+      ? manual
+      : clamp(Math.floor((usable + GAP + 0.05) / (DEFAULT_TILE + GAP)), DEFAULT_COLS, 12);
+    const tile = Math.min(DEFAULT_TILE, Math.max(12, Math.floor(((usable - (cols - 1) * GAP) / cols) * 100) / 100));
+    return { cols, tile, pitch: tile + GAP };
+  }
+
+  applyGridLayout() {
+    const { cols, tile, pitch } = this.gridLayout();
+    const changed = cols !== this.cols || tile !== this.tileSize;
+    this.cols = cols;
+    this.tileSize = tile;
+    this.pitch = pitch;
+    if (this.grid) {
+      this.grid.style.setProperty('--lib-cols', String(cols));
+      this.grid.style.setProperty('--lib-tile', `${tile}rem`);
+    }
+    return changed;
   }
 
   allTabs() {
@@ -185,7 +221,7 @@ export class LibraryView {
         if (now - (this.lastWheel || 0) < 90) return;
         this.lastWheel = now;
         this.setZone('grid', null, true);
-        this.moveGrid(e.deltaY > 0 ? COLS : -COLS, true);
+        this.moveGrid(e.deltaY > 0 ? this.cols : -this.cols, true);
       },
       { passive: true }
     );
@@ -238,10 +274,11 @@ export class LibraryView {
   }
 
   render(keep = false, entering = false, morph = false) {
+    this.applyGridLayout();
     const prevId = keep && this.games[this.gridIndex] ? this.games[this.gridIndex].id : null;
     const list = this.list();
     const showHidden = this.tab === 'hidden' || state.games.some((g) => g.hidden);
-    const sig = `${this.tab}|${showHidden}|${this.sort}|${this.source}|${this.installFilter}|${state.settings.tileStyle}|` + list.map((g) => `${g.id}:${g.artVersion}:${g.name}:${g.favorite}:${isRunning(g)}:${isInstalled(g)}`).join(',');
+    const sig = `${this.tab}|${showHidden}|${this.sort}|${this.source}|${this.installFilter}|${state.settings.tileStyle}|${this.cols}|${this.tileSize}|` + list.map((g) => `${g.id}:${g.artVersion}:${g.name}:${g.favorite}:${isRunning(g)}:${isInstalled(g)}`).join(',');
     this.games = list;
     if ((keep || (morph && list.length)) && sig === this.renderSig) {
       // The grid can be reused, but the settings, play time and downloads
@@ -316,7 +353,7 @@ export class LibraryView {
       'button',
       {
         class: `lib-tile fx${isInstalled(g) ? '' : ' not-installed'}`,
-        style: { top: `${8.6 + Math.floor(i / COLS) * PITCH}rem`, left: `${17.4 + (i % COLS) * PITCH}rem` },
+        style: { top: `${8.6 + Math.floor(i / this.cols) * this.pitch}rem`, left: `${PAD_LEFT + (i % this.cols) * this.pitch}rem` },
         onclick: () => {
           this.setZone('grid', null, true);
           this.setGridIndex(i);
@@ -354,18 +391,18 @@ export class LibraryView {
   setGridIndex(i, instant = false) {
     if (i < 0 || i >= this.games.length || (i === this.gridIndex && !instant)) return;
     this.currentTile?.classList.remove('focused');
-    const changedRow = Math.floor(i / COLS) !== Math.floor(this.gridIndex / COLS);
+    const changedRow = Math.floor(i / this.cols) !== Math.floor(this.gridIndex / this.cols);
     this.gridIndex = i;
     if (instant || changedRow) this.scrollToFocus(instant);
     if (this.zone === 'grid') this.currentTile?.classList.add('focused');
   }
 
   scrollToFocus(instant = false) {
-    const row = Math.floor(this.gridIndex / COLS);
+    const row = Math.floor(this.gridIndex / this.cols);
     // Keep focus on the second visible row. Express both scroll and tile
     // positions in rem so a focus change never needs to measure layout.
     const first = Math.max(0, row - 1);
-    const offset = row ? 6 + first * PITCH : 0;
+    const offset = row ? 6 + first * this.pitch : 0;
     this.mountRows(first, instant);
     const transform = offset ? `translateY(${-offset}rem)` : '';
     if (!instant && this.grid.style.transform === transform) return;
@@ -381,9 +418,9 @@ export class LibraryView {
   // Keep the visible rows plus a row on either side. The outgoing buttons
   // and canvases stay through the scroll, bounded even under held input.
   mountRows(first, instant) {
-    const start = Math.max(0, first - 1) * COLS;
-    const end = Math.min(this.games.length, (first + this.visibleRows + 1) * COLS);
-    const runway = instant ? 0 : 4 * COLS;
+    const start = Math.max(0, first - 1) * this.cols;
+    const end = Math.min(this.games.length, (first + this.visibleRows + 1) * this.cols);
+    const runway = instant ? 0 : 4 * this.cols;
     this.dropTiles(start - runway, end + runway);
     const stagger = this.grid.classList.contains('stagger');
     for (let i = start; i < end; i++) {
@@ -462,17 +499,18 @@ export class LibraryView {
   }
 
   moveGrid(delta, fromWheel = false) {
+    const c = this.cols;
     const n = this.games.length;
     const i = this.gridIndex;
     let ni = i + delta;
-    if (delta === -1 && i % COLS === 0) {
+    if (delta === -1 && i % c === 0) {
       if (!fromWheel) this.setZone('filter');
       return;
     }
-    if (Math.abs(delta) === 1 && Math.floor(ni / COLS) !== Math.floor(i / COLS)) ni = -1;
-    if (delta > 1 && ni >= n && Math.floor(i / COLS) < Math.floor((n - 1) / COLS)) ni = n - 1;
+    if (Math.abs(delta) === 1 && Math.floor(ni / c) !== Math.floor(i / c)) ni = -1;
+    if (delta > 1 && ni >= n && Math.floor(i / c) < Math.floor((n - 1) / c)) ni = n - 1;
     if (ni < 0 || ni >= n) {
-      if (delta === -COLS && !fromWheel) {
+      if (delta === -c && !fromWheel) {
         this.focusActiveTab();
         return;
       }
@@ -624,8 +662,8 @@ export class LibraryView {
       else if (action === 'right') {
         if (this.games.length) {
           // Return to the first cover of the row that is in view.
-          const row = Math.floor(this.gridIndex / COLS);
-          this.setGridIndex(row * COLS);
+          const row = Math.floor(this.gridIndex / this.cols);
+          this.setGridIndex(row * this.cols);
           this.setZone('grid');
         } else sfx.bump();
       } else if (action === 'up') this.focusActiveTab();
@@ -642,10 +680,10 @@ export class LibraryView {
         this.moveGrid(1);
         return true;
       case 'up':
-        this.moveGrid(-COLS);
+        this.moveGrid(-this.cols);
         return true;
       case 'down':
-        this.moveGrid(COLS);
+        this.moveGrid(this.cols);
         return true;
       case 'confirm':
         if (g) this.openGame(g);
@@ -795,3 +833,7 @@ export class LibraryView {
     this.active = false;
   }
 }
+
+LibraryView.prototype.cols = DEFAULT_COLS;
+LibraryView.prototype.tileSize = DEFAULT_TILE;
+LibraryView.prototype.pitch = DEFAULT_TILE + GAP;

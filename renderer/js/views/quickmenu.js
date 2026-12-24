@@ -5,16 +5,18 @@
 
 import { h, escapeHtml, clamp, timeAgo, bump } from '../util.js';
 import { icon, ps5Icon } from '../icons.js';
-import { state, on, api, artUrl, sortGames, gamesIn, setSetting, lastActive, emit, currentGame, activeDownloads, findGame, isInstalled } from '../state.js';
+import { state, on, api, artUrl, sortGames, gamesIn, setSetting, lastActive, emit, currentGame, activeDownloads, findGame, isInstalled, pushNotification } from '../state.js';
 import { sfx } from '../sound.js';
 import { mouseActive, connectedPads } from '../input.js';
 import { mountOverlay, FocusList, topOverlay } from '../ui/overlay.js';
 import { confirmDialog, optionsMenu, textDialog } from '../ui/dialogs.js';
 import { party, discordCmd, discordConnect, statusText, inCall, conversations, discordGuilds, discordVoiceChannels, discordDirectChats, joinVoice } from '../discord.js';
+import { spotify, loadSpotify, loadSpotifyPlaylists, loadSpotifyTracks, spotifyPlay } from '../spotify.js';
 import { steam, loadFriends, openFriend, friendsList, onlineCount, presenceText } from '../steamfriends.js';
 import { openChat } from '../ui/chat.js';
 import { launchGame, PAD_EMULATION as EMULATION, emulationName, controllerModeLabel, padEmulationLabel, pickControllerMode, pickPadEmulation } from '../ui/gameactions.js';
-import { tileArt } from '../ui/tiles.js';
+import { tileArt, youtubeMark } from '../ui/tiles.js';
+import { youtubeOpen, youtubeVisible, openYouTube, closeYouTube, prepareYouTubeForOverlay, getYouTubeVolume, setYouTubeVolume } from '../ui/tv.js';
 import { designArt } from '../appearance.js';
 import { powerOptions } from '../power.js';
 import { renderHints, glyph } from '../ui/glyphs.js';
@@ -106,7 +108,7 @@ export async function pickInputDevice(anchor) {
 }
 
 // Always shown; everything else can be hidden with "Customize".
-const FIXED = new Set(['home', 'game', 'notifications', 'settings', 'power']);
+const FIXED = new Set(['home', 'youtube', 'game', 'notifications', 'settings', 'power']);
 
 // The bar's and the panels' icons are solid, as on the PS5 (icons.js qm*).
 const SOLID = {
@@ -194,6 +196,11 @@ export class QuickMenu {
       setTimeout(() => !this.ctl && pollMedia(), 2500);
       document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && !this.ctl && pollMedia());
     }
+    on('youtube', open => {
+      if (!this.ctl || this.overlay) return;
+      if (!open && this.panelIs('youtube')) this.closePanel();
+      if (!this.panel && !this.customizing) this.refreshBar();
+    });
     on('running', () => {
       if (!this.ctl) return;
       if (this.panelIs('game') && this.panel.item.game?.id !== currentGame()?.id) this.closePanel();
@@ -245,6 +252,10 @@ export class QuickMenu {
       if (this.panelIs('party')) this.renderRail();
       this.updatePartyIcon();
     });
+    on('spotify', () => {
+      if (!this.ctl) return;
+      if (this.panelIs('music')) this.rebuildPanel();
+    });
   }
 
   toggle() {
@@ -254,12 +265,16 @@ export class QuickMenu {
 
   /** Open on one of its cards (id, e.g. 'party'), on a tab of it (Social: 'friends'…). */
   openTo(id, tab = null) {
-    if (!this.ctl) this.open();
     if (tab) this.gbTab = tab;
+    if (!this.ctl) {
+      this.open({ openPanel: id });
+      return;
+    }
     if (!this.panelIs(id)) this.openPanelById(id);
   }
 
   close({ quiet = false } = {}) {
+    this.opening = false;
     if (!this.ctl) return;
     if (this.customizing) this.exitCustomize({ quiet: true });
     if (!quiet) sfx.menuOut();
@@ -284,6 +299,32 @@ export class QuickMenu {
     return [
       // (Where the Home button is goes along: the wave back to Home starts there.)
       { id: 'home', icon: 'home', label: 'Home', run: () => { const at = this.pointOf('.qm-home .qm-ic'); close(); this.router.home(undefined, at); } },
+      (this.overlay ? this.youtubeRunning : youtubeOpen()) ? {
+        id: 'youtube', label: 'YouTube',
+        panel: () => ({
+          title: 'YouTube',
+          rows: [
+            { icon: 'play', label: 'Resume', run: () => {
+              this.close();
+              if (this.overlay) this.router.open('youtube');
+              else openYouTube();
+            } },
+            {
+              type: 'range',
+              icon: () => (getYouTubeVolume() === 0 ? 'mute' : 'soundSpeaking'),
+              label: 'YouTube Volume',
+              step: 5,
+              value: () => getYouTubeVolume(),
+              set: (v) => setYouTubeVolume(v),
+            },
+            { icon: 'close', label: 'Close App', danger: true, run: () => {
+              this.close();
+              if (this.overlay) api.closeTv();
+              else closeYouTube();
+            } },
+          ],
+        }),
+      } : null,
       g ? { id: 'game', game: g, label: g.name, panel: () => this.gamePanel(g) } : null,
       { id: 'library', icon: 'library', label: 'Game Library', run: () => (close(), this.router.open('library')) },
       { id: 'notifications', icon: 'bell', label: 'Notifications', panel: () => this.notificationsPanel() },
@@ -317,7 +358,7 @@ export class QuickMenu {
     const keepId = focusId || (this.barNav && this.items[this.barNav.index] ? this.items[this.barNav.index].id : null);
     const hidden = this.customHidden || new Set(state.settings.qmHidden || []);
     const barEls = this.items.map((it, i) => {
-      const ic = it.game
+      const ic = it.id === 'youtube' ? youtubeMark().outerHTML : it.game
         ? `<img src="${escapeHtml(gameIconUrl(it.game) || '')}" alt="">`
         : icon(solid(it.id === 'sound' && (sys.muted || sys.volume === 0) ? 'mute' : it.icon));
       const el = h(
@@ -676,7 +717,25 @@ export class QuickMenu {
   }
 
   /** quiet: no sound (prewarm). */
-  open({ quiet = false } = {}) {
+  open({ quiet = false, openPanel = null } = {}) {
+    if (this.ctl || this.opening) return;
+    if (!quiet && !this.overlay && youtubeVisible()) {
+      this.opening = true;
+      prepareYouTubeForOverlay().finally(() => {
+        const go = this.opening;
+        this.opening = false;
+        if (go && !this.ctl) {
+          this.openNow({ quiet });
+          if (openPanel && !this.panelIs(openPanel)) this.openPanelById(openPanel);
+        }
+      });
+      return;
+    }
+    this.openNow({ quiet });
+    if (openPanel && !this.panelIs(openPanel)) this.openPanelById(openPanel);
+  }
+
+  openNow({ quiet = false } = {}) {
     clearTimeout(this.closedTimer);
     this.closedTimer = 0;
     if (!quiet) sfx.menuIn();
@@ -1671,7 +1730,105 @@ export class QuickMenu {
         },
       },
     ];
-    return { title: 'Music', player: true, rows, initial: 1 };
+    const sp = spotify.state;
+    const spReady = !!(sp && sp.status === 'ready');
+    rows.push({ type: 'section', label: 'Spotify' });
+    if (spReady) {
+      if (spotify.loadingPlaylists && !spotify.playlists) {
+        rows.push({ icon: 'music', label: 'Loading playlists…', disabled: true });
+      } else if (spotify.error && !spotify.playlists) {
+        rows.push({ icon: 'refresh', label: 'Retry Loading Playlists', sub: spotify.error, run: () => loadSpotifyPlaylists(true) });
+      } else {
+        const lists = spotify.playlists || [];
+        if (!lists.length) {
+          rows.push({ icon: 'music', label: 'No playlists found', sub: 'Create a playlist in Spotify or like some songs', run: () => loadSpotifyPlaylists(true) });
+        } else {
+          for (const pl of lists.slice(0, 25)) {
+            rows.push({
+              icon: pl.liked ? 'starFill' : 'music',
+              label: pl.name,
+              sub: pl.tracks ? t('{n} tracks', { n: pl.tracks }) : (pl.owner || ''),
+              chevron: true,
+              run: (el) => this.openSpotifyPlaylist(pl, el),
+            });
+          }
+        }
+      }
+    } else {
+      rows.push({
+        icon: 'music',
+        label: sp && sp.configured ? 'Connect to Spotify' : 'Set Up Spotify',
+        sub: 'Browse and play your Spotify playlists',
+        chevron: true,
+        run: () => {
+          this.close();
+          this.router.open('settings', { category: 'users', section: 'Spotify' });
+        },
+      });
+    }
+    return {
+      title: 'Music',
+      player: true,
+      rows,
+      initial: 1,
+      onOpen: async () => {
+        const st = await loadSpotify();
+        if (st && st.status === 'ready') loadSpotifyPlaylists();
+      },
+    };
+  }
+
+  async openSpotifyPlaylist(pl, anchor) {
+    const startPlay = async (opts, title) => {
+      try {
+        await spotifyPlay(opts);
+        pushNotification({ template: 'A', title: title || pl.name, body: t('Playing on Spotify'), icon: 'music', kind: 'system' });
+      } catch (e) {
+        const msg = String(e?.message || e || 'Could not start Spotify playback.').replace(/^Error:\s*/, '');
+        pushNotification({ template: 'A', error: true, title: 'Spotify', body: msg, icon: 'music', kind: 'system' });
+      }
+    };
+    let tracks = [];
+    try {
+      tracks = await loadSpotifyTracks(pl.id);
+    } catch (e) {
+      const msg = String(e?.message || e || 'Could not load tracks.').replace(/^Error:\s*/, '');
+      pushNotification({ template: 'A', error: true, title: pl.name, body: msg, icon: 'music', kind: 'system' });
+      return;
+    }
+    const items = [];
+    if (!pl.liked && pl.uri) {
+      items.push({ id: '__play_all__', icon: 'play', label: 'Play Playlist' });
+    } else if (tracks.length) {
+      items.push({ id: '__play_liked__', icon: 'play', label: 'Play Liked Songs' });
+    }
+    for (const tr of tracks.slice(0, 40)) {
+      items.push({
+        id: tr.uri,
+        icon: 'music',
+        label: tr.artist ? `${tr.name} — ${tr.artist}` : tr.name,
+        track: tr,
+      });
+    }
+    if (!items.length) {
+      pushNotification({ template: 'A', title: pl.name, body: t('This playlist has no playable tracks.'), icon: 'music', kind: 'system' });
+      return;
+    }
+    const choice = await optionsMenu({ title: pl.name, anchor, side: 'right', wide: true, items });
+    if (!choice) return;
+    if (choice.id === '__play_all__') {
+      await startPlay({ contextUri: pl.uri }, pl.name);
+    } else if (choice.id === '__play_liked__') {
+      await startPlay({ uris: tracks.slice(0, 50).map((x) => x.uri) }, pl.name);
+    } else if (choice.track) {
+      if (!pl.liked && pl.uri) {
+        await startPlay({ contextUri: pl.uri, trackUri: choice.track.uri }, choice.track.name);
+      } else {
+        const idx = tracks.findIndex((x) => x.uri === choice.track.uri);
+        const slice = (idx >= 0 ? tracks.slice(idx, idx + 50) : [choice.track]).map((x) => x.uri);
+        await startPlay({ uris: slice }, choice.track.name);
+      }
+    }
   }
 
   /** The Music card's options (its … button and Options): shuffle, repeat and the app it controls. */
@@ -1772,6 +1929,19 @@ export class QuickMenu {
           set: (v) => setVolume(v),
         },
         { type: 'toggle', icon: 'mute', label: 'Mute', value: () => sys.muted, toggle: () => setMute(!sys.muted) }
+      );
+    }
+    if (this.overlay ? this.youtubeRunning : youtubeOpen()) {
+      rows.push(
+        { type: 'section', label: 'YouTube' },
+        {
+          type: 'range',
+          icon: () => (getYouTubeVolume() === 0 ? 'mute' : 'soundSpeaking'),
+          label: 'YouTube Volume',
+          step: 5,
+          value: () => getYouTubeVolume(),
+          set: (v) => setYouTubeVolume(v),
+        }
       );
     }
     rows.push(
