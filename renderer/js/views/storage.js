@@ -459,18 +459,18 @@ export function openGamesAndApps(letter, { from = null } = {}) {
     const minimum = queue.reduce((total, g) => total + (g.size || 0), 0);
     const target = await optionsMenu({title:'Choose destination drive',items:targets.map(d => ({
       value:d.root,label:d.root + ' ' + (d.label || ''), disabled:d.free != null && minimum > d.free,
-      hint:fmtSize(d.free) + ' free',icon:'storage'
+      hint:t('{size} free', { size: fmtSize(d.free) }),icon:'storage'
     }))});
     if (!target || busy) return;
     const names = queue.map(g => g.name).slice(0,5).join(', ') + (queue.length > 5 ? '…' : '');
-    if (!await confirmDialog({title:'Move ' + queue.length + ' to ' + target.value + 'Games?',
-      message:names + '\n\nAll files in these folders will move. Keep the launcher open. If a move fails, the remaining games stay in place.',
+    if (!await confirmDialog({title:t('Move {n} games to {drive}?', { n: queue.length, drive: target.value }),
+      message:t('{names}\n\nAll files in these folders will move. Keep the launcher open. If a move fails, the remaining games stay in place.', { names }),
       confirmLabel:'Move',danger:true})) return;
     busy = true;
     let count = 0;
     try {
       for (const g of queue) {
-        progress = 'Moving ' + (count + 1) + ' / ' + queue.length;
+        progress = t('Moving {n} of {total}', { n: count + 1, total: queue.length });
         paint();
         await api.moveGameDrive(g.id, target.value, g.root);
         count++;
@@ -478,7 +478,7 @@ export function openGamesAndApps(letter, { from = null } = {}) {
       }
       pushNotification({title:'Move complete',body:names,icon:'storage'});
     } catch (e) {
-      pushNotification({error:true,title:'Moved ' + count + ' of ' + queue.length,body:queue[count].name + ' · ' + String(e)});
+      pushNotification({error:true,title:t('Moved {n} of {total}', { n: count, total: queue.length }),body:queue[count].name + ' · ' + String(e)});
     } finally {
       progress = '';
       busy = false;

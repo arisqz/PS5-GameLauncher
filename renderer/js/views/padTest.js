@@ -109,11 +109,11 @@ export function mountPadPreview(page) {
   }
 
   function updateHint() {
-    const menu = family === 'ps' ? 'Options' : 'Menu';
-    const message = !state.passthrough?.enabled ? 'Turn on Controller Passthrough to test a controller.' :
-      !live ? 'Connect a controller of the selected type.' :
-      locked ? menu + ' to resume navigation' : 'D-pad to navigate · ' + menu + ' to test buttons';
-    hint.textContent = (layouts[family].disabled ? t('Layout Off') + ' · ' : '') + t(message);
+    const menu = t(family === 'ps' ? 'Options' : 'Menu');
+    const message = !state.passthrough?.enabled ? t('Turn on Controller Passthrough to test a controller.') :
+      !live ? t('Connect a controller of the selected type.') :
+      locked ? t('{menu} to resume navigation', { menu }) : t('D-pad to navigate · {menu} to test buttons', { menu });
+    hint.textContent = (layouts[family].disabled ? t('Layout Off') + ' · ' : '') + message;
   }
   const same = (a,b) => a === b || (a && b && a.Buttons === b.Buttons && a.L === b.L && a.R === b.R &&
     a.LX === b.LX && a.LY === b.LY && a.RX === b.RX && a.RY === b.RY);

@@ -3,6 +3,7 @@ import { api, state, refreshSteamView, setSetting, pushNotification } from '../s
 import { profiles, activeProfileId, updateProfile, hasPasscode } from '../profiles.js';
 import { manageProfilePasscode } from '../ui/passcode.js';
 import { optionsMenu, confirmDialog, infoDialog } from '../ui/dialogs.js';
+import { t } from '../i18n.js';
 
 function active() { return profiles().find(p => p.id === activeProfileId()); }
 
@@ -32,7 +33,7 @@ export async function checkSteamAccount(automatic = false) {
     if (!automatic) await infoDialog({title:'Steam Account',message:'Finish playing and wait for downloads before changing accounts.'});
     return;
   }
-  if (await confirmDialog({title:'Different Steam account',message:'Use Change Account in Steam to select ' + linked.name + '. Wait for cloud saves to finish first.',confirmLabel:'Open Steam'})) {
+  if (await confirmDialog({title:'Different Steam account',message:t('Use Change Account in Steam to select {name}. Wait for cloud saves to finish first.', { name: linked.name }),confirmLabel:'Open Steam'})) {
     await api.openSteamClient();
   }
 }
