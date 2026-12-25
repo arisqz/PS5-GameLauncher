@@ -1,5 +1,5 @@
 //! Finding installed games (port of main/scanner.js): shortcut folders,
-//! Steam, Epic Games, Ubisoft Connect and Xbox / Microsoft Store games.
+//! Steam, Epic Games, Ubisoft Connect, GOG Galaxy and Xbox / Microsoft Store games.
 //! Everything here is blocking (file system, registry, COM, PowerShell), so
 //! it runs on a blocking thread.
 //!
@@ -255,12 +255,126 @@ pub fn find_steam_path() -> Option<String> {
     candidates.into_iter().flatten().map(|c| normalize(&c)).find(|p| Path::new(&join(&[p, "steamapps"])).exists())
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct SteamShortcut {
+    pub name: String,
+    pub exe: String,
+    pub start_dir: String,
+    pub minutes: i64,
+    pub last_played: i64,
+}
+
 #[derive(Default)]
 pub struct SteamUser {
     pub account_id: Option<String>,
     pub persona: Option<String>,
     /// appid -> (minutes, lastPlayed ms)
     pub playtime: HashMap<String, (i64, i64)>,
+    /// Non-Steam games added via Steam's userdata/<id>/config/shortcuts.vdf.
+    pub shortcuts: Vec<SteamShortcut>,
+}
+
+fn crc32_ieee(bytes: &[u8]) -> u32 {
+    let mut crc: u32 = 0xFFFF_FFFF;
+    for &b in bytes {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
+        }
+    }
+    !crc
+}
+
+fn kv_ci<'a>(obj: &'a serde_json::Map<String, Value>, key: &str) -> Option<&'a Value> {
+    obj.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| v)
+}
+
+fn strip_quotes(s: &str) -> String {
+    let t = s.trim();
+    t.strip_prefix('"').and_then(|x| x.strip_suffix('"')).unwrap_or(t).trim().to_string()
+}
+
+pub fn parse_steam_shortcuts(bytes: &[u8], playtime: &HashMap<String, (i64, i64)>) -> Vec<SteamShortcut> {
+    let Some(root) = crate::achievements::read_kv(bytes) else { return Vec::new() };
+    let Some(map) = root.as_object() else { return Vec::new() };
+    let Some(shortcuts) = kv_ci(map, "shortcuts").and_then(|v| v.as_object()) else { return Vec::new() };
+    let mut out = Vec::new();
+    for entry in shortcuts.values() {
+        let Some(m) = entry.as_object() else { continue };
+        let name = kv_ci(m, "AppName").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        let raw_exe = kv_ci(m, "Exe").and_then(Value::as_str).unwrap_or("").trim();
+        let exe = normalize(&strip_quotes(raw_exe));
+        let start_dir = normalize(&strip_quotes(kv_ci(m, "StartDir").and_then(Value::as_str).unwrap_or("")));
+        if name.is_empty() && exe.is_empty() {
+            continue;
+        }
+        let vdf_last = kv_ci(m, "LastPlayTime").and_then(|v| v.as_i64()).unwrap_or(0).max(0) * 1000;
+        let mut candidate_u32 = Vec::new();
+        if let Some(raw_id) = kv_ci(m, "appid").and_then(|v| v.as_i64()) {
+            candidate_u32.push(raw_id as i32 as u32);
+        }
+        let crc_input = format!("{raw_exe}{name}");
+        candidate_u32.push(crc32_ieee(crc_input.as_bytes()) | 0x8000_0000);
+        let crc_unquoted = format!("{}{name}", strip_quotes(raw_exe));
+        candidate_u32.push(crc32_ieee(crc_unquoted.as_bytes()) | 0x8000_0000);
+
+        let mut minutes = 0i64;
+        let mut last = vdf_last;
+        for id32 in candidate_u32 {
+            let id64 = ((u64::from(id32)) << 32) | 0x0200_0000;
+            for key in [id32.to_string(), (id32 as i32).to_string(), id64.to_string()] {
+                if let Some(&(m_val, l_val)) = playtime.get(&key) {
+                    minutes = minutes.max(m_val);
+                    last = last.max(l_val);
+                }
+            }
+        }
+        if minutes > 0 || last > 0 {
+            out.push(SteamShortcut { name, exe, start_dir, minutes, last_played: last });
+        }
+    }
+    out
+}
+
+pub fn match_shortcut_playtime(game: &Value, shortcuts: &[SteamShortcut]) -> Option<(i64, i64)> {
+    if shortcuts.is_empty() {
+        return None;
+    }
+    let game_exes: Vec<String> = [
+        game["exe"].as_str(),
+        game["direct"]["target"].as_str(),
+        if game["launch"]["type"].as_str() == Some("exe") { game["launch"]["target"].as_str() } else { None },
+    ]
+    .into_iter()
+    .flatten()
+    .map(|p| normalize(p).to_lowercase())
+    .filter(|p| !p.is_empty())
+    .collect();
+    let game_dir = normalize(game["installDir"].as_str().unwrap_or("")).trim_end_matches('\\').to_lowercase();
+    let game_name = tidy_name(game["name"].as_str().unwrap_or("")).to_lowercase();
+
+    for sc in shortcuts {
+        let sc_exe = sc.exe.to_lowercase();
+        if !sc_exe.is_empty() && game_exes.iter().any(|e| *e == sc_exe) {
+            return Some((sc.minutes, sc.last_played));
+        }
+    }
+    if !game_dir.is_empty() {
+        for sc in shortcuts {
+            let sc_dir = sc.start_dir.trim_end_matches('\\').to_lowercase();
+            if !sc_dir.is_empty() && sc_dir == game_dir {
+                return Some((sc.minutes, sc.last_played));
+            }
+        }
+    }
+    if !game_name.is_empty() {
+        for sc in shortcuts {
+            if tidy_name(&sc.name).to_lowercase() == game_name {
+                return Some((sc.minutes, sc.last_played));
+            }
+        }
+    }
+    None
 }
 
 fn num(v: Option<&str>) -> i64 {
@@ -327,6 +441,12 @@ pub fn read_steam_user_sync(steam_path: &str) -> SteamUser {
             }
         }
     }
+    if let Some(local_cfg) = file.as_deref() {
+        let sc_file = join(&[&dirname(local_cfg), "shortcuts.vdf"]);
+        if let Ok(bytes) = fs::read(&sc_file) {
+            out.shortcuts = parse_steam_shortcuts(&bytes, &out.playtime);
+        }
+    }
     out
 }
 
@@ -339,6 +459,7 @@ pub struct SteamScan {
     pub path: String,
     pub persona: Option<String>,
     pub games: Vec<Value>,
+    pub shortcuts: Vec<SteamShortcut>,
     pub installed_count: usize,
     pub owned_error: Option<String>,
 }
@@ -441,7 +562,7 @@ fn scan_steam_sync(owned: bool, all_accounts: bool) -> Option<SteamScan> {
             }
         }
     }
-    Some(SteamScan { path: steam_path, persona: user.persona, games, installed_count, owned_error })
+    Some(SteamScan { path: steam_path, persona: user.persona, games, shortcuts: user.shortcuts, installed_count, owned_error })
 }
 
 /* ------------------------------------------------------------------ */
@@ -480,6 +601,8 @@ fn epic_game(e: EpicItem) -> Value {
         "id": format!("epic-{}", e.app_name),
         "name": tidy_name(e.name),
         "source": "epic",
+        "epicNamespace": e.namespace,
+        "epicAppName": e.app_name,
         "installDir": e.dir,
         "exe": exe,
         "launch": { "type": "uri", "target": uri },
@@ -809,6 +932,88 @@ pub fn scan_ubisoft() -> (bool, Vec<Value>) {
 }
 
 /* ------------------------------------------------------------------ */
+/* GOG Galaxy                                                          */
+/* ------------------------------------------------------------------ */
+
+fn build_gog_entry(id: &str, name_raw: &str, dir: &str, exe_raw: Option<&str>, args_raw: Option<&str>, work_dir: Option<&str>, galaxy_exe: Option<&str>) -> Value {
+    let dir = dir.trim_end_matches(['\\', '/']).to_string();
+    let name = tidy_name(if name_raw.trim().is_empty() { basename(&dir) } else { name_raw.to_string() }.as_str());
+    let explicit_exe = exe_raw.map(normalize).filter(|p| !p.is_empty() && exists(p));
+    let best_exe = explicit_exe.or_else(|| find_best_exe(&dir, &name).map(|b| b.file));
+    let cwd = work_dir
+        .map(normalize)
+        .filter(|p| !p.is_empty() && exists(p))
+        .or_else(|| best_exe.as_ref().map(|p| dirname(p)))
+        .unwrap_or_else(|| dir.clone());
+    let launch_args = args_raw.unwrap_or("").trim().to_string();
+    let direct = best_exe.as_ref().map(|exe| json!({ "target": exe, "args": launch_args, "cwd": cwd }));
+    let launch = if let Some(galaxy) = galaxy_exe.filter(|g| !g.is_empty() && exists(g)) {
+        json!({
+            "type": "exe",
+            "target": galaxy,
+            "args": format!("/command=runGame /gameId={id} /path=\"{dir}\""),
+            "cwd": dirname(galaxy),
+        })
+    } else if let Some(exe) = &best_exe {
+        json!({ "type": "exe", "target": exe, "args": launch_args, "cwd": cwd })
+    } else {
+        json!({ "type": "uri", "target": format!("goggalaxy://openGameView/{id}") })
+    };
+    json!({
+        "id": format!("gog-{id}"),
+        "name": name,
+        "source": "gog",
+        "gogId": id,
+        "installDir": dir,
+        "exe": best_exe,
+        "launch": launch,
+        "direct": direct,
+        "directSafe": true,
+    })
+}
+
+/// (found, games)
+pub fn scan_gog() -> (bool, Vec<Value>) {
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    let galaxy_dir = reg_value(HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\GOG.com\GalaxyClient\paths", "client")
+        .or_else(|| reg_value(HKEY_LOCAL_MACHINE, r"SOFTWARE\GOG.com\GalaxyClient\paths", "client"));
+    let galaxy_exe = galaxy_dir
+        .as_deref()
+        .map(|d| format!("{}\\GalaxyClient.exe", normalize(d).trim_end_matches(['\\', '/'])))
+        .filter(|p| exists(p));
+
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut games = Vec::new();
+    let mut any_root = galaxy_exe.is_some();
+    for root in [r"SOFTWARE\WOW6432Node\GOG.com\Games", r"SOFTWARE\GOG.com\Games"] {
+        let Ok(key) = hklm.open_subkey(root) else { continue };
+        any_root = true;
+        for id in key.enum_keys().flatten() {
+            if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) || !seen.insert(id.clone()) {
+                continue;
+            }
+            let Ok(sub) = key.open_subkey(&id) else { continue };
+            // DLCs and add-ons reference their parent game in `dependsOn`.
+            let depends: String = sub.get_value("dependsOn").unwrap_or_default();
+            if !depends.trim().is_empty() {
+                continue;
+            }
+            let dir: String = sub.get_value("path").unwrap_or_default();
+            let dir = normalize(&dir);
+            if dir.is_empty() || !exists(&dir) {
+                continue;
+            }
+            let name: String = sub.get_value("gameName").unwrap_or_default();
+            let exe: Option<String> = sub.get_value("exe").ok();
+            let args: Option<String> = sub.get_value("launchParam").ok();
+            let work_dir: Option<String> = sub.get_value("workingDir").ok();
+            games.push(build_gog_entry(&id, &name, &dir, exe.as_deref(), args.as_deref(), work_dir.as_deref(), galaxy_exe.as_deref()));
+        }
+    }
+    (any_root, games)
+}
+
+/* ------------------------------------------------------------------ */
 /* Xbox / Microsoft Store (PC Game Pass)                               */
 /* ------------------------------------------------------------------ */
 
@@ -914,4 +1119,78 @@ pub fn scan_xbox() -> (bool, Vec<Value>) {
         }));
     }
     (true, games)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builds_gog_entry_with_direct_and_galaxy_launch() {
+        let dir = std::env::temp_dir().join(format!("ps5gl-gog-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("game.exe");
+        let galaxy = dir.join("GalaxyClient.exe");
+        std::fs::write(&exe, b"stub").unwrap();
+        std::fs::write(&galaxy, b"stub").unwrap();
+
+        let with_galaxy = build_gog_entry(
+            "1207658924",
+            "The Witcher 3: Wild Hunt",
+            dir.to_str().unwrap(),
+            exe.to_str(),
+            Some("-skipintro"),
+            None,
+            galaxy.to_str(),
+        );
+        assert_eq!(with_galaxy["id"], "gog-1207658924");
+        assert_eq!(with_galaxy["source"], "gog");
+        assert_eq!(with_galaxy["directSafe"], true);
+        assert_eq!(with_galaxy["launch"]["target"], galaxy.to_str().unwrap());
+        assert!(with_galaxy["launch"]["args"].as_str().unwrap().contains("/gameId=1207658924"));
+        assert_eq!(with_galaxy["direct"]["target"], exe.to_str().unwrap());
+        assert_eq!(with_galaxy["direct"]["args"], "-skipintro");
+
+        let drm_free = build_gog_entry("1207658924", "", dir.to_str().unwrap(), exe.to_str(), None, None, None);
+        assert_eq!(drm_free["launch"]["target"], exe.to_str().unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parses_steam_shortcuts_vdf_playtime_and_matches_game() {
+        // Minimal binary KeyValues shortcuts.vdf with 1 non-Steam shortcut.
+        let mut b = Vec::new();
+        let push_cstr = |buf: &mut Vec<u8>, s: &str| {
+            buf.extend_from_slice(s.as_bytes());
+            buf.push(0);
+        };
+        b.push(0); push_cstr(&mut b, "shortcuts");
+        b.push(0); push_cstr(&mut b, "0");
+        b.push(2); push_cstr(&mut b, "appid"); b.extend_from_slice(&(-123456789i32).to_le_bytes());
+        b.push(1); push_cstr(&mut b, "AppName"); push_cstr(&mut b, "Hollow Knight Silksong");
+        b.push(1); push_cstr(&mut b, "Exe"); push_cstr(&mut b, "\"D:\\Games\\Silksong\\silksong.exe\"");
+        b.push(1); push_cstr(&mut b, "StartDir"); push_cstr(&mut b, "\"D:\\Games\\Silksong\"");
+        b.push(2); push_cstr(&mut b, "LastPlayTime"); b.extend_from_slice(&(1735000000i32).to_le_bytes());
+        b.push(8); // end 0
+        b.push(8); // end shortcuts
+        b.push(8); // end root
+
+        let mut pt = HashMap::new();
+        let u32_id = (-123456789i32 as u32).to_string();
+        pt.insert(u32_id, (245, 1735000500_000));
+        let scs = parse_steam_shortcuts(&b, &pt);
+        assert_eq!(scs.len(), 1);
+        assert_eq!(scs[0].minutes, 245);
+        assert_eq!(scs[0].last_played, 1735000500_000);
+
+        let game = json!({
+            "id": "folder-1",
+            "name": "Silksong",
+            "source": "folder",
+            "exe": "D:\\Games\\Silksong\\silksong.exe",
+            "installDir": "D:\\Games\\Silksong",
+        });
+        assert_eq!(match_shortcut_playtime(&game, &scs), Some((245, 1735000500_000)));
+    }
 }

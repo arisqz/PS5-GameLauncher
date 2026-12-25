@@ -50,7 +50,7 @@ fn st(app: &AppHandle) -> &Achievements {
     &launcher(app).inner().achievements
 }
 
-fn steam_lang(code: &str) -> &'static str {
+pub(crate) fn steam_lang(code: &str) -> &'static str {
     match code {
         "de" => "german",
         "fr" => "french",
@@ -63,7 +63,7 @@ fn steam_lang(code: &str) -> &'static str {
     }
 }
 
-fn cur_lang(app: &AppHandle) -> String {
+pub(crate) fn cur_lang(app: &AppHandle) -> String {
     let l = st(app).lang.lock().unwrap().clone();
     if l.is_empty() {
         "english".into()
@@ -176,6 +176,43 @@ async fn paths(app: &AppHandle) -> Result<(PathBuf, Option<String>), String> {
     Ok((PathBuf::from(sp).join("appcache").join("stats"), active))
 }
 
+/// Read only Steam's local UserGameStatsSchema_<appId>.bin (no user stats), for external achievement schema lookup.
+pub(crate) async fn local_schema(app: &AppHandle, app_id: &str, lang: &str) -> Option<Vec<Value>> {
+    let (dir, _) = paths(app).await.ok()?;
+    let schema_bytes = tokio::fs::read(dir.join(format!("UserGameStatsSchema_{app_id}.bin"))).await.ok()?;
+    let schema = read_kv(&schema_bytes)?;
+    let root = schema.get(app_id).cloned().or_else(|| schema.as_object().and_then(|m| m.values().find(|v| v.is_object()).cloned())).unwrap_or(json!({}));
+    let mut list = Vec::new();
+    if let Some(stats) = root.get("stats").and_then(Value::as_object) {
+        for (_stat_id, stat) in sorted(stats) {
+            let Some(bits) = stat.get("bits").and_then(Value::as_object) else { continue };
+            for (_bit, a) in sorted(bits) {
+                let Some(name) = a.get("name").and_then(Value::as_str) else { continue };
+                let d = a.get("display").cloned().unwrap_or(json!({}));
+                let icon = d["icon"].as_str().filter(|s| !s.is_empty()).map(|s| format!("{CDN}/{app_id}/{s}"));
+                let gray = d["icon_gray"].as_str().filter(|s| !s.is_empty()).map(|s| format!("{CDN}/{app_id}/{s}"));
+                let title = pick(&d["name"], lang);
+                list.push(json!({
+                    "id": name,
+                    "name": if title.is_empty() { name.to_string() } else { title },
+                    "desc": pick(&d["desc"], lang),
+                    "hidden": num(&d["hidden"]) == 1,
+                    "icon": icon,
+                    "iconGray": gray,
+                    "achieved": false,
+                    "time": 0,
+                }));
+            }
+        }
+    }
+    (!list.is_empty()).then_some(list)
+}
+
+/// The list from the Web API (None without a key).
+pub(crate) async fn steam_web_schema(app: &AppHandle, app_id: &str, lang: &str) -> Option<Vec<Value>> {
+    web_schema(app, app_id, lang).await.ok().flatten().filter(|v| !v.is_empty())
+}
+
 /// From the Steam client's files: (the list, whether this PC has the account's unlocks).
 async fn local(app: &AppHandle, app_id: &str, lang: &str) -> Result<Option<(Vec<Value>, bool)>, String> {
     let (dir, account) = paths(app).await?;
@@ -286,7 +323,7 @@ async fn web_schema(app: &AppHandle, app_id: &str, lang: &str) -> Result<Option<
 }
 
 /// How many players have each one (percent), kept for a few hours.
-async fn rarity(app: &AppHandle, app_id: &str) -> Option<HashMap<String, f64>> {
+pub(crate) async fn rarity(app: &AppHandle, app_id: &str) -> Option<HashMap<String, f64>> {
     let old = st(app).rarities.lock().unwrap().get(app_id).cloned();
     if let Some((at, m)) = &old {
         if now_ms() - at < RARITY_FRESH {
@@ -379,7 +416,15 @@ async fn read(app: &AppHandle, app_id: &str, lang: &str, refresh: bool) -> Value
 /// achievements:get (appId or "game:<id>", { refresh, lang, rarity }).
 pub async fn get(app: &AppHandle, app_id: &str, opts: &Value) -> Result<Value, String> {
     if let Some(gid) = app_id.strip_prefix("game:") {
-        return crate::emu_achievements::get(app, gid, opts).await;
+        if let Some(g) = library::find(app, gid) {
+            if crate::emu_achievements::supports_game(&g) {
+                return crate::emu_achievements::get(app, gid, opts).await;
+            }
+            if crate::ext_achievements::supports_game(&g) {
+                return crate::ext_achievements::get(app, gid, opts).await;
+            }
+        }
+        return Ok(Value::Null);
     }
     if app_id.is_empty() || !app_id.chars().all(|c| c.is_ascii_digit()) {
         return Err("Not a Steam game.".into());
@@ -409,9 +454,10 @@ pub async fn get(app: &AppHandle, app_id: &str, opts: &Value) -> Result<Value, S
 
 /* Unlocks while a game runs --------------------------------------------- */
 
-/// The monitor's running games changed: watch the Steam and emulator ones, stop the rest (after a last look).
+/// The monitor's running games changed: watch the Steam, emulator, and external ones, stop the rest (after a last look).
 pub fn on_running(app: &AppHandle, list: &Value) {
     crate::emu_achievements::on_running(app, list);
+    crate::ext_achievements::on_running(app, list);
     let mut now: HashMap<String, Value> = HashMap::new();
     for r in list.as_array().cloned().unwrap_or_default() {
         let Some(g) = r["id"].as_str().and_then(|id| library::find(app, id)) else { continue };
@@ -553,6 +599,7 @@ async fn check(app: &AppHandle, app_id: &str, g: &Value, have: &mut HashSet<Stri
 
 pub fn stop(app: &AppHandle) {
     crate::emu_achievements::stop(app);
+    crate::ext_achievements::stop(app);
     for (_, w) in st(app).watches.lock().unwrap().drain() {
         w.stop.store(true, Ordering::SeqCst);
     }

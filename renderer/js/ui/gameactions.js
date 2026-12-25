@@ -654,7 +654,7 @@ async function gameOptionsMenu(game, anchor, { extra = [] } = {}) {
   }
   // Store games can start through their store (kept hidden) or straight from
   // their own executable, without the store client.
-  const STORES = { steam: 'Steam', epic: 'Epic Games', ubisoft: 'Ubisoft Connect' };
+  const STORES = { steam: 'Steam', epic: 'Epic Games', ubisoft: 'Ubisoft Connect', gog: 'GOG Galaxy' };
   const canDirect = !!(game.direct && game.direct.target) || (game.source === 'steam' && !!game.installDir);
   if (STORES[game.source] && canDirect) {
     const store = STORES[game.source];
@@ -682,6 +682,8 @@ async function gameOptionsMenu(game, anchor, { extra = [] } = {}) {
             message: t(
               game.source === 'ubisoft'
                 ? 'The game starts from its own executable. Ubisoft games still need Ubisoft Connect, which they start in the background themselves. Games with anti-cheat (like BattlEye) may refuse to start this way.'
+                : game.source === 'gog'
+                  ? 'The game starts straight from its own DRM-free executable without opening GOG Galaxy (cloud saves and Galaxy overlay will be skipped).'
                 : "The game starts from its own executable without {store}. Online games that need a {store} sign-in may not connect, and some games restart themselves through {store}.",
               { store }
             ),

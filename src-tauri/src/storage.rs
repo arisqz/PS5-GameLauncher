@@ -26,6 +26,7 @@ fn launcher_name(source: &str) -> Option<&'static str> {
     match source {
         "epic" => Some("Epic Games Launcher"),
         "ubisoft" => Some("Ubisoft Connect"),
+        "gog" => Some("GOG Galaxy"),
         "xbox" => Some("the Xbox app"),
         _ => None,
     }

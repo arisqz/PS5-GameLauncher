@@ -21,7 +21,14 @@ export async function checkGuide(disable = '') {
 }
 
 export function guideRows() {
-  const rows = [];
+  const rows = [
+    {
+      type: 'toggle',
+      key: 'guideFocusLauncher',
+      label: 'Guide Button Focuses Launcher',
+      desc: 'When off, pressing the Guide / PS button while another window or game is focused won’t bring up the launcher or overlay, letting you use Steam Overlay and Steam Guide chords.',
+    },
+  ];
   if (result) {
     for (const [id, label] of [['steam', 'Steam'], ['gamebar', 'Xbox Game Bar']]) {
       const mode = result[id];

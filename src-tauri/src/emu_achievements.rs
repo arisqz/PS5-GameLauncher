@@ -100,7 +100,7 @@ fn save_creds(app: &AppHandle) {
     let _ = crate::util::atomic_write(&s.creds_file, text);
 }
 
-fn register_icon(app: &AppHandle, key: &str, src: IconSource) -> String {
+pub(crate) fn register_icon(app: &AppHandle, key: &str, src: IconSource) -> String {
     let mut h = Sha256::new();
     h.update(key.as_bytes());
     let hex: String = h.finalize()[..12].iter().map(|b| format!("{b:02x}")).collect();

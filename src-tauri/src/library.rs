@@ -41,6 +41,7 @@ pub struct Info {
     pub epic: bool,
     pub xbox: bool,
     pub ubisoft: bool,
+    pub gog: bool,
     /// platform -> what the emulator is (emulators::detect_switch) and its game count
     pub emulators: Map<String, Value>,
 }
@@ -271,12 +272,13 @@ async fn scan_inner(app: &AppHandle, silent: bool) -> Value {
     // Signed in to Epic here (legendary.rs): its games come in even with the Epic scan off.
     let scan_epic = truthy(&settings["scanEpic"]) || crate::legendary::account(app).is_some();
     let data_dir = launcher(app).dirs.data.clone();
-    let (scan_xbox, scan_ubi) = (settings["scanXbox"] != false, settings["scanUbisoft"] != false);
+    let (scan_xbox, scan_ubi, scan_gog) = (settings["scanXbox"] != false, settings["scanUbisoft"] != false, settings["scanGog"] != false);
     let owned = settings["steamOwned"] != false;
     let epic_owned = settings["epicOwned"] != false;
     let folders: Vec<String> = settings["folders"].as_array().map(|a| a.iter().filter_map(|f| f.as_str().map(str::to_string)).collect()).unwrap_or_default();
 
     let mut found = Vec::new();
+    let mut steam_shortcuts = Vec::new();
     let mut info = launcher(app).lib.info.lock().unwrap().clone();
     if scan_steam {
         let linked = settings["profiles"].as_array().is_some_and(|rows| rows.iter().any(|p|p["steamId64"].is_string()));
@@ -286,12 +288,13 @@ async fn scan_inner(app: &AppHandle, silent: bool) -> Value {
         });
         if let Some(st) = st {
             found.extend(st.games);
+            steam_shortcuts = st.shortcuts;
         }
     }
     let app2 = app.clone();
-    let (more, epic, xbox, ubi) = tauri::async_runtime::spawn_blocking(move || {
+    let (more, epic, xbox, ubi, gog) = tauri::async_runtime::spawn_blocking(move || {
         let mut found = Vec::new();
-        let (mut epic, mut xbox, mut ubi) = (None, None, None);
+        let (mut epic, mut xbox, mut ubi, mut gog) = (None, None, None, None);
         if scan_epic {
             let r = scanner::scan_epic(epic_owned);
             epic = Some(r.is_some());
@@ -308,12 +311,17 @@ async fn scan_inner(app: &AppHandle, silent: bool) -> Value {
             ubi = Some(ok);
             found.extend(games);
         }
+        if scan_gog {
+            let (ok, games) = scanner::scan_gog();
+            gog = Some(ok);
+            found.extend(games);
+        }
         for folder in &folders {
             let name = basename(folder);
             progress(&app2, json!({ "active": true, "label": format!("Scanning {}…", if name.is_empty() { folder.as_str() } else { name.as_str() }), "current": 0, "total": 0 }));
             found.extend(scanner::scan_folder(folder));
         }
-        (found, epic, xbox, ubi)
+        (found, epic, xbox, ubi, gog)
     })
     .await
     .unwrap_or_default();
@@ -326,6 +334,9 @@ async fn scan_inner(app: &AppHandle, silent: bool) -> Value {
     }
     if let Some(u) = ubi {
         info.ubisoft = u;
+    }
+    if let Some(g) = gog {
+        info.gog = g;
     }
     // Each console's emulator (Switch, Switch 2), with its own game folders.
     for platform in emulators::PLATFORMS {
@@ -376,7 +387,7 @@ async fn scan_inner(app: &AppHandle, silent: bool) -> Value {
     }
     *launcher(app).lib.info.lock().unwrap() = info;
 
-    let added = merge(app, &settings, found);
+    let added = merge(app, &settings, found, &steam_shortcuts);
     drop(relocation);
     save_now(app);
     publish(app, true);
@@ -407,7 +418,7 @@ async fn scan_inner(app: &AppHandle, silent: bool) -> Value {
 }
 
 /// Merge scan results into the library. Returns the newly added games.
-fn merge(app: &AppHandle, settings: &Value, found: Vec<Value>) -> Vec<Value> {
+fn merge(app: &AppHandle, settings: &Value, found: Vec<Value>, steam_shortcuts: &[scanner::SteamShortcut]) -> Vec<Value> {
     let l = launcher(app);
     let mut lib = l.library.lock().unwrap();
     let excluded: HashSet<String> = lib.data["excluded"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
@@ -453,7 +464,7 @@ fn merge(app: &AppHandle, settings: &Value, found: Vec<Value>) -> Vec<Value> {
             let Some(g) = list[i].as_object_mut() else { continue };
             let was_uninstalled = g.get("installed") == Some(&Value::Bool(false));
             let own_args = (t(g.get("argsEdited")) && g.get("launch").is_some_and(|l| l["type"] == "exe")).then(|| g["launch"]["args"].clone());
-            for k in ["launch", "direct", "directSafe", "storeId", "altDirs", "path", "folder", "installDir", "exe", "sizeOnDisk", "steamPlaytime", "steamLastPlayed", "installed", "epicInstall", "epicSlug", "epicMeta", "legendaryApp", "xboxInstall", "emu", "emulator", "steamLastOwner", "platform", "titleId", "localArt", "emuMeta", "psContent", "eboot"] {
+            for k in ["launch", "direct", "directSafe", "storeId", "altDirs", "path", "folder", "installDir", "exe", "sizeOnDisk", "steamPlaytime", "steamLastPlayed", "installed", "epicInstall", "epicSlug", "epicMeta", "epicNamespace", "epicAppName", "gogId", "legendaryApp", "xboxInstall", "emu", "emulator", "steamLastOwner", "platform", "titleId", "localArt", "emuMeta", "psContent", "eboot"] {
                 if let Some(v) = r.get(k) {
                     g.insert(k.into(), v.clone());
                 }
@@ -515,6 +526,7 @@ fn merge(app: &AppHandle, settings: &Value, found: Vec<Value>) -> Vec<Value> {
             "epic" => (truthy(&settings["scanEpic"]) || epic_signed_in) && seen.contains(id),
             "xbox" => settings["scanXbox"] != false && seen.contains(id),
             "ubisoft" => settings["scanUbisoft"] != false && seen.contains(id),
+            "gog" => settings["scanGog"] != false && seen.contains(id),
             "folder" => folders.contains(s(g, "folder")) && seen.contains(id),
             "emulator" => seen.contains(id),
             _ => true,
@@ -524,6 +536,21 @@ fn merge(app: &AppHandle, settings: &Value, found: Vec<Value>) -> Vec<Value> {
         }
         keep
     });
+    // Apply Steam non-Steam shortcut playtime (shortcuts.vdf + localconfig.vdf) to matching games.
+    if !steam_shortcuts.is_empty() {
+        for g in &mut list {
+            let via_steam = s(g, "source") == "steam" || g["launch"]["target"].as_str().unwrap_or("").starts_with("steam://");
+            if via_steam {
+                continue;
+            }
+            if let Some((minutes, last)) = scanner::match_shortcut_playtime(g, steam_shortcuts) {
+                let next_min = g["steamPlaytime"].as_i64().unwrap_or(0).max(minutes);
+                let next_last = g["steamLastPlayed"].as_i64().unwrap_or(0).max(last);
+                g["steamPlaytime"] = json!(next_min);
+                g["steamLastPlayed"] = json!(next_last);
+            }
+        }
+    }
     lib.data["games"] = Value::Array(list);
     drop(lib);
     bump_version(app);
@@ -1262,15 +1289,25 @@ pub async fn refresh_steam_playtime(app: &AppHandle) {
         let mut changed = false;
         for g in lib.data["games"].as_array_mut().into_iter().flatten() {
             let via_steam = s(g, "source") == "steam" || g["launch"]["target"].as_str().unwrap_or("").starts_with("steam://");
-            if !via_steam || !truthy(&g["steamAppId"]) {
-                continue;
-            }
-            let appid = crate::util::js_str(&g["steamAppId"]);
-            let Some(&(minutes, last)) = user.playtime.get(&appid) else { continue };
-            if g["steamPlaytime"].as_i64() != Some(minutes) || g["steamLastPlayed"].as_i64() != Some(last) {
-                g["steamPlaytime"] = json!(minutes);
-                g["steamLastPlayed"] = json!(last);
-                changed = true;
+            if via_steam && truthy(&g["steamAppId"]) {
+                let appid = crate::util::js_str(&g["steamAppId"]);
+                if let Some(&(minutes, last)) = user.playtime.get(&appid) {
+                    if g["steamPlaytime"].as_i64() != Some(minutes) || g["steamLastPlayed"].as_i64() != Some(last) {
+                        g["steamPlaytime"] = json!(minutes);
+                        g["steamLastPlayed"] = json!(last);
+                        changed = true;
+                    }
+                }
+            } else if !via_steam {
+                if let Some((minutes, last)) = scanner::match_shortcut_playtime(g, &user.shortcuts) {
+                    let next_min = g["steamPlaytime"].as_i64().unwrap_or(0).max(minutes);
+                    let next_last = g["steamLastPlayed"].as_i64().unwrap_or(0).max(last);
+                    if g["steamPlaytime"].as_i64() != Some(next_min) || g["steamLastPlayed"].as_i64() != Some(next_last) {
+                        g["steamPlaytime"] = json!(next_min);
+                        g["steamLastPlayed"] = json!(next_last);
+                        changed = true;
+                    }
+                }
             }
         }
         changed

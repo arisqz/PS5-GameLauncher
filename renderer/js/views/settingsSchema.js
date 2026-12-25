@@ -552,6 +552,7 @@ async function saveRa(patch) {
 function achievementItems() {
   const items = [
     onOff('steamAchievements', 'Show Steam Achievements', 'Your progress in Steam games on Home and in the game’s hub, and a pop-up for each one you unlock while you play.'),
+    onOff('externalAchievements', 'Show Non-Steam & Store Achievements', 'Trophies and unlock pop-ups for GOG Galaxy, Epic Games (via Legendary sign-in), and local Steam-emulator achievement files (Achievement Watcher format: Goldberg, CODEX, RUNE, TENOKE, EMPRESS, OnlineFix, SmartSteamEmu, SKIDROW).'),
     onOff('emulatorAchievements', 'Show Emulator Achievements', 'Trophies from RPCS3 (PS3) and shadPS4 (PS4) on this PC, plus RetroAchievements for DuckStation (PS1), PCSX2 (PS2) and Dolphin (GameCube / Wii).'),
     { type: 'header', label: 'RetroAchievements' },
     {
@@ -590,7 +591,7 @@ function achievementItems() {
   items.push({
     type: 'note',
     label:
-      'Steam achievements and RPCS3 / shadPS4 trophies are read locally from this PC with no key needed. For DuckStation, PCSX2 and Dolphin, add your RetroAchievements Web API key above. Choose when pop-ups show in Notifications.',
+      'Steam, GOG Galaxy, Achievement Watcher (Goldberg / CODEX / RUNE / TENOKE / EMPRESS / OnlineFix / SmartSteamEmu / SKIDROW) and RPCS3 / shadPS4 trophies are read locally from this PC with no key needed. Epic Games achievements use your Legendary sign-in. For DuckStation, PCSX2 and Dolphin, add your RetroAchievements Web API key above. Choose when pop-ups show in Notifications.',
   });
   return items;
 }
@@ -1143,6 +1144,7 @@ export function buildSchema(router) {
             onOff('epicOwned', 'Show Epic Games That Aren’t Installed', 'Games you own on Epic show in the Game Library, ready to install with the Epic Games Launcher.'),
             onOff('scanXbox', 'Scan Xbox / Microsoft Store Games', 'Add your installed Xbox and Microsoft Store games to the Game Library.'),
             onOff('scanUbisoft', 'Scan Ubisoft Connect Library', 'Add your installed Ubisoft Connect games to the Game Library.'),
+            onOff('scanGog', 'Scan GOG Galaxy Library', 'Add your installed GOG Galaxy games to the Game Library.'),
             onOff('rescanOnStartup', 'Scan for New Games at Startup', 'Look for newly installed games each time the launcher starts.'),
             onOff('steamAutoUpdate', 'Update Steam Games Right Away', 'When a game has an update, the launcher asks Steam to download it straight away instead of on Steam’s schedule.'),
             { type: 'action', label: 'Scan Now', icon: 'refresh', run: () => api.scan() },
@@ -1160,6 +1162,7 @@ export function buildSchema(router) {
             { type: 'info', label: 'Epic Games', value: state.info.epic ? 'Found' : state.settings.scanEpic ? 'Not found' : 'Off' },
             { type: 'info', label: 'Xbox', value: state.info.xbox ? 'Found' : state.settings.scanXbox !== false ? 'Not found' : 'Off' },
             { type: 'info', label: 'Ubisoft Connect', value: state.info.ubisoft ? 'Found' : state.settings.scanUbisoft !== false ? 'Not found' : 'Off' },
+            { type: 'info', label: 'GOG Galaxy', value: state.info.gog ? 'Found' : state.settings.scanGog !== false ? 'Not found' : 'Off' },
             {
               type: 'action',
               label: 'Restore Removed Games',

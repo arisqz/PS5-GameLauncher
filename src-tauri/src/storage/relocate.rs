@@ -425,7 +425,7 @@ mod tests {
         for d in ["C:\\", r"D:\Other", r"\\server\share", "\\", ""] {
             assert!(destination(src, d).is_err());
         }
-        for source in ["steam", "epic", "xbox", "emulator", "ubisoft"] {
+        for source in ["steam", "epic", "xbox", "emulator", "ubisoft", "gog"] {
             let mut g = fixture();
             g["source"] = json!(source);
             assert!(relocated(&g, src, &dst).is_err());

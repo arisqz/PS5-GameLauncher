@@ -54,6 +54,7 @@ fn info(app: &AppHandle) -> Value {
         "epic": i.epic,
         "xbox": i.xbox,
         "ubisoft": i.ubisoft,
+        "gog": i.gog,
         "excluded": library::excluded_count(app),
     })
 }
@@ -266,7 +267,7 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
                 if saved["xboxModeStartup"] != true { crate::gaming::listen(false)?; }
                 crate::gaming::refresh_window(&app);
             }
-            if ["scanSteam", "scanEpic", "scanXbox", "scanUbisoft", "steamOwned", "epicOwned"].iter().any(|k| patch.get(*k).is_some_and(|v| Some(v) != prev.get(*k))) {
+            if ["scanSteam", "scanEpic", "scanXbox", "scanUbisoft", "scanGog", "steamOwned", "epicOwned"].iter().any(|k| patch.get(*k).is_some_and(|v| Some(v) != prev.get(*k))) {
                 let a = app.clone();
                 tauri::async_runtime::spawn(async move {
                     library::scan(&a, true).await;

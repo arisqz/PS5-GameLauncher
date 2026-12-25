@@ -234,6 +234,7 @@ export function sourceLabel(g) {
   if (g.source === 'epic') return 'EPIC';
   if (g.source === 'xbox') return 'XBOX';
   if (g.source === 'ubisoft') return 'UBISOFT';
+  if (g.source === 'gog') return 'GOG';
   if (g.source === 'emulator') return PLATFORM_LABELS[g.platform] || 'EMULATOR';
   if (g.launch && /^steam:/.test(g.launch.target || '')) return 'STEAM';
   return 'PC';
@@ -294,7 +295,7 @@ export function sourceName(g) {
     if (g.platform === 'switch' || g.platform === 'switch2') return t(g.platform === 'switch2' ? 'Nintendo Switch 2 ({emulator})' : 'Nintendo Switch ({emulator})', { emulator: g.emulator || 'Emulator' });
     return t('{console} ({emulator})', { console: t(CONSOLE_NAMES[g.platform] || 'Emulator'), emulator: g.emulator || 'Emulator' });
   }
-  return t({ steam: 'Steam', epic: 'Epic Games', xbox: 'Xbox', ubisoft: 'Ubisoft Connect', folder: 'Shortcut folder', manual: 'Added manually' }[g.source] || 'PC');
+  return t({ steam: 'Steam', epic: 'Epic Games', xbox: 'Xbox', ubisoft: 'Ubisoft Connect', gog: 'GOG Galaxy', folder: 'Shortcut folder', manual: 'Added manually' }[g.source] || 'PC');
 }
 
 export function gamesIn(category) {

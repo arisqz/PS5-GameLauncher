@@ -648,6 +648,16 @@
         ],
       },
       {
+        name: 'GOG Galaxy',
+        tag: 'DRM-Free + Registry Auto-Scan',
+        body: 'Automatically scans installed GOG Galaxy titles from the Windows registry (filtering out DLC entries) and launches via GOG Galaxy or straight from the DRM-free executable.',
+        specs: [
+          ['Discovery', 'Automatic from GOG.com Windows registry entries'],
+          ['Launch', 'GOG Galaxy client or direct DRM-free executable'],
+          ['Artwork', 'Unified high-res heroes, logos & playtime tracking'],
+        ],
+      },
+      {
         name: 'Shortcut Folders',
         tag: 'Drag & Drop Any Game',
         body: 'Point Settings › Library at any folder (or drag and drop shortcuts/exes onto the window). Picks up .lnk, .url, .exe, .bat, and .cmd files, or scans install folders for the main game executable.',
@@ -747,6 +757,26 @@
           ['System', 'PlayStation 5'],
           ['Launch', 'Direct launch with window handoff'],
           ['Library', 'Unified collection, favorites & playtime tracking'],
+        ],
+      },
+      {
+        name: 'Vita3K',
+        tag: 'PlayStation Vita',
+        body: 'Scans installed PlayStation Vita titles from Vita3K’s custom or default storage path and brings them straight into your PS5 carousel with unified artwork and playtime.',
+        specs: [
+          ['System', 'PlayStation Vita'],
+          ['Discovery', 'Automatic installed Title ID scan from Vita3K storage'],
+          ['Launch', 'Direct full-screen launch via Vita3K'],
+        ],
+      },
+      {
+        name: 'Azahar',
+        tag: 'Nintendo 3DS',
+        body: 'Integrates Nintendo 3DS titles from Azahar by reading its configured Qt game directories and launching straight into full screen with controller-first navigation.',
+        specs: [
+          ['System', 'Nintendo 3DS'],
+          ['Discovery', 'Scans launchable 3DS titles from Azahar Qt paths'],
+          ['Launch', 'Direct full-screen launch & clean exit return'],
         ],
       },
     ],

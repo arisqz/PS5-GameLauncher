@@ -49,7 +49,7 @@ fn main_active(app: &AppHandle) -> bool {
 /// Unsolicited helper events.
 pub fn on_helper_event(app: &AppHandle, event: &str, msg: Value) {
     match event {
-        "guide" => on_guide(app),
+        "guide" => on_guide(app, true),
         "mute" => on_mute(app),
         "share" => {
             if setting(app, "captureCreateButton") != false {
@@ -117,8 +117,8 @@ pub fn set_mute_led(app: &AppHandle, muted: bool) {
     });
 }
 
-/// Guide / PS button and Ctrl+Alt+Home.
-pub fn on_guide(app: &AppHandle) {
+/// Guide / PS button (`from_gamepad = true`) and Ctrl+Alt+Home (`from_gamepad = false`).
+pub fn on_guide(app: &AppHandle, from_gamepad: bool) {
     let c = &launcher(app).controller;
     let now = now_ms();
     if now - c.last_guide.load(Ordering::SeqCst) < 250 {
@@ -131,6 +131,9 @@ pub fn on_guide(app: &AppHandle) {
     }
     if games::launcher_in_front(app) {
         send_to(app, "main", "pad:action", "guide");
+        return;
+    }
+    if from_gamepad && setting(app, "guideFocusLauncher") == false {
         return;
     }
     let app = app.clone();

@@ -580,6 +580,8 @@ pub fn scan(data: &Path, egl: Vec<Value>, owned: bool) -> Vec<Value> {
             "directSafe": e["can_run_offline"] == true && e["requires_ot"] != true,
             "installed": true,
             "legendaryApp": app_name,
+            "epicNamespace": info.and_then(|i| i["namespace"].as_str()).map(|n| json!(n)).unwrap_or(Value::Null),
+            "epicAppName": app_name,
             "epicInstall": Value::Null,
             "epicSlug": info.map(|i| i["slug"].clone()).unwrap_or(Value::Null),
             "epicMeta": local_epic_meta(data, app_name, &name, info),
@@ -601,6 +603,14 @@ pub fn scan(data: &Path, egl: Vec<Value>, owned: bool) -> Vec<Value> {
             if let Some(slug) = info.and_then(|i| i["slug"].as_str()) {
                 g["epicSlug"] = json!(slug);
             }
+        }
+        if !crate::util::truthy(&g["epicNamespace"]) {
+            if let Some(ns) = info.and_then(|i| i["namespace"].as_str()) {
+                g["epicNamespace"] = json!(ns);
+            }
+        }
+        if !crate::util::truthy(&g["epicAppName"]) {
+            g["epicAppName"] = json!(app_name);
         }
         g["epicMeta"] = local_epic_meta(data, app_name, &name, info);
         g["legendaryApp"] = Value::Null;
@@ -631,6 +641,8 @@ pub fn scan(data: &Path, egl: Vec<Value>, owned: bool) -> Vec<Value> {
                 "launch": { "type": "legendary", "app": app_name },
                 "installed": false,
                 "legendaryApp": app_name,
+                "epicNamespace": if ns.is_empty() { Value::Null } else { json!(ns) },
+                "epicAppName": app_name,
                 "epicInstall": if ns.is_empty() || item.is_empty() { Value::Null } else { json!(crate::scanner::epic_install_uri(ns, item, app_name)) },
                 "epicSlug": slug,
                 "epicMeta": local_epic_meta(data, app_name, &name, Some(info)),

@@ -255,7 +255,7 @@ const STEPS = [
     id: 'folders',
     section: 2,
     title: 'Add Your Games',
-    sub: 'Steam, Epic Games, Xbox and Ubisoft Connect games are found by themselves. Add folders with your other games.',
+    sub: 'Steam, Epic Games, Xbox, Ubisoft Connect and GOG Galaxy games are found by themselves. Add folders with your other games.',
     art: 'folders',
     onEnter: () => api.scan().catch(() => {}),
     done: () => (state.settings.folders || []).length > 0,

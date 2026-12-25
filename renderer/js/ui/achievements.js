@@ -73,10 +73,21 @@ export function isEmuAchievementGame(g) {
   return !!(g && g.source === 'emulator' && EMU_ACH.has(g.emu) && g.id);
 }
 
-/** Backend lookup key: `"game:<id>"` for supported emulators, else Steam app id. */
+/** Whether the game can use external achievements (GOG Galaxy, Epic Games via Legendary, or Achievement Watcher local emulator files). */
+export function isExternalAchievementGame(g) {
+  if (!g || !g.id || g.category === 'media') return false;
+  if (g.source === 'steam' || g.source === 'emulator') return false;
+  if (g.launch?.target && String(g.launch.target).startsWith('steam://')) return false;
+  return true;
+}
+
+/** Backend lookup key: `"game:<id>"` for emulators and non-Steam/store games, else Steam app id. */
 function keyOf(g) {
   if (isEmuAchievementGame(g)) {
     return state.settings.emulatorAchievements === false ? null : `game:${g.id}`;
+  }
+  if (isExternalAchievementGame(g)) {
+    return state.settings.externalAchievements === false ? null : `game:${g.id}`;
   }
   if (state.settings.steamAchievements === false) return null;
   return steamAppOf(g);
@@ -86,6 +97,7 @@ function keyOf(g) {
 function forGame(g, d) {
   if (!d) return null;
   if (isEmuAchievementGame(g)) return d.total > 0 || d.error ? d : null;
+  if (isExternalAchievementGame(g)) return d.total > 0 ? d : null;
   return g.source === 'steam' || d.known ? d : null;
 }
 
@@ -108,6 +120,9 @@ export function achievementsFor(g, { refresh = false, rarity = false } = {}) {
     .then((d) => {
       if (generation !== revision) return null;
       if (d) cache.set(id, d);
+      else if (isEmuAchievementGame(g) || isExternalAchievementGame(g)) {
+        cache.set(id, { total: 0, unlocked: 0, percent: 0, known: false, list: [], updated: Date.now() });
+      }
       return d || null;
     })
     .catch(() => cache.get(id) || null)
@@ -895,12 +910,12 @@ export function openAllTrophies() {
   return ctl;
 }
 
-/** Whether the game can have achievements to show (Steam, RPCS3/shadPS4 local trophies, or RetroAchievements). */
+/** Whether the game can have achievements to show (Steam, GOG/Epic/Achievement Watcher, RPCS3/shadPS4, or RetroAchievements). */
 export function hasAchievements(g) {
   const id = keyOf(g);
   if (!id || !api.achievements) return false;
   const c = cache.get(id);
-  if (isEmuAchievementGame(g)) {
+  if (isEmuAchievementGame(g) || isExternalAchievementGame(g)) {
     // Hide the Home box / hub card once checked if the game had no achievements at all.
     return !(c && !c.total);
   }
