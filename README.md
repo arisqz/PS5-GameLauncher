@@ -1,12 +1,14 @@
 # PS5 Game Launcher
 
-A controller-first game launcher for Windows with a PS5-style interface: the welcome screen, the home carousel, the quick menu, the in-game overlay and the settings pages all look and move like the console's. It finds your Steam, Epic, Xbox, Ubisoft and shortcut-folder games, fetches their artwork, and starts them full screen.
+**PS5 Game Launcher** is the official, free, open-source, controller-first game launcher for Windows with an authentic PS5-style interface: the welcome screen, home carousel, game hub, quick menu, in-game overlay, trophy system, and settings pages all look and move like the console. It unifies your Steam, Epic Games, Xbox / Game Pass, Ubisoft Connect, GOG Galaxy, shortcut folders, and 11 emulators into one fullscreen console home.
 
-Built with Rust ([Tauri](https://tauri.app) on Windows' WebView2) and plain HTML, CSS and JavaScript (no framework, no build step), plus a small native helper for the Windows features a browser can't reach. Since 1.3.0 it uses about half the memory of the earlier Electron builds.
+Built with Rust ([Tauri 2](https://tauri.app) on Windows' WebView2) and plain HTML, CSS, and JavaScript (no framework, no build step), plus a lightweight native helper for Windows system controls, DualSense telemetry, and zero-injection controller passthrough.
 
+> Official repository: [github.com/arisqz/PS5-GameLauncher](https://github.com/arisqz/PS5-GameLauncher) · Official website: [arisqz.github.io/PS5-GameLauncher](https://arisqz.github.io/PS5-GameLauncher/)
+>
 > Not affiliated with or endorsed by Sony Interactive Entertainment. "PlayStation" and "PS5" are trademarks of Sony Interactive Entertainment Inc. Game artwork belongs to its respective owners.
 
-**[Interactive Website & 1440p60 Demo →](https://arisqz.github.io/PS5-GameLauncher/)**
+**[Interactive Website & 1440p60 Demo →](https://arisqz.github.io/PS5-GameLauncher/)** · **[Download Latest Release →](https://github.com/arisqz/PS5-GameLauncher/releases/latest)**
 
 
 
@@ -28,12 +30,17 @@ https://github.com/user-attachments/assets/9f98dc72-2b6c-49bd-bf85-228bae20e089
 
 - **Welcome screen**: a spotlight with drifting particles, "Welcome Back", and a row of users to pick from. Choosing a user clears the scene and the home screen builds itself: the tiles grow out of the middle, the game art fades in, and the top bar drops into place.
 - **Home carousel**: the selected game tile is enlarged, its art fills the screen, and the logo, description, **Play Game**, **…** (options) and activity cards sit below it.
-- **Game Library**: the last tile on the carousel, with Your Collection, Favorites, Media and Hidden tabs, sorting and filtering.
-- **Quick menu** on the controller's Guide / PS button (or Home / F1): the current game, now playing, notifications, and panels for Sound, Screen, Bluetooth, Accessories, Party, Power and more. **Customize** chooses what it shows.
+- **Game Library**: the last tile on the carousel, with Your Collection, Favorites, Media and Hidden tabs, ultrawide-aware adaptive grid columns (**Settings › Library › Layout**), sorting and filtering.
+- **Trophies & Achievements**: full PS5 Trophy UI (Bronze, Silver, Gold, Platinum grades, Trophy Level, Game Hub card, full trophy list, and live in-game trophy pop-ups) for **Steam**, **GOG Galaxy**, **Epic Games** (via Legendary), **Achievement Watcher** local Steam-emulator files (Goldberg/GSE, CODEX, RUNE, TENOKE, EMPRESS, OnlineFix, SmartSteamEmu, SKIDROW), **RPCS3** (PS3), **shadPS4** (PS4), and **RetroAchievements** (DuckStation, PCSX2, Dolphin).
+- **Media Hub (4K60 YouTube TV & Spotify)**: watch YouTube TV up to 4K 60fps with captions, playback speed, and Quick Menu volume control, or browse and play your Spotify playlists and Liked Songs through official Spotify Connect OAuth.
+- **Built-in PS5 Web Browser**: controller-driven floating browser with pointer navigation, zoom, clipboard copy/paste, and on-screen keyboard for in-app sign-ins and external links.
+- **Appearance & Custom Designs**: choose classic PlayStation themes or build your own custom background, light rays, and particle colors in **Settings › System › Appearance**.
+- **Quick menu** on the controller's Guide / PS button (or Home / F1): the current game, now playing, notifications, and panels for Sound, Screen, Bluetooth, Accessories, Party, Music, Power and more. **Customize** chooses what it shows.
 - **In-game overlay**: the same quick menu on top of a running game, with **Close Game**. While it's open, games without anti-cheat are paused.
+- **Captures (OBS)**: press Create / Share on your controller (DualSense or Xbox) to save recent gameplay clips, take screenshots, or record via OBS Studio in the background.
 - **Continue**: when a game is running, Play becomes Continue and brings it back to the front. Only one game runs at a time.
 - **Settings**: a two-pane page per category, PS5 style, over the animated theme background. It starts with a **User Guide** that walks through connecting Discord, setting up SteamGridDB artwork, and what to do when a monitor doesn't show up in Brightness.
-- **Languages**: English, Deutsch, Español, Português and Français (**Settings › System › Language**). By default it follows the Windows language.
+- **Languages**: English, Deutsch, Español, Português, Français, Русский, Tiếng Việt, and 中文 (**Settings › System › Language and Font**). By default it follows the Windows language.
 - **Windows controls**:
   - media playing anywhere on the PC, with cover art;
   - system volume and mute;
@@ -93,15 +100,17 @@ The native helper (`main/native/syshelper.exe`) is compiled automatically from `
 
 ## Adding games
 
-Games come from five places. All of them are rescanned at startup, and you can turn each one on or off in **Settings › Library**.
+Games are discovered automatically across stores, folders, and emulators. All of them are rescanned at startup, and you can toggle each source in **Settings › Library**.
 
 | Source | How it is found |
 | --- | --- |
 | **Shortcut folders** | **Settings › Library › Add Folder…** (or drag a folder onto the window). Picks up `.lnk`, `.url` (including `steam://rungameid/…`), `.exe`, `.bat` and `.cmd` files. A sub-folder without shortcuts is treated as an install folder, and the most likely game `.exe` inside it is used. |
-| **Steam** | Reads the install path from the registry, then `libraryfolders.vdf` and every `appmanifest_*.acf`. Play time and last played come from your Steam `localconfig.vdf`. |
-| **Epic Games** | Reads the launcher's `.item` manifests. |
+| **Steam** | Reads the install path from the registry, then `libraryfolders.vdf` and every `appmanifest_*.acf`. Play time and last played come from your Steam `localconfig.vdf` (including non-Steam shortcuts from `shortcuts.vdf`). |
+| **Epic Games** | Reads Epic Games Launcher `.item` manifests and supports background installs/updates and owned-library browsing via [Legendary](https://github.com/legendary-gl/legendary). |
+| **GOG Galaxy** | Reads installed GOG Galaxy games from the Windows registry and offline achievements from `galaxy-2.0.db`. |
 | **Xbox / Microsoft Store** | Finds installed game packages (PC Game Pass and Store games, the ones with a `MicrosoftGame.config`) through Windows. |
 | **Ubisoft Connect** | Reads Ubisoft Connect's install list from the registry. |
+| **Emulators (11)** | Scans ROMs and installed titles for RPCS3, shadPS4, PCSX2, DuckStation, Dolphin, Cemu, Ryujinx, Eden, Azahar, Vita3K, and Switch 2 emulators configured in **Settings › Library › Emulators**. |
 
 You can also drag and drop shortcuts or executables anywhere on the window.
 
