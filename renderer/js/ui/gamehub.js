@@ -53,7 +53,10 @@ function decodeLogo(url) {
         });
       });
     };
-    p = preparePicture(url, { contain: [1000, 360] }).then((ready) => {
+    // Pass tile: true so the worker returns CPU-backed resized pixels instead
+    // of a worker OffscreenCanvas GPU texture that goes blank once the idle
+    // worker terminates (#66).
+    p = preparePicture(url, { contain: [1000, 360], tile: true }).then((ready) => {
       if (ready) return ready.bmp;
       return attempt(url).catch(() => {
         const alt = window.appFallbackUrl ? window.appFallbackUrl(url) : null;
@@ -85,16 +88,34 @@ on('sleep', (asleep) => {
 });
 
 /** The logo as an element: shown once decoded (the name in its place if it can't be). */
-function logoImage(url, name) {
+function logoImage(url, name, retried = false) {
   const wrap = h('div', { class: 'hub-logo-slot' });
   decodeLogo(url).then((bmp) => {
     if (!wrap.isConnected) return;
+    if (bmp && (!bmp.width || !bmp.height)) {
+      // Closed by cache eviction before this render painted it; decode once more.
+      if (!retried) {
+        wrap.replaceWith(logoImage(url, name, true));
+        return;
+      }
+      bmp = null;
+    }
     let el;
     try {
+      if (!bmp) throw new Error('missing');
       el = h('canvas', { class: 'hub-logo', title: name });
       el.width = bmp.width;
       el.height = bmp.height;
-      el.getContext('2d').drawImage(bmp, 0, 0);
+      const ctx = el.getContext('2d', { willReadFrequently: true });
+      if (!ctx || ctx.isContextLost?.()) throw new Error('lost');
+      ctx.drawImage(bmp, 0, 0);
+      el.addEventListener(
+        'contextlost',
+        () => {
+          if (el.isConnected) el.replaceWith(logoImage(url, name, true));
+        },
+        { once: true }
+      );
     } catch {
       el = h('div', { class: 'hub-title', text: name });
     }

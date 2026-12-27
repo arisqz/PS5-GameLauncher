@@ -129,7 +129,7 @@ export class ExploreHub {
       w.el._html = html;
       w.el.innerHTML = html;
       if (id === 'recent' && this.recentGame) w.el.querySelector('.ex-recent-art')?.append(tileArt(this.recentGame));
-      w.el.querySelectorAll('canvas[data-pic]').forEach((c) => fillPicture(c, c.dataset.pic));
+      w.el.querySelectorAll('canvas[data-pic]').forEach((c) => fillPicture(c, c.dataset.pic, { tile: true }));
     }
     if (id === 'storage') this.paintStorage(w.el);
   }

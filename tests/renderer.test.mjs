@@ -574,3 +574,31 @@ test('album covers reject broken data, keep playback active and accept late imag
     window.api.media = media;
   }
 });
+
+test('game hub logos request CPU-backed worker bitmaps so cached logos survive worker exit (#66)', async (t) => {
+  const originalWorker = globalThis.Worker;
+  const originalRIC = globalThis.requestIdleCallback;
+  const jobs = [];
+  globalThis.Worker = class {
+    postMessage(msg) {
+      jobs.push(msg);
+      queueMicrotask(() => this.onmessage({ data: { id: msg.id, bmp: { width: 400, height: 120, close() {} } } }));
+    }
+    terminate() {}
+  };
+  globalThis.requestIdleCallback = (fn) => { fn(); return 1; };
+  t.after(() => {
+    globalThis.Worker = originalWorker;
+    globalThis.requestIdleCallback = originalRIC;
+  });
+  const fs = await import('node:fs');
+  const src = fs.readFileSync(new URL('../renderer/js/ui/gamehub.js', import.meta.url), 'utf8');
+  assert.match(src, /preparePicture\(url,\s*\{\s*contain:\s*\[1000,\s*360\],\s*tile:\s*true\s*\}\)/);
+  assert.match(src, /getContext\('2d',\s*\{\s*willReadFrequently:\s*true\s*\}\)/);
+  const { preparePicture } = await import('../renderer/js/ui/pictures.js?logo-cpu-backed');
+  const res = await preparePicture('media/logo.png', { contain: [1000, 360], tile: true });
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0].tile, true);
+  assert.deepEqual(jobs[0].contain, [1000, 360]);
+  assert.equal(res.bmp.width, 400);
+});
