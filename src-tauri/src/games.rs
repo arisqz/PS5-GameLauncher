@@ -639,12 +639,17 @@ pub async fn continue_game(app: &AppHandle, id: &str) -> Value {
     if overlay::visible(app) {
         overlay::hide_now(app, false).await;
     }
+    // Grant foreground transfer from the active launcher window to the game process.
+    winapi::allow_set_foreground_pid(r.pid);
     // A game that was in exclusive fullscreen goes back onto its own monitor first.
     let target = overlay::fullscreen_window_of(app, r.pid);
-    let ok = match target {
+    let mut ok = match target {
         Some((h, rect)) => l.system.focus_window_onto(h, rect).await,
         None => l.system.request("focusProc", json!({ "pid": r.pid }), 4000).await.is_ok_and(|v| truthy(&v)),
     };
+    if !ok {
+        ok = winapi::focus_process_window(r.pid);
+    }
     if crate::debug::on() {
         crate::debug::note("restore", json!({ "pid": r.pid, "exclusive": target.is_some(), "ok": ok,
             "foregroundMatches": crate::winapi::window_pid(crate::winapi::foreground_hwnd()) == r.pid }));

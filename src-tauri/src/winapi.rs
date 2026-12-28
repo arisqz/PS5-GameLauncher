@@ -306,9 +306,8 @@ pub fn foreground_hwnd() -> isize {
     unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow().0 as isize }
 }
 
-/// Allow just the selected game process to take focus during launch.
-pub fn allow_set_foreground(h: isize) {
-    let pid = window_pid(h);
+/// Allow a process to take foreground focus (called while the launcher is in front).
+pub fn allow_set_foreground_pid(pid: u32) {
     if pid == 0 { return; }
     #[link(name = "user32")]
     extern "system" {
@@ -317,6 +316,65 @@ pub fn allow_set_foreground(h: isize) {
     unsafe {
         let _ = AllowSetForegroundWindow(pid);
     }
+}
+
+/// Allow just the selected game process to take focus during launch.
+pub fn allow_set_foreground(h: isize) {
+    allow_set_foreground_pid(window_pid(h));
+}
+
+/// Pure-Win32 fallback to restore and focus the largest visible top-level window of `pid`
+/// directly from the foreground launcher process (used if syshelper fails, e.g. #69).
+pub fn focus_process_window(pid: u32) -> bool {
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        BringWindowToTop, EnumWindows, GetWindow, GetWindowRect, IsIconic, IsWindowVisible,
+        SetForegroundWindow, ShowWindow, GW_OWNER, SW_RESTORE,
+    };
+    if pid == 0 {
+        return false;
+    }
+    struct Best {
+        pid: u32,
+        hwnd: isize,
+        area: i64,
+    }
+    unsafe extern "system" fn cb(h: HWND, l: LPARAM) -> BOOL {
+        let best = &mut *(l.0 as *mut Best);
+        let raw = h.0 as isize;
+        if window_pid(raw) != best.pid
+            || !IsWindowVisible(h).as_bool()
+            || GetWindow(h, GW_OWNER).ok().is_some_and(|o| o.0 as isize != 0)
+        {
+            return BOOL(1);
+        }
+        let mut r = RECT::default();
+        let _ = GetWindowRect(h, &mut r);
+        let area = i64::from(r.right - r.left) * i64::from(r.bottom - r.top);
+        if area > best.area {
+            best.area = area;
+            best.hwnd = raw;
+        }
+        BOOL(1)
+    }
+    let mut best = Best { pid, hwnd: 0, area: -1 };
+    unsafe {
+        let _ = EnumWindows(Some(cb), LPARAM(&mut best as *mut Best as isize));
+    }
+    if best.hwnd == 0 {
+        return false;
+    }
+    allow_set_foreground_pid(pid);
+    let h = hwnd(best.hwnd);
+    unsafe {
+        if IsIconic(h).as_bool() {
+            let _ = ShowWindow(h, SW_RESTORE);
+        }
+        let _ = BringWindowToTop(h);
+        let _ = SetForegroundWindow(h);
+    }
+    foreground_hwnd() == best.hwnd || window_pid(foreground_hwnd()) == pid
 }
 
 pub fn is_visible(h: isize) -> bool {

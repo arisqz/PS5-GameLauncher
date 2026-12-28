@@ -240,9 +240,18 @@ namespace PS5GameLauncher
             switch (Str(req, "cmd"))
             {
                 case "ping": return "pong";
-                case "media": return Media.State(Str(req, "app"), Bool(req, "art"));
-                case "mediaPlaying": return Media.AnyPlaying();
-                case "mediaCmd": return Media.Command(Str(req, "app"), Str(req, "action"), Int(req, "value", 0));
+                case "media":
+                    try { return Media.State(Str(req, "app"), Bool(req, "art")); }
+                    catch (TypeLoadException) { return new Dictionary<string, object> { { "active", false } }; }
+                    catch (FileNotFoundException) { return new Dictionary<string, object> { { "active", false } }; }
+                case "mediaPlaying":
+                    try { return Media.AnyPlaying(); }
+                    catch (TypeLoadException) { return false; }
+                    catch (FileNotFoundException) { return false; }
+                case "mediaCmd":
+                    try { return Media.Command(Str(req, "app"), Str(req, "action"), Int(req, "value", 0)); }
+                    catch (TypeLoadException) { return false; }
+                    catch (FileNotFoundException) { return false; }
                 case "volume": return new Dictionary<string, object> { { "volume", Audio.GetVolume() }, { "muted", Audio.GetMute() } };
                 case "setVolume": Audio.SetVolume(Int(req, "value", 50)); return true;
                 case "setMute": Audio.SetMute(Bool(req, "value")); return true;
@@ -278,13 +287,22 @@ namespace PS5GameLauncher
                 case "closeWindows": return Procs.CloseWindows(Int(req, "pid", 0));
                 case "fgGet": return Fg.Get();
                 case "fgSet": return Fg.Set(Long(req, "hwnd"), Int(req, "w", 0) > 0 ? new[] { Int(req, "x", 0), Int(req, "y", 0), Int(req, "w", 0), Int(req, "h", 0) } : null);
-                case "captureWindow": return WindowShot.Capture(Long(req, "hwnd"), Int(req, "width", 1920));
-                case "captureWarm": return WindowShot.Warm();
+                case "captureWindow":
+                    try { return WindowShot.Capture(Long(req, "hwnd"), Int(req, "width", 1920)); }
+                    catch (TypeLoadException) { return null; }
+                    catch (FileNotFoundException) { return null; }
+                case "captureWarm":
+                    try { return WindowShot.Warm(); }
+                    catch (TypeLoadException) { return false; }
+                    catch (FileNotFoundException) { return false; }
                 case "captureProc":
+                    try
                     {
                         var w = GameWin.MainWindow(Int(req, "pid", 0));
                         return w == IntPtr.Zero ? null : WindowShot.Capture(w.ToInt64(), Int(req, "width", 1920));
                     }
+                    catch (TypeLoadException) { return null; }
+                    catch (FileNotFoundException) { return null; }
                 case "dirWindows": return Fg.DirWindows(req.ContainsKey("dirs") ? ((System.Collections.ArrayList)req["dirs"]).Cast<object>().Select(o => Convert.ToString(o)).ToList() : new List<string>());
                 case "padForward": Pad.Forward = Bool(req, "value"); return true;
                 case "padInfo": return Pad.Info();
@@ -7686,7 +7704,6 @@ namespace PS5GameLauncher
         [DllImport("user32")] static extern bool ClientToScreen(IntPtr h, ref POINT p);
         [DllImport("user32")] static extern bool IsWindow(IntPtr h);
         [DllImport("user32")] static extern bool IsIconic(IntPtr h);
-        [DllImport("user32")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr ctx);
 
         static readonly Guid ItemIid = new Guid("79C3F95B-31F7-4EC2-A464-632EF5D30760");     // IGraphicsCaptureItem
         static readonly Guid DxgiDeviceIid = new Guid("54EC77FA-1377-44E6-8C32-88FD5F44C84C"); // IDXGIDevice
@@ -7803,7 +7820,7 @@ namespace PS5GameLauncher
         static RECT ClientArea(IntPtr h, int w, int hh)
         {
             var full = new RECT { L = 0, T = 0, R = w, B = hh };
-            var old = SetThreadDpiAwarenessContext(new IntPtr(-4)); // per-monitor v2: real pixels, like the frame
+            var old = DpiCtx.Enter(); // per-monitor v2 when supported: real pixels, like the frame
             try
             {
                 RECT frame, client;
@@ -7816,7 +7833,7 @@ namespace PS5GameLauncher
             }
             finally
             {
-                if (old != IntPtr.Zero) SetThreadDpiAwarenessContext(old);
+                DpiCtx.Leave(old);
             }
         }
 
@@ -7861,6 +7878,43 @@ namespace PS5GameLauncher
     /* ------------------------------------------------------------------ */
     /* Foreground window                                                   */
     /* ------------------------------------------------------------------ */
+
+    /// <summary>
+    /// Safe wrapper for user32!SetThreadDpiAwarenessContext (added in Windows 10 1607;
+    /// Per-Monitor v2 added in 1703). On Windows 10 1507 (build 10240) / 1511, calling
+    /// it directly throws EntryPointNotFoundException (#69).
+    /// </summary>
+    static class DpiCtx
+    {
+        [DllImport("user32")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr ctx);
+        static volatile bool unavailable;
+
+        public static IntPtr Enter()
+        {
+            if (unavailable) return IntPtr.Zero;
+            try
+            {
+                var prev = SetThreadDpiAwarenessContext(new IntPtr(-4));
+                if (prev == IntPtr.Zero) prev = SetThreadDpiAwarenessContext(new IntPtr(-3));
+                return prev;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                unavailable = true;
+                return IntPtr.Zero;
+            }
+            catch
+            {
+                return IntPtr.Zero;
+            }
+        }
+
+        public static void Leave(IntPtr prev)
+        {
+            if (prev == IntPtr.Zero || unavailable) return;
+            try { SetThreadDpiAwarenessContext(prev); } catch { }
+        }
+    }
 
     static class Fg
     {
@@ -7913,7 +7967,7 @@ namespace PS5GameLauncher
         {
             var h = GetForegroundWindow();
             if (h == IntPtr.Zero) return null;
-            var old = SetThreadDpiAwarenessContext(new IntPtr(-4)); // per-monitor v2 physical pixels
+            var old = DpiCtx.Enter(); // per-monitor v2 physical pixels when supported
             try
             {
                 uint pid;
@@ -7932,7 +7986,7 @@ namespace PS5GameLauncher
             }
             finally
             {
-                if (old != IntPtr.Zero) SetThreadDpiAwarenessContext(old);
+                DpiCtx.Leave(old);
             }
         }
 
@@ -7952,7 +8006,7 @@ namespace PS5GameLauncher
                 .Select(d => System.IO.Path.GetFullPath(d).TrimEnd('\\').ToLowerInvariant() + "\\").ToList();
             var list = new List<object>();
             if (roots.Count == 0) return list;
-            var old = SetThreadDpiAwarenessContext(new IntPtr(-4)); // per-monitor v2 physical pixels
+            var old = DpiCtx.Enter(); // per-monitor v2 physical pixels when supported
             try
             {
                 var fg = GetForegroundWindow();
@@ -7994,12 +8048,11 @@ namespace PS5GameLauncher
             }
             finally
             {
-                if (old != IntPtr.Zero) SetThreadDpiAwarenessContext(old);
+                DpiCtx.Leave(old);
             }
         }
 
         [DllImport("user32")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
-        [DllImport("user32")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr ctx);
 
         /// <summary>
         /// Bring a window to the foreground (the usual AttachThreadInput technique).
@@ -8025,7 +8078,7 @@ namespace PS5GameLauncher
             {
                 if (onto != null)
                 {
-                    var old = SetThreadDpiAwarenessContext(new IntPtr(-4)); // per-monitor v2: real pixels
+                    var old = DpiCtx.Enter(); // per-monitor v2 when supported: real pixels
                     try
                     {
                         if (IsIconic(h)) ShowWindow(h, 4 /* SW_SHOWNOACTIVATE */);
@@ -8035,7 +8088,7 @@ namespace PS5GameLauncher
                     }
                     finally
                     {
-                        if (old != IntPtr.Zero) SetThreadDpiAwarenessContext(old);
+                        DpiCtx.Leave(old);
                     }
                 }
                 else if (IsIconic(h)) ShowWindow(h, 9);
@@ -8082,7 +8135,6 @@ namespace PS5GameLauncher
         static readonly HashSet<int> Suspended = new HashSet<int>();
 
         [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out int val, int size);
-        [DllImport("user32")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr ctx);
 
         public static bool IsSuspended(int pid)
         {
@@ -8132,7 +8184,7 @@ namespace PS5GameLauncher
         /// <summary>The biggest visible window of a process (its game window).</summary>
         public static IntPtr MainWindow(int pid)
         {
-            var old = SetThreadDpiAwarenessContext(new IntPtr(-4));
+            var old = DpiCtx.Enter();
             try
             {
                 IntPtr best = IntPtr.Zero;
@@ -8152,7 +8204,7 @@ namespace PS5GameLauncher
             }
             finally
             {
-                if (old != IntPtr.Zero) SetThreadDpiAwarenessContext(old);
+                DpiCtx.Leave(old);
             }
         }
 
