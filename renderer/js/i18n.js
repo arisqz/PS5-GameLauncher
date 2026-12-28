@@ -10,10 +10,11 @@ import es from './locales/es.js';
 import fr from './locales/fr.js';
 import pt from './locales/pt.js';
 import ru from './locales/ru.js';
+import th from './locales/th.js';
 import vi from './locales/vi.js';
 import zh from './locales/zh.js';
 
-const TABLES = { de, es, fr, pt, ru, vi, zh };
+const TABLES = { de, es, fr, pt, ru, th, vi, zh };
 
 export const LANGUAGES = [
   { value: 'auto', label: 'System Language' },
@@ -23,6 +24,7 @@ export const LANGUAGES = [
   { value: 'pt', label: 'Português' },
   { value: 'fr', label: 'Français' },
   { value: 'ru', label: 'Русский' },
+  { value: 'th', label: 'ไทย' },
   { value: 'vi', label: 'Tiếng Việt' },
   { value: 'zh', label: '中文（简体）' },
 ];
