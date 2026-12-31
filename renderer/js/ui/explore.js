@@ -418,8 +418,10 @@ export class ExploreHub {
     this.grid.style.transform = x ? `translateX(${-x}px)` : '';
   }
 
-  /** Back to the start: the first column in view, nothing focused. */
+  /** Left for the tiles: back to the start, the first column in view and its first widget next to focus. */
   reset() {
+    this.index = 0;
+    this.wantRow = 0;
     this.grid.style.transform = '';
   }
 
