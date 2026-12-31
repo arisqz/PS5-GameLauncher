@@ -30,11 +30,9 @@
 //    at once; the new one comes in over the last quarter of the move
 //    (1 - 4 x Moving). The light crossing the new element is the focus wave
 //    (ui/overlay.js playWave), on its own layer: the shimmer goes on under it.
-//    The keyboard's keys (--flash-amp, osk.css) also get the arrival flash, measured from the PS5's videos: a flash
-//    with a tail shoots towards the far edge in the direction of the move,
-//    slowing all the way, and fades (0.3 s). (Not list rows: it takes the area's
-//    place, cutting the shimmer off.) The shimmer on what the focus leaves
-//    fades out in 0.2 s. The keyboard brings its ring in
+//    The shimmer on what the focus leaves fades out in 0.2 s. (The PS5's
+//    keyboard and list rows also flash on arrival; here that took the area's
+//    place and cut the shimmer off.) The keyboard brings its ring in
 //    by its own timing (--ring-in / --ring-in-for, osk.css).
 //  - Showing (a screen or page coming in): after 0.1 s its opacity comes up on
 //    the c10 curve in 0.3 s, with the page (its size doesn't change: the PS5's
@@ -92,29 +90,8 @@ const smooth = (x) => x * x * (3 - 2 * x);
 const lineAfterMove = (t) => clamp01(1 - 4 * (1 - C5(t / DUR)));
 
 const RING_FPS = 20; // the light drifts slowly
-const LIVE_FPS = 60; // the flash, the shimmer, the press and the stretch
-
-/* ---- The arrival flash (from the PS5's videos) ------------------------- */
-// The distance its head has left to the far edge (a fraction of the element
-// along the move) is a quick jump plus a long glide, each shrinking by e every
-// tau seconds; it adds light (the PS5's adds ~50 of 255, whatever it's on),
-// fading by e every 0.14 s. Only elements with a --flash-amp have it (the
-// keyboard's keys), with their own --flash-fade (s), and --flash-rise (s) to
-// light up over instead of at once.
-const FLASH_FADE = 0.14;
-const FLASH_END = 0.3;
+const LIVE_FPS = 60; // the shimmer, the press and the stretch
 const AREA_OUT = 0.2; // the shimmer left behind, fading
-const ACROSS = { jump: [0.6, 0.012], glide: [0.25, 0.06] };
-const DOWN = { jump: [0.4, 0.012], glide: [0.5, 0.09] };
-const MOVE = { left: ACROSS, right: ACROSS, up: DOWN, down: DOWN };
-// The flash: a soft capsule, bright at its head, fading along its tail.
-const comet = (vertical, reverse) => {
-  const [x1, y1, x2, y2] = vertical ? (reverse ? [0, 1, 0, 0] : [0, 0, 0, 1]) : reverse ? [1, 0, 0, 0] : [0, 0, 1, 0];
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" preserveAspectRatio="none"><defs><linearGradient id="g" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="0.8" stop-color="#fff" stop-opacity="0.75"/><stop offset="1" stop-color="#fff"/></linearGradient><filter id="b" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="${vertical ? '10 8' : '8 14'}"/></filter></defs><rect x="${vertical ? 12 : 6}" y="${vertical ? 6 : 40}" width="${vertical ? 176 : 188}" height="${vertical ? 188 : 120}" rx="${vertical ? 60 : 50}" fill="url(#g)" filter="url(#b)"/></svg>`;
-  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
-};
-const COMETS = { right: comet(false, false), left: comet(false, true), down: comet(true, false), up: comet(true, true) };
-const FLASH_PROPS = ['background-image', 'background-size', 'background-position', 'opacity', 'mix-blend-mode'];
 
 /* ---- The noise -------------------------------------------------------- */
 const N = 64;
@@ -430,10 +407,9 @@ export function releaseRing(el) {
 /** Its ring and area off (hidden, or its screen not showing). */
 function blank(st) {
   st.line = null;
-  st.flash = null;
   st.rules.ring.style.setProperty('opacity', '0', 'important');
   st.rules.ring.style.removeProperty('transform');
-  for (const p of FLASH_PROPS) st.rules.area.style.removeProperty(p);
+  for (const p of ['background-image', 'opacity']) st.rules.area.style.removeProperty(p);
   st.area = false;
 }
 const recentPress = (st, within = PRESS_LEAVE) => st.press != null && performance.now() - st.press < within * 1000;
@@ -495,36 +471,6 @@ function drawGhost(g, now) {
 /* ---- Drawing ---------------------------------------------------------- */
 function drawRing(el, st, t, th) {
   st.rules.ring.style.setProperty('background', ringImage(ringPoints(el, st), t, th), 'important');
-}
-
-/** One frame of the arrival flash (false once it's over). */
-function drawFlash(st, t) {
-  const { dir, w, h, amp, fade, rise } = st.flash;
-  const area = st.rules.area.style;
-  if (t >= FLASH_END) {
-    for (const p of FLASH_PROPS) area.removeProperty(p);
-    st.area = false;
-    return false;
-  }
-  const { jump, glide } = MOVE[dir];
-  const left = jump[0] * Math.exp(-t / jump[1]) + glide[0] * Math.exp(-t / glide[1]); // of the way still to go
-  const vertical = dir === 'up' || dir === 'down';
-  // the flash: half the element long along the move (its tail), most of it across
-  const along = (vertical ? h : w) * (vertical ? 0.55 : 0.5);
-  const across = (vertical ? w : h) * 0.9;
-  const span = vertical ? h : w;
-  const head = dir === 'right' || dir === 'down' ? span * (1 - left) : span * left;
-  const start = dir === 'right' || dir === 'down' ? head - along : head;
-  const sw = vertical ? across : along;
-  const sh = vertical ? along : across;
-  const x = vertical ? (w - across) / 2 : start;
-  const y = vertical ? start : (h - across) / 2;
-  area.setProperty('background-image', COMETS[dir], 'important');
-  area.setProperty('background-size', `${sw.toFixed(1)}px ${sh.toFixed(1)}px`, 'important');
-  area.setProperty('background-position', `${x.toFixed(1)}px ${y.toFixed(1)}px`, 'important');
-  area.setProperty('opacity', (amp * (rise > 0 ? smooth(clamp01(t / rise)) : 1) * Math.exp(-t / fade)).toFixed(3), 'important');
-  area.setProperty('mix-blend-mode', 'plus-lighter', 'important');
-  return true;
 }
 
 /** The line coming in (false once it's in): after a move, showing, or back from behind a menu. */
@@ -668,15 +614,12 @@ function draw(now) {
     }
     if (still) continue;
     if (st.line && drawLine(st, now)) fast = true;
-    if (st.flash) {
-      if (drawFlash(st, (now - st.lineStart) / 1000)) fast = true;
-      else st.flash = null;
-    } else if (drawArea(el, st, now, t, th)) fast = true;
+    if (drawArea(el, st, now, t, th)) fast = true;
   }
   clearTimeout(timer);
   timer = 0;
   if ((!anyVisible && !ghosts.size && !fading.size) || still || isPaused()) return;
-  // The flash, the shimmer, the press and the stretch move smoothly; otherwise only the light's steps.
+  // The shimmer, the press and the stretch move smoothly; otherwise only the light's steps.
   const wait = fast || soon ? 1000 / LIVE_FPS : 1000 / RING_FPS;
   soon = false;
   timer = setTimeout(() => {
@@ -709,10 +652,10 @@ function start(el) {
   if (active.has(el)) return;
   stopFading(el);
   const now = performance.now();
-  const st = { rules: rulesFor(el), line: null, lineStart: now, ring: -1, press: null, pts: null, w: 0, h: 0, area: false, flash: null, hidden: false, away: false, box: null };
+  const st = { rules: rulesFor(el), line: null, lineStart: now, ring: -1, press: null, pts: null, w: 0, h: 0, area: false, hidden: false, away: false, box: null };
   if (!document.body.classList.contains('reduce-motion')) {
     // Reached by a move of the controller or the arrow keys: the PS5's move (the
-    // line comes in at its end), with the arrival flash on the keyboard's keys. Otherwise (a screen opening, the mouse): showing.
+    // line comes in at its end). Otherwise (a screen opening, the mouse): showing.
     const dir = recentMove();
     const cs = getComputedStyle(el);
     const num = (name, def) => {
@@ -726,14 +669,6 @@ function start(el) {
     if (dir && Number.isFinite(ringIn)) {
       st.ringIn = ringIn;
       st.ringFor = num('--ring-in-for', 0.06);
-    }
-    const amp = num('--flash-amp', NaN);
-    if (dir && Number.isFinite(amp)) {
-      // The flash runs across the area's box (the key's ring box).
-      const a = getComputedStyle(el, '::after');
-      const w = el.offsetWidth - (parseFloat(a.left) || 0) - (parseFloat(a.right) || 0);
-      const h = el.offsetHeight - (parseFloat(a.top) || 0) - (parseFloat(a.bottom) || 0);
-      st.flash = { dir, w, h, amp, fade: num('--flash-fade', FLASH_FADE), rise: num('--flash-rise', 0) };
     }
     if (st.line) st.rules.ring.style.setProperty('opacity', '0', 'important');
   }
@@ -749,7 +684,7 @@ function leave(el) {
   // stretches away. Not when what it opened covers it (a menu, a drop-down),
   // whose rings go at once.
   if (!st.hidden && recentPress(st) && !el.matches('.menu-src, .psel-src, .active') && !el.closest('.view:not(.active)')) ghost(el, st);
-  stop(el, st.area && !st.flash && st.press == null && el.isConnected);
+  stop(el, st.area && st.press == null && el.isConnected);
 }
 
 function look(el, starts, leaves) {
