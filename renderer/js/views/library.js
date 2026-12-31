@@ -16,6 +16,7 @@ import { gameOptions, isRunning, launchGame } from '../ui/gameactions.js';
 import { addGamesMenu } from '../ui/gamehub.js';
 import { tileDownload, updateTileDownloads } from '../ui/downloads.js';
 import { t } from '../i18n.js';
+import { tabHtml, markTabs } from '../ui/tabs.js';
 
 const DEFAULT_COLS = 5;
 const DEFAULT_TILE = 29.6;
@@ -135,7 +136,7 @@ export class LibraryView {
       const el = h('button', {
         class: 'lib-tab fx',
         'aria-label': lbl,
-        html: `<span class="lib-tab-name">${escapeHtml(lbl)}</span><span class="lib-tab-name sel" aria-hidden="true">${escapeHtml(lbl)}</span>`,
+        html: tabHtml(lbl),
         onclick: () => {
           this.setZone('tabs', i, true, 'mouse');
           this.setTab(tab.key);
@@ -299,10 +300,10 @@ export class LibraryView {
     this.dropTiles();
 
     const tabsList = this.tabsList || this.allTabs();
+    markTabs(this.tabEls, (i) => tabsList[i] && !tabsList[i].action && tabsList[i].key === this.tab);
     this.tabEls.forEach((el, i) => {
       const tab = tabsList[i];
       if (!tab) return;
-      el.classList.toggle('active', !tab.action && tab.key === this.tab);
       if (tab.key === 'hidden') el.style.display = showHidden ? '' : 'none';
     });
     this.filterBtn.classList.toggle('filtered', this.source !== 'all' || this.installFilter !== 'all');

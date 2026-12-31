@@ -1754,4 +1754,15 @@ export default {
   "Alternatively, you can sign in using this launcher's built-in browser.": "หรือคุณสามารถลงชื่อเข้าใช้ผ่านเบราว์เซอร์ในตัวของลอนเชอร์นี้ได้",
   "Alternatively, you can sign in to Xbox using this launcher's built-in browser.": "หรือคุณสามารถลงชื่อเข้าใช้ Xbox ผ่านเบราว์เซอร์ในตัวของลอนเชอร์นี้ได้",
   "Uninstall in Epic Games Launcher": "ถอนการติดตั้งใน Epic Games Launcher",
+  // Steam Store preferences
+  "Follow Your Steam Store Preferences": "ใช้การตั้งค่า Steam Store ของคุณ",
+  "Sign in to Steam once and the Steam Store here leaves out what your account hides: mature content, excluded tags and ignored games. Until then it hides adult-only content, as Steam does for visitors.": "ลงชื่อเข้าใช้ Steam เพียงครั้งเดียว แล้ว Steam Store ที่นี่จะไม่แสดงสิ่งที่บัญชีของคุณซ่อนไว้ ได้แก่ เนื้อหาสำหรับผู้ใหญ่ แท็กที่ยกเว้น และเกมที่ละเว้น ก่อนหน้านั้นจะซ่อนเนื้อหาเฉพาะผู้ใหญ่ เช่นเดียวกับที่ Steam ทำกับผู้เยี่ยมชม",
+  "Refresh Steam Store Preferences": "รีเฟรชการตั้งค่า Steam Store",
+  "Stop Following Steam Store Preferences": "เลิกใช้การตั้งค่า Steam Store",
+  "Sign In to Steam": "ลงชื่อเข้าใช้ Steam",
+  "Sign in on Steam’s page below. The launcher only reads your store preferences.": "ลงชื่อเข้าใช้ในหน้าของ Steam ด้านล่าง ลอนเชอร์จะอ่านเฉพาะการตั้งค่าร้านค้าของคุณเท่านั้น",
+  "The store now follows your Steam preferences.": "ร้านค้าใช้การตั้งค่า Steam ของคุณแล้ว",
+  "Stop Following Steam?": "เลิกใช้การตั้งค่า Steam หรือไม่",
+  "The store goes back to what Steam hides for visitors, and the launcher signs out of the Steam Store.": "ร้านค้าจะกลับไปซ่อนเฉพาะสิ่งที่ Steam ซ่อนจากผู้เยี่ยมชม และลอนเชอร์จะออกจากระบบ Steam Store",
+  "Stop Following": "เลิกใช้",
 };

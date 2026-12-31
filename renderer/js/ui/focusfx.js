@@ -29,10 +29,12 @@
 //  - Moving with the controller or the arrow keys: the ring left behind goes
 //    at once; the new one comes in over the last quarter of the move
 //    (1 - 4 x Moving). The light crossing the new element is the focus wave
-//    (ui/overlay.js playWave); list rows and tabs (.fx-in) and the keyboard's
-//    keys also get the arrival flash, measured from the PS5's videos: a flash
+//    (ui/overlay.js playWave), on its own layer: the shimmer goes on under it.
+//    The keyboard's keys (--flash-amp, osk.css) also get the arrival flash, measured from the PS5's videos: a flash
 //    with a tail shoots towards the far edge in the direction of the move,
-//    slowing all the way, and fades (0.3 s). The keyboard brings its ring in
+//    slowing all the way, and fades (0.3 s). (Not list rows: it takes the area's
+//    place, cutting the shimmer off.) The shimmer on what the focus leaves
+//    fades out in 0.2 s. The keyboard brings its ring in
 //    by its own timing (--ring-in / --ring-in-for, osk.css).
 //  - Showing (a screen or page coming in): after 0.1 s its opacity comes up on
 //    the c10 curve in 0.3 s, with the page (its size doesn't change: the PS5's
@@ -48,6 +50,7 @@
 //    the press goes on under it (a ghost of it here, .fx-ghost).
 
 import { recentMove } from '../input.js';
+import { topOverlay } from './overlay.js';
 
 const ACTIVE = '.fx.focused, .focused > .fx, .fx.sel:not(.tile), .qm.customizing .qm-btn.fx.press';
 
@@ -95,12 +98,12 @@ const LIVE_FPS = 60; // the flash, the shimmer, the press and the stretch
 // The distance its head has left to the far edge (a fraction of the element
 // along the move) is a quick jump plus a long glide, each shrinking by e every
 // tau seconds; it adds light (the PS5's adds ~50 of 255, whatever it's on),
-// fading by e every 0.14 s. Elements may have their own: --flash-amp,
-// --flash-fade (s), and --flash-rise (s) to light up over instead of at once
-// (the keyboard's).
-const FLASH = 0.28;
+// fading by e every 0.14 s. Only elements with a --flash-amp have it (the
+// keyboard's keys), with their own --flash-fade (s), and --flash-rise (s) to
+// light up over instead of at once.
 const FLASH_FADE = 0.14;
 const FLASH_END = 0.3;
+const AREA_OUT = 0.2; // the shimmer left behind, fading
 const ACROSS = { jump: [0.6, 0.012], glide: [0.25, 0.06] };
 const DOWN = { jump: [0.4, 0.012], glide: [0.5, 0.09] };
 const MOVE = { left: ACROSS, right: ACROSS, up: DOWN, down: DOWN };
@@ -353,7 +356,13 @@ function dropRules(el, rules) {
 /** The PS5's press effect on what's focused (the line: base.css .fx-press, 0.3 s in, 0.6 s out; the area here). */
 export function pressRing() {
   const now = performance.now();
-  for (const el of document.querySelectorAll(ACTIVE)) {
+  // With a menu open, only what's focused in it: the page under it keeps its
+  // own focus, which isn't what was pressed (a trophy under its Sort by menu
+  // stretched away with the choice).
+  const all = [...document.querySelectorAll(ACTIVE)];
+  const top = topOverlay()?.el;
+  const inTop = top ? all.filter((el) => top.contains(el)) : [];
+  for (const el of inTop.length ? inTop : all) {
     const st = active.get(el);
     // Where its ring is, before it moves (a stretch may take it from there).
     if (st && !st.hidden) st.box = screenBox(el);
@@ -544,7 +553,7 @@ function drawLine(st, now) {
 }
 
 /** The area on the element: the shimmer and the press. True while it shows. */
-function drawArea(el, st, now, t, th) {
+function drawArea(el, st, now, t, th, level = 1) {
   const p = pressing(st, now);
   const s = shimmer(t);
   const lit = p > 0 || s[0] > -1 || s[1] > -1;
@@ -567,15 +576,30 @@ function drawArea(el, st, now, t, th) {
     stops.push(`${areaColor(ao * (v + p * (PRESS_AREA - v)), th)} ${(q * 100).toFixed(1)}%`);
   }
   area.setProperty('background-image', `linear-gradient(to bottom right, ${stops.join(', ')})`, 'important');
-  area.setProperty('opacity', '1', 'important');
+  area.setProperty('opacity', level.toFixed(3), 'important');
   return true;
 }
 
 /* ---- The loop --------------------------------------------------------- */
-function stop(el) {
+// Elements the focus has left with the shimmer still on them: it fades out.
+const fading = new Map(); // element -> { st, from }
+function stopFading(el) {
+  const f = fading.get(el);
+  if (!f) return;
+  fading.delete(el);
+  dropRules(el, f.st.rules);
+}
+
+function stop(el, fade = false) {
   const st = active.get(el);
   active.delete(el);
   sizes.unobserve(el);
+  if (st && fade) {
+    st.rules.ring.style.cssText = '';
+    fading.set(el, { st, from: performance.now() });
+    kick();
+    return;
+  }
   if (st) dropRules(el, st.rules);
 }
 
@@ -610,6 +634,11 @@ function draw(now) {
       g.div.remove();
       ghosts.delete(g);
     }
+  }
+  for (const [el, { st, from }] of fading) {
+    const level = 1 - (now - from) / 1000 / AREA_OUT;
+    if (!still && level > 0 && el.isConnected && drawArea(el, st, now, t, th, Math.min(1, level))) fast = true;
+    else stopFading(el);
   }
   for (const [el, st] of active) {
     if (!el.isConnected || !el.matches(ACTIVE)) {
@@ -646,7 +675,7 @@ function draw(now) {
   }
   clearTimeout(timer);
   timer = 0;
-  if ((!anyVisible && !ghosts.size) || still || isPaused()) return;
+  if ((!anyVisible && !ghosts.size && !fading.size) || still || isPaused()) return;
   // The flash, the shimmer, the press and the stretch move smoothly; otherwise only the light's steps.
   const wait = fast || soon ? 1000 / LIVE_FPS : 1000 / RING_FPS;
   soon = false;
@@ -670,7 +699,7 @@ function kick() {
     return;
   }
   if (ticking) soon = true;
-  if (ticking || raf || (!active.size && !ghosts.size)) return;
+  if (ticking || raf || (!active.size && !ghosts.size && !fading.size)) return;
   clearTimeout(timer);
   timer = 0;
   raf = requestAnimationFrame(tick);
@@ -678,12 +707,12 @@ function kick() {
 
 function start(el) {
   if (active.has(el)) return;
+  stopFading(el);
   const now = performance.now();
   const st = { rules: rulesFor(el), line: null, lineStart: now, ring: -1, press: null, pts: null, w: 0, h: 0, area: false, flash: null, hidden: false, away: false, box: null };
   if (!document.body.classList.contains('reduce-motion')) {
     // Reached by a move of the controller or the arrow keys: the PS5's move (the
-    // line comes in at its end), with the arrival flash on list rows, tabs and
-    // the keyboard's keys. Otherwise (a screen opening, the mouse): showing.
+    // line comes in at its end), with the arrival flash on the keyboard's keys. Otherwise (a screen opening, the mouse): showing.
     const dir = recentMove();
     const cs = getComputedStyle(el);
     const num = (name, def) => {
@@ -699,16 +728,12 @@ function start(el) {
       st.ringFor = num('--ring-in-for', 0.06);
     }
     const amp = num('--flash-amp', NaN);
-    if (dir && (el.classList.contains('fx-in') || Number.isFinite(amp))) {
-      // The flash runs across the area's box (a row's own; a key's ring box).
-      let w = el.offsetWidth;
-      let h = el.offsetHeight;
-      if (!el.classList.contains('fx-in')) {
-        const a = getComputedStyle(el, '::after');
-        w -= (parseFloat(a.left) || 0) + (parseFloat(a.right) || 0);
-        h -= (parseFloat(a.top) || 0) + (parseFloat(a.bottom) || 0);
-      }
-      st.flash = { dir, w, h, amp: Number.isFinite(amp) ? amp : FLASH, fade: num('--flash-fade', FLASH_FADE), rise: num('--flash-rise', 0) };
+    if (dir && Number.isFinite(amp)) {
+      // The flash runs across the area's box (the key's ring box).
+      const a = getComputedStyle(el, '::after');
+      const w = el.offsetWidth - (parseFloat(a.left) || 0) - (parseFloat(a.right) || 0);
+      const h = el.offsetHeight - (parseFloat(a.top) || 0) - (parseFloat(a.bottom) || 0);
+      st.flash = { dir, w, h, amp, fade: num('--flash-fade', FLASH_FADE), rise: num('--flash-rise', 0) };
     }
     if (st.line) st.rules.ring.style.setProperty('opacity', '0', 'important');
   }
@@ -724,7 +749,7 @@ function leave(el) {
   // stretches away. Not when what it opened covers it (a menu, a drop-down),
   // whose rings go at once.
   if (!st.hidden && recentPress(st) && !el.matches('.menu-src, .psel-src, .active') && !el.closest('.view:not(.active)')) ghost(el, st);
-  stop(el);
+  stop(el, st.area && !st.flash && st.press == null && el.isConnected);
 }
 
 function look(el, starts, leaves) {

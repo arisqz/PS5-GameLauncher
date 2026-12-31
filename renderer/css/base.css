@@ -620,6 +620,21 @@ html.windowed .boot {
   will-change: transform;
 }
 
+/* The faint line between list rows, painted as part of each row's background:
+   how much of it shows (0..1). Beside the focused row it goes as the ring comes
+   in (the last half of the move, ui/focusfx.js lineAfterMove), not before it,
+   and it fades back once the focus has moved on. */
+@property --row-line {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 1;
+}
+:root {
+  --row-line-on: 0.15s linear 0.06s;
+  --row-line-off: 0.16s linear 0.14s;
+  --row-line-t: var(--row-line-on);
+}
+
 /* List rows: the line on the row's edge, the area just inside it. */
 .fx-in {
   --fx-gap: 0rem;

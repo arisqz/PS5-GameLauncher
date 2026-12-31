@@ -417,7 +417,7 @@ html[data-appearance="ps2"] .qm.has-art .qm-hints {
   border-radius: 1.2rem;
   text-align: left;
   /* (Only the colour: the line between rows is a background too, and would slide or grow into place.) */
-  transition: background-color 0.18s, box-shadow 0.18s;
+  transition: background-color 0.18s, box-shadow 0.18s, --row-line var(--row-line-t);
 }
 
 /* Focused: only the ring, no fill. */
@@ -717,7 +717,8 @@ html[data-appearance="ps2"] .qm.has-art .qm-hints {
 }
 
 .qm-panel:not(.gamebase) .qp-row.t-seek:not(.t-section) + .qp-row:not(.t-section) {
-  background-size: 0 0;
+  --row-line: 0;
+  --row-line-t: var(--row-line-off);
 }
 
 /* Its buttons: volume, previous, play / pause, next and more, 72 px, the
@@ -1258,14 +1259,15 @@ html.font-sst .qm-panel:not(.gamebase) .qp-section {
 
 /* The line between two rows, from the names to the values' edge. */
 .qm-panel:not(.gamebase) .qp-row:not(.t-section) + .qp-row:not(.t-section) {
-  background: linear-gradient(rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.06)) no-repeat 9.7rem 0 / calc(100% - 11.8rem) 0.1rem;
+  background: linear-gradient(rgba(255, 255, 255, calc(0.06 * var(--row-line))) 0 100%) no-repeat 9.7rem 0 / calc(100% - 11.8rem) 0.1rem;
 }
 
 .qm-panel:not(.gamebase) .qp-row.focused + .qp-row,
 .qm-panel:not(.gamebase) .qp-row.focused,
 .qm-panel:not(.gamebase) .qp-row.adjusting + .qp-row,
 .qm-panel:not(.gamebase) .qp-row.adjusting {
-  background-size: 0 0;
+  --row-line: 0;
+  --row-line-t: var(--row-line-off);
 }
 
 /* Button rows use their individual controls for feedback, not a row-wide sweep. */
@@ -2045,14 +2047,15 @@ html.font-sst .gamebase .qp-section {
 
 /* Row dividers in Game Base tabs (Party, Messages, etc.), matching the other panels. */
 .gamebase .qp-row:not(.t-section):not(.t-buttons):not(.t-friend):not(.t-dc) + .qp-row:not(.t-section):not(.t-buttons):not(.t-friend):not(.t-dc) {
-  background: linear-gradient(rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.06)) no-repeat 9.7rem 0 / calc(100% - 11.8rem) 0.1rem;
+  background: linear-gradient(rgba(255, 255, 255, calc(0.06 * var(--row-line))) 0 100%) no-repeat 9.7rem 0 / calc(100% - 11.8rem) 0.1rem;
 }
 
 .gamebase .qp-row.focused + .qp-row,
 .gamebase .qp-row.focused,
 .gamebase .qp-row.adjusting + .qp-row,
 .gamebase .qp-row.adjusting {
-  background-size: 0 0;
+  --row-line: 0;
+  --row-line-t: var(--row-line-off);
 }
 
 /* "Search Friends" pill and the round button beside it: padded so their outer

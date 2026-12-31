@@ -226,7 +226,7 @@
   border-radius: 0.6rem;
   text-align: left;
   /* (Only the colour: the line between rows is a background too, and would slide or grow into place.) */
-  transition: background-color 0.18s, box-shadow 0.18s;
+  transition: background-color 0.18s, box-shadow 0.18s, --row-line var(--row-line-t);
 }
 
 .sri-icon {
@@ -415,7 +415,7 @@
   text-align: left;
   border-radius: 1rem;
   /* (Only the colour: the line between rows is a background too, and would slide or grow into place.) */
-  transition: background-color 0.18s, box-shadow 0.18s;
+  transition: background-color 0.18s, box-shadow 0.18s, --row-line var(--row-line-t);
 }
 
 .set-item.disabled {
@@ -563,30 +563,26 @@ body.reduce-motion .si-desc {
    stay free for the focus ring and its area light. */
 .set-root-item {
   --fx-r: 0.6rem;
-  background: linear-gradient(rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.12)) no-repeat 9.6rem 100% / calc(100% - 11.6rem) 1px;
+  background: linear-gradient(rgba(255, 255, 255, calc(0.12 * var(--row-line))) 0 100%) no-repeat 9.6rem 100% / calc(100% - 11.6rem) 1px;
 }
 
 .set-root-item:last-child,
-.set-root-item:has(+ .set-root-item.focused) {
-  background-size: 0 0;
-}
-
+.set-root-item:has(+ .set-root-item.focused),
 /* The focused row has no fill, only the ring (and its line goes), as on the PS5. */
 .set-root-item.focused {
-  background: none;
+  --row-line: 0;
+  --row-line-t: var(--row-line-off);
 }
 
 .set-item {
   --fx-r: 1rem;
-  background: linear-gradient(rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.06)) no-repeat 2.6rem 100% / calc(100% - 5.2rem) 1px;
+  background: linear-gradient(rgba(255, 255, 255, calc(0.06 * var(--row-line))) 0 100%) no-repeat 2.6rem 100% / calc(100% - 5.2rem) 1px;
 }
 
-.set-item:has(+ .set-item.focused) {
-  background-size: 0 0;
-}
-
+.set-item:has(+ .set-item.focused),
 .set-item.focused {
-  background: none;
+  --row-line: 0;
+  --row-line-t: var(--row-line-off);
 }
 
 .set-nav-item {

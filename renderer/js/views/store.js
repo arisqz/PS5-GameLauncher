@@ -38,6 +38,7 @@ import { startInstall, startXboxProductInstall } from '../ui/downloads.js';
 import { t, language } from '../i18n.js';
 import { withPrefs, allowedItems, prefsKey } from '../steamPrefs.js';
 import { storePrefs, refreshStorePrefs } from '../steamStorePrefs.js';
+import { tabHtml, markTabs } from '../ui/tabs.js';
 
 /* ------------------------------------------------------------------ */
 /* Data                                                                */
@@ -708,7 +709,7 @@ export class StoreView {
     this.tabEls = TABS.map((tab, i) =>
       h('button', {
         class: 'lib-tab fx',
-        html: `<span class="lib-tab-name">${escapeHtml(t(tab.label))}</span><span class="lib-tab-name sel" aria-hidden="true">${escapeHtml(t(tab.label))}</span>`,
+        html: tabHtml(t(tab.label)),
         onclick: () => {
           this.setZone('tabs', true);
           this.tabNav.set(i, { silent: true });
@@ -836,7 +837,7 @@ export class StoreView {
     if (this.page) this.page.blur();
     this.tab = key;
     if (sound) sfx[sound]();
-    this.tabEls.forEach((el, i) => el.classList.toggle('active', TABS[i].key === key));
+    markTabs(this.tabEls, (i) => TABS[i].key === key);
     const page = this.makePage(key);
     this.body.replaceChildren(page.el);
     if (page.el.classList.contains('st-enter')) {
