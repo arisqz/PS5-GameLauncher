@@ -44,6 +44,9 @@ export function rowHtml(d) {
     }
     case 'action':
       return `${label}${d.value !== undefined ? `<span class="si-value dim ${d.valueClass || ''}"><bdi>${escapeHtml(t(d.value))}</bdi></span>` : ''}${d.chev === false ? '' : `<span class="si-chev">${icon('chevronRight')}</span>`}`;
+    // PS5 Linked Services row: coloured brand badge + platform name + status.
+    case 'service':
+      return `<span class="lp-row-left">${d.badgeHtml || ''}<span class="lp-name">${escapeHtml(t(d.label))}</span></span>${d.value !== undefined ? `<span class="si-value ${d.valueClass || 'dim'}"><bdi>${escapeHtml(t(d.value))}</bdi></span>` : ''}<span class="si-chev">${icon('chevronRight')}</span>`;
     case 'info':
       return `${label}<span class="si-value dim">${escapeHtml(t(d.value ?? ''))}</span>`;
     // A card that opens a page of its own (an emulator): a badge, a name over a line, a status.
@@ -66,12 +69,14 @@ export async function activateRow(d, el, rerender) {
   if (d.disabled) return;
   const s = state.settings;
   switch (d.type) {
-    case 'toggle':
-      sfx.toggle(!(d.get ? d.get() : s[d.key]));
-      if (d.set) await d.set(!d.get());
-      else await setSetting(d.key, !s[d.key]);
+    case 'toggle': {
+      const next = !(d.get ? d.get() : s[d.key]);
+      sfx.toggle(next);
+      if (d.set) await d.set(next);
+      else await setSetting(d.key, next);
       rerender();
       break;
+    }
     case 'choice': {
       sfx.select();
       // get/set: a value that isn't a setting of its own (one encoder's settings, say).
@@ -130,6 +135,7 @@ export async function activateRow(d, el, rerender) {
       break;
     }
     case 'action':
+    case 'service':
     case 'card':
     case 'drive':
     case 'step':

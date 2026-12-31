@@ -85,7 +85,7 @@ export function openCaptureBar({ capture, navigate, onClosed }) {
     let msg = '';
     if (st.status === 'starting') msg = t('Starting OBS…');
     else if (st.status !== 'ready') msg = t(st.error || 'Recording is not available.');
-    else if (!st.replay) msg = t('Getting the replay buffer ready…');
+    else if (!st.replay && !st.scene) msg = t('Getting the replay buffer ready…');
     else if (!st.hooked) msg = t('OBS can’t see the game yet. Some games block capture tools.');
     status.textContent = msg;
     status.classList.toggle('show', !!msg);

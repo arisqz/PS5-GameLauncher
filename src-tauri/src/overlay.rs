@@ -36,6 +36,7 @@ pub struct OverlayState {
     leaving: AtomicBool,
     /// The page shows the game's picture (overlay:cover answered).
     covered: AtomicBool,
+    cover_ready: tokio::sync::Notify,
     /// This menu is over a game in exclusive fullscreen, which no window can
     /// be drawn over: the game's picture is under the menu (it minimizes once
     /// the menu has the focus), and it goes back onto its monitor after.
@@ -52,7 +53,7 @@ pub struct OverlayState {
     /// That game's last good picture (its window, the data URL): a menu opened
     /// while it's on its way back, and Continue while it's minimized (neither
     /// can capture it then), show this one.
-    picture: Mutex<Option<(i64, String)>>,
+    picture: Mutex<Option<(i64, u32, String)>>,
 }
 
 fn state(app: &AppHandle) -> &OverlayState {
@@ -203,6 +204,26 @@ fn awake(app: &AppHandle, on: bool) {
     }
 }
 
+/// Resume WebView2 and restore process priority on the physical Guide edge.
+/// Keep both HWNDs hidden and the main page occluded until tap/hold commits.
+pub fn prepare_guide(app: &AppHandle) {
+    let asleep = games::asleep(app);
+    games::set_sleep(app, false);
+    games::update_sleep(app); // restore idle sleep even if the gesture is abandoned
+    if visible(app) || toast_shown(app) { return; }
+    awake(app, true);
+    let gen = state(app).sleep_gen.load(Ordering::SeqCst);
+    crate::debug::note("guideWake", serde_json::json!({ "asleep": asleep }));
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(1400)).await;
+        if state(&app).sleep_gen.load(Ordering::SeqCst) == gen && !visible(&app) && !toast_shown(&app) {
+            send_to(&app, LABEL, "overlay:prepare", false);
+            awake(&app, false);
+        }
+    });
+}
+
 /// The monitor of the current foreground window (the game), else the primary.
 async fn target_rect(app: &AppHandle) -> ((i32, i32, i32, i32), Option<i64>) {
     let fg = launcher(app).system.foreground().await;
@@ -266,26 +287,30 @@ fn hold_for_toasts(app: &AppHandle) {
     });
 }
 
-/// Show the quick menu (or the capture menu) over the game, on the game's monitor.
-pub async fn show(app: &AppHandle, info: Value) {
-    let Some(win) = window(app).await else { return };
-    let l = launcher(app);
+fn fills_monitor(hwnd: isize, monitor: (i32,i32,i32,i32)) -> bool {
+    if !winapi::is_visible(hwnd) || winapi::is_iconic(hwnd) { return false; }
+    let (mx,my,mw,mh) = monitor;
+    winapi::window_rect(hwnd).is_some_and(|(x,y,w,h)| x <= mx+2 && y <= my+2 && x+w >= mx+mw-2 && y+h >= my+mh-2)
+}
+
+/// Reserve the overlay and wake both renderers before either menu or Home.
+async fn begin(app: &AppHandle, win: &WebviewWindow, mode: &str) -> Option<u64> {
     let o = state(app);
     if o.visible.swap(true, Ordering::SeqCst) {
-        return;
+        return None;
     }
     // A close, a game exit or navigation can arrive during any helper call.
     // An older show must never bring a hidden window back or reclaim focus.
     let token = o.focus_gen.fetch_add(1, Ordering::SeqCst) + 1;
     let current = || visible(app) && o.focus_gen.load(Ordering::SeqCst) == token;
-    *o.mode.lock().unwrap() = info["mode"].as_str().filter(|m| !m.is_empty()).unwrap_or("menu").to_string();
+    *o.mode.lock().unwrap() = mode.to_string();
     games::set_sleep(app, false);
     awake(app, true);
     o.hide_gen.fetch_add(1, Ordering::SeqCst);
     o.toast_gen.fetch_add(1, Ordering::SeqCst);
     o.toast_shown.store(false, Ordering::SeqCst);
     let _ = win.set_ignore_cursor_events(false);
-    o.leaving.store(false, Ordering::SeqCst);
+    o.leaving.store(mode == "home", Ordering::SeqCst);
     o.covered.store(false, Ordering::SeqCst);
     // Block game input before capture, renderer dispatch or presentation.
     if let Err(e) = crate::controller::sync_mute(app).await {
@@ -293,11 +318,19 @@ pub async fn show(app: &AppHandle, info: Value) {
             hide_now(app, false).await;
             crate::controller::report_input_error(app, &e);
         }
-        return;
+        return None;
     }
-    if !current() {
-        return;
-    }
+    current().then_some(token)
+}
+
+/// Show the quick menu (or the capture menu) over the game, on the game's monitor.
+pub async fn show(app: &AppHandle, info: Value) {
+    let Some(win) = window(app).await else { return };
+    let l = launcher(app);
+    let o = state(app);
+    let mode = info["mode"].as_str().filter(|m| !m.is_empty()).unwrap_or("menu");
+    let Some(token) = begin(app, &win, mode).await else { return };
+    let current = || visible(app) && o.focus_gen.load(Ordering::SeqCst) == token;
     let (mut rect, mut prev) = target_rect(app).await;
     if !current() {
         return;
@@ -323,20 +356,27 @@ pub async fn show(app: &AppHandle, info: Value) {
     let game = prev.filter(|h| *h as isize != hwnd && *h as isize != games::main_hwnd(app));
     // Also covers games launched outside the UI or with a late window handoff.
     if let Some(h) = game {
-        if crate::monitor::follow_window(app, h as isize).await {
-            info["running"] = l.monitor.list();
-        }
+        crate::monitor::follow_window(app, h as isize).await;
+        l.monitor.activate(app, winapi::window_pid(h as isize));
+        info["running"] = l.monitor.list();
         if !current() {
             return;
         }
     }
+    let tracked = l.monitor.current().filter(|(_,r)| game.is_some_and(|g| winapi::window_pid(g as isize) == r.pid));
+    if let Some((id,_)) = &tracked { info["gameId"] = Value::String(id.clone()); }
     let fullscreen_now = game.is_some() && winapi::exclusive_fullscreen();
     let on_its_way = game.is_some() && returning.is_some_and(|(g, _)| Some(g) == game);
     let exclusive = fullscreen_now || on_its_way;
     o.exclusive.store(exclusive, Ordering::SeqCst);
     o.backdrop_up.store(false, Ordering::SeqCst);
     *o.backdrop.lock().unwrap() = None;
-    if let Some(g) = game.filter(|_| exclusive) {
+    // Some flip-model games cover a monitor but do not report exclusive
+    // mode. Keep a window-only snapshot before changing focus. Do not force
+    // these games to minimize, change their size or move to another output.
+    let borderless = !exclusive && tracked.is_some() && game.is_some_and(|g| fills_monitor(g as isize, rect));
+    let mut watch_live = false;
+    if let Some(g) = game.filter(|_| exclusive || borderless) {
         // On its way back it may still be minimized or on its windowed place:
         // its own monitor is the one it had.
         match returning.filter(|_| on_its_way) {
@@ -347,36 +387,42 @@ pub async fn show(app: &AppHandle, info: Value) {
                 }
             }
         }
-        *o.fullscreen.lock().unwrap() = Some((g, rect));
+        if exclusive { *o.fullscreen.lock().unwrap() = Some((g, rect)); }
         // Not fullscreen yet (or minimized): its window has no good picture
         // now, so the last one stands in.
-        let fresh = if fullscreen_now && !winapi::is_iconic(g as isize) {
+        let shot = if (fullscreen_now || borderless) && !winapi::is_iconic(g as isize) {
             l.system
                 .request("captureWindow", serde_json::json!({ "hwnd": g, "width": rect.2.clamp(640, 3840) }), 900)
                 .await
                 .ok()
-                .and_then(|v| v["data"].as_str().map(|d| format!("data:image/jpeg;base64,{d}")))
         } else {
             None
         };
         if !current() {
             return;
         }
+        let blank = shot.as_ref().is_some_and(|v| v["blank"] == true);
+        let fresh = shot.as_ref().and_then(|v| v["data"].as_str().map(|d| format!("data:image/jpeg;base64,{d}")));
+        let owner = winapi::window_pid(g as isize);
         if let Some(f) = &fresh {
-            *o.picture.lock().unwrap() = Some((g, f.clone()));
+            *o.picture.lock().unwrap() = Some((g, owner, f.clone()));
         }
-        let frame = fresh.or_else(|| o.picture.lock().unwrap().as_ref().filter(|(h, _)| *h == g).map(|(_, p)| p.clone()));
-        // (Without a picture: black rather than the desktop.)
-        info["backdrop"] = frame.clone().map_or(Value::Bool(true), Value::String);
+        let frame = fresh.or_else(|| o.picture.lock().unwrap().as_ref().filter(|(h, pid, _)| *h == g && *pid == owner && owner != 0).map(|(_, _, p)| p.clone()));
+        watch_live = borderless && !blank;
+        if !watch_live {
+            info["backdrop"] = frame.clone().map_or(Value::Bool(true), Value::String);
+        }
+        crate::debug::note("overlay", serde_json::json!({ "exclusive": exclusive, "borderless":borderless,
+            "blank":blank, "picture":frame.is_some(), "live":watch_live }));
         *o.backdrop.lock().unwrap() = frame;
-        crate::debug::note("overlay", serde_json::json!({ "exclusive": true, "picture": o.backdrop.lock().unwrap().is_some() }));
     }
     if crate::tv::OPEN.load(std::sync::atomic::Ordering::Acquire) {
         if !info.is_object() { info = serde_json::json!({}); }
         info["youtube"] = Value::Bool(true);
     }
+    let wait_frame = !info["backdrop"].is_null();
     send_to(app, LABEL, "overlay:open", info);
-    if exclusive {
+    if wait_frame {
         // Shown once the page has the picture up (0.3 s at most).
         for _ in 0..30 {
             if o.backdrop_up.load(Ordering::SeqCst) {
@@ -419,11 +465,18 @@ pub async fn show(app: &AppHandle, info: Value) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
+        let mut first = true;
         loop {
-            tokio::time::sleep(Duration::from_millis(400)).await;
+            tokio::time::sleep(Duration::from_millis(if first && watch_live { 80 } else { 400 })).await;
+            first = false;
             let l = launcher(&app);
             if !visible(&app) || state(&app).focus_gen.load(Ordering::SeqCst) != token {
                 return;
+            }
+            if watch_live && !leaving(&app) && game.is_some_and(|g| !fills_monitor(g as isize, rect)) {
+                watch_live = false;
+                let image = backdrop(&app).map_or(Value::Bool(true), Value::String);
+                send_to(&app, LABEL, "overlay:fallback", serde_json::json!({"backdrop":image, "gameId":tracked.as_ref().map(|t| &t.0)}));
             }
             let fg = l.system.foreground().await;
             if visible(&app) && state(&app).focus_gen.load(Ordering::SeqCst) == token && fg.is_some_and(|f| f["hwnd"].as_i64() != Some(hwnd as i64)) {
@@ -473,7 +526,7 @@ pub fn game_window(app: &AppHandle) -> Option<i64> {
 /// (launcher:drawn), or after `ms` at most. Until then the page's own close
 /// doesn't hide it: the game must never be in front in between (it would
 /// take the ✕ that chose Home, and the virtual controller would unmute).
-pub fn leave(app: &AppHandle, ms: u64) {
+fn leave(app: &AppHandle, ms: u64) {
     let o = state(app);
     o.leaving.store(true, Ordering::SeqCst);
     release_focus(app);
@@ -487,25 +540,29 @@ pub fn leave(app: &AppHandle, ms: u64) {
     });
 }
 
+fn same_handoff(app: &AppHandle, gen: Option<u64>) -> bool {
+    leaving(app) && gen == Some(state(app).hide_gen.load(Ordering::SeqCst))
+}
+
 /// The launcher has drawn Home behind us. With the game's picture up, this
 /// window plays the wave itself (a hole out of the Home button, Home behind
 /// it) and goes when it's done (overlay:left): it's on screen throughout, so
 /// nothing of the launcher's can show before its time. Without one it goes
 /// at once (the launcher plays the wave then).
-pub async fn left(app: &AppHandle) {
-    if !leaving(app) {
+pub async fn left(app: &AppHandle, gen: Option<u64>) {
+    if !same_handoff(app, gen) {
         return;
     }
     if state(app).covered.load(Ordering::SeqCst) {
-        send_to(app, LABEL, "overlay:reveal", Value::Null);
+        send_to(app, LABEL, "overlay:reveal", Value::from(gen));
     } else {
         hide_now(app, false).await;
     }
 }
 
 /// The page's wave is over.
-pub async fn done(app: &AppHandle) {
-    if leaving(app) {
+pub async fn done(app: &AppHandle, gen: Option<u64>) {
+    if same_handoff(app, gen) {
         hide_now(app, false).await;
     }
 }
@@ -514,21 +571,26 @@ pub async fn done(app: &AppHandle) {
 /// under its closing menu, so what shows through it is the game (frozen, as
 /// it is) and never the launcher. `from`: where the Home button is (the
 /// wave's start). Waits (0.3 s at most) for the page to say it's up.
-pub async fn cover(app: &AppHandle, frame: &str, from: &Value) -> bool {
+async fn cover(app: &AppHandle, frame: &str, from: &Value, gen: u64, direct: Option<&GuideReturn>) {
     let o = state(app);
     o.covered.store(false, Ordering::SeqCst);
-    send_to(app, LABEL, "overlay:cover", serde_json::json!({ "frame": frame, "from": from }));
-    for _ in 0..30 {
-        if o.covered.load(Ordering::SeqCst) {
-            return true;
+    send_to(app, LABEL, "overlay:cover", serde_json::json!({
+        "frame": frame, "from": from, "handoff": gen,
+        "direct": direct.is_some(), "token": direct.and_then(|g| g.prepared)
+    }));
+    // Continue on the first presented frame, without a polling interval.
+    let _ = tokio::time::timeout(Duration::from_millis(300), async {
+        while same_handoff(app, Some(gen)) && !o.covered.load(Ordering::SeqCst) {
+            o.cover_ready.notified().await;
         }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    false
+    }).await;
 }
 
-pub fn set_covered(app: &AppHandle) {
-    state(app).covered.store(true, Ordering::SeqCst);
+pub fn set_covered(app: &AppHandle, gen: Option<u64>) {
+    if same_handoff(app, gen) {
+        state(app).covered.store(true, Ordering::SeqCst);
+        state(app).cover_ready.notify_one();
+    }
 }
 
 /// The page has the exclusive-fullscreen game's picture up (overlay:backdrop).
@@ -548,8 +610,114 @@ pub fn backdrop(app: &AppHandle) -> Option<String> {
 /// The last good picture of `pid`'s exclusive-fullscreen window, taken as a
 /// menu opened over it: Continue's wave shows it while the game is minimized.
 pub fn picture_of(app: &AppHandle, pid: u32) -> Option<String> {
-    let (h, _) = fullscreen_window_of(app, pid)?;
-    state(app).picture.lock().unwrap().as_ref().filter(|(g, _)| *g as isize == h).map(|(_, p)| p.clone())
+    state(app).picture.lock().unwrap().as_ref()
+        .filter(|(g, owner, _)| *owner == pid && winapi::window_pid(*g as isize) == pid).map(|(_, _, p)| p.clone())
+}
+
+struct GuideReturn {
+    hwnd: isize,
+    pid: u32,
+    prepared: Option<i64>,
+}
+
+/// A Guide hold uses the menu's cover and reveal without opening the menu,
+/// forwarding input to it or taking focus away from the game prematurely.
+pub async fn home_from_game(app: &AppHandle, hwnd: isize, pid: u32, id: String, shot: Option<(String, Option<i64>)>) {
+    let current = || winapi::foreground_hwnd() == hwnd && winapi::window_pid(hwnd) == pid
+        && launcher(app).monitor.get(&id).is_some_and(|r| r.pid == pid);
+    if !current() { return; }
+    let Some(win) = window(app).await else {
+        // A missing overlay window should not strand a player in the game.
+        if current() {
+            games::set_sleep(app, false);
+            games::show_launcher(app, Some(serde_json::json!({"view":"home", "gameId":id, "fromOverlay":true, "covered":true}))).await;
+        }
+        return;
+    };
+    if begin(app, &win, "home").await.is_none() { return; }
+    if !current() {
+        hide_now(app, false).await;
+        return;
+    }
+    let o = state(app);
+    *o.prev_foreground.lock().unwrap() = Some(hwnd as i64);
+    let rect = winapi::window_monitor_rect(hwnd).unwrap_or_else(|| winapi::monitor_rect(0, 0, 1, 1));
+    if winapi::exclusive_fullscreen() {
+        *o.fullscreen.lock().unwrap() = Some((hwnd as i64, rect));
+    }
+    let (frame, prepared) = match shot {
+        Some((picture, token)) => {
+            // A staged frame is already in WebView2. Keep the original for
+            // Continue without copying the JPEG across IPC a second time.
+            let send = token.is_none().then(|| picture.clone());
+            *o.picture.lock().unwrap() = Some((hwnd as i64, pid, picture));
+            (send, token)
+        }
+        None => (picture_of(app, pid), None),
+    };
+    winapi::show_topmost_at(games::hwnd_of(&win), rect);
+    leave(app, 1800);
+    let nav = serde_json::json!({"view":"home", "gameId":id, "fromGuide":true});
+    handoff(app, nav, frame, Some(GuideReturn { hwnd, pid, prepared })).await;
+}
+
+pub async fn navigate(app: &AppHandle, nav: Value) {
+    if !visible(app) || leaving(app) { return; }
+    let gen = state(app).hide_gen.load(Ordering::SeqCst);
+    leave(app, 1800);
+    let frame = games::menu_frame(app, game_window(app)).await.or_else(|| backdrop(app));
+    if gen == state(app).hide_gen.load(Ordering::SeqCst) && leaving(app) {
+        handoff(app, nav, frame, None).await;
+    }
+}
+
+async fn handoff(app: &AppHandle, mut nav: Value, frame: Option<String>, direct: Option<GuideReturn>) {
+    let gen = state(app).hide_gen.load(Ordering::SeqCst);
+    let from_guide = direct.is_some();
+    // Choose the animation owner once. Even a late cover acknowledgment
+    // must not launch two ripples. Without an acknowledgment, Home fades in.
+    if frame.is_some() || nav["view"] == "home" {
+        cover(app, frame.as_deref().unwrap_or_default(), &nav["from"], gen, direct.as_ref()).await;
+        nav["covered"] = Value::Bool(true);
+    }
+    if !same_handoff(app, Some(gen)) { return; }
+    // Presenting the overlay can briefly leave focus with the Windows
+    // desktop as an exclusive game minimizes. Only a different application
+    // should cancel a hold already committed on the game's own window.
+    if direct.is_some_and(|g| {
+        let fg = winapi::foreground_hwnd();
+        winapi::window_pid(g.hwnd) != g.pid
+            || (fg != 0 && fg != g.hwnd && fg != hwnd(app) && fg != games::main_hwnd(app)
+                && winapi::window_pid(fg) != g.pid && !winapi::is_desktop_window(fg))
+    }) {
+        hide_now(app, false).await;
+        return;
+    }
+    nav["fromOverlay"] = Value::Bool(true);
+    nav["handoff"] = Value::from(gen);
+    games::show_launcher(app, Some(nav)).await;
+    if from_guide {
+        // An opaque fullscreen cover can throttle both of Home's animation
+        // frames in WebView2. Once Home is restored and in front, let the
+        // fade uncover it even if launcher:drawn is still waiting for a frame.
+        // The renderer ignores a duplicate reveal for the same handoff.
+        let home = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            if same_handoff(&home, Some(gen)) && games::launcher_in_front(&home)
+                && state(&home).covered.load(Ordering::SeqCst) {
+                send_to(&home, LABEL, "overlay:reveal", Value::from(gen));
+            }
+        });
+        // The shell can take focus from Home partway through the fade.
+        // Observe only this handoff, never ordinary Quick Menu or Alt+Tab.
+        let until = tokio::time::Instant::now() + Duration::from_millis(330);
+        let mut watch = winapi::GuideFocus::default();
+        while tokio::time::Instant::now() < until && same_handoff(app, Some(gen))
+            && winapi::watch_guide_focus(&mut watch) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
 }
 
 /// The window of `pid` last seen in exclusive fullscreen, and its monitor:

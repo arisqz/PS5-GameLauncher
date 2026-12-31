@@ -9,6 +9,7 @@
 //! game runs, OBS keeps a replay buffer (the last N seconds), so "Save Recent
 //! Gameplay" never has to pause or interrupt the game.
 
+use crate::util::NoWindow;
 use crate::util::{now_ms, send, truthy};
 use crate::{encoders, launcher, setting};
 use base64::Engine;
@@ -1508,7 +1509,7 @@ pub async fn shutdown(app: &AppHandle) {
             if force {
                 c.arg("/F");
             }
-            let _ = c.creation_flags(0x0800_0000).output();
+            let _ = c.no_window().output();
         };
         let _ = tauri::async_runtime::spawn_blocking(move || taskkill(false)).await;
         for _ in 0..12 {

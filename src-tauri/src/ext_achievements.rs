@@ -41,7 +41,10 @@ use tauri::AppHandle;
 const FRESH: i64 = 60 * 1000;
 const LOCAL_POLL: u64 = 2000;
 const EPIC_POLL: i64 = 30 * 1000;
-const EOS_API: &str = "https://api.epicgames.dev/epic/achievements/v1/public";
+const EPIC_GQL: &str = "https://launcher.store.epicgames.com/graphql";
+const EPIC_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) EpicGamesLauncher";
+const EPIC_DEF_QUERY: &str = "query Achievement($sandboxId: String!, $locale: String!) { Achievement { productAchievementsRecordBySandbox(sandboxId: $sandboxId, locale: $locale) { productId sandboxId totalAchievements totalProductXP achievements { achievement { name hidden unlockedDisplayName lockedDisplayName unlockedDescription lockedDescription unlockedIconLink lockedIconLink XP tier { name } rarity { percent } } } } } }";
+const EPIC_PROG_QUERY: &str = "query PlayerAchievement($epicAccountId: String!, $sandboxId: String!) { PlayerAchievement { playerAchievementGameRecordsBySandbox(epicAccountId: $epicAccountId, sandboxId: $sandboxId) { records { totalXP totalUnlocked playerAchievements { playerAchievement { unlocked progress unlockDate achievementName } } } } } }";
 
 struct Watch {
     stop: Arc<AtomicBool>,
@@ -359,54 +362,31 @@ fn epic_sandbox_id(data_dir: &Path, game: &Value) -> Option<String> {
     None
 }
 
-async fn read_epic_eos(app: &AppHandle, game: &Value, lang: &str) -> Option<Value> {
-    let data_dir = launcher(app).dirs.data.clone();
-    let game_clone = game.clone();
-    let (creds, sandbox) = tauri::async_runtime::spawn_blocking(move || (read_legendary_creds(&data_dir), epic_sandbox_id(&data_dir, &game_clone)))
-        .await
-        .ok()?;
-    let creds = creds?;
-    let sandbox = sandbox?;
-    let locale = if lang.is_empty() { "en" } else { lang };
-    let client = crate::metadata::client();
-
-    let def_url = format!("{EOS_API}/products/{sandbox}/achievements");
-    let def_res = client
-        .get(&def_url)
-        .query(&[("locale", locale)])
-        .bearer_auth(&creds.access_token)
-        .timeout(Duration::from_secs(10))
-        .send()
-        .await
-        .ok()?;
-    if !def_res.status().is_success() {
-        return None;
-    }
-    let def_json: Value = def_res.json().await.ok()?;
-    let defs: Vec<Value> = def_json["achievements"]
-        .as_array()
-        .or_else(|| def_json.as_array())
-        .cloned()
-        .unwrap_or_default();
+fn parse_epic_graphql(game_id: &str, def_json: &Value, prog_json: Option<&Value>) -> Option<Value> {
+    let defs: &[Value] = def_json["data"]["Achievement"]["productAchievementsRecordBySandbox"]["achievements"]
+        .as_array()?;
     if defs.is_empty() {
         return None;
     }
 
-    let prog_url = format!("{EOS_API}/accounts/{}/products/{sandbox}/achievements", creds.account_id);
     let mut unlocked_map: HashMap<String, (bool, i64)> = HashMap::new();
     let mut known = false;
-    if let Ok(res) = client
-        .get(&prog_url)
-        .bearer_auth(&creds.access_token)
-        .timeout(Duration::from_secs(10))
-        .send()
-        .await
-    {
-        if res.status().is_success() {
-            if let Ok(pj) = res.json::<Value>().await {
-                known = true;
-                let items = pj["achievements"].as_array().or_else(|| pj.as_array()).cloned().unwrap_or_default();
-                for item in items {
+    if let Some(pj) = prog_json {
+        if pj.get("errors").and_then(Value::as_array).is_none_or(|e| e.is_empty())
+            && pj["data"]["PlayerAchievement"].is_object()
+        {
+            known = true;
+            for rec in pj["data"]["PlayerAchievement"]["playerAchievementGameRecordsBySandbox"]["records"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                for entry in rec["playerAchievements"].as_array().into_iter().flatten() {
+                    let item = if entry.get("playerAchievement").is_some_and(Value::is_object) {
+                        &entry["playerAchievement"]
+                    } else {
+                        entry
+                    };
                     let name = item["achievementName"]
                         .as_str()
                         .or_else(|| item["name"].as_str())
@@ -415,7 +395,9 @@ async fn read_epic_eos(app: &AppHandle, game: &Value, lang: &str) -> Option<Valu
                         continue;
                     }
                     let progress = item["progress"].as_f64().unwrap_or(0.0);
-                    let unlocked = item["unlocked"].as_bool().unwrap_or(false) || progress >= 1.0 || item["unlockDate"].as_str().is_some_and(|s| !s.is_empty());
+                    let unlocked = item["unlocked"].as_bool().unwrap_or(false)
+                        || progress >= 1.0
+                        || item["unlockDate"].as_str().is_some_and(|s| !s.is_empty());
                     let time_ms = item["unlockDate"].as_str().and_then(parse_iso_ms).unwrap_or(0);
                     unlocked_map.insert(name.to_string(), (unlocked, time_ms));
                 }
@@ -428,7 +410,7 @@ async fn read_epic_eos(app: &AppHandle, game: &Value, lang: &str) -> Option<Valu
         let a = if entry.get("achievement").is_some_and(Value::is_object) {
             &entry["achievement"]
         } else {
-            &entry
+            entry
         };
         let id = a["name"].as_str().unwrap_or("");
         if id.is_empty() {
@@ -452,20 +434,25 @@ async fn read_epic_eos(app: &AppHandle, game: &Value, lang: &str) -> Option<Valu
         let icon_gray = a["lockedIconLink"].as_str().filter(|s| !s.is_empty()).or(icon);
         let hidden = a["hidden"].as_bool().unwrap_or(false);
         let xp = a["XP"].as_u64().or_else(|| a["xp"].as_u64()).unwrap_or(0);
-        let is_plat = a["isPlatinum"].as_bool().unwrap_or(false) || a["tier"].as_str().is_some_and(|t| t.eq_ignore_ascii_case("platinum"));
+        let tier_name = a["tier"]["name"]
+            .as_str()
+            .or_else(|| a["tier"].as_str())
+            .unwrap_or("");
         let rarity = a["rarity"]["percent"].as_f64().filter(|v| v.is_finite());
-        let grade = if is_plat {
-            Some("platinum")
-        } else if rarity.is_none() && xp > 0 {
-            Some(if xp >= 100 {
+        let grade = match tier_name.to_ascii_lowercase().as_str() {
+            "platinum" => Some("platinum"),
+            "gold" => Some("gold"),
+            "silver" => Some("silver"),
+            "bronze" => Some("bronze"),
+            _ if a["isPlatinum"].as_bool().unwrap_or(false) => Some("platinum"),
+            _ if rarity.is_none() && xp > 0 => Some(if xp >= 100 {
                 "gold"
             } else if xp >= 50 {
                 "silver"
             } else {
                 "bronze"
-            })
-        } else {
-            None
+            }),
+            _ => None,
         };
         let mut obj = json!({
             "id": id,
@@ -490,7 +477,7 @@ async fn read_epic_eos(app: &AppHandle, game: &Value, lang: &str) -> Option<Valu
     let total = list.len();
     let unlocked = list.iter().filter(|a| truthy(&a["achieved"])).count();
     Some(json!({
-        "appId": format!("game:{}", game["id"].as_str().unwrap_or("")),
+        "appId": format!("game:{game_id}"),
         "total": total,
         "unlocked": unlocked,
         "percent": unlocked * 100 / total,
@@ -500,6 +487,54 @@ async fn read_epic_eos(app: &AppHandle, game: &Value, lang: &str) -> Option<Valu
         "updated": now_ms(),
         "error": Value::Null,
     }))
+}
+
+async fn read_epic_eos(app: &AppHandle, game: &Value, lang: &str) -> Option<Value> {
+    let data_dir = launcher(app).dirs.data.clone();
+    let game_clone = game.clone();
+    let (creds, sandbox) = tauri::async_runtime::spawn_blocking(move || (read_legendary_creds(&data_dir), epic_sandbox_id(&data_dir, &game_clone)))
+        .await
+        .ok()?;
+    let creds = creds?;
+    let sandbox = sandbox?;
+    let locale = if lang.is_empty() { "en" } else { lang };
+    let client = crate::metadata::client();
+
+    let def_body = json!({
+        "query": EPIC_DEF_QUERY,
+        "variables": { "sandboxId": sandbox, "locale": locale },
+    });
+    let prog_body = json!({
+        "query": EPIC_PROG_QUERY,
+        "variables": { "epicAccountId": creds.account_id, "sandboxId": sandbox },
+    });
+
+    let def_fut = client
+        .post(EPIC_GQL)
+        .header("User-Agent", EPIC_UA)
+        .json(&def_body)
+        .timeout(Duration::from_secs(10))
+        .send();
+    let prog_fut = client
+        .post(EPIC_GQL)
+        .header("User-Agent", EPIC_UA)
+        .bearer_auth(&creds.access_token)
+        .json(&prog_body)
+        .timeout(Duration::from_secs(10))
+        .send();
+
+    let (def_res, prog_res) = tokio::join!(def_fut, prog_fut);
+    let def_res = def_res.ok()?;
+    if !def_res.status().is_success() {
+        return None;
+    }
+    let def_json: Value = def_res.json().await.ok()?;
+    let prog_json = match prog_res {
+        Ok(r) if r.status().is_success() => r.json::<Value>().await.ok(),
+        _ => None,
+    };
+
+    parse_epic_graphql(game["id"].as_str().unwrap_or(""), &def_json, prog_json.as_ref())
 }
 
 /* ------------------------------------------------------------------ */
@@ -721,35 +756,40 @@ fn parse_goldberg_schema(app: Option<&AppHandle>, ss_dir: &Path, text: &str, ste
 /// Standard Achievement Watcher save file locations for a Steam AppID + game directory.
 fn aw_candidate_files(app_id: &str, dirs: &[PathBuf]) -> Vec<PathBuf> {
     let mut out = Vec::new();
-    let appdata = std::env::var("APPDATA").ok().map(PathBuf::from);
-    let localappdata = std::env::var("LOCALAPPDATA").ok().map(PathBuf::from);
-    let public = std::env::var("PUBLIC").ok().map(PathBuf::from).or_else(|| Some(PathBuf::from(r"C:\Users\Public")));
-    let programdata = std::env::var("PROGRAMDATA").ok().map(PathBuf::from).or_else(|| Some(PathBuf::from(r"C:\ProgramData")));
+    #[cfg(target_os = "linux")]
+    out.extend(crate::linux::discovery::achievement_paths(app_id,dirs));
+    #[cfg(windows)]
+    {
+        let appdata = std::env::var("APPDATA").ok().map(PathBuf::from);
+        let localappdata = std::env::var("LOCALAPPDATA").ok().map(PathBuf::from);
+        let public = std::env::var("PUBLIC").ok().map(PathBuf::from).or_else(|| Some(PathBuf::from(r"C:\Users\Public")));
+        let programdata = std::env::var("PROGRAMDATA").ok().map(PathBuf::from).or_else(|| Some(PathBuf::from(r"C:\ProgramData")));
 
-    if let Some(ad) = &appdata {
-        out.push(ad.join("Goldberg SteamEmu Saves").join(app_id).join("achievements.json"));
-        out.push(ad.join("GSE Saves").join(app_id).join("achievements.json"));
-        out.push(ad.join("EMPRESS").join(app_id).join("remote").join(app_id).join("achievements.json"));
-        out.push(ad.join("EMPRESS").join(app_id).join("remote").join(app_id).join("achievements.ini"));
-        out.push(ad.join("Steam").join("CODEX").join(app_id).join("achievements.ini"));
-        out.push(ad.join("SmartSteamEmu").join(app_id).join("stats.bin"));
-    }
-    if let Some(pub_dir) = &public {
-        let docs = pub_dir.join("Documents");
-        out.push(docs.join("Steam").join("CODEX").join(app_id).join("achievements.ini"));
-        out.push(docs.join("Steam").join("RUNE").join(app_id).join("achievements.ini"));
-        out.push(docs.join("OnlineFix").join(app_id).join("Stats").join("Achievements.ini"));
-        out.push(docs.join("OnlineFix").join(app_id).join("achievements.ini"));
-    }
-    if let Some(lad) = &localappdata {
-        out.push(lad.join("SKIDROW").join(app_id).join("SteamEmu").join("UserStats").join("achiev.ini"));
-    }
-    if let Some(pd) = &programdata {
-        let steam_pd = pd.join("Steam");
-        if let Ok(rd) = fs::read_dir(&steam_pd) {
-            for e in rd.flatten().take(16) {
-                if e.file_type().is_ok_and(|t| t.is_dir()) {
-                    out.push(e.path().join(app_id).join("stats").join("achievements.ini"));
+        if let Some(ad) = &appdata {
+            out.push(ad.join("Goldberg SteamEmu Saves").join(app_id).join("achievements.json"));
+            out.push(ad.join("GSE Saves").join(app_id).join("achievements.json"));
+            out.push(ad.join("EMPRESS").join(app_id).join("remote").join(app_id).join("achievements.json"));
+            out.push(ad.join("EMPRESS").join(app_id).join("remote").join(app_id).join("achievements.ini"));
+            out.push(ad.join("Steam").join("CODEX").join(app_id).join("achievements.ini"));
+            out.push(ad.join("SmartSteamEmu").join(app_id).join("stats.bin"));
+        }
+        if let Some(pub_dir) = &public {
+            let docs = pub_dir.join("Documents");
+            out.push(docs.join("Steam").join("CODEX").join(app_id).join("achievements.ini"));
+            out.push(docs.join("Steam").join("RUNE").join(app_id).join("achievements.ini"));
+            out.push(docs.join("OnlineFix").join(app_id).join("Stats").join("Achievements.ini"));
+            out.push(docs.join("OnlineFix").join(app_id).join("achievements.ini"));
+        }
+        if let Some(lad) = &localappdata {
+            out.push(lad.join("SKIDROW").join(app_id).join("SteamEmu").join("UserStats").join("achiev.ini"));
+        }
+        if let Some(pd) = &programdata {
+            let steam_pd = pd.join("Steam");
+            if let Ok(rd) = fs::read_dir(&steam_pd) {
+                for e in rd.flatten().take(16) {
+                    if e.file_type().is_ok_and(|t| t.is_dir()) {
+                        out.push(e.path().join(app_id).join("stats").join("achievements.ini"));
+                    }
                 }
             }
         }
@@ -1519,5 +1559,87 @@ ACH_OFF = {unlocked = false, time = 0}
         assert_eq!(res["list"][1]["achieved"], false);
         assert_eq!(res["list"][1]["hidden"], true);
         let _ = fs::remove_file(&db);
+    }
+
+    #[test]
+    fn parses_epic_graphql_achievements() {
+        let defs = json!({
+            "data": {
+                "Achievement": {
+                    "productAchievementsRecordBySandbox": {
+                        "achievements": [
+                            {
+                                "achievement": {
+                                    "name": "0",
+                                    "hidden": false,
+                                    "unlockedDisplayName": "Virtuoso",
+                                    "lockedDisplayName": "Virtuoso",
+                                    "unlockedDescription": "Unlock All Original Achievements",
+                                    "lockedDescription": "Unlock All Original Achievements",
+                                    "unlockedIconLink": "https://img/u0",
+                                    "lockedIconLink": "https://img/l0",
+                                    "XP": 100,
+                                    "tier": { "name": "gold" },
+                                    "rarity": { "percent": 0.1 }
+                                }
+                            },
+                            {
+                                "achievement": {
+                                    "name": "1",
+                                    "hidden": true,
+                                    "unlockedDisplayName": "Stocked",
+                                    "lockedDisplayName": "Hidden",
+                                    "unlockedDescription": "Collect 150 Items",
+                                    "lockedDescription": "",
+                                    "unlockedIconLink": "https://img/u1",
+                                    "lockedIconLink": "https://img/l1",
+                                    "XP": 50,
+                                    "tier": { "name": "silver" },
+                                    "rarity": { "percent": 36.0 }
+                                }
+                            }
+                        ]
+                    }
+                }
+            }
+        });
+        let prog = json!({
+            "data": {
+                "PlayerAchievement": {
+                    "playerAchievementGameRecordsBySandbox": {
+                        "records": [{
+                            "totalXP": 100,
+                            "totalUnlocked": 1,
+                            "playerAchievements": [{
+                                "playerAchievement": {
+                                    "achievementName": "0",
+                                    "unlocked": true,
+                                    "progress": 1.0,
+                                    "unlockDate": "2024-06-15T10:00:00Z"
+                                }
+                            }]
+                        }]
+                    }
+                }
+            }
+        });
+        let res = parse_epic_graphql("epic-Sugar", &defs, Some(&prog)).unwrap();
+        assert_eq!(res["source"], "epic");
+        assert_eq!(res["known"], true);
+        assert_eq!(res["total"], 2);
+        assert_eq!(res["unlocked"], 1);
+        assert_eq!(res["list"][0]["achieved"], true);
+        assert_eq!(res["list"][0]["grade"], "gold");
+        assert_eq!(res["list"][1]["achieved"], false);
+        assert_eq!(res["list"][1]["grade"], "silver");
+
+        // Zero unlocks (records: null) still reports known: true with 0 unlocked.
+        let empty_prog = json!({
+            "data": { "PlayerAchievement": { "playerAchievementGameRecordsBySandbox": { "records": null } } }
+        });
+        let res2 = parse_epic_graphql("epic-Crow", &defs, Some(&empty_prog)).unwrap();
+        assert_eq!(res2["known"], true);
+        assert_eq!(res2["unlocked"], 0);
+        assert_eq!(res2["total"], 2);
     }
 }

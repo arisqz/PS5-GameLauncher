@@ -82,7 +82,9 @@ export class HomeView {
     this.selByTab = { game: null, media: null };
     this.tileEls = new Map();
     this.build();
-    this.updateHeroSoon = debounce(() => this.updateHero(), 110);
+    // Held D-pad repeats can be 120 ms apart. Keep the first move immediate
+    // and wait for scrolling to settle before decoding the final background.
+    this.updateHeroSoon = debounce(() => this.updateHero(), 180);
     // The last sideways move (+1 right, -1 left): the picture wipes in from that side (ui/herobg.js).
     this.heroDir = 0;
     this.lastSelAt = 0;
@@ -266,7 +268,7 @@ export class HomeView {
     const prevKey = selectedKey ?? this.items[this.sel]?.key;
     const items = this.buildItems();
     const sig =
-      items.map((i) => `${i.key}|${i.game ? `${i.game.artVersion}|${i.game.name}|${isRunning(i.game)}` : ''}`).join(',') +
+      items.map((i) => `${i.key}|${i.game ? `${i.game.artVersion}|${i.game.heroFraming || ''}|${i.game.name}|${isRunning(i.game)}` : ''}`).join(',') +
       state.settings.tileStyle +
       (this.tab === 'media' && sys.media && sys.media.active ? `|${sys.media.app}|${sys.media.key}|${sys.artKey}` : '');
     // The library preview follows the games (a new sort, artwork).
@@ -471,7 +473,7 @@ export class HomeView {
       return;
     }
     const url = it && it.type === 'game' ? artUrl(it.game, 'hero') : null;
-    heroBg.set(url, { dir });
+    heroBg.set(url, { dir, framing: it?.game?.heroFraming || 'auto' });
   }
 
   /* ---------------------------------------------------------------- */
@@ -773,6 +775,41 @@ export class HomeView {
     return false;
   }
 
+  // Home is revealed by the game wave. Settle the carousel underneath it
+  // without also flying the Play screen's duplicate tile and title back.
+  returnToGameTile(id) {
+    this.el.classList.add('returning-home');
+    this.flyToken = (this.flyToken || 0) + 1;
+    for (const part of this.gameHead.children) {
+      part.getAnimations().forEach((a) => a.cancel());
+      part.replaceChildren();
+    }
+    this.deepFrom = null;
+    this.el.classList.remove('gh-flying', 'hub-deep', 'scrolled', 'explore-deep', 'from-library');
+    this.zone = 'carousel';
+    const game = state.games.find((g) => g.id === id);
+    const tab = game ? (game.category === 'media' ? 'media' : 'game') : this.tab;
+    if (this.switchTimer || this.tab !== tab || !this.items.length) {
+      clearTimeout(this.switchTimer);
+      this.switchTimer = 0;
+      this.tab = tab;
+      this.syncMediaWatch();
+      this.refresh(true, { selectedKey: 'g:' + id, instantLayout: true });
+    }
+    this.carousel.classList.remove('switching', 'tab-in');
+    this.titleEl.classList.remove('switching');
+    const idx = this.items.findIndex((it) => it.game?.id === id);
+    if (idx >= 0 && this.sel !== idx) {
+      this.sel = idx;
+      this.selByTab[this.tab] = this.hubKey = this.items[idx].key;
+      this.hub.setItem(this.items[idx], { animate: false });
+    }
+    this.hub.main.classList.remove('enter');
+    this.updateTitle(false);
+    this.layout(true);
+    this.el.classList.remove('returning-home');
+  }
+
   /* ---------------------------------------------------------------- */
   /* Input                                                             */
   /* ---------------------------------------------------------------- */
@@ -973,8 +1010,11 @@ export class HomeView {
     this.active = true;
     this.syncTop();
     this.syncMediaWatch();
-    if (!this.items.length) this.refresh(true);
-    if (params.focusGame) this.focusGame(params.focusGame);
+    if (params.fromGame) this.returnToGameTile(params.focusGame);
+    else {
+      if (!this.items.length) this.refresh(true);
+      if (params.focusGame) this.focusGame(params.focusGame);
+    }
     this.syncLibrary();
     this.restoreFocusVisual();
     this.updateHero();

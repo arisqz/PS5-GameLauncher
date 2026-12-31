@@ -3,8 +3,8 @@
 
 import { $, h, sleep } from './util.js';
 import { state, on, emit, loadState, api, pushNotification, setSetting } from './state.js';
-import { setHandler, externalAction, externalStick, setGamepadPolling, setGamepadProbe, useGamepadApi } from './input.js';
-import { sfx, configureSound, setAmbient, setMusicScene, ps5BootMusic, ps5ChimeReady, fadeOutMusic, unlockAudio, resetAudio, setSoundPacks, withBuiltinPacks } from './sound.js';
+import { setHandler, externalAction, externalStick, linuxDpad, linuxButton, setGamepadPolling, setGamepadProbe, useGamepadApi } from './input.js';
+import { sfx, configureSound, setAmbient, setMusicScene, ps5BootMusic, ps5ChimeReady, fadeOutMusic, unlockAudio, resetAudio, recoverAudioOutput, setSoundPacks, withBuiltinPacks } from './sound.js';
 import { themeActive, setThemeConditions } from './thememusic.js';
 import { background } from './background.js';
 import { heroBg } from './ui/herobg.js';
@@ -13,7 +13,7 @@ import { applyAppearance } from './appearance.js';
 import { topOverlay, initFocusWave } from './ui/overlay.js';
 import { arriveFromGame } from './ui/gameactions.js';
 import { initToasts, padStatus, holdProgress, releaseProgress } from './ui/toast.js';
-import { watchFocusRings, pressRing } from './ui/focusfx.js';
+import { watchFocusRings, pressRing, clearPressEffects } from './ui/focusfx.js';
 import { HomeView } from './views/home.js';
 import { LibraryView } from './views/library.js';
 import { SettingsView } from './views/settings.js';
@@ -95,7 +95,9 @@ function transition(from, to, params, dir) {
     el.classList.remove('active', 'anim-in', 'anim-back-in');
     // morph: the next screen takes over in place (Home's Game Library tile into the library).
     const out = params.morph ? 'anim-morph-out' : dir === 'back' ? 'anim-back-out' : 'anim-out';
-    el.classList.add(out);
+    // The game cover already owns the transition. Don't crossfade two
+    // focused views underneath it when returning from Library or a hub.
+    if (!params.fromGame) el.classList.add(out);
     clearTimeout(el._outTimer);
     el._outTimer = setTimeout(() => el.classList.remove('anim-out', 'anim-back-out', 'anim-morph-out'), 320);
   }
@@ -110,7 +112,8 @@ function transition(from, to, params, dir) {
   toEl.classList.remove('anim-out', 'anim-back-out', 'anim-morph-out', 'anim-in', 'anim-back-in');
   void toEl.offsetWidth;
   const inCls = dir === 'back' ? 'anim-back-in' : 'anim-in';
-  toEl.classList.add('active', inCls);
+  toEl.classList.add('active');
+  if (!params.fromGame) toEl.classList.add(inCls);
   // Remove the entrance animation class once viewGrow (the longer of viewFadeIn/viewGrow) finishes.
   const clearIn = () => {
     clearTimeout(toEl._inTimer);
@@ -199,8 +202,9 @@ function updateAmbient() {
   // A game's theme music plays instead of the menu music (see thememusic.js), on Home only.
   setAmbient(want && !trailerAudio && !otherMedia && !themeActive(), (s.ambientVolume ?? 35) / 100);
   setThemeConditions({ ready: ambientReady, otherMedia: otherMedia || trailerAudio });
-  // Watch Windows media sessions only while either music would play.
-  const watch = focused && (!!s.ambient || own || s.themeMusic === true);
+  // Don't poll a missing Linux media service every two seconds.
+  const canWatch = state.info.platform !== 'linux' || !!state.info.features?.media;
+  const watch = canWatch && focused && (!!s.ambient || own || s.themeMusic === true);
   if (watch && !mediaTimer) {
     mediaTimer = setInterval(checkOtherMedia, 2000);
     checkOtherMedia();
@@ -227,14 +231,17 @@ async function checkOtherMedia() {
 /** Load the chosen sound / music packs when they change. */
 async function applySoundPacks(force = false) {
   const s = state.settings;
-  const key = `${s.soundPack || ''}|${s.musicPack || ''}`;
+  // Avoid retaining a full decoded track when menu music is switched off.
+  // Cold boot has its own sound path and still loads its onboarding music.
+  const musicPack = state.info.linuxElectron && !s.ambient ? null : s.musicPack;
+  const key = `${s.soundPack || ''}|${musicPack || ''}`;
   if (!force && key === packsKey) return;
   packsKey = key;
   let soundsIn;
   soundsLoading = new Promise((resolve) => (soundsIn = resolve));
   const job = (async () => {
     try {
-      await setSoundPacks(await withBuiltinPacks(await api.soundPacks()), s.soundPack, s.musicPack, soundsIn);
+      await setSoundPacks(await withBuiltinPacks(await api.soundPacks()), s.soundPack, musicPack, soundsIn);
     } catch {}
     soundsIn();
   })();
@@ -267,7 +274,7 @@ function applySettings() {
   applySoundPacks();
   updateAmbient();
   background.setMode(s.reduceMotion && s.background === 'animated' ? 'static' : s.background);
-  heroBg.setMotion(s.heroMotion !== false && !s.reduceMotion);
+  heroBg.setMotion(!!s.heroMotion && !s.reduceMotion);
   updateClocks();
 }
 
@@ -318,13 +325,12 @@ function warmAudio(tries = 0) {
 }
 
 function applyWindow() {
-  // Back from a game (or anything else that kept the launcher in the background
-  // for a while): start with a fresh audio output.
+  // Recover the output on return after a long focus loss.
   let deferredAudio = false;
   if (state.window.focused === false) awaySince = awaySince || Date.now();
   else if (awaySince) {
     if (Date.now() - awaySince > 5000) {
-      resetAudio();
+      recoverAudioOutput(state.info.platform);
       warmAudio();
       deferredAudio = true;
     }
@@ -349,6 +355,11 @@ let quick = null;
 
 async function main() {
   await loadState();
+  document.documentElement.classList.toggle('linux', state.info.platform === 'linux');
+  const playback = state.info.platform === 'linux' && api.audioPlugins().then(missing => {
+    state.missingAudioPlugins = missing;
+    return missing;
+  }).catch(() => null);
   watchDebug('main', router);
   // With controller passthrough the helper brings the controller's presses (see input.js).
   if (!state.settings.controllerPassthrough) useGamepadApi();
@@ -431,14 +442,22 @@ async function main() {
 
   // Guide button read natively (works for every controller type).
   api.on('pad:action', (a) => {
+    if (a?.linuxFallback) return linuxButton(a);
     // Let the selected stick move freely during live tuning, including sliders.
     if (a?.analog && settingsView.preview?.testing(a.kind) &&
         (!topOverlay() || topOverlay().el.classList.contains('psel-overlay'))) return;
+    if (a?.dpad !== undefined) return linuxDpad(a);
     const action = typeof a === 'string' ? a : a && a.action;
+    if (action === 'create' && state.info.platform === 'linux' && !booting && !topOverlay()) {
+      Promise.all([import('./ui/capturebar.js'), api.captureState()]).then(([{ openCaptureBar },capture]) => {
+        if (!topOverlay()) openCaptureBar({ capture, navigate: nav => router.open(nav.view, nav.params || {}) });
+      }).catch(() => sfx.error());
+      return;
+    }
     if (action === 'guide') {
       // (While booting it goes to the boot screens: the cold boot asks for it.)
       externalAction('guide');
-    } else if (action && ((state.passthrough && state.passthrough.enabled) || padFallback || passthroughStarting)) externalAction(action, { repeat: !!(a && a.repeat), kind: a && a.kind, hd: a && a.hd });
+    } else if (action && (a?.linuxNative || state.passthrough?.enabled || padFallback || passthroughStarting)) externalAction(action, { repeat: !!(a && a.repeat), kind: a && a.kind, hd: a && a.hd });
   });
   api.on('pad:stick', (s) => s && externalStick(s.x, s.y));
   // Passthrough is being switched on (at startup): the controller's presses
@@ -463,6 +482,9 @@ async function main() {
   };
   const useNativePadFallback = () => {
     useGamepadApi();
+    // Linux keeps the physical pad available to WebKit. The Windows helper
+    // cannot take over polling there, including after the last pad disconnects.
+    if (state.info.platform === 'linux') return;
     setGamepadPolling(false);
     setPadFallback(true);
     setGamepadProbe(() => {
@@ -495,8 +517,10 @@ async function main() {
     }
     emit('passthrough');
   };
-  api.on('passthrough:state', applyPassthrough);
-  api.passthroughStatus().then(applyPassthrough).catch(() => {});
+  if (state.info.platform !== 'linux') {
+    api.on('passthrough:state', applyPassthrough);
+    api.passthroughStatus().then(applyPassthrough).catch(() => {});
+  }
   initDualsense();
   // Requests from the in-game overlay ("Home", "Game Library", closing a game…),
   // and Home put back up when a game closes. Coming from a game, the page
@@ -507,13 +531,14 @@ async function main() {
     if (!nav || booting) return;
     // A previous game's exit must not override a new session's Home button.
     const exited = !nav.fromOverlay && lastExit && Date.now() - lastExit.at < 6000 ? lastExit.id : null;
-    const playing = [...state.running].find((id) => id !== exited) || null;
+    const playing = nav.gameId || state.activeGame || [...state.running].find((id) => id !== exited) || null;
     const gameId = exited || playing;
     lastExit = null;
+    if (gameId && nav.view === 'home') clearPressEffects();
     parkYouTube();
     while (topOverlay()) topOverlay().close();
     if (nav.view === 'youtube') openYouTube();
-    else if (nav.view === 'home') router.home({ focusGame: gameId, ...nav.params });
+    else if (nav.view === 'home') router.home({ focusGame: gameId, ...nav.params, fromGame: !!gameId });
     else if (nav.view === 'search') {
       router.home();
       router.openSearch();
@@ -528,7 +553,7 @@ async function main() {
       ? new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))).then(() =>
           // (Its window is gone within a few ms of being told; the call itself
           // returns later, after the game's resumed.)
-          Promise.race([api.launcherDrawn().catch(() => {}), new Promise((r) => setTimeout(r, 40))])
+          Promise.race([api.launcherDrawn(nav.handoff).catch(() => {}), new Promise((r) => setTimeout(r, 40))])
         )
       : null;
     if (gameId) {
@@ -538,7 +563,7 @@ async function main() {
       // (With its picture up there, the in-game menu's window plays it: `covered`.)
       const from = nav.fromOverlay && !exited ? nav.from || { x: 0.5, y: 0.5 } : null;
       const under = !!nav.covered && !exited;
-      arriveFromGame(game, { closed: !!exited, to: tile, from, frame: exited ? null : nav.frame || null, wait: revealed, under });
+      arriveFromGame(game, { closed: !!exited, to: tile, from, frame: exited ? null : nav.frame || null, wait: revealed, under, fromGuide: nav.fromGuide });
     }
   });
 
@@ -569,13 +594,20 @@ async function main() {
   const resumeSetup = reopen && typeof reopen.setup === 'number' ? reopen.setup : null;
   const needSetup = resumeSetup !== null || !state.settings.setupDone;
   const welcome = !needSetup && (!!state.settings.profilePasscodeHash || (state.settings.welcomeScreen !== false && !reopen));
-  // The PS5's cold boot: when Windows started the launcher (the Run key's
-  // --autostart), not when it's opened by hand; and once when this intro is
-  // new to the install (INTRO): a new install's first start, where it leads
-  // into the setup's language step as a new PS5's first boot does, or the
-  // first start after updating from an older version. Once per window.
+  // The PS5's cold boot: 'always' (every fresh start), 'startup' (legacy true:
+  // only on --autostart at login or first-ever intro), or 'never' (legacy false).
+  // Once per window so language reloads don't replay it.
+  const coldBootMode =
+    state.settings.coldBoot === 'always'
+      ? 'always'
+      : state.settings.coldBoot === false || state.settings.coldBoot === 'never'
+        ? 'never'
+        : 'startup';
   const introDue = (Number(state.settings.introSeen) || 0) < INTRO;
-  const coldBoot = (!!state.info.autostart || introDue) && state.settings.coldBoot !== false && !reopen && !sessionStorage.getItem('coldBooted');
+  const coldBoot =
+    (coldBootMode === 'always' || (coldBootMode === 'startup' && (!!state.info.autostart || introDue))) &&
+    !reopen &&
+    !sessionStorage.getItem('coldBooted');
   if (coldBoot) {
     sessionStorage.setItem('coldBooted', '1');
     if (introDue) setSetting('introSeen', INTRO);
@@ -630,6 +662,12 @@ async function main() {
   const notifyHomeUp = () => {
     if (homeUp) return;
     homeUp = true;
+    if (playback) playback.then(missing => {
+      if (missing?.length) pushNotification({
+        title: t('Missing audio plugins'), icon: 'volume', error: true,
+        body: t('Check Settings → System → Desktop Support for GStreamer setup.'),
+      });
+    });
     if (!needSetup && !reopen) {
       showPadStatus();
       // One-time, non-intrusive GitHub star reminder on the 3rd launch once

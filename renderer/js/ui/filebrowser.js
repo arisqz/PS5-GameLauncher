@@ -13,7 +13,7 @@
 
 import { h, escapeHtml, fmtDate } from '../util.js';
 import { icon } from '../icons.js';
-import { api } from '../state.js';
+import { api, state } from '../state.js';
 import { sfx } from '../sound.js';
 import { mouseActive } from '../input.js';
 import { mountOverlay, FocusList } from './overlay.js';
@@ -32,8 +32,10 @@ const ROM = /\.(nsp|xci|nro|nca|iso|cso|chd|rvz|wbfs|cia|3ds|nds|gba|gbc|gb|sfc|
 const OWN_ICON = /\.(exe|lnk|url|ico)$/i;
 const ROWS_ABOVE = 3;
 
-const join = (dir, name) => (/[\\/]$/.test(dir) ? dir + name : `${dir}\\${name}`);
-const baseName = (p) => String(p).replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
+const linux = () => state.info.platform === 'linux';
+const pathKey = p => linux() ? p : p.toLowerCase();
+const join = (dir, name) => linux() ? dir.replace(/\/$/, '') + '/' + name : (/[\\/]$/.test(dir) ? dir + name : `${dir}\\${name}`);
+const baseName = (p) => linux() ? (p.split('/').filter(Boolean).pop() || p) : String(p).replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
 
 function remember(key, dir) {
   if (!key) return;
@@ -228,7 +230,7 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
         return el;
       });
       list.replaceChildren(...rowEls);
-      let idx = focusName ? shown.findIndex((e) => e.name.toLowerCase() === String(focusName).toLowerCase()) : 0;
+      let idx = focusName ? shown.findIndex((e) => pathKey(e.name) === pathKey(String(focusName))) : 0;
       if (idx < 0) idx = 0;
       listNav.setItems(rowEls, idx);
       empty.textContent = dir == null ? '' : mode === 'file' && exts ? t('No folders or matching files here.') : t('This folder is empty.');
@@ -252,11 +254,11 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
     function renderCrumbs() {
       const parts = [{ label: t('This PC'), path: null }];
       if (dir) {
-        const segs = dir.replace(/[\\/]+$/, '').split(/[\\/]/);
+        const segs = linux() ? dir.replace(/\/+$/, '').split('/') : dir.replace(/[\\/]+$/, '').split(/[\\/]/);
         let acc = '';
         segs.forEach((s, i) => {
-          acc = i === 0 ? `${s}\\` : join(acc, s);
-          parts.push({ label: i === 0 ? s : s, path: acc });
+          acc = i === 0 ? linux() ? '/' : `${s}\\` : join(acc, s);
+          parts.push({ label: s || '/', path: acc });
         });
       }
       crumbs.replaceChildren(
@@ -277,7 +279,7 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
       let bestLen = -1;
       placeEls.forEach((el, i) => {
         const p = el._place.path;
-        const hit = p == null ? dir == null : dir && (dir.toLowerCase() === p.toLowerCase() || dir.toLowerCase().startsWith(p.toLowerCase().replace(/[\\/]+$/, '') + '\\'));
+        const hit = p == null ? dir == null : dir && (linux() ? (dir === p || dir.startsWith(join(p, ''))) : (dir.toLowerCase() === p.toLowerCase() || dir.toLowerCase().startsWith(p.toLowerCase().replace(/[\\/]+$/, '') + '\\')));
         const len = p == null ? 0 : p.length;
         if (hit && len > bestLen) {
           best = i;
@@ -399,11 +401,11 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
     async function up() {
       if (!dir) return sfx.bump();
       sfx.back();
-      const parent = dir.replace(/[\\/]+$/, '').split(/[\\/]/).length > 1 ? dir.replace(/[\\/][^\\/]+[\\/]*$/, '') : null;
+      const parent = linux() ? dir.replace(/\/+$/, '').replace(/\/[^/]+$/, '') : dir.replace(/[\\/]+$/, '').split(/[\\/]/).length > 1 ? dir.replace(/[\\/][^\\/]+[\\/]*$/, '') : null;
       const from = baseName(dir);
       // A drive's root goes up to This PC.
-      const target = parent && parent.length >= 2 ? (/^[a-z]:$/i.test(parent) ? `${parent}\\` : parent) : null;
-      await open(target, target == null ? placesList.find((p) => p.path && p.path.toLowerCase() === dir.toLowerCase())?.label : from, 'out');
+      const target = linux() ? (dir === '/' ? null : parent || '/') : parent && parent.length >= 2 ? (/^[a-z]:$/i.test(parent) ? `${parent}\\` : parent) : null;
+      await open(target, target == null ? placesList.find((p) => p.path && pathKey(p.path) === pathKey(dir))?.label : from, 'out');
     }
 
     async function activate() {
@@ -431,6 +433,16 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
       sfx.bump();
     }
 
+    function revealItem(path) {
+      return {
+        label: linux() ? 'Open Containing Folder' : 'Show in File Explorer', icon: 'external',
+        run: async () => {
+          try { await api.fsShowInExplorer(path); }
+          catch (err) { toast({ error: true, title: 'Couldn’t open folder', body: String(err?.message || err), icon: 'info' }); }
+        },
+      };
+    }
+
     async function fileMenu(el) {
       sfx.select();
       await optionsMenu({
@@ -438,8 +450,8 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
         anchor: el,
         side: 'below-right',
         items: [
-          { label: 'Open', icon: 'play', run: () => api.fsOpen(el._path) },
-          { label: 'Show in File Explorer', icon: 'external', run: () => api.fsShowInExplorer(el._path) },
+          ...(!linux() ? [{ label: 'Open', icon: 'play', run: () => api.fsOpen(el._path) }] : []),
+          revealItem(el._path),
         ],
       });
     }
@@ -472,12 +484,12 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
             label: 'Go to a Path…',
             icon: 'edit',
             run: async () => {
-              const p = await textDialog({ title: 'Go to a Path', value: dir || '', placeholder: 'C:\\Games' });
+              const p = await textDialog({ title: 'Go to a Path', value: dir || '', placeholder: linux() ? '/home' : 'C:\\Games' });
               if (!p || !p.trim()) return;
               const target = p.trim().replace(/^"|"$/g, '');
               const kind = await api.fsKind(target).catch(() => null);
               if (kind === 'dir') open(target, null, 'in');
-              else if (kind === 'file') open(target.replace(/[\\/][^\\/]+$/, '') || target, baseName(target), 'in');
+              else if (kind === 'file') open(target.replace(/[\\/][^\\/]+$/, '') || (linux() ? '/' : target), baseName(target), 'in');
               else {
                 sfx.error();
                 toast({ template: 'A', title: t('Can’t open {name}', { name: target }), body: t('This folder isn’t there any more.'), icon: 'info' });
@@ -516,7 +528,7 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
                 },
               }
             : null,
-          cur || dir ? { label: 'Show in File Explorer', icon: 'external', run: () => api.fsShowInExplorer(cur || dir) } : null,
+          cur || dir ? revealItem(cur || dir) : null,
         ].filter(Boolean),
       });
     }
@@ -666,7 +678,7 @@ export async function addGameFolder() {
 
 /** Library › Add Games from Files: shortcuts and programs. */
 export async function addGameFiles() {
-  const list = await browseFiles({ title: 'Add Games', mode: 'file', multi: true, exts: ['exe', 'lnk', 'url', 'bat', 'cmd'], key: 'games' });
+  const list = await browseFiles({ title: 'Add Games', mode: 'file', multi: true, exts: linux() ? null : ['exe', 'lnk', 'url', 'bat', 'cmd'], key: 'games' });
   return list && list.length ? api.addFiles(list) : 0;
 }
 

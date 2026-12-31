@@ -7,7 +7,29 @@ use sha1::{Digest, Sha1};
 use std::path::Path;
 use tauri::{AppHandle, Emitter, EventTarget};
 
+/// Suppress console windows for background commands on Windows.
+pub trait NoWindow {
+    fn no_window(&mut self) -> &mut Self;
+}
+
+impl NoWindow for std::process::Command {
+    fn no_window(&mut self) -> &mut Self {
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(self, 0x0800_0000);
+        self
+    }
+}
+
+impl NoWindow for tokio::process::Command {
+    fn no_window(&mut self) -> &mut Self {
+        #[cfg(windows)]
+        self.creation_flags(0x0800_0000);
+        self
+    }
+}
+
 /// Events that only the launcher window gets (the rest also go to the overlay).
+#[cfg(not(all(target_os = "linux", feature = "linux-electron")))]
 const MAIN_ONLY: [&str; 5] = ["window:state", "notify", "scan:progress", "navigate", "discord:message"];
 
 /// The counterpart of main.js `send(channel, payload)`.
@@ -17,9 +39,17 @@ pub fn send<S: Serialize>(app: &AppHandle, channel: &str, payload: S) {
 }
 
 /// Like `send`, taking an owned `Value` without re-serializing or cloning it.
+#[cfg(all(target_os = "linux", feature = "linux-electron"))]
+pub fn send_value(_app: &AppHandle, channel: &str, mut v: Value) {
+    web_urls(&mut v);
+    crate::linux::electron::emit(channel, v);
+}
+
+#[cfg(not(all(target_os = "linux", feature = "linux-electron")))]
 pub fn send_value(app: &AppHandle, channel: &str, mut v: Value) {
     web_urls(&mut v);
     let main_only = MAIN_ONLY.contains(&channel);
+    #[cfg(windows)]
     if crate::debug::on() {
         crate::debug::emit(if main_only { "main" } else { "both" }, channel, &v);
     }
@@ -35,6 +65,9 @@ pub fn send_value(app: &AppHandle, channel: &str, mut v: Value) {
 pub fn send_to<S: Serialize>(app: &AppHandle, label: &str, channel: &str, payload: S) {
     let mut v = serde_json::to_value(payload).unwrap_or(Value::Null);
     web_urls(&mut v);
+    #[cfg(all(target_os = "linux", feature = "linux-electron"))]
+    if label == "main" { return crate::linux::electron::emit(channel, v); }
+    #[cfg(windows)]
     if crate::debug::on() && channel != "debug:sample" {
         crate::debug::emit(label, channel, &v);
     }
@@ -158,6 +191,7 @@ pub fn now_ms() -> i64 {
 
 /// Node's path.win32.normalize: "/" -> "\", no doubled separators, "." and
 /// ".." resolved, drive / UNC prefix kept, a trailing separator kept.
+#[cfg(windows)]
 pub fn normalize(p: &str) -> String {
     if p.is_empty() {
         return ".".into();
@@ -203,24 +237,62 @@ pub fn normalize(p: &str) -> String {
     res
 }
 
+/// POSIX paths are case sensitive. Backslashes are literal filename characters.
+#[cfg(target_os = "linux")]
+pub fn normalize(p: &str) -> String {
+    let absolute = p.starts_with('/');
+    let mut parts = Vec::new();
+    for part in p.split('/') {
+        match part {
+            "" | "." => {}
+            ".." if parts.last().is_some_and(|s| *s != "..") => { parts.pop(); }
+            ".." if absolute => {}
+            _ => parts.push(part),
+        }
+    }
+    let mut path = if absolute { String::from("/") } else { String::new() };
+    path.push_str(&parts.join("/"));
+    if path.is_empty() { path.push('.'); }
+    if p.ends_with('/') && !path.ends_with('/') { path.push('/'); }
+    path
+}
+
+#[cfg(target_os = "linux")]
+pub fn dirname(p: &str) -> String {
+    match p.trim_end_matches('/').rsplit_once('/') {
+        Some((parent, _)) => {
+            let parent = parent.trim_end_matches('/');
+            if parent.is_empty() { "/".into() } else { parent.into() }
+        }
+        None if p.starts_with('/') => "/".into(),
+        None => ".".into(),
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn basename(p: &str) -> String {
+    p.trim_end_matches('/').rsplit('/').next().unwrap_or("").into()
+}
+
 /// Node's path.join.
 pub fn join(parts: &[&str]) -> String {
     let joined: Vec<&str> = parts.iter().copied().filter(|p| !p.is_empty()).collect();
-    normalize(&joined.join("\\"))
+    normalize(&joined.join(std::path::MAIN_SEPARATOR_STR))
 }
 
 /// Node's path.resolve for an already absolute path (no trailing separator).
 pub fn resolve(p: &str) -> String {
     let n = normalize(p);
-    let root_len = if n.len() >= 3 && n.as_bytes()[1] == b':' { 3 } else { 0 };
+    let root_len = if cfg!(windows) && n.len() >= 3 && n.as_bytes()[1] == b':' { 3 } else { 0 };
     if n.len() > root_len.max(1) {
-        n.trim_end_matches('\\').to_string()
+        n.trim_end_matches(std::path::MAIN_SEPARATOR).to_string()
     } else {
         n
     }
 }
 
 /// A path that is only a root: "D:", "D:\", "\" or "\\server\share\".
+#[cfg(windows)]
 fn is_root(p: &str) -> bool {
     let b = p.as_bytes();
     if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
@@ -237,6 +309,7 @@ fn is_root(p: &str) -> bool {
 }
 
 /// path.win32.dirname: a root is its own parent ("D:\" stays "D:\").
+#[cfg(windows)]
 pub fn dirname(p: &str) -> String {
     if is_root(p) {
         return p.to_string();
@@ -251,6 +324,7 @@ pub fn dirname(p: &str) -> String {
 }
 
 /// path.win32.basename: a root has no name ("D:\" gives "").
+#[cfg(windows)]
 pub fn basename(p: &str) -> String {
     if is_root(p) {
         return String::new();
@@ -325,8 +399,25 @@ pub fn base64(bytes: &[u8]) -> String {
 mod tests {
     use super::{basename, dirname};
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn posix_paths() {
+        use super::{normalize, resolve, join};
+        assert_eq!(normalize("/../../a//b/.././"), "/a/");
+        assert_eq!(normalize("../../a/.."), "../..");
+        assert_eq!(join(&["/home", "User", "Game Files/"]), "/home/User/Game Files/");
+        assert_eq!(resolve("/"), "/");
+        assert_eq!(resolve("/games/"), "/games");
+        assert_eq!(dirname("/"), "/");
+        assert_eq!(dirname("/games/"), "/");
+        assert_eq!(dirname("a//b"), "a");
+        assert_eq!(basename("/"), "");
+        assert_eq!(basename(r"/games/A\B"), r"A\B");
+    }
+
     /// As Node's path.win32.dirname / basename.
     #[test]
+    #[cfg(windows)]
     fn paths_like_node() {
         for (p, dir, base) in [
             (r"D:\Games\PC\Red Dead Redemption 2\RDR2.exe", r"D:\Games\PC\Red Dead Redemption 2", "RDR2.exe"),

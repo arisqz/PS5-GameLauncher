@@ -330,6 +330,23 @@ pub struct Owned {
     pub name: String,
 }
 
+fn supported_game(oslist: &Value) -> bool {
+    // Missing metadata is common. Keep Windows titles available through Proton.
+    if !crate::util::truthy(oslist) {
+        return true;
+    }
+    let platforms = crate::util::js_str(oslist).to_ascii_lowercase();
+    platforms.contains("windows") || (cfg!(target_os = "linux") && platforms.contains("linux"))
+}
+
+#[test]
+fn owned_games_include_native_and_proton_titles() {
+    assert!(supported_game(&Value::Null));
+    assert!(supported_game(&json!("windows")));
+    assert_eq!(supported_game(&json!("linux,macos")), cfg!(target_os = "linux"));
+    assert!(!supported_game(&json!("macos")));
+}
+
 /// Owned games (and demos) that aren't installed. installed: the app ids that have an appmanifest.
 pub fn owned_not_installed(steam_path: &str, all_accounts: bool, installed: &HashSet<String>, exclude: impl Fn(&str, &str) -> bool) -> Result<Vec<Owned>, String> {
     let cache = Path::new(steam_path).join("appcache");
@@ -373,7 +390,7 @@ pub fn owned_not_installed(steam_path: &str, all_accounts: bool, installed: &Has
         if kind != "game" && kind != "demo" {
             return;
         }
-        if crate::util::truthy(&c["oslist"]) && !crate::util::js_str(&c["oslist"]).to_lowercase().contains("windows") {
+        if !supported_game(&c["oslist"]) {
             return;
         }
         let sid = id.to_string();

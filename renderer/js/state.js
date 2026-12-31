@@ -157,12 +157,15 @@ function setRunning(list) {
   runningRevision++;
   const items = (list || []).map((x) => (typeof x === 'string' ? { id: x, since: Date.now() } : x));
   state.running = new Set(items.map((x) => x.id));
+  state.activeGame = items.find(x => x.active)?.id;
   if (visibleGame) projectLibrary();
   state.runningSince = Object.fromEntries(items.map((x) => [x.id, x.since]));
 }
 
-/** The game that is running now (most recently started), or null. */
+/** Prefer the foreground session, falling back to the newest game. */
 export function currentGame() {
+  const active = state.activeGame && state.running.has(state.activeGame) && state.games.find(g => g.id === state.activeGame);
+  if (active) return active;
   let best = null;
   for (const id of state.running) {
     const g = state.games.find((x) => x.id === id);
@@ -234,6 +237,7 @@ export function sourceLabel(g) {
   if (g.source === 'epic') return 'EPIC';
   if (g.source === 'xbox') return 'XBOX';
   if (g.source === 'ubisoft') return 'UBISOFT';
+  if (g.source === 'lutris') return 'LUTRIS';
   if (g.source === 'gog') return 'GOG';
   if (g.source === 'emulator') return PLATFORM_LABELS[g.platform] || 'EMULATOR';
   if (g.launch && /^steam:/.test(g.launch.target || '')) return 'STEAM';

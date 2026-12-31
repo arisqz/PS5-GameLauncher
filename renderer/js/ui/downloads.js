@@ -120,11 +120,26 @@ export async function startUpdate(game) {
   }
   try {
     await api.downloadsUpdate(game.id);
-    pushNotification({ title: 'Update requested', body: game.name, icon: 'download', kind: 'downloads', gameId: game.id, silent: true });
+    pushNotification({ title: state.info.platform === 'linux' ? 'Start the update in Steam Downloads' : 'Update requested', body: game.name, icon: 'download', kind: 'downloads', gameId: game.id, silent: true });
   } catch (err) {
     sfx.error();
     pushNotification({ error: true, title: t("Can't update {name}", { name: game.name }), body: String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), icon: 'info', kind: 'downloads', gameId: game.id });
   }
+}
+
+/** Instant fallback drive list from cached storage info so Epic install opens with zero wait. */
+function cachedEpicInfo() {
+  const drives = state.storage && Array.isArray(state.storage.drives) ? state.storage.drives : [];
+  if (!drives.length) return null;
+  const libraries = drives
+    .filter((d) => d && d.root && d.root.length >= 2)
+    .map((d) => ({
+      path: `${d.root.replace(/[\\/]+$/, '')}\\Epic Games`,
+      drive: d.root.slice(0, 2).toUpperCase(),
+      free: d.free || 0,
+      total: d.total || 0,
+    }));
+  return libraries.length ? { libraries, size: 0, download: 0, loadingSizes: true } : null;
 }
 
 /** Download any Xbox / PC Game Pass title directly by Store Product ID (zero login required). */
@@ -134,15 +149,9 @@ export async function startXboxProductInstall(productId, name) {
   sfx.select();
   const key = `xbox:${pid}`;
   const pseudoGame = { id: `xbox-store-${pid.toLowerCase()}`, name: name || pid, source: 'xbox', storeId: pid };
-  let info = null;
-  try {
-    info = await api.downloadsInstallInfo(key);
-  } catch {}
-  let target = '';
-  if (info && info.libraries.length) {
-    target = await installDialog(pseudoGame, info);
-    if (!target) return;
-  }
+  const picked = await installDialog(pseudoGame, () => api.downloadsInstallInfo(key));
+  if (picked === null) return;
+  const target = picked === 'fallback' ? '' : picked;
   try {
     const r = await api.downloadsInstall(key, target, name || '');
     if (r && r.handedOff) {
@@ -175,16 +184,9 @@ export async function startInstall(game) {
   // the game's page in the Xbox app, where it installs. The library has it as
   // installed once Windows does.
   if (game.source === 'xbox') {
-    // Where to: the drives Windows can install Store games to.
-    let info = null;
-    try {
-      info = await api.downloadsInstallInfo(game.id);
-    } catch {}
-    let target = '';
-    if (info && info.libraries.length) {
-      target = await installDialog(game, info);
-      if (!target) return;
-    }
+    const picked = await installDialog(game, () => api.downloadsInstallInfo(game.id));
+    if (picked === null) return;
+    const target = picked === 'fallback' ? '' : picked;
     try {
       const r = await api.downloadsInstall(game.id, target);
       if (r && r.handedOff) pushNotification({ title: r.handedOff === 'store' ? 'Install it in the Microsoft Store' : 'Install it in the Xbox app', body: game.name, icon: 'download', kind: 'downloads', gameId: game.id, silent: true });
@@ -197,13 +199,9 @@ export async function startInstall(game) {
   // Signed in to Epic here: where to (the launcher's own dialog), then
   // Legendary downloads it in the background.
   if (game.source === 'epic' && game.legendaryApp) {
-    let info = null;
-    try {
-      info = await api.downloadsInstallInfo(game.id);
-    } catch {}
-    if (info && info.libraries.length) {
-      const base = await installDialog(game, info);
-      if (!base) return;
+    const base = await installDialog(game, () => api.downloadsInstallInfo(game.id), { initial: cachedEpicInfo() });
+    if (base === null) return;
+    if (base !== 'fallback') {
       try {
         await api.downloadsInstall(game.id, base);
       } catch (err) {
@@ -226,13 +224,10 @@ export async function startInstall(game) {
     }
     return;
   }
-  let info = null;
-  try {
-    info = await api.downloadsInstallInfo(game.id);
-  } catch {}
   // No library to choose from (Steam not found…): Steam's own install dialog.
-  const library = info && info.libraries.length ? await installDialog(game, info) : undefined;
-  if (library === null) return; // cancelled
+  const picked = await installDialog(game, () => api.downloadsInstallInfo(game.id));
+  if (picked === null) return; // cancelled
+  const library = picked === 'fallback' ? undefined : picked;
   try {
     await api.downloadsInstall(game.id, library);
     if (!library) pushNotification({ title: 'Confirm the install in Steam', body: game.name, icon: 'download', kind: 'downloads', gameId: game.id, silent: true });
@@ -243,41 +238,20 @@ export async function startInstall(game) {
 }
 
 /**
- * The launcher's own "where to install" step (instead of Steam's dialog):
- * the game's sizes and each Steam library drive with its free space.
- * Resolves with the chosen library folder, or null when cancelled.
+ * The launcher's own "where to install" step: opens immediately (showing
+ * cached drives or a loading indicator while manifest sizes arrive) so
+ * clicking Download never stalls, and scrolls cleanly with many partitions.
+ * Resolves with the chosen folder path, `'fallback'` when no drives are
+ * available (hand off to the store's own dialog), or `null` when cancelled.
  */
-function installDialog(game, info) {
+function installDialog(game, loadInfo, { initial = null } = {}) {
   return new Promise((resolve) => {
-    const need = info.size || info.download || 0;
-    const fits = (l) => !need || !l.free || l.free > need * 1.05;
-    // Pre-selected: the drive with the most room that fits.
-    const sorted = info.libraries.slice().sort((a, b) => b.free - a.free);
-    let chosen = (sorted.find(fits) || sorted[0]).path;
-    const blocked = info.gameRunning;
-    const libEls = info.libraries.map((l) => {
-      const ok = fits(l);
-      const el = h('button', {
-        class: `id-lib fx${ok ? '' : ' disabled'}`,
-        html: `<span class="id-radio"><i></i></span>
-          <span class="id-drive">${icon('storage')}</span>
-          <span class="id-text"><b>${escapeHtml(l.drive)}</b><em>${escapeHtml(l.path)}</em></span>
-          <span class="id-free">${escapeHtml(ok ? t('{size} free', { size: fmtBytes(l.free) }) : t('Not enough space'))}</span>
-          ${l.total ? `<span class="id-bar"><i style="width:${Math.min(100, Math.round(((l.total - l.free) / l.total) * 100))}%"></i></span>` : ''}`,
-      });
-      el._lib = l;
-      return el;
-    });
-    const go = h('button', { class: `dlg-btn fx${blocked ? ' disabled' : ''}`, text: t('Download') });
+    const sizesEl = h('div', { class: 'id-sizes' });
+    const libsEl = h('div', { class: 'id-libs' });
+    const noteEl = h('div', { class: 'dlg-msg id-note' });
+    noteEl.style.display = 'none';
+    const go = h('button', { class: 'dlg-btn fx disabled', text: t('Download') });
     const cancel = h('button', { class: 'dlg-btn fx', text: t('Cancel') });
-    const els = [...libEls, go, cancel];
-    const note = blocked
-      ? t('Close the game first: Steam restarts in the background to start the download.')
-      : info.steamRunning
-        ? t('Steam restarts in the background to start the download.')
-        : info.note
-          ? t(info.note)
-          : '';
     const hints = h('div', { class: 'dlg-hints' });
     renderHints(hints, [
       ['confirm', 'Select'],
@@ -293,52 +267,165 @@ function installDialog(game, info) {
           'div',
           { class: 'id-head' },
           h('div', { class: 'id-cover' }, tileArt(game)),
-          h(
-            'div',
-            { class: 'id-title' },
-            h('div', { class: 'dlg-title', text: game.name }),
-            h(
-              'div',
-              { class: 'id-sizes' },
-              info.download ? h('span', { html: `${escapeHtml(t('Download size'))} <b>${escapeHtml(fmtBytes(info.download))}</b>` }) : null,
-              info.size ? h('span', { html: `${escapeHtml(t('Space needed'))} <b>${escapeHtml(fmtBytes(info.size))}</b>` }) : null
-            )
-          )
+          h('div', { class: 'id-title' }, h('div', { class: 'dlg-title', text: game.name }), sizesEl)
         ),
         h('div', { class: 'id-label', text: t('Install To') }),
-        h('div', { class: 'id-libs' }, ...libEls),
-        note ? h('div', { class: 'dlg-msg id-note', text: note }) : null,
+        libsEl,
+        noteEl,
         h('div', { class: 'dlg-btns' }, go, cancel),
         hints
       )
     );
+
+    let libEls = [];
+    let els = [cancel];
+    let chosen = null;
+    let userPicked = false;
+    let blocked = false;
+    let resolved = false;
+    const scrollFocus = (el) => {
+      if (el && el.classList.contains('id-lib')) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    };
+    const nav = new FocusList(els, { index: 0, onChange: scrollFocus });
+
     const paint = () => libEls.forEach((el) => el.classList.toggle('on', el._lib.path === chosen));
-    paint();
-    const firstOn = Math.max(0, libEls.findIndex((el) => el._lib.path === chosen));
-    const nav = new FocusList(els, { index: blocked ? els.length - 1 : els.indexOf(go) >= 0 ? els.indexOf(go) : firstOn });
-    els.forEach((el, i) => {
-      el.addEventListener('mouseenter', () => mouseActive() && !el.classList.contains('disabled') && nav.set(i));
+
+    const bindItem = (el, idx) => {
+      el.addEventListener('mouseenter', () => mouseActive() && !el.classList.contains('disabled') && nav.set(idx));
       el.addEventListener('click', () => {
-        nav.set(i);
+        nav.set(idx);
         press();
       });
+    };
+
+    const applyInfo = (info, { preliminary = false } = {}) => {
+      if (resolved) return;
+      const need = info.size || info.download || 0;
+      const fits = (l) => !need || !l.free || l.free > need * 1.05;
+      const sorted = info.libraries.slice().sort((a, b) => (b.free || 0) - (a.free || 0));
+      const best = (sorted.find(fits) || sorted[0]).path;
+      const prevChosen = chosen && info.libraries.find((l) => l.path === chosen);
+      if (!userPicked || !prevChosen || !fits(prevChosen)) chosen = best;
+      blocked = !!info.gameRunning || !info.libraries.some(fits);
+
+      sizesEl.replaceChildren();
+      if (info.download) sizesEl.append(h('span', { html: `${escapeHtml(t('Download size'))} <b>${escapeHtml(fmtBytes(info.download))}</b>` }));
+      if (info.size) sizesEl.append(h('span', { html: `${escapeHtml(t('Space needed'))} <b>${escapeHtml(fmtBytes(info.size))}</b>` }));
+      if (preliminary || info.loadingSizes) {
+        sizesEl.append(h('span', { class: 'id-calc', text: t('Calculating…') }));
+      }
+
+      const prevFocusEl = nav.current;
+      const prevFocusLib = prevFocusEl && prevFocusEl._lib ? prevFocusEl._lib.path : null;
+      const prevOnCancel = prevFocusEl === cancel;
+
+      libEls = info.libraries.map((l) => {
+        const ok = fits(l);
+        const el = h('button', {
+          class: `id-lib fx${ok ? '' : ' disabled'}`,
+          html: `<span class="id-radio"><i></i></span>
+            <span class="id-drive">${icon('storage')}</span>
+            <span class="id-text"><b>${escapeHtml(l.drive)}</b><em>${escapeHtml(l.path)}</em></span>
+            <span class="id-free">${escapeHtml(ok ? t('{size} free', { size: fmtBytes(l.free) }) : t('Not enough space'))}</span>
+            ${l.total ? `<span class="id-bar"><i style="width:${Math.min(100, Math.round(((l.total - l.free) / l.total) * 100))}%"></i></span>` : ''}`,
+        });
+        el._lib = l;
+        return el;
+      });
+      libsEl.replaceChildren(...libEls);
+      libsEl.classList.toggle('many', libEls.length > 4);
+
+      const note = info.gameRunning
+        ? t('Close the game first: Steam restarts in the background to start the download.')
+        : info.steamRunning
+          ? t('Steam restarts in the background to start the download.')
+          : info.note
+            ? t(info.note)
+            : '';
+      noteEl.textContent = note;
+      noteEl.style.display = note ? '' : 'none';
+
+      go.classList.toggle('disabled', blocked);
+      els = [...libEls, go, cancel];
+      libEls.forEach((el, i) => bindItem(el, i));
+      paint();
+
+      let nextIdx;
+      if (prevFocusLib) {
+        const i = libEls.findIndex((el) => el._lib.path === prevFocusLib && !el.classList.contains('disabled'));
+        nextIdx = i >= 0 ? i : blocked ? els.length - 1 : els.indexOf(go);
+      } else if (prevOnCancel && userPicked) {
+        nextIdx = els.length - 1;
+      } else {
+        nextIdx = blocked ? els.length - 1 : els.indexOf(go);
+      }
+      nav.blur();
+      nav.setItems(els, nextIdx);
+      scrollFocus(nav.current);
+    };
+
+    go.addEventListener('mouseenter', () => mouseActive() && !go.classList.contains('disabled') && nav.set(els.indexOf(go)));
+    go.addEventListener('click', () => {
+      nav.set(els.indexOf(go));
+      press();
     });
+    cancel.addEventListener('mouseenter', () => mouseActive() && nav.set(els.indexOf(cancel)));
+    cancel.addEventListener('click', () => {
+      nav.set(els.indexOf(cancel));
+      press();
+    });
+
+    if (initial && initial.libraries && initial.libraries.length) {
+      applyInfo(initial, { preliminary: true });
+    } else {
+      sizesEl.append(h('span', { class: 'id-calc', text: t('Calculating…') }));
+      libsEl.replaceChildren(h('div', { class: 'id-loading' }, h('span', { class: 'id-spin' }), h('span', { text: t('Loading…') })));
+    }
+
     function press() {
       const el = nav.current;
       if (!el || el.classList.contains('disabled')) return sfx.bump();
       if (el === cancel) return done(null);
-      if (el === go) return done(chosen);
+      if (el === go) return chosen ? done(chosen) : sfx.bump();
       chosen = el._lib.path;
+      userPicked = true;
       sfx.toggle(true);
       paint();
     }
-    let resolved = false;
+
     const ctl = mountOverlay(
       root,
       (action) => {
-        if (action === 'up' || action === 'down' || action === 'left' || action === 'right') {
-          const d = action === 'up' || action === 'left' ? -1 : 1;
-          if (nav.move(d)) sfx.move();
+        if (action === 'left' || action === 'right') {
+          const cur = nav.current;
+          if (cur === go || cur === cancel) {
+            const target = action === 'left' ? go : cancel;
+            const ti = els.indexOf(target);
+            if (ti >= 0 && !target.classList.contains('disabled') && ti !== nav.index) {
+              nav.set(ti);
+              sfx.move();
+            } else sfx.bump();
+          } else {
+            const d = action === 'left' ? -1 : 1;
+            if (nav.move(d)) sfx.move();
+            else sfx.bump();
+          }
+        } else if (action === 'up' || action === 'down') {
+          const d = action === 'up' ? -1 : 1;
+          if (action === 'up' && (nav.current === go || nav.current === cancel) && libEls.length) {
+            // Jump cleanly from Download/Cancel back onto the chosen (or last enabled) drive.
+            const ci = libEls.findIndex((el) => el._lib.path === chosen && !el.classList.contains('disabled'));
+            let ti = ci;
+            if (ti < 0) {
+              for (let i = libEls.length - 1; i >= 0; i--) {
+                if (!libEls[i].classList.contains('disabled')) { ti = i; break; }
+              }
+            }
+            if (ti >= 0) {
+              nav.set(ti);
+              sfx.move();
+            } else sfx.bump();
+          } else if (nav.move(d)) sfx.move();
           else sfx.bump();
         } else if (action === 'confirm') press();
         else if (action === 'back') done(null);
@@ -355,6 +442,31 @@ function installDialog(game, info) {
       }
     );
     sfx.open();
+
+    Promise.resolve()
+      .then(() => (typeof loadInfo === 'function' ? loadInfo() : loadInfo))
+      .then((info) => {
+        if (resolved) return;
+        if (info && info.libraries && info.libraries.length) {
+          applyInfo(info, { preliminary: false });
+        } else {
+          resolved = true;
+          ctl.close();
+          resolve('fallback');
+        }
+      })
+      .catch(() => {
+        if (resolved) return;
+        if (libEls.length) {
+          // Keep cached drives usable even if fetching manifest size failed.
+          sizesEl.querySelectorAll('.id-calc').forEach((n) => n.remove());
+          return;
+        }
+        resolved = true;
+        ctl.close();
+        resolve('fallback');
+      });
+
     function done(v) {
       if (resolved) return;
       resolved = true;

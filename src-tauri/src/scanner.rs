@@ -6,19 +6,34 @@
 //! Records are JSON objects with the same keys the Electron scanner produced,
 //! so library.json stays interchangeable between the two versions.
 
-use crate::util::{basename, dirname, encode_uri_component, exists, extname, hash_id, join, normalize, resolve, stem, tidy_name};
-use crate::{vdf, winapi};
+#[cfg(windows)]
+use crate::util::NoWindow;
+use crate::util::{dirname, exists, join, normalize, tidy_name};
+#[cfg(windows)]
+use crate::util::{basename, encode_uri_component, extname, hash_id, resolve, stem};
+use crate::vdf;
+#[cfg(windows)]
+use crate::winapi;
+#[cfg(target_os = "linux")]
+pub use crate::linux::discovery::{describe_file, scan_folder, find_steam_path};
 use regex::Regex;
-use serde_json::{json, Map, Value};
-use std::{collections::HashMap, fs, os::windows::process::CommandExt, path::Path, process::Command, sync::LazyLock};
+use serde_json::{json, Value};
+#[cfg(windows)]
+use serde_json::Map;
+use std::{collections::HashMap, fs, sync::LazyLock};
+#[cfg(windows)]
+use std::{path::Path,process::Command};
+#[cfg(windows)]
 use winreg::{enums::*, RegKey};
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+#[cfg(windows)]
 pub static EXE_SKIP: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(unins|uninstall|setup|install|crash|report|redist|vcredist|vc_redist|dxsetup|dotnet|directx|helper|updater|update|patcher|prereq|easyanticheat|eac_|be_service|battleye|cefprocess|webhelper|notification|overlay|benchmark|config|settings|server|editor|console|dump|7z|python|java|unity ?crash)").unwrap()
 });
+#[cfg(windows)]
 static SKIP_DIRS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(redist|_commonredist|directx|support|tools|docs?|engine|__installer|crashreport)").unwrap());
+#[cfg(windows)]
 static SHORTCUT_SUFFIX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\s*-\s*(shortcut|verknüpfung|raccourci|acceso directo|collegamento|atalho)$").unwrap());
 pub static STEAM_EXCLUDED_NAMES: LazyLock<Regex> = LazyLock::new(|| {
@@ -29,12 +44,14 @@ pub const STEAM_EXCLUDED_IDS: [&str; 21] = [
     "1113280", "1245040", "1420170", "1580130", "1887720", "2230260", "3658110",
 ];
 
+#[cfg(windows)]
 fn name_from_file(file: &str) -> String {
     let n = stem(file);
     let n = SHORTCUT_SUFFIX.replace(&n, "");
     tidy_name(&n.replace('_', " "))
 }
 
+#[cfg(windows)]
 fn steam_id_from_string(s: &str) -> Option<String> {
     static URI: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)steam://(?:rungameid|run|launch)/(\d+)").unwrap());
     static APPLAUNCH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)-applaunch\s+(\d+)").unwrap());
@@ -45,10 +62,12 @@ fn read_text(file: &str) -> Option<String> {
     fs::read(file).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
 }
 
+#[cfg(windows)]
 fn reg_value(hive: winreg::HKEY, key: &str, value: &str) -> Option<String> {
     RegKey::predef(hive).open_subkey(key).ok()?.get_value::<String, _>(value).ok().filter(|s| !s.is_empty())
 }
 
+#[cfg(windows)]
 fn launch_exe(target: &str, args: &str, cwd: &str) -> Value {
     json!({ "type": "exe", "target": target, "args": args, "cwd": cwd })
 }
@@ -59,6 +78,7 @@ fn launch_exe(target: &str, args: &str, cwd: &str) -> Value {
 
 /// describeFile: a .lnk / .url / .exe / .bat / .cmd file as a library record.
 /// `extra` is merged in like `{ ...base, ...extra }` (folder or source).
+#[cfg(windows)]
 pub fn describe_file(file: &str, extra: &Map<String, Value>) -> Option<Value> {
     let ext = extname(file);
     let mut g = Map::new();
@@ -112,6 +132,7 @@ pub fn describe_file(file: &str, extra: &Map<String, Value>) -> Option<Value> {
 }
 
 /// scanner.js similarity: 1 for equal, 0.8 for containment, else bigram Dice.
+#[cfg(windows)]
 pub fn similarity(a: &str, b: &str) -> f64 {
     let norm = |s: &str| s.to_lowercase().chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>();
     let (x, y) = (norm(a), norm(b));
@@ -137,17 +158,20 @@ pub fn similarity(a: &str, b: &str) -> f64 {
     2.0 * hit as f64 / if denom == 0.0 { 1.0 } else { denom }
 }
 
+#[cfg(windows)]
 pub struct BestExe {
     pub file: String,
     score: f64,
 }
 
 /// Find the most plausible game executable inside an install directory.
+#[cfg(windows)]
 pub fn find_best_exe(dir: &str, folder_name: &str) -> Option<BestExe> {
     let mut budget = 0usize;
     best_exe_in(dir, folder_name, 0, &mut budget)
 }
 
+#[cfg(windows)]
 fn best_exe_in(dir: &str, folder_name: &str, depth: u32, budget: &mut usize) -> Option<BestExe> {
     let entries = fs::read_dir(dir).ok()?;
     let mut best: Option<BestExe> = None;
@@ -179,6 +203,7 @@ fn best_exe_in(dir: &str, folder_name: &str, depth: u32, budget: &mut usize) -> 
 /// Scan a folder for game shortcuts (.lnk/.url/.exe/.bat). Sub-folders that
 /// contain shortcuts are scanned too; sub-folders without shortcuts are treated
 /// as game install folders and the best executable inside is picked.
+#[cfg(windows)]
 pub fn scan_folder(folder: &str) -> Vec<Value> {
     let mut games = Vec::new();
     let Ok(read) = fs::read_dir(folder) else { return games };
@@ -249,6 +274,7 @@ pub async fn find_steam_path_cached() -> Option<String> {
     CACHE.get_or_init(|| p).clone()
 }
 
+#[cfg(windows)]
 pub fn find_steam_path() -> Option<String> {
     let reg = reg_value(HKEY_CURRENT_USER, r"Software\Valve\Steam", "SteamPath");
     let candidates = [reg, Some(r"C:\Program Files (x86)\Steam".into()), Some(r"C:\Program Files\Steam".into())];
@@ -304,7 +330,8 @@ pub fn parse_steam_shortcuts(bytes: &[u8], playtime: &HashMap<String, (i64, i64)
         let name = kv_ci(m, "AppName").and_then(Value::as_str).unwrap_or("").trim().to_string();
         let raw_exe = kv_ci(m, "Exe").and_then(Value::as_str).unwrap_or("").trim();
         let exe = normalize(&strip_quotes(raw_exe));
-        let start_dir = normalize(&strip_quotes(kv_ci(m, "StartDir").and_then(Value::as_str).unwrap_or("")));
+        let start_dir = strip_quotes(kv_ci(m, "StartDir").and_then(Value::as_str).unwrap_or(""));
+        let start_dir = if start_dir.is_empty() { start_dir } else { normalize(&start_dir) };
         if name.is_empty() && exe.is_empty() {
             continue;
         }
@@ -340,6 +367,10 @@ pub fn match_shortcut_playtime(game: &Value, shortcuts: &[SteamShortcut]) -> Opt
     if shortcuts.is_empty() {
         return None;
     }
+    let path_key = |path: &str| {
+        let path = normalize(path);
+        if cfg!(windows) { path.to_lowercase() } else { path }
+    };
     let game_exes: Vec<String> = [
         game["exe"].as_str(),
         game["direct"]["target"].as_str(),
@@ -347,21 +378,23 @@ pub fn match_shortcut_playtime(game: &Value, shortcuts: &[SteamShortcut]) -> Opt
     ]
     .into_iter()
     .flatten()
-    .map(|p| normalize(p).to_lowercase())
     .filter(|p| !p.is_empty())
+    .map(path_key)
     .collect();
-    let game_dir = normalize(game["installDir"].as_str().unwrap_or("")).trim_end_matches('\\').to_lowercase();
+    let game_dir = game["installDir"].as_str().filter(|d| !d.is_empty()).map(path_key).unwrap_or_default();
     let game_name = tidy_name(game["name"].as_str().unwrap_or("")).to_lowercase();
 
     for sc in shortcuts {
-        let sc_exe = sc.exe.to_lowercase();
+        if sc.exe.is_empty() { continue; }
+        let sc_exe = path_key(&sc.exe);
         if !sc_exe.is_empty() && game_exes.iter().any(|e| *e == sc_exe) {
             return Some((sc.minutes, sc.last_played));
         }
     }
     if !game_dir.is_empty() {
         for sc in shortcuts {
-            let sc_dir = sc.start_dir.trim_end_matches('\\').to_lowercase();
+            if sc.start_dir.is_empty() { continue; }
+            let sc_dir = path_key(&sc.start_dir);
             if !sc_dir.is_empty() && sc_dir == game_dir {
                 return Some((sc.minutes, sc.last_played));
             }
@@ -472,7 +505,10 @@ pub async fn scan_steam(owned: bool, all_accounts: bool) -> Option<SteamScan> {
 }
 
 fn scan_steam_sync(owned: bool, all_accounts: bool) -> Option<SteamScan> {
-    let steam_path = find_steam_path()?;
+    scan_steam_at(find_steam_path()?, owned, all_accounts)
+}
+
+pub(crate) fn scan_steam_at(steam_path: String, owned: bool, all_accounts: bool) -> Option<SteamScan> {
     let mut libs = vec![steam_path.clone()];
     if let Some(lf) = read_text(&join(&[&steam_path, "steamapps", "libraryfolders.vdf"])) {
         let root = vdf::parse(&lf);
@@ -493,7 +529,10 @@ fn scan_steam_sync(owned: bool, all_accounts: bool) -> Option<SteamScan> {
     }
 
     let user = read_steam_user_sync(&steam_path);
+    #[cfg(windows)]
     let steam_exe = join(&[&steam_path, "steam.exe"]);
+    #[cfg(target_os = "linux")]
+    let steam_exe = "steam";
     let mut games = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for lib in &libs {
@@ -569,6 +608,7 @@ fn scan_steam_sync(owned: bool, all_accounts: bool) -> Option<SteamScan> {
 /* Epic Games                                                          */
 /* ------------------------------------------------------------------ */
 
+#[cfg(windows)]
 struct EpicItem<'a> {
     app_name: &'a str,
     namespace: &'a str,
@@ -580,6 +620,7 @@ struct EpicItem<'a> {
     offline: bool,
 }
 
+#[cfg(windows)]
 fn epic_game(e: EpicItem) -> Value {
     let uri = format!(
         "com.epicgames.launcher://apps/{}%3A{}%3A{}?action=launch&silent=true",
@@ -615,6 +656,7 @@ fn epic_game(e: EpicItem) -> Value {
 
 /// Epic's own link that opens its install dialog for a game (where to, then
 /// the download, in the Epic Games Launcher).
+#[cfg(windows)]
 pub fn epic_install_uri(namespace: &str, item_id: &str, app_name: &str) -> String {
     format!(
         "com.epicgames.launcher://apps/{}%3A{}%3A{}?action=install",
@@ -628,6 +670,7 @@ pub fn epic_install_uri(namespace: &str, item_id: &str, app_name: &str) -> Strin
 /// and rescan when it changes (the download is Epic's; the game joins as
 /// installed once Epic has written it), for up to 12 hours. A new hand-off
 /// starts the watch over.
+#[cfg(windows)]
 pub fn watch_epic_installs(app: tauri::AppHandle) {
     use std::sync::atomic::{AtomicU64, Ordering};
     static GEN: AtomicU64 = AtomicU64::new(0);
@@ -664,6 +707,7 @@ pub fn watch_epic_installs(app: tauri::AppHandle) {
 /// per account (cache\prod\account\<account>\library-cache.json, the newest
 /// one when several accounts were used here) and its catalog cache to tell
 /// games from add-ons, apps and tools. installed: the installed games' app names.
+#[cfg(windows)]
 fn epic_owned_v2(installed: &std::collections::HashSet<String>, catalog: &Value) -> Vec<Value> {
     let base = join(&[&std::env::var("LOCALAPPDATA").unwrap_or_default(), "com.epicgames.eglv2", "cache", "prod"]);
     let newest = fs::read_dir(join(&[&base, "account"]))
@@ -724,10 +768,12 @@ fn epic_owned_v2(installed: &std::collections::HashSet<String>, catalog: &Value)
     games
 }
 
+#[cfg(windows)]
 fn read_json(file: &str) -> Option<Value> {
     serde_json::from_str(read_text(file)?.trim_start_matches('\u{feff}')).ok()
 }
 
+#[cfg(windows)]
 fn js_string(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
@@ -742,6 +788,7 @@ fn js_string(v: &Value) -> String {
 /// one line per write; a later line replaces an earlier one with the same id.
 /// Names come from its catalog cache (by item id), else the classic manifest it
 /// imported, else the folder.
+#[cfg(windows)]
 fn scan_epic_v2(catalog: &Value) -> Option<Vec<Value>> {
     let base = join(&[&std::env::var("LOCALAPPDATA").unwrap_or_default(), "com.epicgames.eglv2"]);
     let text = read_text(&join(&[&base, "installations.jsonl"]))?;
@@ -810,6 +857,7 @@ fn scan_epic_v2(catalog: &Value) -> Option<Vec<Value>> {
     Some(games)
 }
 
+#[cfg(windows)]
 fn epic_manifests_dir() -> String {
     let mut dir = r"C:\ProgramData\Epic\EpicGamesLauncher\Data\Manifests".to_string();
     if let Some(reg) = reg_value(HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Epic Games\EpicGamesLauncher", "AppDataPath") {
@@ -822,6 +870,7 @@ fn epic_manifests_dir() -> String {
 }
 
 /// owned: also the games the account owns that aren't installed (ready to install).
+#[cfg(windows)]
 pub fn scan_epic(owned: bool) -> Option<Vec<Value>> {
     let v2_base = join(&[&std::env::var("LOCALAPPDATA").unwrap_or_default(), "com.epicgames.eglv2"]);
     let catalog = read_json(&join(&[&v2_base, "cache", "prod", "catalog-cache.json"])).and_then(|c| c.get("items").cloned()).unwrap_or(json!({}));
@@ -878,6 +927,7 @@ pub fn scan_epic(owned: bool) -> Option<Vec<Value>> {
 /* ------------------------------------------------------------------ */
 
 /// (found, games)
+#[cfg(windows)]
 pub fn scan_ubisoft() -> (bool, Vec<Value>) {
     let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
     let mut installs: Vec<(String, String)> = Vec::new();
@@ -935,6 +985,7 @@ pub fn scan_ubisoft() -> (bool, Vec<Value>) {
 /* GOG Galaxy                                                          */
 /* ------------------------------------------------------------------ */
 
+#[cfg(windows)]
 fn build_gog_entry(id: &str, name_raw: &str, dir: &str, exe_raw: Option<&str>, args_raw: Option<&str>, work_dir: Option<&str>, galaxy_exe: Option<&str>) -> Value {
     let dir = dir.trim_end_matches(['\\', '/']).to_string();
     let name = tidy_name(if name_raw.trim().is_empty() { basename(&dir) } else { name_raw.to_string() }.as_str());
@@ -973,6 +1024,7 @@ fn build_gog_entry(id: &str, name_raw: &str, dir: &str, exe_raw: Option<&str>, a
 }
 
 /// (found, games)
+#[cfg(windows)]
 pub fn scan_gog() -> (bool, Vec<Value>) {
     let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
     let galaxy_dir = reg_value(HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\GOG.com\GalaxyClient\paths", "client")
@@ -1019,6 +1071,7 @@ pub fn scan_gog() -> (bool, Vec<Value>) {
 
 // Installed packages that ship a MicrosoftGame.config are games. The package
 // folder under WindowsApps is usually a junction into <drive>:\XboxGames.
+#[cfg(windows)]
 const XBOX_PS: &str = r#"
 $ErrorActionPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -1037,18 +1090,20 @@ foreach ($p in Get-AppxPackage) {
 ConvertTo-Json -InputObject @($out) -Depth 4 -Compress
 "#;
 
+#[cfg(windows)]
 pub fn powershell(script: &str) -> String {
     use base64::Engine;
     let utf16: Vec<u8> = script.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
     let enc = base64::engine::general_purpose::STANDARD.encode(utf16);
     Command::new("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", &enc])
-        .creation_flags(CREATE_NO_WINDOW)
+        .no_window()
         .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
         .unwrap_or_default()
 }
 
+#[cfg(windows)]
 fn xml_attr(xml: &str, tag: &str, attr: &str) -> Option<String> {
     if tag == "ShellVisuals" && attr == "DefaultDisplayName" {
         static SHELL_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)<ShellVisuals\b[^>]*\bDefaultDisplayName="([^"]*)""#).unwrap());
@@ -1059,6 +1114,7 @@ fn xml_attr(xml: &str, tag: &str, attr: &str) -> Option<String> {
 }
 
 /// (found, games)
+#[cfg(windows)]
 pub fn scan_xbox() -> (bool, Vec<Value>) {
     let raw = powershell(XBOX_PS);
     let list = match serde_json::from_str::<Value>(raw.trim().trim_start_matches('\u{feff}')) {
@@ -1126,6 +1182,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(windows)]
     fn builds_gog_entry_with_direct_and_galaxy_launch() {
         let dir = std::env::temp_dir().join(format!("ps5gl-gog-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

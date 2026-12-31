@@ -29,9 +29,13 @@ use std::{
 use tauri::{AppHandle, Manager};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt, WriteHalf},
-    net::windows::named_pipe::{ClientOptions, NamedPipeClient},
     sync::oneshot,
 };
+
+#[cfg(windows)]
+use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient as RpcStream};
+#[cfg(target_os = "linux")]
+use tokio::net::UnixStream as RpcStream;
 
 const OP_HANDSHAKE: i32 = 0;
 const OP_FRAME: i32 = 1;
@@ -49,7 +53,7 @@ pub struct Discord {
     file: PathBuf,
     creds: Mutex<Value>,
     state: Mutex<Value>,
-    writer: tokio::sync::Mutex<Option<WriteHalf<NamedPipeClient>>>,
+    writer: tokio::sync::Mutex<Option<WriteHalf<RpcStream>>>,
     reader: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
     pending: Mutex<HashMap<String, oneshot::Sender<Reply>>>,
     ready: Mutex<Option<oneshot::Sender<Reply>>>,
@@ -189,7 +193,10 @@ pub fn setup(app: &AppHandle, data: &Value) -> Result<Value, String> {
             c["clientId"] = json!(id);
         }
         if let Some(secret) = data.get("secret").and_then(|s| s.as_str()).map(str::trim).filter(|s| !s.is_empty()) {
-            c["secret"] = secure::seal(secret);
+            #[cfg(windows)]
+            { c["secret"] = secure::seal(secret); }
+            #[cfg(target_os = "linux")]
+            secure::replace(&mut c["secret"], secret)?;
         }
     }
     d.save_creds();
@@ -214,6 +221,8 @@ pub fn setup(app: &AppHandle, data: &Value) -> Result<Value, String> {
 pub async fn forget(app: &AppHandle) -> Value {
     close(app).await;
     let d = discord(app);
+    #[cfg(target_os = "linux")]
+    for key in ["secret", "access", "refresh"] { secure::clear(&d.creds.lock().unwrap()[key]); }
     *d.creds.lock().unwrap() = json!({});
     d.save_creds();
     d.set(|s| {
@@ -291,7 +300,23 @@ fn send_req(app: &AppHandle, cmd: &'static str, args: Value, evt: &'static str) 
     });
 }
 
-async fn open_pipe() -> Option<NamedPipeClient> {
+#[cfg(target_os = "linux")]
+async fn open_pipe() -> Option<RpcStream> {
+    let uid = unsafe { libc::geteuid() };
+    let root = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from)
+        .filter(|p| p.is_absolute()).unwrap_or_else(|| PathBuf::from(format!("/run/user/{uid}")));
+    for dir in [root.clone(), root.join("app/com.discordapp.Discord")] {
+        for i in 0..10 {
+            if let Ok(stream) = RpcStream::connect(dir.join(format!("discord-ipc-{i}"))).await {
+                if stream.peer_cred().is_ok_and(|peer| peer.uid() == uid) {return Some(stream)}
+            }
+        }
+    }
+    None
+}
+
+#[cfg(windows)]
+async fn open_pipe() -> Option<RpcStream> {
     for i in 0..10 {
         if let Ok(p) = ClientOptions::new().open(format!(r"\\?\pipe\discord-ipc-{i}")) {
             return Some(p);
@@ -316,7 +341,7 @@ pub async fn close(app: &AppHandle) {
     *d.voice_cache.lock().unwrap() = None;
 }
 
-async fn read_loop(app: AppHandle, mut rd: tokio::io::ReadHalf<NamedPipeClient>, gen: u64) {
+async fn read_loop(app: AppHandle, mut rd: tokio::io::ReadHalf<RpcStream>, gen: u64) {
     const MAX_FRAME: usize = 16 * 1024 * 1024;
     let mut head = [0u8; 8];
     let mut close_error: Option<String> = None;
@@ -565,9 +590,15 @@ async fn exchange(app: &AppHandle, params: &[(&str, &str)]) -> Result<String, Au
     let access = j["access_token"].as_str().unwrap_or("").to_string();
     {
         let mut c = d.creds.lock().unwrap();
-        c["access"] = secure::seal(&access);
+        #[cfg(windows)]
+        { c["access"] = secure::seal(&access); }
+        #[cfg(target_os = "linux")]
+        secure::replace(&mut c["access"], &access).map_err(auth_err)?;
         if let Some(r) = j["refresh_token"].as_str() {
-            c["refresh"] = secure::seal(r);
+            #[cfg(windows)]
+            { c["refresh"] = secure::seal(r); }
+            #[cfg(target_os = "linux")]
+            secure::replace(&mut c["refresh"], r).map_err(auth_err)?;
         }
         c["expires"] = json!(now_ms() + j["expires_in"].as_i64().unwrap_or(604_800) * 1000);
         if let Some(scope) = j["scope"].as_str() {
@@ -593,6 +624,7 @@ pub async fn disconnect(app: &AppHandle) -> Value {
         s.insert("members".into(), json!([]));
         s.insert("voice".into(), Value::Null);
     });
+    #[cfg(windows)]
     crate::controller::set_mute_led(app, false);
     set_status(app, "idle", None);
     discord(app).public_state()
@@ -630,14 +662,15 @@ fn apply_voice_settings(app: &AppHandle, v: &Value) {
     let muted = v["mute"] == true;
     let vol = |k: &str| v[k]["volume"].as_f64().map(|n| n.round() as i64).unwrap_or(100);
     let voice = json!({ "mute": muted, "deaf": v["deaf"] == true, "input": vol("input"), "output": vol("output") });
-    let in_call = {
+    let _in_call = {
         let mut s = discord(app).state.lock().unwrap();
         if let Value::Object(m) = &mut *s {
             m.insert("voice".into(), voice);
         }
         !s["channel"].is_null()
     };
-    crate::controller::set_mute_led(app, in_call && muted);
+    #[cfg(windows)]
+    crate::controller::set_mute_led(app, _in_call && muted);
     push(app);
 }
 
@@ -649,6 +682,7 @@ async fn load_channel(app: &AppHandle) {
             s.insert("channel".into(), Value::Null);
             s.insert("members".into(), json!([]));
         });
+        #[cfg(windows)]
         crate::controller::set_mute_led(app, false);
         push(app);
         return;
@@ -671,7 +705,7 @@ async fn load_channel(app: &AppHandle) {
             .unwrap_or_else(|| "Direct call".into());
         remember_dm(app, &id, &name, known.as_ref().map(|k| k["icon"].clone()).unwrap_or(Value::Null));
     }
-    let muted = {
+    let _muted = {
         let mut s = discord(app).state.lock().unwrap();
         if let Value::Object(m) = &mut *s {
             m.insert("channel".into(), channel);
@@ -679,7 +713,8 @@ async fn load_channel(app: &AppHandle) {
         }
         s["voice"]["mute"] == true
     };
-    crate::controller::set_mute_led(app, muted);
+    #[cfg(windows)]
+    crate::controller::set_mute_led(app, _muted);
     push(app);
 }
 
@@ -931,7 +966,10 @@ pub fn open_in_discord(app: &AppHandle, channel_id: &str, guild_id: &Value) -> b
         _ => "@me".into(),
     };
     let _ = app;
+    #[cfg(windows)]
     crate::winapi::open_external(&format!("discord://-/channels/{g}/{channel_id}"));
+    #[cfg(target_os = "linux")]
+    if crate::linux::games::open_uri(&format!("discord://-/channels/{g}/{channel_id}")).is_err() {return false;}
     true
 }
 
@@ -991,6 +1029,7 @@ pub async fn command(app: &AppHandle, name: &str, value: &Value, extra: &Value) 
                 s.insert("channel".into(), Value::Null);
                 s.insert("members".into(), json!([]));
             });
+            #[cfg(windows)]
             crate::controller::set_mute_led(app, false);
             switch_channel_subs(app, None);
             push(app);

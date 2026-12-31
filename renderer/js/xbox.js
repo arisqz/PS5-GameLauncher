@@ -33,7 +33,7 @@ export async function loadXbox() {
 
 const clean = (err) => String((err && err.message) || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
-/** Controller-friendly Device Code + QR code sign-in overlay (scan on phone at microsoft.com/link). */
+/** Controller-friendly PS5-style full-screen Device Code + QR sign-in (scan on phone at microsoft.com/link). */
 export function xboxDeviceSignIn() {
   const duringSetup = document.body.classList.contains('in-setup');
   return new Promise((resolve) => {
@@ -41,35 +41,45 @@ export function xboxDeviceSignIn() {
     let settled = false;
     let unsub = null;
 
-    const qrSlot = h('div', { class: 'xq-qr loading' }, h('span', { class: 'xq-spin' }));
-    const urlEl = h('div', { class: 'xq-url', text: t('Getting a sign-in code…') });
-    const codeEl = h('div', { class: 'xq-code' });
-    const statusEl = h('div', { class: 'xq-status', text: t('On your phone or browser, scan the QR code and enter the code shown here.') });
-    const actionsEl = h('div', { class: 'dlg-actions xq-actions' });
-    const hints = h('div', { class: 'dlg-hints' });
-    renderHints(hints, [
-      ['confirm', 'Select'],
-      ['back', 'Cancel'],
-    ]);
+    const qrSlot = h('div', { class: 'psl-qr loading' }, h('span', { class: 'xq-spin' }));
+    const step1El = h('div', { class: 'psl-step', text: t('1. Getting a sign-in code…') });
+    const step2El = h('div', { class: 'psl-step', text: t('2. Enter this code. You’ll soon move to the next screen.') });
+    const codeEl = h('div', { class: 'psl-code' });
+    const statusEl = h('div', { class: 'psl-sub', text: t('Connecting to Microsoft…') });
+    const actionsEl = h('div', { class: 'psl-actions' });
+
+    const xboxBadge =
+      '<span class="lp-badge lp-xbox lg"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4.102 21.033C6.211 22.881 8.977 24 12 24c3.026 0 5.789-1.119 7.902-2.967 1.877-1.912-4.316-8.709-7.902-11.417-3.582 2.708-9.779 9.505-7.898 11.417zm11.16-14.406c2.5 2.961 7.484 10.313 6.076 12.912C23.002 17.48 24 14.861 24 12.004c0-3.34-1.365-6.362-3.57-8.536 0 0-.027-.022-.082-.042-.063-.022-.152-.045-.281-.045-.592 0-1.985.446-4.805 3.246zM3.654 3.426c-.057.02-.082.041-.086.042C1.365 5.642 0 8.664 0 12.004c0 2.854.998 5.473 2.661 7.533-1.401-2.605 3.579-9.951 6.08-12.91-2.82-2.8-4.213-3.246-4.805-3.246-.13 0-.219.023-.282.045zM12 3.551S9.055 1.828 6.755 1.746c-.903-.033-1.454.295-1.521.339C7.379.718 9.607 0 12 0c2.393 0 4.621.718 6.766 2.085-.067-.044-.618-.372-1.521-.339C14.945 1.828 12 3.551 12 3.551z"/></svg></span>';
 
     const root = h(
       'div',
-      { class: 'overlay dialog-overlay' },
+      { class: 'overlay sel-overlay ga-overlay psl-overlay' },
       h(
         'div',
-        { class: 'dialog xbox-qr-dialog' },
-        h('div', { class: 'dlg-title', text: t('Sign In to Xbox') }),
-        h('div', { class: 'xq-body' }, qrSlot, h('div', { class: 'xq-info' }, urlEl, codeEl, statusEl)),
-        actionsEl,
-        hints
+        { class: 'ga-body psl-body' },
+        h('div', { class: 'psl-head', html: `${xboxBadge}<span>${escapeHtml(t('Link with Xbox'))}</span>` }),
+        h(
+          'div',
+          { class: 'psl-grid' },
+          h('div', { class: 'psl-col psl-left' }, step1El, qrSlot),
+          h('div', { class: 'psl-col psl-right' }, step2El, codeEl, statusEl)
+        ),
+        h(
+          'div',
+          { class: 'psl-foot' },
+          h('div', { class: 'psl-alt', text: t("Alternatively, you can sign in to Xbox using this launcher's built-in browser.") }),
+          actionsEl
+        )
       )
     );
+    const parentHidden = document.querySelector('.lp-overlay');
+    if (parentHidden) parentHidden.classList.add('sub-hidden');
 
     let nav = new FocusList([]);
     const setButtons = (defs) => {
       const els = defs.map((d, i) => {
         const b = h('button', {
-          class: `dlg-btn fx${d.primary ? ' primary' : ''}`,
+          class: `psl-btn fx${d.primary ? ' primary' : ''}`,
           text: t(d.label),
           onmouseenter: () => mouseActive() && nav.set(i),
           onclick: () => d.run(),
@@ -84,6 +94,7 @@ export function xboxDeviceSignIn() {
     const done = (ok) => {
       if (settled) return;
       settled = true;
+      if (parentHidden) parentHidden.classList.remove('sub-hidden');
       if (unsub) unsub();
       if (!ok) api.xboxDeviceCancel().catch(() => {});
       ctl.close();
@@ -92,9 +103,9 @@ export function xboxDeviceSignIn() {
     };
 
     const start = async () => {
-      qrSlot.className = 'xq-qr loading';
+      qrSlot.className = 'psl-qr loading';
       qrSlot.replaceChildren(h('span', { class: 'xq-spin' }));
-      urlEl.textContent = t('Getting a sign-in code…');
+      step1El.textContent = t('1. Getting a sign-in code…');
       codeEl.textContent = '';
       statusEl.classList.remove('err');
       statusEl.textContent = t('Connecting to Microsoft…');
@@ -102,32 +113,33 @@ export function xboxDeviceSignIn() {
       try {
         const res = await api.xboxDeviceStart();
         if (settled) return;
-        const shortUrl = String(res.verificationUri || 'https://www.microsoft.com/link').replace(/^https?:\/\//i, '');
-        urlEl.textContent = shortUrl;
+        const uri = res.verificationUri || 'https://www.microsoft.com/link';
+        const shortUrl = String(uri).replace(/^https?:\/\//i, '');
+        step1El.textContent = t('1. Scan this QR code or go to {url}.', { url: shortUrl });
         codeEl.textContent = res.userCode || '';
-        statusEl.textContent = t('Scan the QR code on your phone or open {url}, enter this code, and approve access.', { url: shortUrl });
-        qrSlot.className = 'xq-qr';
+        statusEl.textContent = t('Waiting for approval on your phone or browser…');
+        qrSlot.className = 'psl-qr';
         try {
-          qrSlot.innerHTML = qrSvg(res.verificationUri || 'https://www.microsoft.com/link');
+          qrSlot.innerHTML = qrSvg(uri);
         } catch {
           qrSlot.replaceChildren();
         }
         setButtons([
-          { label: 'Open in Browser', run: () => { sfx.select(); api.openExternal(res.verificationUri || 'https://www.microsoft.com/link'); } },
+          { label: 'Use Browser', primary: true, run: async () => { sfx.select(); done(false); await xboxSignIn(); } },
           { label: 'Cancel', run: () => { sfx.back(); done(false); } },
         ]);
       } catch (err) {
         if (settled) return;
         sfx.error();
-        qrSlot.className = 'xq-qr empty';
+        qrSlot.className = 'psl-qr empty';
         qrSlot.replaceChildren();
-        urlEl.textContent = t('Can’t sign in to Xbox');
+        step1El.textContent = t('Can’t sign in to Xbox');
         codeEl.textContent = '';
         statusEl.classList.add('err');
         statusEl.textContent = clean(err);
         setButtons([
           { label: 'Try Again', primary: true, run: () => { sfx.select(); start(); } },
-          { label: 'Sign In in Browser', run: async () => { done(false); await xboxSignIn(); } },
+          { label: 'Use Browser', run: async () => { sfx.select(); done(false); await xboxSignIn(); } },
           { label: 'Cancel', run: () => { sfx.back(); done(false); } },
         ]);
       }
@@ -147,14 +159,14 @@ export function xboxDeviceSignIn() {
         done(true);
       } else if (ev.status === 'error') {
         sfx.error();
-        qrSlot.className = 'xq-qr empty';
+        qrSlot.className = 'psl-qr empty';
         qrSlot.replaceChildren();
         codeEl.textContent = '';
         statusEl.classList.add('err');
         statusEl.textContent = ev.error || t('Sign-in failed. Try again.');
         setButtons([
           { label: 'Try Again', primary: true, run: () => { sfx.select(); start(); } },
-          { label: 'Sign In in Browser', run: async () => { done(false); await xboxSignIn(); } },
+          { label: 'Use Browser', run: async () => { sfx.select(); done(false); await xboxSignIn(); } },
           { label: 'Cancel', run: () => { sfx.back(); done(false); } },
         ]);
       }
@@ -179,8 +191,8 @@ export function xboxDeviceSignIn() {
         return true;
       },
       {
-        dimApp: true,
         onClose: () => {
+          if (parentHidden) parentHidden.classList.remove('sub-hidden');
           if (!settled) {
             settled = true;
             if (unsub) unsub();

@@ -57,6 +57,7 @@ pub(crate) fn steam_lang(code: &str) -> &'static str {
         "es" => "spanish",
         "pt" => "brazilian",
         "ru" => "russian",
+        "th" => "thai",
         "vi" => "vietnamese",
         "zh" => "schinese",
         _ => "english",

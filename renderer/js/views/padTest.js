@@ -108,9 +108,10 @@ export function mountPadPreview(page) {
     });
   }
 
+  const canTest = () => state.info.platform === 'linux' || !!state.passthrough?.enabled;
   function updateHint() {
     const menu = t(family === 'ps' ? 'Options' : 'Menu');
-    const message = !state.passthrough?.enabled ? t('Turn on Controller Passthrough to test a controller.') :
+    const message = !canTest() ? t('Turn on Controller Passthrough to test a controller.') :
       !live ? t('Connect a controller of the selected type.') :
       locked ? t('{menu} to resume navigation', { menu }) : t('D-pad to navigate · {menu} to test buttons', { menu });
     hint.textContent = (layouts[family].disabled ? t('Layout Off') + ' · ' : '') + message;
@@ -139,7 +140,7 @@ export function mountPadPreview(page) {
     }
     const request = layouts;
     busy = true;
-    const next = state.passthrough?.enabled && await api.padPreview(family, request).catch(() => null);
+    const next = canTest() && await api.padPreview(family, request).catch(() => null);
     busy = false;
     if (disposed) return;
     // A reply from the previous family, game or slider position is stale.
@@ -149,7 +150,7 @@ export function mountPadPreview(page) {
   return {
     key: '',
     configure(kind, layout, names, game) {
-      const key = JSON.stringify([kind, game, layout, !!state.passthrough?.enabled]);
+      const key = JSON.stringify([kind, game, layout, canTest()]);
       if (disposed || key === this.key) return;
       this.key = key;
       const switched = family !== kind;
@@ -157,7 +158,7 @@ export function mountPadPreview(page) {
       layouts = { [kind]: layout };
       graphs = ['left', 'right'].map(side => stickGraph(layout, side));
       plots.replaceChildren(...graphs.map(g => g.graph));
-      if (switched || !state.passthrough?.enabled) {
+      if (switched || !canTest()) {
         sample = undefined;
         update(null);
       } else {

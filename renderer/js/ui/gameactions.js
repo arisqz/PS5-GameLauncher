@@ -4,6 +4,7 @@
 // Launching games and the per-game options ("…") menu.
 
 import { h, sleep, fmtBytes } from '../util.js';
+import { linuxDefaultModel, linuxGameMode, linuxGamePatch, linuxPadModels } from '../linuxPads.js';
 import { refreshRunning, getCollections, createCollection, toggleGameInCollection, deleteCollection, renameCollection, api, on, emit, artUrl, state, findGame, pushNotification, downloadFor, isInstalled } from '../state.js';
 import { sfx } from '../sound.js';
 import { optionsMenu, confirmDialog, textDialog, matchDialog, themeTrackDialog } from './dialogs.js';
@@ -196,6 +197,7 @@ async function launchEndPicture(game, w, hh) {
 export async function continueGame(game, { from = null } = {}) {
   if (!game || continuing || launching) return;
   continuing = true;
+  let relaunch = false;
   sfx.select();
   let wave = null;
   let rip = null;
@@ -237,12 +239,16 @@ export async function continueGame(game, { from = null } = {}) {
     let ok = false;
     try {
       const r = await api.continueGame(game.id);
-      ok = !!(r && r.continued);
+      if (state.info.platform === 'linux' && r?.exited) {
+        await refreshRunning();
+        relaunch = !state.running.has(game.id);
+      }
+      ok = !!(r?.continued || r?.pending || relaunch);
     } catch {}
     if (!ok) pushNotification({ error: true, title: game.name, body: "Can't switch to the game window.", icon: 'info', kind: 'game', gameId: game.id });
     if (wave) {
       // Gone once the game is in front (the launcher minimizes 0.3 s after).
-      await sleep(ok ? 900 : 0);
+      await sleep(ok && !relaunch ? 900 : 0);
     }
   } finally {
     if (wave) {
@@ -252,8 +258,11 @@ export async function continueGame(game, { from = null } = {}) {
     }
     continuing = false;
   }
+  // Route stale Continue requests through the regular launch checks.
+  if (relaunch) return launchGame(game, { from });
 }
 
+let arrival = 0;
 /**
  * Back on Home from a game. From its quick menu's Home (the game still
  * running, `from` = where that button is): the game's picture (`frame`, else
@@ -265,10 +274,17 @@ export async function continueGame(game, { from = null } = {}) {
  * Normal: 633 ms; RippleBack is the same ripple natively), out of the button
  * or the tile; the CSS overlay is then only its cover until it's ready.
  */
-export function arriveFromGame(game, { closed = false, to = null, from = null, frame = null, wait = null, under = false } = {}) {
-  if (reduced()) return;
+export function arriveFromGame(game, { closed = false, to = null, from = null, frame = null, wait = null, under = false, fromGuide = false } = {}) {
   const app = document.getElementById('app');
-  if (under) return arriveUnder(app, wait);
+  // A fast Guide hold can beat Continue's delayed cleanup, especially
+  // when the launcher was minimized in the middle of its outgoing wave.
+  const token = ++arrival;
+  app.classList.remove('launching', 'arriving', 'arrive-hold');
+  document.querySelectorAll('.launch-overlay.closing, .bg-ripple, .arrive-overlay').forEach((el) => el.remove());
+  // The direct Guide fade already covers us. Draw the final layout now
+  // instead of holding the titles invisible for a second fade.
+  if (reduced() || (under && fromGuide)) return;
+  if (under) return arriveUnder(app, wait, token);
   const gone = closed || !game;
   const out = !gone && !!from;
   const ripple = !gone && rippleSupported();
@@ -282,17 +298,17 @@ export function arriveFromGame(game, { closed = false, to = null, from = null, f
     el.style.setProperty('--ly', `${from.y * window.innerHeight}px`);
   } else wavePoint(el, to);
   document.getElementById('overlays').append(el);
-  app.classList.remove('arriving');
   void app.offsetWidth;
   app.classList.add('arriving');
   app.classList.toggle('arrive-hold', !!wait || ripple);
   const done = () => {
     el.remove();
-    if (!document.querySelector('.arrive-overlay, .bg-ripple.over')) app.classList.remove('arriving', 'arrive-hold');
+    if (token === arrival) app.classList.remove('arriving', 'arrive-hold');
   };
   el.addEventListener('animationend', (e) => e.target === el && done());
   // Held still until `wait` (the in-game menu is still over us), then off.
   const go = () => {
+    if (token !== arrival) return;
     el.classList.remove('hold');
     app.classList.remove('arrive-hold');
     // (Never stuck, should the animation not run in a hidden window.)
@@ -309,6 +325,7 @@ export function arriveFromGame(game, { closed = false, to = null, from = null, f
   const ready = Promise.resolve(wait).catch(() => {});
   made.then(async (r) => {
     await ready;
+    if (token !== arrival) return rippleOut(r);
     if (!r) return go();
     // Drawn as the cover is, then the cover goes (in the same frame).
     r.draw(0);
@@ -332,14 +349,14 @@ export function arriveFromGame(game, { closed = false, to = null, from = null, f
  * The in-game menu's window plays the wave itself (a hole out of its picture
  * of the game): the page only comes in behind it as it would under ours.
  */
-function arriveUnder(app, wait) {
-  app.classList.remove('arriving');
+function arriveUnder(app, wait, token) {
   void app.offsetWidth;
   app.classList.add('arriving', 'arrive-hold');
   const go = () => {
+    if (token !== arrival) return;
     app.classList.remove('arrive-hold');
     setTimeout(() => {
-      if (!document.querySelector('.arrive-overlay')) app.classList.remove('arriving');
+      if (token === arrival) app.classList.remove('arriving');
     }, 700);
   };
   Promise.resolve(wait).then(go, go);
@@ -403,9 +420,11 @@ export async function launchGame(game, { from = null } = {}) {
   // Owned on Steam but not on this PC: download it instead.
   if (!isInstalled(game)) return startInstall(game);
   if (state.running.has(game.id)) return continueGame(game, { from });
-  // Only one game at a time: offer to close the one that is running.
-  const other = [...state.running].map((id) => findGame(id)).find(Boolean);
-  if (other) {
+  // Turning multitasking off never silently closes a running session.
+  const multiple = state.info.platform !== 'linux' && state.settings.allowMultipleGames;
+  const others = multiple ? [] : [...state.running].map((id) => findGame(id)).filter(Boolean);
+  for (const other of others) {
+    if (!state.running.has(other.id)) continue;
     const ok = await confirmDialog({
       title: t('Close {name}?', { name: other.name }),
       // (The PS5's words when another streaming game is running.)
@@ -525,6 +544,17 @@ async function changeArtwork(game, anchor) {
       { label: 'Refresh Artwork', icon: 'refresh', run: () => api.refreshArt(game.id) },
       { label: 'Custom Tile Image…', icon: 'image', run: custom('grid') },
       { label: 'Custom Background…', icon: 'image', run: custom('hero') },
+      { label: 'Wide Background Framing', icon: 'image', submenu: true, run: async () => {
+        const choices = [['auto', 'Automatic'], ['center', 'Center'], ['right', 'Move Subject Right'], ['left', 'Move Subject Left']];
+        const selected = game.heroFraming || 'auto';
+        const choice = await optionsMenu({ title: 'Wide Background Framing', anchor,
+          index: Math.max(0, choices.findIndex(([value]) => value === selected)),
+          items: choices.map(([value, label]) => ({ value, label, checked: value === selected })) });
+        if (choice && choice.value !== selected) {
+          await api.updateGame(game.id, { heroFraming: choice.value });
+          game.heroFraming = choice.value;
+        }
+      } },
       { label: 'Custom Logo…', icon: 'image', run: custom('logo') },
     ],
   });
@@ -630,7 +660,7 @@ async function gameOptionsMenu(game, anchor, { extra = [] } = {}) {
     { value: 'never', label: 'Never' },
   ];
   const pauseMode = game.pauseMode || 'auto';
-  items.push({
+  if (state.info.platform !== 'linux') items.push({
     label: 'Pause in Menus',
     icon: 'pause',
     hint: (PAUSE_MODES.find((m) => m.value === pauseMode) || PAUSE_MODES[0]).label,
@@ -649,14 +679,14 @@ async function gameOptionsMenu(game, anchor, { extra = [] } = {}) {
   // are paused while a menu is open instead. With the virtual one, each game
   // can have its own kind of controller (an Xbox one for a game that only
   // knows Xbox buttons, say).
-  if (state.settings.controllerPassthrough) {
+  if (state.info.platform === 'linux' ? state.settings.linuxVirtualController : state.settings.controllerPassthrough) {
     items.push({ label: 'Controller', icon: 'gamepad', submenu: true, run: () => pickControllerMode(game, anchor) });
   }
   // Store games can start through their store (kept hidden) or straight from
   // their own executable, without the store client.
   const STORES = { steam: 'Steam', epic: 'Epic Games', ubisoft: 'Ubisoft Connect', gog: 'GOG Galaxy' };
   const canDirect = !!(game.direct && game.direct.target) || (game.source === 'steam' && !!game.installDir);
-  if (STORES[game.source] && canDirect) {
+  if (state.info.platform !== 'linux' && STORES[game.source] && canDirect) {
     const store = STORES[game.source];
     const LAUNCH_MODES = [
       { value: 'auto', label: 'Automatic', hint: t(state.settings.preferDirect && game.directSafe ? 'Directly' : 'Through {store}', { store }) },
@@ -735,7 +765,7 @@ async function manageGame(game, anchor) {
   const id = game.id;
   const installed = isInstalled(game);
   const canDirect = !!(game.direct && game.direct.target) || (game.source === 'steam' && !!game.installDir);
-  const hasArgs = installed && game.launch && (game.launch.type === 'exe' || game.launch.type === 'steam' || canDirect);
+  const hasArgs = installed && game.launch && (game.launch.type === 'exe' || ['steam', 'desktop', 'legendary'].includes(game.launch.type) || canDirect);
   await optionsMenu({
     title: 'Manage',
     anchor,
@@ -770,11 +800,15 @@ async function manageGame(game, anchor) {
             },
           }
         : null,
-      installed && ['manual', 'folder'].includes(game.source) && game.launch?.type === 'exe' && !state.running.has(id)
+      state.info.platform !== 'linux' && installed && ['manual', 'folder'].includes(game.source) && game.launch?.type === 'exe' && !state.running.has(id)
         ? { label: 'Move to Another Drive…', icon: 'storage', run: () => moveGameDriveMenu(findGame(id) || game, anchor) }
         : null,
-      // Uninstall: the game's files go (Steam's way for Steam games), see Settings › Storage.
-      installed && offersDelete(game) ? { label: game.source === 'epic' ? 'Uninstall' : 'Delete', icon: 'trash', danger: true, run: () => deleteGame(findGame(id) || game) } : null,
+      // Uninstall: the game's files go (Steam's way for Steam games, Legendary for Legendary Epic installs), see Settings › Storage.
+      state.info.platform !== 'linux' && installed && offersDelete(game)
+        ? { label: game.source === 'epic' ? 'Uninstall' : 'Delete', icon: 'trash', danger: true, run: () => deleteGame(findGame(id) || game) }
+        : state.info.platform !== 'linux' && installed && game.source === 'epic'
+          ? { label: 'Uninstall in Epic Games Launcher', icon: 'external', run: () => api.downloadsOpenEpic() }
+          : null,
       {
         label: 'Remove from Library',
         icon: 'trash',
@@ -876,6 +910,10 @@ export function controllerModeLabel(game) {
 
 /** The game's own emulated controller, or "Default (…)" when it follows the setting. */
 export function padEmulationLabel(game) {
+  if (state.info.platform === 'linux') {
+    const model = linuxPadModels.find(m => m.value === linuxGameMode(game));
+    return model ? t(model.label) : t('Default ({name})', { name: t(linuxDefaultModel(state.settings).label) });
+  }
   const own = game.padEmulation && game.padEmulation !== 'default' ? game.padEmulation : null;
   return own ? emulationName(own) : t('Default ({name})', { name: t(emulationName(state.settings.passthroughEmulation)) });
 }
@@ -885,6 +923,24 @@ export function padEmulationLabel(game) {
  * (DualSense, DualShock 4, Xbox, or the default) is chosen in a menu beside it.
  */
 export async function pickControllerMode(game, anchor) {
+  if (state.info.platform === 'linux') {
+    const current = linuxGameMode(game);
+    const modes = [
+      { value: 'default', label: t('Default ({name})', { name: t(linuxDefaultModel(state.settings).label) }) },
+      ...linuxPadModels, CONTROLLER_MODES.find(m => m.value === 'real'),
+    ];
+    const selected = await optionsMenu({
+      title: 'Controller on Next Launch', anchor,
+      index: modes.findIndex(m => m.value === current),
+      items: modes.map(m => ({ ...m, checked: m.value === current })),
+    });
+    const change = linuxGamePatch(game, selected?.value);
+    if (change) {
+      await api.updateGame(game.id, change);
+      Object.assign(game, change);
+    }
+    return;
+  }
   const cur = game.controllerMode || 'virtual';
   const choice = await optionsMenu({
     title: 'Controller for This Game',
@@ -896,9 +952,9 @@ export async function pickControllerMode(game, anchor) {
         : { ...m, checked: m.value === cur }
     ),
   });
-  if (!choice || choice.value !== 'real' || cur === 'real') return;
-  game.controllerMode = 'real'; // shown right away; the library update follows
-  await api.updateGame(game.id, { controllerMode: 'real' });
+  if (!choice || choice.value === cur || choice.value !== 'real') return;
+  await api.updateGame(game.id, { controllerMode: choice.value });
+  game.controllerMode = choice.value;
 }
 
 /** virtual: chosen from Controller › Virtual Controller, so the virtual one is the game's controller now too. */

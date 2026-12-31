@@ -329,8 +329,8 @@ pub fn focus_process_window(pid: u32) -> bool {
     use windows::core::BOOL;
     use windows::Win32::Foundation::{HWND, LPARAM, RECT};
     use windows::Win32::UI::WindowsAndMessaging::{
-        BringWindowToTop, EnumWindows, GetWindow, GetWindowRect, IsIconic, IsWindowVisible,
-        SetForegroundWindow, ShowWindow, GW_OWNER, SW_RESTORE,
+        EnumWindows, GetWindow, GetWindowRect, IsIconic, IsWindowVisible,
+        SetForegroundWindow, ShowWindowAsync, GW_OWNER, SW_RESTORE,
     };
     if pid == 0 {
         return false;
@@ -368,10 +368,10 @@ pub fn focus_process_window(pid: u32) -> bool {
     allow_set_foreground_pid(pid);
     let h = hwnd(best.hwnd);
     unsafe {
+        // Avoid waiting on the game's message loop during a mode switch.
         if IsIconic(h).as_bool() {
-            let _ = ShowWindow(h, SW_RESTORE);
+            let _ = ShowWindowAsync(h, SW_RESTORE);
         }
-        let _ = BringWindowToTop(h);
         let _ = SetForegroundWindow(h);
     }
     foreground_hwnd() == best.hwnd || window_pid(foreground_hwnd()) == pid
@@ -901,4 +901,74 @@ pub fn is_desktop_window(h: isize) -> bool {
     }
     let cls = String::from_utf16_lossy(&buf[..n as usize]);
     matches!(cls.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "NotifyIconOverflowWindow" | "TaskListThumbnailWnd")
+}
+
+fn guide_task_view(staged: bool, class: &str, title: &str) -> bool {
+    staged && class == "XamlExplorerHostIslandWindow" && matches!(title, "Task View" | "Taskansicht")
+}
+
+#[derive(Default)]
+pub struct GuideFocus {
+    staged: bool,
+    task_view: Option<isize>,
+}
+
+/// During a Guide return, some Windows builds also open Task View after
+/// 500 ms. Only handle the observed Explorer staging -> Task View sequence.
+/// Stop watching immediately on any unrelated window or keyboard shortcut.
+pub fn watch_guide_focus(watch: &mut GuideFocus) -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetShellWindow, GetWindowTextW};
+    use windows::Win32::Foundation::HWND;
+    let fg = foreground_hwnd();
+    let pid = window_pid(fg);
+    if [VK_LWIN, VK_RWIN, VK_MENU, VK_CONTROL, VK_SHIFT, VK_TAB, VK_ESCAPE, VK_LBUTTON, VK_RBUTTON]
+        .iter().any(|key| unsafe { GetAsyncKeyState(key.0 as i32) } < 0) {
+        return false;
+    }
+    if fg == 0 || pid == std::process::id() { return watch.task_view.is_none(); }
+    if pid == 0 || pid != window_pid(unsafe { GetShellWindow() }.0 as isize) { return false; }
+    let h = HWND(fg as _);
+    let mut buf = [0u16; 64];
+    let len = unsafe { GetClassNameW(h, &mut buf) };
+    let class = String::from_utf16_lossy(&buf[..len as usize]);
+    if class == "ForegroundStaging" {
+        watch.staged = true;
+        return watch.task_view.is_none();
+    }
+    let len = unsafe { GetWindowTextW(h, &mut buf) };
+    let title = String::from_utf16_lossy(&buf[..len as usize]);
+    if watch.staged && class == "XamlExplorerHostIslandWindow" && title.is_empty() {
+        return watch.task_view.is_none();
+    }
+    if guide_task_view(watch.staged, &class, &title) {
+        // Wait for Explorer to finish creating the surface. Require the
+        // same foreground target on two consecutive observations.
+        match watch.task_view {
+            None => { watch.task_view = Some(fg); return true; }
+            Some(prev) if prev != fg => return false,
+            _ => {}
+        }
+        // Task View ignores posted window messages. Submit one Escape pair
+        // together, after rechecking the foreground. Never retry.
+        let escape = |flags| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_ESCAPE, wScan: 1, dwFlags: flags, ..Default::default() } },
+        };
+        let keys = [escape(Default::default()), escape(KEYEVENTF_KEYUP)];
+        if foreground_hwnd() == fg {
+            unsafe { SendInput(&keys, std::mem::size_of::<INPUT>() as i32) };
+        }
+    }
+    false
+}
+
+#[test]
+fn guide_requires_staged_task_view() {
+    let class = "XamlExplorerHostIslandWindow";
+    assert!(guide_task_view(true, class, "Task View"));
+    assert!(guide_task_view(true, class, "Taskansicht"));
+    assert!(!guide_task_view(false, class, "Task View"));
+    assert!(!guide_task_view(true, "CabinetWClass", "Task View"));
+    assert!(!guide_task_view(true, class, "Start"));
 }

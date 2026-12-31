@@ -61,10 +61,15 @@ function startWorker() {
 function pump() {
   clearTimeout(idleTimer);
   while (queue.length && !broken) {
+    // Never decode two full-screen backgrounds together. Pending Home
+    // requests are checked again after the active job transfers its bitmap.
+    const heroBusy = workers.some(s => s.job?.msg.hero);
+    const index = heroBusy ? queue.findIndex(job => !job.msg.hero) : 0;
+    if (index < 0) break;
     let slot = workers.find((s) => !s.job);
     if (!slot && workers.length < POOL) slot = startWorker();
     if (!slot) break;
-    const job = queue.shift();
+    const job = index ? queue.splice(index, 1)[0] : queue.shift();
     // Gone from the screen meanwhile (scrolled past): asked again when it comes back.
     if (job.wanted && !job.wanted()) {
       job.resolve('skipped');
@@ -92,13 +97,13 @@ function pump() {
  * `contain` ([w, h] device pixels); null when it can't be done here (the
  * caller falls back), 'skipped' when `wanted()` said no before it started.
  */
-export function preparePicture(url, { width = 0, cover = null, contain = null, tint = false, tile = false, wanted = null } = {}) {
+export function preparePicture(url, { width = 0, cover = null, contain = null, hero = null, tint = false, tile = false, wanted = null } = {}) {
   if (!ok || broken) return Promise.resolve(null);
   const resolved = window.appUrl ? window.appUrl(url) : url;
   return new Promise((resolve) => {
-    const job = { msg: { id: ++nextId, url: new URL(resolved, location.href).href, width, cover, contain, tint, tile }, resolve, wanted };
+    const job = { msg: { id: ++nextId, url: new URL(resolved, location.href).href, width, cover, contain, hero, tint, tile }, resolve, wanted };
     // A selected game's full-screen picture takes priority over queued tiles.
-    if (width) queue.unshift(job);
+    if (width || hero) queue.unshift(job);
     else queue.push(job);
     pump();
   });

@@ -11,6 +11,7 @@ import { update, loadUpdate, checkUpdate, downloadUpdate, installUpdate, updateS
 import { ytdlp, loadYtdlp } from '../thememusic.js';
 import { epicItems, loadEpic } from '../epic.js';
 import { xboxItems, loadXbox } from '../xbox.js';
+import { linkedPlatformItems, loadLinkedPlatforms } from './linkedPlatforms.js';
 import { AVATARS } from '../ui/avatar.js';
 import { designRows } from './designPicker.js';
 import { networkCategory } from './network.js';
@@ -262,8 +263,8 @@ function spotifyItems() {
   });
   if (st && st.configured) {
     if (st.status === 'ready') items.push({ type: 'action', icon: 'close', label: 'Disconnect', run: () => spotifyDisconnect() });
-    else if (st.status === 'connecting' || st.status === 'authorizing') items.push({ type: 'action', icon: 'music', label: 'Connecting…', disabled: true });
-    else items.push({ type: 'action', icon: 'link', label: st.authorized ? 'Reconnect to Spotify' : 'Connect to Spotify', run: () => spotifyConnect() });
+    else if (st.status === 'connecting') items.push({ type: 'action', icon: 'music', label: 'Connecting…', disabled: true });
+    else items.push({ type: 'action', icon: 'link', label: st.status === 'authorizing' ? 'Retry Sign-In' : st.authorized ? 'Reconnect to Spotify' : 'Connect to Spotify', run: () => spotifyConnect() });
   }
   items.push({ type: 'action', icon: 'external', label: 'Open Spotify Developer Dashboard', run: () => openBrowser('https://developer.spotify.com/dashboard', { title: 'Spotify Developer Dashboard' }) });
   if (st && st.configured) {
@@ -300,6 +301,7 @@ async function downloadYtdlp() {
 async function setThemeMusic(on) {
   if (!on) return setSetting('themeMusic', false);
   if (!(ytdlp.state && ytdlp.state.installed)) {
+    if (state.info.platform === 'linux') return infoDialog({ title: 'yt-dlp', message: 'Install yt-dlp with your package manager and restart the launcher.' });
     const ok = await confirmDialog({
       title: 'Download yt-dlp?',
       message: 'Theme music is found on YouTube with yt-dlp, a free open-source program. It is downloaded once from its GitHub page (about 17 MB) and kept up to date by the launcher. Each game’s music is downloaded the first time it plays.',
@@ -321,11 +323,12 @@ function themeMusicItems() {
   if (y && y.installing) items.push({ type: 'info', label: 'yt-dlp', value: t('Downloading… {p}%', { p: Math.round((y.progress || 0) * 100) }) });
   else if (!installed) {
     // The program theme music needs, without turning the music on yet (the switch above does that).
+    if (state.info.platform === 'linux') return [...items, { type: 'note', label: 'Install yt-dlp with your package manager and restart the launcher.' }];
     items.push({ type: 'action', icon: 'download', label: 'Download yt-dlp', value: (y && y.error) || 'About 17 MB', run: () => downloadYtdlp() });
   } else {
     items.push(
       { type: 'info', label: 'yt-dlp', value: y.version || '' },
-      {
+      !y.system && {
         type: 'action',
         icon: 'trash',
         label: 'Remove yt-dlp',
@@ -500,7 +503,7 @@ function outputItems() {
         }
       },
     })),
-    { type: 'note', label: 'This is the Windows default playback device. Games and apps that follow the default device switch with it.' },
+    { type: 'note', label: state.info.platform === 'linux' ? 'Choose the default playback device. Some games need to be reopened to switch outputs.' : 'This is the Windows default playback device. Games and apps that follow the default device switch with it.' },
   ];
 }
 
@@ -526,7 +529,7 @@ function inputItems() {
         }
       },
     })),
-    { type: 'note', label: 'This is the Windows default recording device. Voice chat in games and apps that follow the default device switches with it.' },
+    { type: 'note', label: state.info.platform === 'linux' ? 'Choose the default microphone. Some apps need to be reopened to switch inputs.' : 'This is the Windows default recording device. Voice chat in games and apps that follow the default device switches with it.' },
   ];
 }
 
@@ -601,6 +604,21 @@ function achievementItems() {
 function dualsenseItems() {
   const pads = (state.dualsense || []).filter((p) => p.model !== 'xbox');
   if (!pads.length) return [{ type: 'info', label: 'No DualSense connected', value: 'Connect it with USB or Bluetooth' }];
+  if (state.info.platform === 'linux') return [
+    ...pads.map(p => ({ type: 'info', label: modelName(p), value: connectionLabel(p) + ' · ' + batteryText(p) })),
+    pads.some(p => p.lightbar) && {
+      type: 'choice', label: 'Light Bar', get: () => state.settings.linuxLightbar || '',
+      options: ['','blue','white','purple','red','off'].map(value => ({ value, label: value ? value[0].toUpperCase()+value.slice(1) : 'Leave unchanged' })),
+      set: async value => {
+        const previous = state.settings.linuxLightbar;
+        try { await setSetting('linuxLightbar',value); }
+        catch (err) {
+          state.settings.linuxLightbar = previous;
+          pushNotification({ error: true, title: 'Light Bar', body: String(err.message || err), icon: 'info' });
+        }
+      },
+    },
+  ];
   const yes = (v, on, off) => (v === undefined ? 'Unknown' : v ? on : off);
   const items = [];
   pads.forEach((p, i) => {
@@ -821,8 +839,9 @@ function bluetoothItems() {
   if (!bt) return [{ type: 'header', label: 'Looking for Bluetooth', busy: true }];
   if (!bt.available) {
     return [
-      { type: 'info', label: 'Bluetooth', value: 'No adapter found' },
-      { type: 'note', label: bt.error || 'Plug in a Bluetooth adapter or turn Bluetooth on in Windows.' },
+      { type: 'info', label: 'Bluetooth', value: state.info.platform === 'linux' && bt.error ? 'Unavailable' : 'No adapter found' },
+      { type: 'note', label: bt.error || (state.info.platform === 'linux' ? 'Check your Bluetooth adapter and BlueZ service.' : 'Plug in a Bluetooth adapter or turn Bluetooth on in Windows.') },
+      ...(state.info.platform === 'linux' ? [{ type: 'action', icon: 'refresh', label: 'Refresh', run: loadBluetooth }] : []),
     ];
   }
   const items = [{ type: 'toggle', label: 'Bluetooth', icon: 'bluetooth', get: () => !!(sys.bt && sys.bt.on), set: (v) => setBluetooth(v) }];
@@ -935,6 +954,41 @@ async function projectDisplay(anchor) {
   } catch (error) {
     pushNotification({ error: true, icon: 'display', title: t('Couldn’t change monitor projection'), body: String(error) });
   }
+}
+
+function linuxCaptureSettings() {
+  const request = async action => {
+    try {
+      await api.captureAction(action);
+    } catch (e) {
+      pushNotification({ title: 'OBS Studio', body: String(e.message || e), error: true, icon: 'info' });
+    }
+    await loadCapture();
+  };
+  return {
+    id: 'captures', label: 'Captures', icon: 'fCaptures', desc: 'PipeWire recording and screenshots with OBS Studio',
+    sections: [{
+      label: 'OBS Studio', onEnter: loadCapture,
+      items: () => {
+        const c = state.capture || {};
+        const ready = c.status === 'ready';
+        return [
+          { type: 'toggle', label: 'Control OBS Studio', get: () => !!state.settings.captureEnabled,
+            set: async value => { await setSetting('captureEnabled', value); await loadCapture(); },
+            desc: 'Use Create or Share to open capture controls. Recordings include the active OBS scene and its audio.' },
+          { type: 'note', label: 'In OBS, enable the WebSocket server under Tools. Add a PipeWire screen or window capture and choose what to share.' },
+          { type: 'action', label: 'Open OBS Studio', icon: 'external', run: () => request('open') },
+          { type: 'action', label: 'Check Connection', icon: 'refresh', run: loadCapture, value: ready ? c.scene : c.status === 'off' ? 'Off' : 'Not connected' },
+          c.error && { type: 'note', label: c.error },
+          ready && { type: 'action', label: c.replay ? 'Stop Replay Buffer' : 'Start Replay Buffer', run: () => request('replay') },
+          ready && c.replay && { type: 'action', label: 'Save Recent Gameplay', run: () => request('clip') },
+          ready && { type: 'action', label: 'Take Screenshot', run: () => request('screenshot') },
+          ready && { type: 'action', label: c.recording ? 'Stop OBS Recording' : 'Start Recording', run: () => request('record') },
+          c.dir && { type: 'info', label: 'Gallery Folder', value: c.dir },
+        ];
+      },
+    }],
+  };
 }
 
 function capturesCategory() {
@@ -1072,7 +1126,36 @@ function notificationsCategory() {
   };
 }
 
+// The Linux backend checks for tools, not working hardware or running services.
+// Reuse the same result in setup and Settings without polling the desktop.
+export function desktopToolRows() {
+  const f = state.info.features || {};
+  const missing = state.missingAudioPlugins;
+  const tools = [
+    ['System Volume', f.audio, 'wpctl / pactl', 'Control volume and mute through PipeWire or PulseAudio.'],
+    ['Audio Devices', f.devices, 'pactl', 'Choose speakers and microphones in Sound settings.'],
+    ['Media Controls', f.media, 'playerctl', 'Control compatible desktop players from the quick menu.'],
+    ['Bluetooth', f.bluetooth, 'bluetoothctl', 'Pair and connect devices using BlueZ and a Bluetooth adapter.'],
+    ['Network', f.network, 'nmcli', 'Use NetworkManager to check your connection and join Wi-Fi networks.'],
+    ['Brightness', f.brightness, 'backlight / ddcutil', 'Adjust a built-in backlight or a compatible DDC/CI monitor.'],
+  ].map(([label, found, tool, feature]) => ({
+    type: 'info', label, value: found ? 'Detected' : 'Not detected',
+    desc: `${t(feature)} (${tool})`,
+  }));
+  tools.unshift(state.info.linuxElectron ? {
+    type: 'info', label: 'Launcher Audio', value: 'Chromium',
+    desc: t('The launcher uses Chromium for audio playback.'),
+  } : {
+    type: 'info', label: 'Launcher Audio',
+    value: !Array.isArray(missing) ? 'Unknown' : missing.length ? 'Missing plugins' : 'Detected',
+    desc: t('On Arch and CachyOS install gst-plugins-base and gst-plugins-good for GStreamer playback, then restart the launcher.'),
+  });
+  return tools;
+}
+
 export function buildSchema(router) {
+  const linux = state.info.platform === 'linux';
+  const features = state.info.features || {};
   let nightTimer;
   const passthroughToggle = {
     type: 'toggle',
@@ -1085,7 +1168,17 @@ export function buildSchema(router) {
   };
   const cats = [
     guideCategory(router),
-    networkCategory,
+    linux && !features.network ? {
+      id: 'network', label: 'Network', icon: 'wifi', readable: true,
+      sections: [{
+        label: 'Connection Status',
+        items: () => [
+          { type: 'info', label: 'Network controls', value: 'nmcli not found' },
+          { type: 'note', label: 'Use your desktop settings to manage connections. The launcher needs NetworkManager and its nmcli tool to show network status and Wi-Fi controls.' },
+          { type: 'note', label: 'If you already use NetworkManager, make sure nmcli is installed and restart the launcher.' },
+        ],
+      }],
+    } : networkCategory,
     notificationsCategory(),
     {
       id: 'library',
@@ -1129,7 +1222,7 @@ export function buildSchema(router) {
               label: 'Add Folder…',
               icon: 'folderPlus',
               run: () => addGameFolder(),
-              desc: 'Shortcuts (.lnk, .url), executables and sub-folders with installed games are detected. You can also drag and drop shortcuts onto the launcher.',
+              desc: linux ? 'Add folders containing .desktop shortcuts or executable games.' : 'Shortcuts (.lnk, .url), executables and sub-folders with installed games are detected. You can also drag and drop shortcuts onto the launcher.',
             },
             { type: 'action', label: 'Add Games from Files…', icon: 'file', run: () => addGameFiles() },
           ],
@@ -1141,12 +1234,13 @@ export function buildSchema(router) {
             onOff('scanSteam', 'Scan Steam Library', 'Add your installed Steam games to the Game Library.'),
             onOff('steamOwned', 'Show Steam Games That Aren’t Installed', 'Games you own on Steam show in the Game Library, ready to download.'),
             onOff('scanEpic', 'Scan Epic Games Library', 'Add your installed Epic Games to the Game Library.'),
-            onOff('epicOwned', 'Show Epic Games That Aren’t Installed', 'Games you own on Epic show in the Game Library, ready to install with the Epic Games Launcher.'),
-            onOff('scanXbox', 'Scan Xbox / Microsoft Store Games', 'Add your installed Xbox and Microsoft Store games to the Game Library.'),
-            onOff('scanUbisoft', 'Scan Ubisoft Connect Library', 'Add your installed Ubisoft Connect games to the Game Library.'),
-            onOff('scanGog', 'Scan GOG Galaxy Library', 'Add your installed GOG Galaxy games to the Game Library.'),
+            !linux && onOff('epicOwned', 'Show Epic Games That Aren’t Installed', 'Games you own on Epic show in the Game Library, ready to install with the Epic Games Launcher.'),
+            !linux && onOff('scanXbox', 'Scan Xbox / Microsoft Store Games', 'Add your installed Xbox and Microsoft Store games to the Game Library.'),
+            !linux && onOff('scanUbisoft', 'Scan Ubisoft Connect Library', 'Add your installed Ubisoft Connect games to the Game Library.'),
+            linux && { ...onOff('scanLutris', 'Scan Lutris Library', 'Add games installed through Lutris.'), get: () => state.settings.scanLutris !== false },
+            linux ? onOff('scanGog', 'Scan GOG Library', 'Add games installed through Heroic.') : onOff('scanGog', 'Scan GOG Galaxy Library', 'Add your installed GOG Galaxy games to the Game Library.'),
             onOff('rescanOnStartup', 'Scan for New Games at Startup', 'Look for newly installed games each time the launcher starts.'),
-            onOff('steamAutoUpdate', 'Update Steam Games Right Away', 'When a game has an update, the launcher asks Steam to download it straight away instead of on Steam’s schedule.'),
+            !linux && onOff('steamAutoUpdate', 'Update Steam Games Right Away', 'When a game has an update, the launcher asks Steam to download it straight away instead of on Steam’s schedule.'),
             { type: 'action', label: 'Scan Now', icon: 'refresh', run: () => api.scan() },
             { type: 'header', label: 'Detected' },
             {
@@ -1160,9 +1254,9 @@ export function buildSchema(router) {
               ? { type: 'note', label: t('Couldn’t read the Steam games you own that aren’t installed: {e}', { e: state.info.steam.ownedError }) }
               : null,
             { type: 'info', label: 'Epic Games', value: state.info.epic ? 'Found' : state.settings.scanEpic ? 'Not found' : 'Off' },
-            { type: 'info', label: 'Xbox', value: state.info.xbox ? 'Found' : state.settings.scanXbox !== false ? 'Not found' : 'Off' },
-            { type: 'info', label: 'Ubisoft Connect', value: state.info.ubisoft ? 'Found' : state.settings.scanUbisoft !== false ? 'Not found' : 'Off' },
-            { type: 'info', label: 'GOG Galaxy', value: state.info.gog ? 'Found' : state.settings.scanGog !== false ? 'Not found' : 'Off' },
+            !linux && { type: 'info', label: 'Xbox', value: state.info.xbox ? 'Found' : state.settings.scanXbox !== false ? 'Not found' : 'Off' },
+            !linux && { type: 'info', label: 'Ubisoft Connect', value: state.info.ubisoft ? 'Found' : state.settings.scanUbisoft !== false ? 'Not found' : 'Off' },
+            { type: 'info', label: linux ? 'GOG' : 'GOG Galaxy', value: state.info.gog ? 'Found' : state.settings.scanGog !== false ? 'Not found' : 'Off' },
             {
               type: 'action',
               label: 'Restore Removed Games',
@@ -1319,33 +1413,33 @@ export function buildSchema(router) {
       icon: 'fSound',
       desc: 'Volume, microphone, output device and interface sounds',
       sections: [
-        {
+        (!linux || features.audio) && {
           label: 'Volume',
           items: () =>
             sys.volume === null
               ? [{ type: 'info', label: 'System volume', value: 'Not available' }]
               : [
-                  { type: 'header', label: 'Windows' },
+                  { type: 'header', label: linux ? 'System' : 'Windows' },
                   { type: 'range', label: 'System Volume', min: 0, max: 100, step: 2, unit: '%', get: () => sys.volume, set: (v) => setVolume(v) },
                   { type: 'toggle', label: 'Mute', desc: 'Mute all sound on this PC.', get: () => sys.muted, set: (v) => setMute(v) },
                 ],
         },
         // The PS5's tab and switch names: Microphone, Audio Output, Sound Effects, Home Screen Music.
-        { label: 'Microphone', items: inputItems, onEnter: () => loadInputs() },
-        { label: 'Audio Output', items: outputItems, onEnter: () => loadOutputs() },
+        (!linux || features.devices) && { label: 'Microphone', items: inputItems, onEnter: () => loadInputs() },
+        (!linux || features.devices) && { label: 'Audio Output', items: outputItems, onEnter: () => loadOutputs() },
         { label: 'Sound Effects', items: () => packChoiceItems('ui'), onEnter: () => loadPacks() },
         { label: 'Home Screen Music', items: () => packChoiceItems('music'), onEnter: () => loadPacks() },
         { label: 'Game Theme Music', items: themeMusicItems, onEnter: () => loadYtdlp() },
       ],
     },
-    capturesCategory(),
+    linux ? linuxCaptureSettings() : capturesCategory(),
     {
       id: 'screen',
       label: 'Screen and Video',
       icon: 'fScreen',
       desc: 'Full screen, interface size and motion',
       sections: [
-        {
+        (!linux || features.brightness) && {
           label: 'Brightness',
           items: () => {
             if (sys.displays === null) return [{ type: 'info', label: 'Looking for displays…', value: '' }];
@@ -1360,7 +1454,7 @@ export function buildSchema(router) {
               ];
             }
             const many = sys.displays.length > 1;
-            const ddc = 'Brightness is set on the monitor itself over DDC/CI, the same as its own buttons.';
+            const ddc = linux ? 'Uses the built-in backlight or DDC/CI on compatible monitors.' : 'Brightness is set on the monitor itself over DDC/CI, the same as its own buttons.';
             return [
               many
                 ? {
@@ -1394,6 +1488,7 @@ export function buildSchema(router) {
         {
           label: 'Display',
           onEnter: () => {
+            if (linux) return;
             loadNightLight();
             window.addEventListener('focus', loadNightLight);
             clearInterval(nightTimer);
@@ -1404,23 +1499,25 @@ export function buildSchema(router) {
             clearInterval(nightTimer);
           },
           items: () => [
-            { type: 'action', icon: 'display', label: 'Monitor Projection', desc: 'Choose which displays Windows uses, just like pressing Windows + P.', run: projectDisplay },
-            ...hdrDisplays().map((d, _i, all) => ({
-              type: 'toggle',
-              icon: 'display',
-              label: all.length > 1 ? t('HDR · {name}', { name: d.name || t('Display {n}', { n: d.index + 1 }) }) : 'HDR',
-              get: () => !!(sys.hdr[d.index] && sys.hdr[d.index].on),
-              set: (v) => setHdr(d.index, v),
-            })),
-            sys.hdr && sys.hdr.length && !hdrDisplays().length ? { type: 'info', icon: 'display', label: 'HDR', value: 'Not supported by this display' } : null,
-            typeof sys.nightLight === 'boolean'
-              ? { type: 'toggle', icon: 'nightLight', label: 'Night Light', desc: 'Show warmer colors on your display to reduce blue light.', get: () => sys.nightLight, set: setNightLight }
-              : sys.nightLight === null
-                ? { type: 'action', icon: 'nightLight', label: 'Night Light', value: 'Windows Settings', run: openNightLightSettings }
-                : { type: 'info', icon: 'nightLight', label: 'Night Light', value: 'Checking…' },
+            ...(linux ? [] : [
+              { type: 'action', icon: 'display', label: 'Monitor Projection', desc: 'Choose which displays Windows uses, just like pressing Windows + P.', run: projectDisplay },
+              ...hdrDisplays().map((d, _i, all) => ({
+                type: 'toggle',
+                icon: 'display',
+                label: all.length > 1 ? t('HDR · {name}', { name: d.name || t('Display {n}', { n: d.index + 1 }) }) : 'HDR',
+                get: () => !!(sys.hdr[d.index] && sys.hdr[d.index].on),
+                set: (v) => setHdr(d.index, v),
+              })),
+              sys.hdr && sys.hdr.length && !hdrDisplays().length ? { type: 'info', icon: 'display', label: 'HDR', value: 'Not supported by this display' } : null,
+              typeof sys.nightLight === 'boolean'
+                ? { type: 'toggle', icon: 'nightLight', label: 'Night Light', desc: 'Show warmer colors on your display to reduce blue light.', get: () => sys.nightLight, set: setNightLight }
+                : sys.nightLight === null
+                  ? { type: 'action', icon: 'nightLight', label: 'Night Light', value: 'Windows Settings', run: openNightLightSettings }
+                  : { type: 'info', icon: 'nightLight', label: 'Night Light', value: 'Checking…' },
+            ]),
             onOff('fullscreen', 'Full Screen', 'Press F11 at any time to toggle full screen.'),
-            onOff('hardwareAcceleration', 'Hardware Acceleration', 'Use GPU acceleration when available. Fully close and reopen the launcher after changing this setting.'),
-            {
+            !linux && onOff('hardwareAcceleration', 'Hardware Acceleration', 'Use GPU acceleration when available. Fully close and reopen the launcher after changing this setting.'),
+            !linux && {
               type: 'action',
               label: 'Launcher GPU',
               run: chooseLauncherGpu,
@@ -1445,8 +1542,15 @@ export function buildSchema(router) {
       label: 'Bluetooth',
       icon: 'fBluetooth',
       desc: 'Wireless devices',
-      onEnter: () => loadBluetooth(),
-      sections: [
+      onEnter: () => { if (!linux || features.bluetooth) loadBluetooth(); },
+      sections: linux && !features.bluetooth ? [{
+        label: 'Devices',
+        items: () => [
+          { type: 'info', label: 'Bluetooth controls', value: 'bluetoothctl not found' },
+          { type: 'note', label: 'The launcher needs a Bluetooth adapter, the BlueZ service and bluetoothctl. On Arch and CachyOS, bluetoothctl is included in bluez-utils.' },
+          { type: 'note', label: 'After installing the tools, start the Bluetooth service and restart the launcher.' },
+        ],
+      }] : [
         { label: 'Devices', items: bluetoothItems },
         { label: 'Add a Device', items: scanItems, onEnter: () => startScan(), onLeave: () => stopScan() },
       ],
@@ -1493,13 +1597,21 @@ export function buildSchema(router) {
                   { value: 'medium', label: 'Medium' },
                   { value: 'weak', label: 'Weak' },
                 ],
-                desc: 'How strong the vibration and the DualSense’s haptic feedback are in the launcher. With Block Controller in Games on, games get the same.',
+                desc: linux ? 'Controls launcher vibration and rumble from games using a virtual controller.' : 'How strong the vibration and the DualSense’s haptic feedback are in the launcher. With Block Controller in Games on, games get the same.',
               },
             ];
           },
         },
-        layoutSection(passthroughToggle, () => passthroughItems()[0]),
-        { label: 'Guide Button', items: guideRows, onEnter: checkGuide },
+        layoutSection(passthroughToggle, () => linux ? null : passthroughItems()[0]),
+        linux && {
+          label: 'Guide Button',
+          onEnter: checkGuide,
+          items: () => [
+            ...guideRows(),
+            ...(state.info.linuxElectron ? [onOff('overlay', 'Quick Menu Over Games', 'Open a separate menu window with Guide or PS. Window placement depends on your desktop. Turn this off to return to the launcher instead.')] : []),
+          ],
+        },
+        !linux && { label: 'Guide Button', items: guideRows, onEnter: checkGuide },
         { label: 'DualSense', items: dualsenseItems, onEnter: () => refreshDualsense() },
         {
           label: 'Shortcuts',
@@ -1523,7 +1635,7 @@ export function buildSchema(router) {
       icon: 'fSystem',
       desc: 'Startup and game launch behaviour',
       sections: [
-        { label: 'System Software', items: updateItems, onEnter: () => loadUpdate() },
+        !linux && { label: 'System Software', items: updateItems, onEnter: () => loadUpdate() },
         {
           label: 'Language and Font',
           items: () => [
@@ -1571,22 +1683,37 @@ export function buildSchema(router) {
         {
           label: 'Startup',
           items: () => [
-            { ...onOff('launchAtStartup', 'Start with Windows', 'Open the launcher every time you sign in to Windows.'), get: () => !!state.settings.launchAtStartup, set: v => saveStartup('launchAtStartup', v) },
-            api.gamingHome && {
+            linux ? { ...onOff('launchAtStartup', 'Start at Sign-In', 'Open the launcher when you sign in to your desktop.'), set: v => saveStartup('launchAtStartup',v) }
+              : { ...onOff('launchAtStartup', 'Start with Windows', 'Open the launcher every time you sign in to Windows.'), get: () => !!state.settings.launchAtStartup, set: v => saveStartup('launchAtStartup', v) },
+            !linux && api.gamingHome && {
               type: 'action', icon: 'gamepad', label: 'Xbox Full Screen Experience',
               value: state.settings.xboxModeStartup ? 'On' : 'Off',
               desc: 'Open the launcher full screen when you enter Windows 11 Xbox Mode. This leaves your Windows Home app unchanged.',
               run: gamingHomeMenu,
             },
-            onOff('coldBoot', 'Cold Boot Animation', 'When Windows starts the launcher, play the PS5’s start-up: its particles and light, then “Press the PS button on your controller.” Opening the launcher yourself goes straight in.'),
+            {
+              type: 'choice',
+              key: 'coldBoot',
+              label: 'Cold Boot Animation',
+              desc: linux
+                ? 'Choose when to play the PS5 cold boot animation: every time you open the launcher, only at sign-in, or never.'
+                : 'Choose when to play the PS5 cold boot animation (particles, light, and “Press the PS button”): every time you open the launcher, only when Windows starts it, or never.',
+              get: () => (state.settings.coldBoot === 'always' ? 'always' : state.settings.coldBoot === false || state.settings.coldBoot === 'never' ? 'never' : 'startup'),
+              set: (v) => setSetting('coldBoot', v),
+              options: [
+                { value: 'always', label: 'Always' },
+                { value: 'startup', label: 'Only on startup' },
+                { value: 'never', label: 'Never' },
+              ],
+            },
             onOff('welcomeScreen', 'Show Welcome Screen', 'Choose a user each time the launcher starts.'),
             { type: 'action', icon: 'restart', label: 'Run Setup Again', run: async () => (await import('./setup.js')).runSetup() },
           ],
         },
-        {
+        !linux && {
           label: 'In-Game Overlay',
           items: () => [
-            onOff('overlay', 'Quick Menu Over Games', 'Press the Guide / PS button while playing to open the quick menu on top of the game. It is a separate window, so nothing is injected into the game. It shows over borderless and most full-screen games; games running in exclusive full screen may minimize while it is open.'),
+            onOff('overlay', 'Quick Menu Over Games', 'Tap Guide / PS while playing to open the quick menu. Hold it for 0.6 seconds to go straight to Home. It is a separate window, so nothing is injected into the game. It shows over borderless and most full-screen games; games running in exclusive full screen may minimize while it is open.'),
             onOff('overlayHotkey', 'Keyboard Shortcut (Ctrl+Alt+Home)', 'Ctrl+Alt+Home works as the PS button, and Ctrl+Alt+End as the Create button.'),
             onOff('pauseGames', 'Pause Game While Menus Are Open', 'Pausing keeps your button presses from reaching the game while the quick menu or home screen is in front. Games with anti-cheat are never paused (nothing touches them), and neither are games connected to a server, since pausing would disconnect them. Change it per game in its Options › Pause in Menus.'),
             passthroughToggle,
@@ -1606,12 +1733,28 @@ export function buildSchema(router) {
                 { value: 'close', label: 'Close Launcher' },
               ],
             },
+            !linux && onOff('allowMultipleGames', 'Allow Multiple Games', 'Start a game without closing the one already running. Games share your controllers and system resources.'),
             onOff('restoreOnExit', 'Return to Launcher When Game Closes', 'When you close a game, the launcher comes back to the front.'),
-            onOff('preferDirect', 'Start Games Directly', 'Xbox games always start directly, without the Xbox app. Steam starts hidden in the tray and Epic in silent mode, so no store window opens. With Start Games Directly on, Epic games that run offline start from their own executable without the Epic launcher. Online games still need their store for sign-in. Change it per game in its Options › Launch Method.'),
+            !linux && onOff('preferDirect', 'Start Games Directly', 'Xbox games always start directly, without the Xbox app. Steam starts hidden in the tray and Epic in silent mode, so no store window opens. With Start Games Directly on, Epic games that run offline start from their own executable without the Epic launcher. Online games still need their store for sign-in. Change it per game in its Options › Launch Method.'),
             { type: 'note', label: 'Play time is tracked for games started directly from an executable. Steam play time is read from your Steam client.' },
           ],
         },
-        {
+        linux && { label: 'Desktop Support', items: () => [
+          { type: 'note', label: 'These checks look for optional desktop tools. A detected tool may still need a service, device or permission. Restart after installing tools.' },
+          ...desktopToolRows(),
+        ] },
+        linux ? {
+          label: 'Debug',
+          items: () => [
+            onOff('debugMode', 'Debug Mode', 'Press F8 or L3 + R3 to save up to 30 seconds of frame timings and a Linux desktop summary as local JSON. Nothing is uploaded.'),
+            state.settings.debugMode && onOff('debugHud', 'Performance Overlay', 'Show page frame rate, slow frames and hitches.'),
+            state.settings.debugMode && { type: 'action', icon: 'folder', label: 'Export Diagnostic Report',
+              run: async () => {
+                const result = await (await import('../debug.js')).exportReport();
+                if (result?.file) await showFolder('Diagnostic Reports', result.directory, result.file.split('/').pop());
+              } },
+          ],
+        } : {
           label: 'Debug',
           items: () => [
             onOff('debugMode', 'Debug Mode', api.debugRecover
@@ -1664,14 +1807,11 @@ export function buildSchema(router) {
             { type: 'note', label: 'Add more users, or switch between them, on the welcome screen when the launcher starts.' },
           ],
         },
-        { label: 'Discord', items: discordItems, onEnter: () => loadDiscord() },
-        { label: 'Spotify', items: spotifyItems, onEnter: () => loadSpotify() },
-        { label: 'Steam Friends', items: steamFriendsItems, onEnter: () => loadFriends() },
         { label: 'Achievements', items: achievementItems, onEnter: () => loadRa() },
         {
           label: 'Linked Platforms',
-          items: () => [{ type: 'info', label: 'Steam', value: state.info.steam ? state.info.steam.persona || 'Signed in' : 'Not detected' }, ...epicItems(), ...xboxItems()],
-          onEnter: () => (loadEpic(), loadXbox()),
+          items: () => linkedPlatformItems(linux),
+          onEnter: () => loadLinkedPlatforms(),
         },
       ],
     },
@@ -1715,8 +1855,8 @@ export function buildSchema(router) {
           label: 'Software',
           items: () => [
             { type: 'info', label: 'PS5 Game Launcher', value: state.info.version },
-            { type: 'info', label: 'Electron', value: state.info.electron },
-            { type: 'info', label: 'Chromium', value: state.info.chrome },
+            linux ? { type: 'info', label: state.info.linuxElectron ? 'Electron ' + state.info.linuxElectron : 'WebKitGTK', value: state.info.webview } : { type: 'info', label: 'Electron', value: state.info.electron },
+            !linux && { type: 'info', label: 'Chromium', value: state.info.chrome },
             { type: 'info', label: 'System', value: state.info.platform },
             { type: 'note', label: 'Game artwork and details are provided by Steam and (optionally) SteamGridDB. This launcher is not affiliated with Sony Interactive Entertainment or Valve.' },
           ],
@@ -1750,6 +1890,7 @@ export function buildSchema(router) {
   // Captures and Broadcasts). The launcher's own go where they fit: Bluetooth
   // with Accessories, Library and Home Screen in the games' place, About last.
   const order = ['guide', 'network', 'users', 'system', 'storage', 'sound', 'screen', 'accessories', 'bluetooth', 'library', 'home', 'notifications', 'captures', 'about'];
+  for (const cat of cats) cat.sections = cat.sections.filter(Boolean);
   return order.map((id) => cats.find((c) => c.id === id)).filter(Boolean);
 }
 

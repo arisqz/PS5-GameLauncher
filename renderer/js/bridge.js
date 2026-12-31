@@ -14,7 +14,7 @@
 // sends arrive in that form already.
 
 (() => {
-  const tauri = window.__TAURI__;
+  const tauri = window.__TAURI__ || window.linuxHost;
   if (!tauri) {
     window.appUrl = (url) => url;
     window.appFallbackUrl = () => null;
@@ -30,8 +30,11 @@
     captures: 'captures.ps5launcher.example',
     capthumbs: 'capthumbs.ps5launcher.example',
   };
+  // WebKitGTK serves every root through one origin, including local media.
+  const nativeScheme = window.location.protocol === 'app:';
   window.appUrl = (url) => {
     if (typeof url !== 'string' || !url.startsWith('app://')) return url;
+    if (nativeScheme) return url.startsWith('app://localhost/') ? url : 'app://localhost/' + url.slice(6);
     const rest = url.slice(6);
     const slash = rest.indexOf('/');
     const host = FOLDERS[slash < 0 ? rest : rest.slice(0, slash)];
@@ -44,6 +47,7 @@
   // app protocol, which reads the file itself. (A mapped host's first label
   // is its root there: captures.ps5launcher.example -> /captures/.)
   const viaProtocol = (u) => {
+    if (nativeScheme) return null;
     const m = typeof u === 'string' && /^https:\/\/([a-z]+)\.ps5launcher\.example\//.exec(u);
     return m ? `http://app.localhost/${m[1]}/${u.slice(m[0].length)}` : null;
   };
@@ -65,6 +69,7 @@
   const CHANNELS = {
     getState: 'state:get',
     getInfo: 'info:get',
+    audioPlugins: 'audio:plugins',
     steamProfileView: 'profile:steamView',
     openSteamClient: 'profile:steamOpen',
     setSettings: 'settings:set',
@@ -269,7 +274,7 @@
     debugOpenFolder: 'debug:openFolder',
   };
 
-  const EVENTS = ['library:changed', 'scan:progress', 'notify', 'game:exited', 'game:running', 'window:state', 'settings:changed', 'discord:state', 'spotify:state', 'browser:open', 'steamfriends:state', 'achievements:changed', 'update:state', 'ytdlp:state', 'legendary:state', 'xbox:state', 'xbox:device', 'theme:fetch', 'navigate', 'pad:action', 'pad:stick', 'tv:close', 'overlay:open', 'overlay:close', 'overlay:hidden', 'overlay:cover', 'overlay:reveal', 'overlay:toast', 'game:started', 'discord:message', 'discord:chat', 'passthrough:state', 'dualsense:state', 'storage:changed', 'capture:state', 'capture:saved', 'app:sleep', 'downloads:state', 'debug:sample'];
+  const EVENTS = ['library:changed', 'scan:progress', 'notify', 'game:exited', 'game:running', 'window:state', 'settings:changed', 'discord:state', 'spotify:state', 'browser:open', 'steamfriends:state', 'achievements:changed', 'update:state', 'ytdlp:state', 'legendary:state', 'xbox:state', 'xbox:device', 'theme:fetch', 'navigate', 'pad:action', 'pad:stick', 'tv:close', 'overlay:open', 'overlay:fallback', 'overlay:close', 'overlay:hidden', 'overlay:prepare', 'overlay:cover', 'overlay:reveal', 'overlay:toast', 'game:started', 'discord:message', 'discord:chat', 'passthrough:state', 'dualsense:state', 'storage:changed', 'capture:state', 'capture:saved', 'app:sleep', 'downloads:state', 'debug:sample'];
 
   // Answers that are raw bytes (theme music audio): an ArrayBuffer, or null.
   const BINARY = new Set(['theme:audio', 'theme:trackAudio']);
@@ -324,7 +329,7 @@
   // Dropped files: Tauri's window reports them with their paths. They reach
   // the page as the usual drag events, with dataTransfer.files standing for
   // the paths (api.pathForFile gives each one's path, as webUtils does).
-  api.pathForFile = (file) => (file && typeof file.__path === 'string' ? file.__path : null);
+  api.pathForFile = window.linuxHost?.pathForFile || ((file) => (file && typeof file.__path === 'string' ? file.__path : null));
   const fire = (type, paths) => {
     const ev = new Event(type, { bubbles: true, cancelable: true });
     Object.defineProperty(ev, 'dataTransfer', { value: { files: (paths || []).map((p) => ({ __path: p, name: p.split(/[\\/]/).pop() })), types: ['Files'] } });
@@ -655,7 +660,7 @@
           requestAnimationFrame(() => requestAnimationFrame(() => img.remove()));
         }
       }
-      if (live && !box.classList.contains('yt-page')) {
+      if (live && !box.classList.contains('yt-page') && box.querySelector('.wp-cursor')) {
         const ck = cursorKey(el, box);
         if (ck !== el._lastCursorKey) {
           el._lastCursorKey = ck;

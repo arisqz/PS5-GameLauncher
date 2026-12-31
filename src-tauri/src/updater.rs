@@ -10,6 +10,7 @@
 //!   (The data lives in %APPDATA%, not in that folder.)
 //! Without a matching file in the release, it only opens the download page.
 
+use crate::util::NoWindow;
 use crate::util::{now_ms, send};
 use crate::{launcher, setting};
 use base64::Engine;
@@ -277,12 +278,12 @@ async fn unpack(zip: &std::path::Path, to: &std::path::Path) -> Result<(), Strin
     let windir = PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into()));
     let tar = windir.join("System32").join("tar.exe");
     let ok = if tar.exists() {
-        tokio::process::Command::new(tar).arg("-xf").arg(zip).arg("-C").arg(to).creation_flags(0x0800_0000).status().await.is_ok_and(|s| s.success())
+        tokio::process::Command::new(tar).arg("-xf").arg(zip).arg("-C").arg(to).no_window().status().await.is_ok_and(|s| s.success())
     } else {
         let q = |p: &std::path::Path| format!("'{}'", p.to_string_lossy().replace('\'', "''"));
         tokio::process::Command::new(windir.join("System32").join("WindowsPowerShell").join("v1.0").join("powershell.exe"))
             .args(["-NoProfile", "-NonInteractive", "-Command", &format!("Expand-Archive -LiteralPath {} -DestinationPath {} -Force", q(zip), q(to))])
-            .creation_flags(0x0800_0000)
+            .no_window()
             .status()
             .await
             .is_ok_and(|s| s.success())

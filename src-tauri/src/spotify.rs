@@ -38,6 +38,7 @@ pub struct Spotify {
     creds: Mutex<Value>,
     state: Mutex<Value>,
     auth_gen: AtomicU64,
+    auth_task: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
     refresh_lock: tokio::sync::Mutex<()>,
 }
 
@@ -167,6 +168,7 @@ impl Spotify {
             creds: Mutex::new(creds),
             state: Mutex::new(state),
             auth_gen: AtomicU64::new(0),
+            auth_task: Mutex::new(None),
             refresh_lock: tokio::sync::Mutex::new(()),
         }
     }
@@ -414,6 +416,11 @@ pub async fn connect(app: &AppHandle) -> Value {
         }
     }
     let gen = sp.auth_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    let prev_task = sp.auth_task.lock().unwrap().take();
+    if let Some(old) = prev_task {
+        old.abort();
+        let _ = old.await;
+    }
     let listener = match tokio::net::TcpListener::bind(BIND_ADDR).await {
         Ok(l) => l,
         Err(e) => {
@@ -440,7 +447,7 @@ pub async fn connect(app: &AppHandle) -> Value {
     }));
 
     let app_bg = app.clone();
-    tauri::async_runtime::spawn(async move {
+    let handle = tauri::async_runtime::spawn(async move {
         let sp = spotify(&app_bg);
         let accepted = tokio::time::timeout(Duration::from_secs(180), listener.accept()).await;
         if sp.auth_gen.load(Ordering::SeqCst) != gen {
@@ -509,6 +516,7 @@ pub async fn connect(app: &AppHandle) -> Value {
             Err(e) => sp.set_state(&app_bg, "error", Some(e)),
         }
     });
+    *sp.auth_task.lock().unwrap() = Some(handle);
 
     sp.public_state()
 }
@@ -516,6 +524,9 @@ pub async fn connect(app: &AppHandle) -> Value {
 pub fn disconnect(app: &AppHandle) -> Value {
     let sp = spotify(app);
     sp.auth_gen.fetch_add(1, Ordering::SeqCst);
+    if let Some(old) = sp.auth_task.lock().unwrap().take() {
+        old.abort();
+    }
     {
         let mut c = sp.creds.lock().unwrap();
         c["access"] = Value::Null;
@@ -533,31 +544,47 @@ pub fn disconnect(app: &AppHandle) -> Value {
 pub fn forget(app: &AppHandle) -> Value {
     let sp = spotify(app);
     sp.auth_gen.fetch_add(1, Ordering::SeqCst);
+    if let Some(old) = sp.auth_task.lock().unwrap().take() {
+        old.abort();
+    }
     *sp.creds.lock().unwrap() = json!({});
     let _ = std::fs::remove_file(&sp.file);
     sp.set_state(app, "setup", None);
     sp.public_state()
 }
 
-pub async fn playlists(app: &AppHandle) -> Result<Value, String> {
-    let mut items = Vec::new();
-    if let Ok((st, liked)) = api_request(app, reqwest::Method::GET, "/me/tracks?limit=1", None).await {
-        if st.is_success() {
-            let total = liked["total"].as_u64().unwrap_or(0);
-            if total > 0 {
-                items.push(json!({
-                    "id": "__liked__",
-                    "name": "Liked Songs",
-                    "uri": "",
-                    "tracks": total,
-                    "owner": "Your Library",
-                    "image": "",
-                    "liked": true,
-                }));
+fn cover_url(item: &Value) -> &str {
+    // At 4K a Music row uses ~192 physical pixels. Prefer the smallest
+    // sufficient cover, keeping the original aspect ratio.
+    item["images"].as_array().into_iter().flatten()
+        .filter_map(|img| {
+            let url = img["url"].as_str()?.strip_prefix("https://")?;
+            let host = url.split('/').next()?;
+            if !["i.scdn.co", "mosaic.scdn.co", "image-cdn-ak.spotifycdn.com", "image-cdn-fa.spotifycdn.com", "image-cdn-ak.spotifycdn.net", "image-cdn-fa.spotifycdn.net"].contains(&host) {
+                return None;
             }
-        }
+            let w = img["width"].as_u64().unwrap_or(0);
+            Some(((w < 192, w.abs_diff(192)), img["url"].as_str()?))
+        }).min_by_key(|x| x.0).map(|x| x.1).unwrap_or("")
+}
+
+fn page(items: Vec<Value>, body: &Value, offset: u64) -> Value {
+    let count = body["items"].as_array().map_or(0, Vec::len) as u64;
+    let next = (body["next"].is_string() && count > 0).then_some(offset + count);
+    json!({ "items":items, "next":next })
+}
+
+pub async fn playlists(app: &AppHandle, offset: u64) -> Result<Value, String> {
+    let mut items = Vec::new();
+    if offset == 0 {
+        let (st, liked) = api_request(app, reqwest::Method::GET, "/me/tracks?limit=1", None).await
+            .unwrap_or((reqwest::StatusCode::SERVICE_UNAVAILABLE, Value::Null));
+        items.push(json!({
+            "id": "__liked__", "name": "Liked Songs", "uri": "", "liked": true,
+            "tracks": if st.is_success() { liked["total"].as_u64() } else { None },
+        }));
     }
-    let (status, body) = api_request(app, reqwest::Method::GET, "/me/playlists?limit=50", None).await?;
+    let (status, body) = api_request(app, reqwest::Method::GET, &format!("/me/playlists?limit=50&offset={offset}"), None).await?;
     if !status.is_success() {
         let msg = body["error"]["message"].as_str().unwrap_or("Could not load Spotify playlists.");
         return Err(msg.to_string());
@@ -566,30 +593,26 @@ pub async fn playlists(app: &AppHandle) -> Result<Value, String> {
         for p in arr {
             let Some(id) = p["id"].as_str().filter(|s| valid_id(s)) else { continue };
             let Some(uri) = p["uri"].as_str().filter(|s| valid_uri(s)) else { continue };
-            let image = p["images"]
-                .as_array()
-                .and_then(|imgs| imgs.first())
-                .and_then(|img| img["url"].as_str())
-                .unwrap_or("");
+            let image = cover_url(p);
             items.push(json!({
                 "id": id,
                 "name": p["name"].as_str().unwrap_or("Playlist"),
                 "uri": uri,
-                "tracks": p["tracks"]["total"].as_u64().unwrap_or(0),
+                "tracks": p["items"]["total"].as_u64().or_else(|| p["tracks"]["total"].as_u64()),
                 "owner": p["owner"]["display_name"].as_str().unwrap_or(""),
                 "image": image,
                 "liked": false,
             }));
         }
     }
-    Ok(json!({ "items": items }))
+    Ok(page(items, &body, offset))
 }
 
-pub async fn tracks(app: &AppHandle, playlist_id: &str) -> Result<Value, String> {
+pub async fn tracks(app: &AppHandle, playlist_id: &str, offset: u64) -> Result<Value, String> {
     let path = if playlist_id == "__liked__" {
-        "/me/tracks?limit=50".to_string()
+        format!("/me/tracks?limit=50&offset={offset}")
     } else if valid_id(playlist_id) {
-        format!("/playlists/{playlist_id}/tracks?limit=50&fields=items(track(id,uri,name,duration_ms,artists(name),album(name,images)))")
+        format!("/playlists/{playlist_id}/items?limit=50&offset={offset}")
     } else {
         return Err("Invalid Spotify playlist.".into());
     };
@@ -601,7 +624,8 @@ pub async fn tracks(app: &AppHandle, playlist_id: &str) -> Result<Value, String>
     let mut out = Vec::new();
     if let Some(arr) = body["items"].as_array() {
         for (idx, item) in arr.iter().enumerate() {
-            let tr = &item["track"];
+            let tr = if item["item"].is_object() { &item["item"] } else { &item["track"] };
+            if tr["is_local"] == true || tr["is_playable"] == false { continue; }
             let Some(uri) = tr["uri"].as_str().filter(|s| valid_uri(s)) else { continue };
             let artists: Vec<&str> = tr["artists"]
                 .as_array()
@@ -614,11 +638,12 @@ pub async fn tracks(app: &AppHandle, playlist_id: &str) -> Result<Value, String>
                 "artist": artists.join(", "),
                 "album": tr["album"]["name"].as_str().unwrap_or(""),
                 "durationMs": tr["duration_ms"].as_u64().unwrap_or(0),
-                "index": idx,
+                "image": cover_url(&tr["album"]),
+                "index": offset + idx as u64,
             }));
         }
     }
-    Ok(json!({ "items": out }))
+    Ok(page(out, &body, offset))
 }
 
 fn friendly_play_error(status: reqwest::StatusCode, body: &Value) -> String {
@@ -654,7 +679,8 @@ pub async fn play(app: &AppHandle, opts: &Value) -> Result<Value, String> {
             if !valid_uri(turi) {
                 return Err("Invalid Spotify track URI.".into());
             }
-            payload.insert("offset".into(), json!({ "uri": turi }));
+            let offset = opts["position"].as_u64().map_or_else(|| json!({"uri":turi}), |p| json!({"position":p}));
+            payload.insert("offset".into(), offset);
         }
     } else if !uris.is_empty() {
         payload.insert("uris".into(), json!(uris));
@@ -702,6 +728,17 @@ pub async fn play(app: &AppHandle, opts: &Value) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn music_cover_and_pagination() {
+        let images = json!({"images":[{"url":"https://i.scdn.co/big","width":640},
+            {"url":"https://i.scdn.co/medium","width":300},{"url":"https://i.scdn.co/icon","width":64},
+            {"url":"https://i.scdn.co.bad.example/image","width":192}]});
+        assert_eq!(cover_url(&images), "https://i.scdn.co/medium");
+        let body = json!({"items":[null,{},{}],"next":"ignored"});
+        assert_eq!(page(Vec::new(), &body, 50)["next"], 53);
+        assert!(page(Vec::new(), &json!({"next":"ignored"}), 0)["next"].is_null());
+    }
 
     #[test]
     fn validates_spotify_ids_and_uris() {

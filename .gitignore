@@ -49,6 +49,13 @@ renderer/media/ps5trophy/
 /docs/announcements/
 simulate/
 docs/ps5-parity.md
+/LINUX_PARITY.md
+/LINUX_PORT_HANDOFF.md
+/docs/linux.md
+/docs/linux-renderer-benchmark.md
+/scripts/linux-vm.ps1
+/scripts/linux-vm.sh
+/scripts/linux-vm/
 
 # Local promotional video projects, source assets and renders
 /brag-output*/

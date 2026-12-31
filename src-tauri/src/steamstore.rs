@@ -27,6 +27,15 @@ const TTL: Duration = Duration::from_secs(600);
 
 const CACHE_CAP: usize = 80;
 static CACHE: LazyLock<Mutex<HashMap<String, (Instant, Value)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+#[cfg(target_os = "linux")]
+static COUNTRY: LazyLock<String> = LazyLock::new(|| {
+    ["LC_ALL","LC_MESSAGES","LANG"].iter().filter_map(|k| std::env::var(k).ok())
+        .find_map(|s| s.split_once('_').map(|(_, region)| region.split(['.', '@']).next().unwrap_or("").to_ascii_uppercase())
+            .filter(|s| s.len() == 2 && s.chars().all(|c| c.is_ascii_alphabetic())))
+        .unwrap_or_else(|| "US".into())
+});
+
+#[cfg(windows)]
 static COUNTRY: LazyLock<String> = LazyLock::new(|| {
     use winreg::{enums::HKEY_CURRENT_USER, RegKey};
     RegKey::predef(HKEY_CURRENT_USER)

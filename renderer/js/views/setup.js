@@ -27,7 +27,7 @@ import { addGameFolder, addGameFiles } from '../ui/filebrowser.js';
 import { LANGUAGES, t } from '../i18n.js';
 import { party, loadDiscord, discordSetup } from '../discord.js';
 import { loadYtdlp } from '../thememusic.js';
-import { discordItems, themeMusicItems, packChoiceItems, loadPacks } from './settingsSchema.js';
+import { desktopToolRows, discordItems, themeMusicItems, packChoiceItems, loadPacks } from './settingsSchema.js';
 import { WebPointer } from '../ui/webpointer.js';
 import { EPIC_LOGIN, epicCodeOn, xboxResultOn } from '../ui/weblogin.js';
 import { epic, loadEpic, epicItems, epicLoginWithCode } from '../epic.js';
@@ -376,9 +376,26 @@ export function runSetup({ stage = null, start = 0 } = {}) {
   return current.done;
 }
 
+export function setupSteps() {
+  if (state.info.platform !== 'linux') return STEPS;
+  const steps = STEPS.filter(step => ['language', 'appearance', 'localProfile', 'folders', 'sounds', 'themes'].includes(step.id))
+    .map(step => step.id === 'folders' ? { ...step,
+      sub: 'Steam, Heroic, Legendary and Lutris games are found automatically.',
+      desc: () => 'Add folders containing .desktop shortcuts, AppImages or other executable games.',
+    } : step);
+  steps.splice(steps.findIndex(step => step.id === 'localProfile'), 0, {
+    id: 'desktopSupport', section: 2, title: 'Desktop Support', art: 'guideButton',
+    sub: 'Check audio playback and optional desktop tools. Select a row for details. You can check again in Settings › System › Desktop Support.',
+    desc: () => 'A detected tool may still need a service, device or permission. Restart the launcher after installing tools.',
+    rows: desktopToolRows, done: () => true,
+  });
+  return steps;
+}
+
 class Setup {
   constructor({ stage, start }) {
-    this.index = clamp(start, 0, STEPS.length - 1);
+    this.steps = setupSteps();
+    this.index = clamp(start, 0, this.steps.length - 1);
     this.resumeAt = null;
     this.zone = 'list';
     this.busy = false;
@@ -413,7 +430,7 @@ class Setup {
   }
 
   get step() {
-    return STEPS[this.index];
+    return this.steps[this.index];
   }
 
   /* ---------------------------------------------------------------- */
@@ -928,7 +945,7 @@ class Setup {
 
   renderButtons() {
     const st = this.step;
-    const last = this.index === STEPS.length - 1;
+    const last = this.index === this.steps.length - 1;
     const defs = [];
     if (!st.required && !(st.done && st.done())) defs.push({ label: 'Skip', run: () => this.go(1) });
     defs.push({ label: last ? 'Done' : 'Next', primary: true, run: () => this.go(1) });
@@ -1030,7 +1047,7 @@ class Setup {
   /** Bottom left: one bar per part; done parts get a tick, the current one its name. */
   renderProgress() {
     const sec = this.step.section;
-    const inSec = STEPS.filter((s) => s.section === sec);
+    const inSec = this.steps.filter((s) => s.section === sec);
     const pos = inSec.indexOf(this.step);
     if (!this.progress.children.length) {
       this.progress.append(
@@ -1062,7 +1079,7 @@ class Setup {
     if (this.busy) return;
     const i = this.index + d;
     if (i < 0) return sfx.bump();
-    if (i >= STEPS.length) return this.finish();
+    if (i >= this.steps.length) return this.finish();
     this.index = i;
     if (d < 0) sfx.back();
     await this.show(d);

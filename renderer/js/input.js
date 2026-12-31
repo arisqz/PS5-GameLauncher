@@ -5,7 +5,7 @@
 // hiding. Everything is reduced to semantic actions:
 //   up down left right confirm back options guide x y l1 r1 l2 r2 select
 
-import { emit, on, state } from './state.js';
+import { api, emit, on, state } from './state.js';
 import { hapticsInUse, vibrationGain } from './haptics.js';
 
 const KEYS = {
@@ -271,6 +271,72 @@ function hdOf(pad) {
 
 const prevButtons = new Map(); // pad index -> Set(actions)
 
+// WebKit can see a gamepad yet omit its Linux hat. Keep WebKit for sticks
+// and buttons. Only take over the D-pad once evdev proves it sends directions.
+const linuxPads = new Map();
+const linuxFallback = new Map();
+// A hotplugged pad can expose evdev buttons without a Chromium gamepad.
+// Prefer the browser for connected devices (including hold/repeat). Suppress
+// the same edge if this first press also makes Chromium discover the pad.
+export function linuxButton({ action, kind }) {
+  if (!pollPads || document.hidden || !document.hasFocus() || state.asleep ||
+      connectedPads().some(p => p.kind === kind)) return;
+  linuxFallback.set(action, { kind, at: performance.now() });
+  externalAction(action, { kind, hd: kind === 'ps' });
+}
+const directions = ['up', 'down', 'left', 'right'];
+let repeatTimer;
+function clearLinuxPad() {
+  clearTimeout(repeatTimer);
+  linuxFallback.clear();
+  for (const p of linuxPads.values()) p.mask = 0;
+}
+
+function bindBrowserPad(pad) {
+  const pads = connectedPads();
+  const matches = pads.length === 1 ? pads : pads.filter(p => p.kind === pad.kind);
+  pad.index = matches.length === 1 ? matches[0].index : null;
+}
+
+export function linuxDpad({ slot, dpad, removed, kind }) {
+  if (state.info.platform !== 'linux') return;
+  if (removed) {
+    linuxPads.delete(slot);
+    return;
+  }
+  if (!pollPads || document.hidden || !document.hasFocus() || state.asleep) return;
+  let pad = linuxPads.get(slot);
+  if (!pad) {
+    if (!dpad) return;
+    pad = { mask: 0, kind, index: null };
+    linuxPads.set(slot, pad);
+  }
+  if (pad.index === null && dpad) bindBrowserPad(pad);
+  const added = dpad & ~pad.mask;
+  pad.mask = dpad;
+  for (let i = 0; i < 4; i++) {
+    const bit = 1 << i;
+    if (!(added & bit)) continue;
+    const action = directions[i];
+    clearTimeout(repeatTimer);
+    // A browser sample can precede the very first native edge.
+    const delivered = pad.index !== null ? prevButtons.get(pad.index)?.has(action)
+      : [...prevButtons.values()].some(buttons => buttons.has(action));
+    if (pad.index !== null) lastPad = pad.index;
+    held.delete(action);
+    if (!delivered) externalAction(action, { kind, hd: kind === 'ps' });
+    let count = 0;
+    const repeat = () => {
+      if (linuxPads.get(slot) !== pad || !(pad.mask & bit) || !pollPads ||
+          document.hidden || !document.hasFocus() || state.asleep) return;
+      fireRepeat(action);
+      count++;
+      repeatTimer = setTimeout(repeat, count > 6 ? 62 : count > 2 ? 85 : 115);
+    };
+    repeatTimer = setTimeout(repeat, FIRST_DELAY);
+  }
+}
+
 let pollPads = true;
 let pollScheduled = false;
 let connectedCount = 0;
@@ -287,7 +353,7 @@ function ensurePolling() {
 /** The overlay window gets controller input from the native helper instead. */
 export function setGamepadPolling(on) {
   pollPads = !!on;
-  if (!pollPads) held.clear();
+  if (!pollPads) { held.clear(); clearLinuxPad(); }
   else ensurePolling();
 }
 
@@ -357,7 +423,15 @@ let stickPush = 0; // how far the right stick is pushed this poll (squared)
 function currentPressed(pad, pressed = new Set()) {
   pressed.clear();
   const btns = pad.buttons;
+  let nativeDpad = 0;
+  if (linuxPads.size) {
+    for (const p of linuxPads.values()) {
+      if (p.index === pad.index) nativeDpad = 15;
+      else if (p.index === null) nativeDpad |= p.mask;
+    }
+  }
   for (let i = 0; i < btns.length; i++) {
+    if (i >= 12 && i <= 15 && (nativeDpad & (1 << (i - 12)))) continue;
     const a = BUTTONS[i];
     if (a && (btns[i].pressed || btns[i].value > 0.6)) pressed.add(a);
   }
@@ -406,6 +480,7 @@ function pollNow() {
 // No animation frame may run between losing focus and coming back.
 function resetHeld() {
   hadFocus = false;
+  clearLinuxPad();
   held.clear();
   if (slowPoll) { clearTimeout(slowPoll); slowPoll = 0; }
 }
@@ -496,7 +571,9 @@ function poll(now) {
           for (const k of held.keys()) if (REPEATABLE.has(k)) held.delete(k);
           held.set(a, { next: now + FIRST_DELAY, count: 0 });
         } else if (repeats(a)) held.set(a, { next: now + FIRST_DELAY, count: 0 });
-        fire(a, 'gamepad');
+        const edge = linuxFallback.get(a);
+        if (edge) linuxFallback.delete(a);
+        if (!edge || edge.kind !== kindOf(pad) || performance.now() - edge.at > 150) fire(a, 'gamepad');
       }
       activeSet.add(a);
     }
@@ -537,10 +614,13 @@ export function useGamepadApi() {
   gamepadApi = true;
   window.addEventListener('gamepadconnected', (e) => {
     connectedCount = 1;
+    // On first use evdev may report the direction before WebKit exposes a pad.
+    for (const p of linuxPads.values()) if (p.index === null) bindBrowserPad(p);
     emit('gamepad', { connected: true, pad: e.gamepad, kind: kindOf(e.gamepad) });
     pollNow();
   });
   window.addEventListener('gamepaddisconnected', (e) => {
+    for (const [slot, p] of linuxPads) if (p.index === e.gamepad.index) linuxPads.delete(slot);
     prevButtons.delete(e.gamepad.index);
     emit('gamepad', { connected: false, pad: e.gamepad, kind: kindOf(e.gamepad) });
   });
@@ -566,6 +646,9 @@ export function rumble(strength = 0.25, duration = 40, { ui = false } = {}) {
   if (!gain) return;
   const pad = navigator.getGamepads()[lastPad];
   const act = pad && pad.vibrationActuator;
-  if (!act || !act.playEffect) return;
+  if (!act || !act.playEffect) {
+    if (state.info.platform === 'linux') api.padHaptic({ gain: strength * gain, duration }).catch(() => {});
+    return;
+  }
   act.playEffect('dual-rumble', { duration, strongMagnitude: strength * 0.4 * gain, weakMagnitude: strength * gain }).catch(() => {});
 }

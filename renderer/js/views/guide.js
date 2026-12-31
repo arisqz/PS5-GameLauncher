@@ -11,21 +11,23 @@ import { openBrowser } from '../ui/browser.js';
 const step = (n, label) => ({ type: 'step', n, label });
 
 export function guideCategory(router) {
+  const linux = state.info.platform === 'linux';
   const go = (category, section) => () => router.open('settings', { category, section });
+  const external = (url, title) => linux ? api.openExternal(url) : openBrowser(url, { title });
   return {
     id: 'guide',
     readable: true,
     label: 'User Guide',
     icon: 'fGuide',
-    desc: 'How to set up Discord, artwork, brightness and more',
+    desc: linux ? 'Games, controllers, sound and desktop settings' : 'How to set up Discord, artwork, brightness and more',
     sections: [
       {
         label: 'Adding Games',
         items: () => [
           { type: 'header', label: 'Get your games into the launcher' },
-          step(1, 'Steam and Epic Games are found automatically. Make sure the Steam and Epic switches are on in Settings › Library.'),
-          step(2, 'For any other game, make a folder (for example "D:\\Game Shortcuts") and put shortcuts to your games in it: .lnk, .url or .exe files.'),
-          step(3, 'Open Settings › Library and choose Add Folder…, then pick that folder. You can also drag a shortcut or a folder onto the window.'),
+          step(1, linux ? 'Choose which libraries to scan in Settings › Library. The launcher can find Steam games, Epic and GOG games installed with Heroic, and Lutris games.' : 'Steam and Epic Games are found automatically. Make sure the Steam and Epic switches are on in Settings › Library.'),
+          step(2, linux ? 'For other games, put .desktop shortcuts or native executable games in a folder you can access.' : 'For any other game, make a folder (for example "D:\\Game Shortcuts") and put shortcuts to your games in it: .lnk, .url or .exe files.'),
+          step(3, linux ? 'Choose Add a Game Folder below and select that folder. To scan it again, open Game Folders in Library settings.' : 'Open Settings › Library and choose Add Folder…, then pick that folder. You can also drag a shortcut or a folder onto the window.'),
           step(4, 'Artwork, logos and descriptions are downloaded automatically. If a game shows the wrong art, open its … menu and choose Change Artwork › Find on Steam…'),
           { type: 'action', icon: 'folderPlus', label: 'Add a Game Folder…', run: () => addGameFolder() },
           { type: 'action', icon: 'settings', label: 'Open Library Settings', run: go('library') },
@@ -38,11 +40,11 @@ export function guideCategory(router) {
           step(2, 'Choose Steam Account to link a local Steam user. The launcher checks local game history. For a more complete list, set a Steam Web API key in Steam Friends and choose Refresh Owned Steam Games.'),
           step(3, 'Family sharing and subscription access are managed by Steam. If the wrong account is active, use Change Account in Steam.'),
           step(4, 'Open Options on a game and choose Add to Collection. Use Options on the collection tab to rename or delete it. Deleting a collection keeps your games.'),
-          step(5, 'To move standalone PC games, select them in Storage, choose Move to Another Drive and confirm. Leave the launcher open until it finishes.'),
+          ...(!linux ? [step(5, 'To move standalone PC games, select them in Storage, choose Move to Another Drive and confirm. Leave the launcher open until it finishes.')] : []),
           { type: 'action', icon: 'settings', label: 'Open Profile Settings', run: go('users', 'Profile') },
         ],
       },
-      {
+      !linux && {
         label: 'YouTube and Store Videos',
         items: () => [
           step(1, 'Select the YouTube tile on the Media tab or choose Start. Use the D-pad to browse, Confirm to play and Options or Escape to exit.'),
@@ -62,7 +64,7 @@ export function guideCategory(router) {
           step(5, 'Under Redirects, click Add Redirect, enter http://localhost and click Save Changes.'),
           step(6, 'In the launcher, open Settings › Users and Accounts › Discord. Enter the Client ID and the Client Secret, then choose Connect to Discord.'),
           step(7, 'Discord shows an Authorize window. Click Authorize. From now on the launcher connects by itself whenever Discord is running.'),
-          { type: 'action', icon: 'external', label: 'Open the Discord Developer Portal', run: () => openBrowser('https://discord.com/developers/applications', { title: 'Discord Developer Portal' }) },
+          { type: 'action', icon: 'external', label: 'Open the Discord Developer Portal', run: () => external('https://discord.com/developers/applications', 'Discord Developer Portal') },
           { type: 'action', icon: 'party', label: 'Go to Discord Settings', run: go('users', 'Discord') },
         ],
       },
@@ -77,11 +79,39 @@ export function guideCategory(router) {
           step(2, 'Go to your profile Preferences › API and click Generate API Key. Copy the key.'),
           step(3, 'In the launcher, open Settings › Library › Artwork, choose SteamGridDB API Key and paste the key.'),
           step(4, 'Choose Refresh All Artwork on the same page to download the new art for your whole library.'),
-          { type: 'action', icon: 'external', label: 'Open SteamGridDB', run: () => openBrowser('https://www.steamgriddb.com/profile/preferences/api', { title: 'SteamGridDB API Key' }) },
+          { type: 'action', icon: 'external', label: 'Open SteamGridDB', run: () => external('https://www.steamgriddb.com/profile/preferences/api', 'SteamGridDB API Key') },
           { type: 'action', icon: 'image', label: 'Go to Artwork Settings', run: go('library', 'Artwork') },
         ],
       },
-      {
+      linux && {
+        label: 'Controller',
+        items: () => [
+          step(1, 'Connect your controller over USB or pair it in Bluetooth. Press a button with the launcher in focus, then check Controllers under Accessories.'),
+          step(2, 'If Guide or PS opens another app, check the shortcuts in Steam and your desktop. With the launcher focused, Home or F1 also opens the quick menu.'),
+          step(3, 'Games can still receive input while a menu is open. Pause your game before using the menu and configure game controls in Steam Input or the game itself.'),
+          { type: 'action', icon: 'gamepad', label: 'Controllers', run: go('accessories', 'Controllers') },
+          { type: 'action', icon: 'bluetooth', label: 'Bluetooth', run: go('bluetooth') },
+        ],
+      },
+      linux && {
+        label: 'Sound',
+        items: () => [
+          step(1, 'Check the output device in your desktop sound settings. A connected controller can appear as an audio device.'),
+          step(2, 'Check Sound Effects and Home Screen Music separately. If both are silent, check the launcher volume in your desktop mixer.'),
+          step(3, 'Device selection needs pactl. On Arch and CachyOS, check that the GStreamer base and good plugins are installed for audio playback.'),
+          { type: 'action', icon: 'settings', label: 'Sound', run: go('sound', state.info.features?.devices ? 'Audio Output' : 'Sound Effects') },
+        ],
+      },
+      linux && {
+        label: 'Captures',
+        items: () => [
+          step(1, 'Open OBS Studio and enable the WebSocket server under Tools.'),
+          step(2, 'Add a PipeWire screen or window capture to the active scene. Choose what to share and check the audio mixer.'),
+          step(3, 'Open Captures, turn on Control OBS Studio and choose Check Connection. For recent gameplay clips, also enable the replay buffer in OBS.'),
+          { type: 'action', icon: 'settings', label: 'OBS Studio', run: go('captures', 'OBS Studio') },
+        ],
+      },
+      (!linux || state.info.features?.brightness) && {
         label: 'Brightness',
         items: () => [
           { type: 'header', label: 'If a monitor is missing in Brightness' },
@@ -89,11 +119,11 @@ export function guideCategory(router) {
           step(1, 'Open your monitor’s on-screen menu with the buttons on the monitor (often under System, Setup or Other) and turn on DDC/CI.'),
           step(2, 'Connect the monitor directly to your graphics card with DisplayPort or HDMI. Docks, KVM switches and some adapters do not pass DDC/CI through.'),
           step(3, 'Come back to Settings › Screen and Video › Brightness. The monitor is looked for again every time you open the page.'),
-          step(4, 'Still missing? Some monitors and most TVs do not support DDC/CI at all. Use the monitor’s own buttons for those. Laptop screens use the Windows brightness instead and always work.'),
+          step(4, linux ? 'Check that your user can access the backlight or run ddcutil for external displays. If the display has no DDC/CI support, use its own buttons.' : 'Still missing? Some monitors and most TVs do not support DDC/CI at all. Use the monitor’s own buttons for those. Laptop screens use the Windows brightness instead and always work.'),
           { type: 'action', icon: 'sun', label: 'Go to Brightness', run: go('screen', 'Brightness') },
         ],
       },
-      {
+      !linux && {
         label: 'Controller in Games',
         items: () => [
           { type: 'header', label: 'Stop games reacting to the controller while a menu is open' },
@@ -108,7 +138,7 @@ export function guideCategory(router) {
           { type: 'action', icon: 'settings', label: 'Go to Overlay Settings', run: go('system', 'In-Game Overlay') },
         ],
       },
-      {
+      !linux && {
         label: 'Controller',
         items: () => [
           { type: 'header', label: 'If the Guide / PS button does nothing' },
@@ -119,6 +149,6 @@ export function guideCategory(router) {
           { type: 'action', icon: 'settings', label: 'Go to Overlay Settings', run: go('system', 'In-Game Overlay') },
         ],
       },
-    ],
+    ].filter(Boolean),
   };
 }

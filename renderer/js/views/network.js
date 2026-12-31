@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { api, emit } from '../state.js';
+import { api, emit, state } from '../state.js';
 import { t } from '../i18n.js';
 import { optionsMenu, confirmDialog, textDialog } from '../ui/dialogs.js';
 
 let status, adapters, error, busy = '', visible = false, revision = 0;
 const changed = () => emit('network');
+const linux = () => state.info.platform === 'linux';
 const windows = (page) => api.openExternal('ms-settings:' + page);
 const wifiSettings = { type: 'action', label: 'Open Windows Wi-Fi Settings', icon: 'settings', run: () => windows('network-wifi'),
   desc: 'Turn Wi-Fi on or off, add a hidden network or set up an enterprise connection.' };
@@ -23,7 +24,7 @@ function statusRows() {
     kind && { type: 'info', label: 'Connection Method', icon: kind === 'ethernet' ? 'ethernet' : kind === 'wifi' ? 'wifiFull' : 'wifi',
       value: kind === 'wifi' ? 'Wi-Fi' : kind === 'ethernet' ? 'Wired LAN' : 'Other' },
     { type: 'action', label: 'Check Connection Status', icon: 'refresh', run: refreshStatus },
-    { type: 'action', label: 'Open Windows Network Settings', icon: 'settings', run: () => windows('network-status') },
+    !linux() && { type: 'action', label: 'Open Windows Network Settings', icon: 'settings', run: () => windows('network-status') },
   ];
 }
 
@@ -67,17 +68,18 @@ async function actions(adapter, n, anchor) {
   if (n.connected) items.push({ label: 'Disconnect', id: 'disconnect' });
   else if (n.available) items.push({ label: 'Connect', id: 'connect' });
   if (n.saved && !n.managed) items.push({ label: 'Forget', id: 'forget' });
-  items.push({ label: 'Wi-Fi Settings', id: 'windows' });
+  if (!linux()) items.push({ label: 'Wi-Fi Settings', id: 'windows' });
   const choice = await optionsMenu({ anchor, items });
   if (!choice || !visible) return;
   const op = choice.id;
   if (op === 'windows') return wifiSettings.run();
   const request = { op, adapter: adapter.id, key: n.key, profile: n.profile };
   if (op === 'forget') {
-    if (!(await confirmDialog({ title: 'Forget Network', message: t('Remove “{name}” from Windows? You may need the password to reconnect.', { name: n.profile }),
+    if (!(await confirmDialog({ title: 'Forget Network', message: t(linux() ? 'Forget “{name}”? You may need the password to reconnect.' : 'Remove “{name}” from Windows? You may need the password to reconnect.', { name: linux() ? n.name : n.profile }),
       confirmLabel: 'Forget', danger: true }))) return;
   } else if (op === 'connect') {
     if (!n.connectable || (!n.saved && n.auth === 'other')) {
+      if (linux()) { error = 'Set up this network in your desktop’s Wi-Fi settings first.'; changed(); return; }
       if (await confirmDialog({ title: 'Wi-Fi', message: 'Windows needs to set up this connection. Open Wi-Fi settings?', confirmLabel: 'Open Settings' })) await wifiSettings.run();
       return;
     }
@@ -85,7 +87,7 @@ async function actions(adapter, n, anchor) {
       request.password = await textDialog({ title: t('Password for “{name}”', { name: n.name }), secret: true, okLabel: 'Connect' });
       if (request.password === null) return;
     } else if (!n.saved && !(await confirmDialog({ title: 'Open Network',
-      message: t('“{name}” is unsecured. Connect and save it in Windows?', { name: n.name }), confirmLabel: 'Connect' }))) return;
+      message: t(linux() ? '“{name}” is unsecured. Connect and save it?' : '“{name}” is unsecured. Connect and save it in Windows?', { name: n.name }), confirmLabel: 'Connect' }))) return;
   }
   if (visible) await update(request);
 }
@@ -93,8 +95,8 @@ async function actions(adapter, n, anchor) {
 function networkRow(adapter, n) {
   const icon = !n.available ? 'wifiOffline' : n.signal >= 75 ? 'wifiFull' : n.signal >= 50 ? 'wifiMid' : n.signal >= 25 ? 'wifiLow' : 'wifiWeak';
   return { type: 'action', label: n.name, icon, networkName: true, connected: n.connected, locked: n.available && n.auth !== 'open',
-    value: n.connected ? 'Connected' : !n.available ? 'Out of range' : n.saved ? 'Saved' : n.auth === 'open' ? 'Open' : n.auth === 'other' ? 'Windows' : n.auth === 'WPA3SAE' ? 'WPA3' : 'WPA2',
-    desc: n.managed ? 'Managed by your organisation.' : !n.saved && n.auth !== 'other' ? 'Windows saves this network after a successful connection.' : '',
+    value: n.connected ? 'Connected' : !n.available ? 'Out of range' : n.saved ? 'Saved' : n.auth === 'open' ? 'Open' : n.auth === 'other' ? (linux() ? 'Enterprise' : 'Windows') : n.auth === 'WPA3SAE' ? 'WPA3' : 'WPA2',
+    desc: n.managed ? 'Managed by your organisation.' : !n.saved && n.auth !== 'other' ? linux() ? 'NetworkManager saves the connection after it succeeds.' : 'Windows saves this network after a successful connection.' : '',
     run: (el) => actions(adapter, n, el) };
 }
 
@@ -119,10 +121,10 @@ function wifiRows() {
       rows.push(...group.map((n) => networkRow(a, n)));
     }
   }
-  if (adapters?.some((a) => a.error?.includes('location')) || error?.includes('location')) {
+  if (!linux() && (adapters?.some((a) => a.error?.includes('location')) || error?.includes('location'))) {
     rows.push({ type: 'action', label: 'Location Permissions', run: () => windows('privacy-location') });
   }
-  rows.push({ type: 'action', label: 'Scan Again', icon: 'refresh', run: () => update({ op: 'scan' }) }, wifiSettings);
+  rows.push({ type: 'action', label: 'Scan Again', icon: 'refresh', run: () => update({ op: 'scan' }) }, !linux() && wifiSettings);
   return rows;
 }
 

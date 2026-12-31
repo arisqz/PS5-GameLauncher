@@ -3,6 +3,7 @@
 //! It lives in the data folder (tools\yt-dlp.exe), comes from its official
 //! GitHub releases and is checked against the release's SHA2-256SUMS.
 
+use crate::util::NoWindow;
 use crate::util::{now_ms, send};
 use crate::{launcher, setting};
 use serde_json::{json, Value};
@@ -20,7 +21,6 @@ use tauri::AppHandle;
 
 const RELEASE: &str = "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest";
 const UPDATE_EVERY: i64 = 2 * 24 * 60 * 60 * 1000; // YouTube changes often; so does yt-dlp
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 pub struct YtDlp {
     dir: PathBuf,
@@ -56,7 +56,7 @@ fn y(app: &AppHandle) -> &YtDlp {
 }
 
 async fn read_version(exe: &Path) -> Option<String> {
-    let out = tokio::time::timeout(Duration::from_secs(20), tokio::process::Command::new(exe).arg("--version").creation_flags(CREATE_NO_WINDOW).stdin(Stdio::null()).output()).await.ok()?.ok()?;
+    let out = tokio::time::timeout(Duration::from_secs(20), tokio::process::Command::new(exe).arg("--version").no_window().stdin(Stdio::null()).output()).await.ok()?.ok()?;
     if !out.status.success() {
         return None;
     }
@@ -225,7 +225,7 @@ pub async fn run(app: &AppHandle, args: &[String], timeout_ms: u64, cancel: Opti
     all.extend(js_runtime_args());
     all.extend(args.iter().cloned());
     let mut cmd = tokio::process::Command::new(&me.exe);
-    cmd.args(&all).creation_flags(CREATE_NO_WINDOW).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    cmd.args(&all).no_window().stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     crate::jsruntime::ytdlp_env(app, &mut cmd);
     let child = cmd.spawn().map_err(|e| e.to_string())?;
     let wait = child.wait_with_output();

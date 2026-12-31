@@ -6,7 +6,10 @@
 //! never across a network request or a file system scan.
 
 use crate::util::{basename, exists, now_ms, send, truthy};
-use crate::{emulators, launcher, metadata, scanner, sgdb, thememusic, winapi};
+use crate::{emulators, launcher, metadata, scanner, sgdb};
+#[cfg(windows)]
+use crate::winapi;
+use crate::thememusic;
 use serde_json::{json, Map, Value};
 use std::{
     collections::{HashMap, HashSet},
@@ -233,6 +236,7 @@ fn delete_art_batch(app: &AppHandle, ids: Vec<String>) {
 /// changes to settings/folders/exclusions are never dropped; the active scan
 /// runs one follow-up pass before releasing the lock.
 pub async fn scan(app: &AppHandle, silent: bool) -> Value {
+    #[cfg(windows)]
     crate::debug::note("scan", serde_json::json!({ "silent": silent }));
     let l = launcher(app);
     let guard = match l.lib.scan.try_lock() {
@@ -264,19 +268,26 @@ pub async fn scan(app: &AppHandle, silent: bool) -> Value {
 
 async fn scan_inner(app: &AppHandle, silent: bool) -> Value {
     // Exclude moves during discovery and merge, never while waiting for artwork.
+    #[cfg(windows)]
     let relocation = launcher(app).inner().storage.relocation.lock().await;
     let settings = launcher(app).settings.lock().unwrap().data.clone();
     progress(app, json!({ "active": true, "label": "Scanning for games…", "current": 0, "total": 0 }));
 
     let scan_steam = truthy(&settings["scanSteam"]);
     // Signed in to Epic here (legendary.rs): its games come in even with the Epic scan off.
+    #[cfg(windows)]
     let scan_epic = truthy(&settings["scanEpic"]) || crate::legendary::account(app).is_some();
+    #[cfg(windows)]
     let data_dir = launcher(app).dirs.data.clone();
+    #[cfg(windows)]
     let (scan_xbox, scan_ubi, scan_gog) = (settings["scanXbox"] != false, settings["scanUbisoft"] != false, settings["scanGog"] != false);
     let owned = settings["steamOwned"] != false;
+    #[cfg(windows)]
     let epic_owned = settings["epicOwned"] != false;
     let folders: Vec<String> = settings["folders"].as_array().map(|a| a.iter().filter_map(|f| f.as_str().map(str::to_string)).collect()).unwrap_or_default();
 
+    #[cfg(target_os = "linux")]
+    let sources = crate::linux::discovery::Sources::new(&settings, &launcher(app).dirs.data);
     let mut found = Vec::new();
     let mut steam_shortcuts = Vec::new();
     let mut info = launcher(app).lib.info.lock().unwrap().clone();
@@ -293,29 +304,35 @@ async fn scan_inner(app: &AppHandle, silent: bool) -> Value {
     }
     let app2 = app.clone();
     let (more, epic, xbox, ubi, gog) = tauri::async_runtime::spawn_blocking(move || {
-        let mut found = Vec::new();
-        let (mut epic, mut xbox, mut ubi, mut gog) = (None, None, None, None);
-        if scan_epic {
-            let r = scanner::scan_epic(epic_owned);
-            epic = Some(r.is_some());
-            found.extend(crate::legendary::scan(&data_dir, r.unwrap_or_default(), epic_owned));
-        }
-        if scan_xbox {
-            let (ok, games) = scanner::scan_xbox();
-            xbox = Some(ok && !games.is_empty());
-            // With the Xbox sign-in (xboxlive.rs): also played games that aren't installed.
-            found.extend(crate::xboxlive::scan(&data_dir, games));
-        }
-        if scan_ubi {
-            let (ok, games) = scanner::scan_ubisoft();
-            ubi = Some(ok);
-            found.extend(games);
-        }
-        if scan_gog {
-            let (ok, games) = scanner::scan_gog();
-            gog = Some(ok);
-            found.extend(games);
-        }
+        #[cfg(target_os = "linux")]
+        let (mut found, epic, xbox, ubi, gog) = sources.scan();
+        #[cfg(windows)]
+        let (mut found, epic, xbox, ubi, gog) = {
+            let mut found = Vec::new();
+            let (mut epic, mut xbox, mut ubi, mut gog) = (None, None, None, None);
+            if scan_epic {
+                let r = scanner::scan_epic(epic_owned);
+                epic = Some(r.is_some());
+                found.extend(crate::legendary::scan(&data_dir, r.unwrap_or_default(), epic_owned));
+            }
+            if scan_xbox {
+                let (ok, games) = scanner::scan_xbox();
+                xbox = Some(ok && !games.is_empty());
+                // With the Xbox sign-in (xboxlive.rs): also played games that aren't installed.
+                found.extend(crate::xboxlive::scan(&data_dir, games));
+            }
+            if scan_ubi {
+                let (ok, games) = scanner::scan_ubisoft();
+                ubi = Some(ok);
+                found.extend(games);
+            }
+            if scan_gog {
+                let (ok, games) = scanner::scan_gog();
+                gog = Some(ok);
+                found.extend(games);
+            }
+            (found, epic, xbox, ubi, gog)
+        };
         for folder in &folders {
             let name = basename(folder);
             progress(&app2, json!({ "active": true, "label": format!("Scanning {}…", if name.is_empty() { folder.as_str() } else { name.as_str() }), "current": 0, "total": 0 }));
@@ -388,6 +405,7 @@ async fn scan_inner(app: &AppHandle, silent: bool) -> Value {
     *launcher(app).lib.info.lock().unwrap() = info;
 
     let added = merge(app, &settings, found, &steam_shortcuts);
+    #[cfg(windows)]
     drop(relocation);
     save_now(app);
     publish(app, true);
@@ -493,7 +511,7 @@ fn merge(app: &AppHandle, settings: &Value, found: Vec<Value>, steam_shortcuts: 
             // Already in the library as a shortcut to the emulator: keep its history.
             let old = if s(r, "source") == "emulator" { list.iter().find(|o| rom_shortcut(o) == Some(fi)).cloned() } else { None };
             if let (Some(old), Some(m)) = (&old, ng.as_object_mut()) {
-                for k in ["addedAt", "lastPlayed", "playtime", "launchCount", "favorite", "hidden", "pinnedHome", "pauseMode", "controllerMode", "padEmulation"] {
+                for k in ["addedAt", "lastPlayed", "playtime", "launchCount", "favorite", "hidden", "pinnedHome", "pauseMode", "controllerMode", "padEmulation", "heroFraming"] {
                     if let Some(v) = old.get(k) {
                         m.insert(k.into(), v.clone());
                     }
@@ -513,7 +531,10 @@ fn merge(app: &AppHandle, settings: &Value, found: Vec<Value>, steam_shortcuts: 
     }
 
     let folders: HashSet<&str> = settings["folders"].as_array().map(|a| a.iter().filter_map(|f| f.as_str()).collect()).unwrap_or_default();
+    #[cfg(windows)]
     let epic_signed_in = crate::legendary::account(app).is_some();
+    #[cfg(target_os = "linux")]
+    let epic_signed_in = false;
     let mut removed = Vec::new();
     list.retain(|g| {
         let id = s(g, "id");
@@ -529,6 +550,8 @@ fn merge(app: &AppHandle, settings: &Value, found: Vec<Value>, steam_shortcuts: 
             "gog" => settings["scanGog"] != false && seen.contains(id),
             "folder" => folders.contains(s(g, "folder")) && seen.contains(id),
             "emulator" => seen.contains(id),
+            #[cfg(target_os = "linux")]
+            "lutris" => seen.contains(id),
             _ => true,
         };
         if !keep {
@@ -940,12 +963,15 @@ async fn fetch_art_for(app: &AppHandle, g: &Value, item: Option<&Value>, refresh
     }
 
     // Executable icon as a last-resort tile (an emulator's icon says nothing about the game).
+    #[cfg(windows)]
     let launch = g.get("launch").cloned().unwrap_or(Value::Null);
+    #[cfg(windows)]
     let exe = if t(g.get("platform")) {
         None
     } else {
         Some(s(g, "exe")).filter(|e| !e.is_empty()).map(str::to_string).or_else(|| (launch["type"] == "exe").then(|| launch["target"].as_str().unwrap_or("").to_string()))
     };
+    #[cfg(windows)]
     if want(&art, "icon") {
         if let Some(exe) = exe.filter(|e| exists(e)) {
             let out = dir.join("icon.png");
@@ -1136,7 +1162,7 @@ pub async fn set_custom_art(app: &AppHandle, id: &str, kind: &str, file: &Path) 
 pub fn update(app: &AppHandle, id: &str, patch: &Value) -> Value {
     let Some(p) = patch.as_object() else { return Value::Null };
     let done = with_game(app, id, |g| {
-        for k in ["name", "favorite", "hidden", "category", "lastPlayed", "launchCount", "playtime", "pauseMode", "launchMode", "controllerMode", "padEmulation"] {
+        for k in ["name", "favorite", "hidden", "category", "lastPlayed", "launchCount", "playtime", "pauseMode", "launchMode", "controllerMode", "padEmulation", "heroFraming"] {
             if let Some(v) = p.get(k) {
                 g.insert(k.into(), v.clone());
             }

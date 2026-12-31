@@ -21,8 +21,9 @@ window.addEventListener('resize', () => {
   resizeTimer = setTimeout(() => {
     if (!current || !currentImage || state.asleep) return;
     const width = window.innerWidth * (window.devicePixelRatio || 1);
-    if (Math.abs(width - currentImage.width) < currentImage.width * 0.1) return;
-    heroBg.set(current, { blur: currentBlur, still: currentImage.still, resize: true });
+    const height = window.innerHeight * (window.devicePixelRatio || 1);
+    if (Math.abs(width - currentImage.width) < currentImage.width * .1 && Math.abs(width / height - currentImage.aspect) < .005) return;
+    heroBg.set(current, { blur: currentBlur, still: currentImage.still, framing: currentImage.framing, resize: true });
   }, 250);
 });
 let token = 0;
@@ -93,13 +94,24 @@ function load(url) {
 }
 
 /** The picture as a canvas at about the screen's size (it drifts at up to 1.09×, so a little more). */
-async function heroCanvas(img) {
-  const want = Math.round(Math.min(img.naturalWidth, window.innerWidth * Math.min(window.devicePixelRatio || 1, 2) * 1.12));
-  const h = Math.max(1, Math.round((img.naturalHeight * want) / img.naturalWidth));
+function heroBox(framing, still, blur) {
+  const w = Math.max(1, innerWidth), h = Math.max(1, innerHeight);
+  // A single visible 4K texture at most, regardless of desktop scaling.
+  const scale = Math.min((devicePixelRatio || 1) * (still ? 1.02 : 1.12), Math.sqrt(3840 * 2160 / (w * h)));
+  const x = framing === 'auto' ? .32 : framing === 'right' ? .10 : framing === 'left' ? .90 : .5;
+  return [Math.round(w * scale), Math.round(h * scale), x, blur || still ? .5 : .3];
+}
+
+async function heroCanvas(img, [width, height, x, y]) {
+  const fw = img.naturalWidth, fh = img.naturalHeight;
+  const crop = Math.min(fw, Math.max(1, Math.round(fh * width / height)));
+  const rows = Math.min(fh, Math.max(1, Math.round(fw * height / width)));
+  const want = Math.min(crop, width);
+  const h = Math.min(rows, height);
   const c = document.createElement('canvas');
   c.className = 'hero-img';
   try {
-    const bmp = await createImageBitmap(img, { resizeWidth: want, resizeHeight: h, resizeQuality: 'high' });
+    const bmp = await createImageBitmap(img, Math.round((fw-crop)*x), Math.round((fh-rows)*y), crop, rows, { resizeWidth: want, resizeHeight: h, resizeQuality: 'high' });
     c.width = bmp.width;
     c.height = bmp.height;
     c.getContext('2d').drawImage(bmp, 0, 0);
@@ -142,7 +154,9 @@ let wipeQueued = null;
 function wipeFrame(run) {
   const { next, prev, dir, width, left, box } = run;
   const p = 1 - (1 - run.c) ** 2;
-  const stops = [];
+  // Avoid rebuilding a full-screen alpha mask on every WebKit frame.
+  // Preserve the wipe's mean opacity, timing and directional slide.
+  const stops = state.info.platform === 'linux' ? null : [];
   let sum = 0;
   for (let i = 0; i <= 10; i++) {
     const x = i / 10;
@@ -150,11 +164,13 @@ function wipeFrame(run) {
     const m = p > 0 ? 1 - u * u * (3 - 2 * u) : 0;
     sum += i === 0 || i === 10 ? m / 2 : m;
     // The layers overhang the screen (inset -1 %, -12 % blurred): screen x in the layer's box.
-    stops.push(`rgba(0, 0, 0, ${m.toFixed(4)}) ${(((x * width - left) / box) * 100).toFixed(2)}%`);
+    if (stops) stops.push(`rgba(0, 0, 0, ${m.toFixed(4)}) ${(((x * width - left) / box) * 100).toFixed(2)}%`);
   }
-  const mask = `linear-gradient(90deg, ${stops.join(', ')})`;
-  next.style.webkitMaskImage = mask;
-  next.style.maskImage = mask;
+  if (stops) {
+    const mask = `linear-gradient(90deg, ${stops.join(', ')})`;
+    next.style.webkitMaskImage = mask;
+    next.style.maskImage = mask;
+  } else next.style.opacity = String(sum / 10);
   // The slide as a whole: by the picture's mean share on screen.
   const mean = sum / 10;
   next.style.translate = `${(dir * WIPE_SLIDE * (1 - mean) * width).toFixed(2)}px 0`;
@@ -199,6 +215,7 @@ function endWipe() {
   const { next, prev } = run;
   next.style.webkitMaskImage = '';
   next.style.maskImage = '';
+  next.style.opacity = '';
   next.style.translate = '';
   prev.style.translate = '';
   // Covered by now: gone at once (the later layer in the page would fade out on top).
@@ -358,7 +375,14 @@ function showStage(on) {
   } else {
     stage.el.classList.remove('show');
     if (!current) background.setVisible(true);
-    stageTimer = setTimeout(() => !stageOn && stage.particles.stop(), 900);
+    stageTimer = setTimeout(() => {
+      if (stageOn) return;
+      stage.particles.stop();
+      // Explore is fully covered now. Release the hidden WebGL drawing
+      // buffer but keep the context, textures and animation position. The
+      // particle ResizeObserver restores the full size on the next start.
+      if (state.info.linuxElectron) stage.particles.canvas.width = stage.particles.canvas.height = 2;
+    }, 900);
   }
 }
 
@@ -384,11 +408,11 @@ export const heroBg = {
    * backgrounds stand still). dir: Home's sideways move, wiped in as the PS5
    * does (see startWipe).
    */
-  async set(url, { blur = false, video = false, poster = null, still = false, keepStage = false, dir = 0, resize = false } = {}) {
+  async set(url, { blur = false, video = false, poster = null, still = false, keepStage = false, dir = 0, framing = null, resize = false } = {}) {
     blur = !!blur;
     if (!keepStage) showStage(false);
-    if (!resize && url === current && blur === currentBlur) return;
-    currentImage = url && !video ? { still, width: window.innerWidth * (window.devicePixelRatio || 1) } : null;
+    if (!resize && url === current && blur === currentBlur && framing === (currentImage?.framing ?? null)) return;
+    currentImage = url && !video ? { still, framing, aspect: innerWidth / innerHeight, width: window.innerWidth * (window.devicePixelRatio || 1) } : null;
     current = url;
     currentBlur = blur;
     const my = ++token;
@@ -426,7 +450,8 @@ export const heroBg = {
     // here, it was decoded twice and scaled on the main thread: a 40-55 ms
     // frame after every move on Home.) The way below is the fallback.
     let pic = null;
-    const ready = await preparePicture(url, { width: window.innerWidth * Math.min(window.devicePixelRatio || 1, 2) * 1.12, tint: !tintCache.has(url), wanted: () => my === token });
+    const hero = heroBox(framing, still, blur);
+    const ready = await preparePicture(url, { hero, tint: !tintCache.has(url), wanted: () => my === token });
     if (my !== token) {
       if (ready && ready !== 'skipped') ready.bmp.close();
       return;
@@ -456,7 +481,7 @@ export const heroBg = {
       }
       if (!tintCache.has(url)) tintCache.set(url, await extractTint(img));
       if (my !== token) return;
-      pic = await heroCanvas(img);
+      pic = await heroCanvas(img, hero);
       if (my !== token) return releasePic(pic);
     }
     show(pic, url, my, { blur, still, dir });

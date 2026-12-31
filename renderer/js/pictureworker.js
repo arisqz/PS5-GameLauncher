@@ -56,7 +56,7 @@ async function decode(res) {
 }
 
 self.onmessage = async (e) => {
-  const { id, url, width, cover, contain, tint, tile } = e.data;
+  const { id, url, width, cover, contain, hero, tint, tile } = e.data;
   try {
     // A file WebView2 won't serve from a mapped folder: through the app
     // protocol instead (as bridge.js does for pictures on the page).
@@ -76,21 +76,25 @@ self.onmessage = async (e) => {
       // VideoFrame (streaming decoder) or ImageBitmap (fallback).
       const fw = full.displayWidth || full.width;
       const fh = full.displayHeight || full.height;
+      // Only upload pixels the screen will actually show. Width-only
+      // scaling throws away vertical detail in panoramic Steam backgrounds.
+      const box = hero || cover;
       let scale = width
         ? width / fw
-        : cover
-          ? Math.max(cover[0] / fw, cover[1] / fh)
+        : box
+          ? Math.max(box[0] / fw, box[1] / fh)
           : Math.min(contain[0] / fw, contain[1] / fh);
       scale = Math.min(1, scale);
-      // All cover art is horizontally centered. A wide hero behind a
-      // square logo tile only needs the middle third of its pixels.
-      const crop = cover ? Math.min(fw, Math.max(1, Math.round(fh * cover[0] / cover[1]))) : fw;
-      if (scale < 1 || full.displayWidth || crop < fw) {
+      const crop = box ? Math.min(fw, Math.max(1, Math.round(fh * box[0] / box[1]))) : fw;
+      const rows = hero ? Math.min(fh, Math.max(1, Math.round(fw * box[1] / box[0]))) : fh;
+      const left = Math.round((fw - crop) * (hero?.[2] ?? .5));
+      const top = Math.round((fh - rows) * (hero?.[3] ?? .5));
+      if (scale < 1 || full.displayWidth || crop < fw || rows < fh) {
         const w = Math.max(1, Math.round(crop * scale));
-        const h = Math.max(1, Math.round(fh * scale));
+        const h = Math.max(1, Math.round(rows * scale));
         const options = { resizeWidth: w, resizeHeight: h, resizeQuality: 'high' };
-        bmp = crop < fw
-          ? await createImageBitmap(full, Math.floor((fw - crop) / 2), 0, crop, fh, options)
+        bmp = crop < fw || rows < fh
+          ? await createImageBitmap(full, left, top, crop, rows, options)
           : await createImageBitmap(full, options);
         full.close();
         full = null;

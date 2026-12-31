@@ -49,6 +49,7 @@ fn locale_for(lang: &str) -> &'static str {
         "fr" | "french" => "fr-fr",
         "pt" | "brazilian" => "pt-br",
         "ru" | "russian" => "ru-ru",
+        "th" | "thai" => "th-th",
         "vi" | "vietnamese" => "vi-vn",
         "zh" | "schinese" => "zh-cn",
         _ => "en-us",

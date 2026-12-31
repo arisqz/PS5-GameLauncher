@@ -22,8 +22,51 @@ namespace PS5GameLauncher
         {
             return typeof(Passthrough).GetMethod(method, BindingFlags.Static | BindingFlags.NonPublic).Invoke(null, args);
         }
+        static void TestFrame()
+        {
+            // Software-only frames, no desktop capture or additional helper process.
+            var type = typeof(WindowShot).GetNestedType("RECT", BindingFlags.NonPublic);
+            var rect = Activator.CreateInstance(type);
+            type.GetField("R").SetValue(rect, 192);
+            type.GetField("B").SetValue(rect, 108);
+            var blank = typeof(WindowShot).GetMethod("Blank", BindingFlags.NonPublic | BindingFlags.Static);
+            using (var bmp = new Windows.Graphics.Imaging.SoftwareBitmap(Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8, 192, 108))
+            {
+                var pixels = new byte[192 * 108 * 4];
+                for (int i = 3; i < pixels.Length; i += 4) pixels[i] = 255;
+                for (int test = 0; test < 2; test++)
+                {
+                    using (var writer = new Windows.Storage.Streams.DataWriter())
+                    {
+                        writer.WriteBytes(pixels);
+                        bmp.CopyFromBuffer(writer.DetachBuffer());
+                    }
+                    Check((bool)blank.Invoke(null, new object[]{ bmp, rect }) == (test == 0), "capture client black/dark detail");
+                    for (int i = 0; i < pixels.Length / 4; i += 4) pixels[i] = 12;
+                }
+            }
+        }
+
         static void Main()
         {
+            TestFrame();
+            // The two readers overlap on some controllers. Their edges must
+            // produce one tap, including repeated identical HID reports.
+            var output = typeof(Program).GetField("stdout", BindingFlags.NonPublic | BindingFlags.Static);
+            using (var stream = new System.IO.MemoryStream())
+            using (var writer = new System.IO.StreamWriter(stream))
+            {
+                output.SetValue(null, writer);
+                Pad.Update("h-fixture", 4096);
+                Pad.Update("h-fixture", 4096);
+                Pad.Update("x-fixture", 4096);
+                Pad.Update("h-fixture", 0);
+                Pad.Update("x-fixture", 0);
+                writer.Flush();
+                var lines = System.Text.Encoding.UTF8.GetString(stream.ToArray()).Trim().Split('\n');
+                Check(lines.Length == 2 && lines[0].Contains("guideDown") && lines[1].Contains("guideUp"), "one Guide edge pair");
+                output.SetValue(null, null);
+            }
             Check(Pad.AudioPadProduct("HID#VID_054C&PID_09CC&MI_03") == "09cc", "DS4 audio device");
             Check(Pad.AudioPadProduct("hid#vid_054c&pid_0df2") == "0df2", "DualSense Edge audio device");
             Check(Pad.AudioPadProduct("HID#VID_3537&PID_09CC") == null && Pad.AudioPadProduct("HID#VID_045E&PID_028E") == null,

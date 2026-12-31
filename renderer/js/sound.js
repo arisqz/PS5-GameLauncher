@@ -1057,6 +1057,21 @@ if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
   });
 }
 
+// WebKitGTK can keep advancing currentTime but output silence after a game
+// has had focus. Restart its stream without discarding the decoded graph.
+// Device changes can independently close this context during the await.
+export async function recoverAudioOutput(platform) {
+  if (platform !== 'linux') return resetAudio();
+  const c = ctx;
+  if (!c) return;
+  try {
+    if (c.state === 'running') await c.suspend();
+    if (ctx === c) await c.resume();
+  } catch {
+    if (ctx === c) resetAudio();
+  }
+}
+
 export function unlockAudio() {
   ensure();
 }

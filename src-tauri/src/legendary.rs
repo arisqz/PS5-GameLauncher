@@ -15,6 +15,7 @@
 //! (Settings › Users and Accounts). Epic then shows a one-time authorization
 //! code, which goes to `legendary auth --code`.
 
+use crate::util::NoWindow;
 use crate::launcher;
 use crate::util::{dirname, exists, join, now_ms, send, tidy_name};
 use regex::Regex;
@@ -35,7 +36,6 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 
 const RELEASE: &str = "https://api.github.com/repos/legendary-gl/legendary/releases/latest";
 const ASSET: &str = "legendary_windows_x64.exe";
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// The account's library is fetched again this often (and after sign-in).
 const REFRESH_EVERY: u64 = 6 * 60 * 60;
 /// A newer Legendary is looked for this often (only while signed in).
@@ -81,6 +81,7 @@ struct State {
     refreshing: bool,
     jobs: Vec<Job>,
     last_publish: i64,
+    sizes: HashMap<String, (f64, f64, i64)>,
 }
 
 static ST: LazyLock<Mutex<State>> = LazyLock::new(|| Mutex::new(State::default()));
@@ -165,7 +166,7 @@ fn command(data: &Path, args: &[String]) -> tokio::process::Command {
         .env("PYTHONIOENCODING", "utf-8")
         .env("PYTHONUTF8", "1")
         .env("PYTHONUNBUFFERED", "1")
-        .creation_flags(CREATE_NO_WINDOW)
+        .no_window()
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -679,21 +680,42 @@ pub async fn install_info(app: &AppHandle, game: &Value) -> Result<Value, String
     if account(app).is_none() {
         return Err("Sign in to Epic Games first (Settings › Users and Accounts).".into());
     }
+    const SIZE_TTL_MS: i64 = 30 * 60 * 1000;
+    let cached_sizes = {
+        let s = ST.lock().unwrap();
+        s.sizes
+            .get(&app_name)
+            .filter(|(_, _, at)| now_ms() - *at < SIZE_TTL_MS)
+            .map(|&(sz, dl, _)| (sz, dl))
+    };
+
+    let drives_fut = crate::storage::drives(app);
+    let info_fut = async {
+        if let Some(pair) = cached_sizes {
+            return pair;
+        }
+        let (mut size, mut download) = (0.0, 0.0);
+        if let Ok(o) = run(app, &["info", &app_name, "--json"], 60).await {
+            if let Ok(v) = serde_json::from_str::<Value>(o.stdout.trim()) {
+                size = crate::util::num(&v["manifest"]["disk_size"]);
+                download = crate::util::num(&v["manifest"]["download_size"]);
+                if size > 0.0 || download > 0.0 {
+                    ST.lock().unwrap().sizes.insert(app_name.clone(), (size, download, now_ms()));
+                }
+            }
+        }
+        (size, download)
+    };
+    let (drives_val, (size, download)) = tokio::join!(drives_fut, info_fut);
+
     let mut libraries = Vec::new();
-    for d in crate::storage::drives(app).await.as_array().into_iter().flatten() {
+    for d in drives_val.as_array().into_iter().flatten() {
         let root = d["root"].as_str().unwrap_or("");
         if root.len() < 2 {
             continue;
         }
         let path = join(&[root, "Epic Games"]);
         libraries.push(json!({ "path": path, "drive": root.chars().take(2).collect::<String>().to_uppercase(), "free": d["free"], "total": d["total"] }));
-    }
-    let (mut size, mut download) = (0.0, 0.0);
-    if let Ok(o) = run(app, &["info", &app_name, "--json"], 60).await {
-        if let Ok(v) = serde_json::from_str::<Value>(o.stdout.trim()) {
-            size = crate::util::num(&v["manifest"]["disk_size"]);
-            download = crate::util::num(&v["manifest"]["download_size"]);
-        }
     }
     Ok(json!({
         "libraries": libraries,
@@ -846,8 +868,7 @@ pub fn control(app: &AppHandle, app_name: &str, what: &str) -> Result<(), String
 
 /// Legendary and the download processes it started.
 fn kill_tree(pid: u32) {
-    use std::os::windows::process::CommandExt;
-    let _ = std::process::Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).creation_flags(CREATE_NO_WINDOW).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    let _ = std::process::Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).no_window().stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
 }
 
 /// A cancelled install: its resume file and (if it made it) the game's folder.

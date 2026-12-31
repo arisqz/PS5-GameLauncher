@@ -11,7 +11,7 @@ import { mouseActive, connectedPads } from '../input.js';
 import { mountOverlay, FocusList, topOverlay } from '../ui/overlay.js';
 import { confirmDialog, optionsMenu, textDialog } from '../ui/dialogs.js';
 import { party, discordCmd, discordConnect, statusText, inCall, conversations, discordGuilds, discordVoiceChannels, discordDirectChats, joinVoice } from '../discord.js';
-import { spotify, loadSpotify, loadSpotifyPlaylists, loadSpotifyTracks, spotifyPlay } from '../spotify.js';
+import { spotify, loadSpotify, spotifyPage, spotifyMark, playbackFor, spotifyPlay } from '../spotify.js';
 import { steam, loadFriends, openFriend, friendsList, onlineCount, presenceText } from '../steamfriends.js';
 import { openChat } from '../ui/chat.js';
 import { launchGame, PAD_EMULATION as EMULATION, emulationName, controllerModeLabel, padEmulationLabel, pickControllerMode, pickPadEmulation } from '../ui/gameactions.js';
@@ -255,7 +255,7 @@ export class QuickMenu {
     });
     on('spotify', () => {
       if (!this.ctl) return;
-      if (this.panelIs('music')) this.rebuildPanel();
+      if (this.panelIs('music') && this.musicView && spotify.state?.status !== 'ready') this.showMusicView(null, 2);
     });
   }
 
@@ -275,6 +275,7 @@ export class QuickMenu {
   }
 
   close({ quiet = false } = {}) {
+    this.musicView = null;
     this.opening = false;
     if (!this.ctl) return;
     if (this.customizing) this.exitCustomize({ quiet: true });
@@ -297,6 +298,7 @@ export class QuickMenu {
   allItems() {
     const close = () => this.close();
     const g = currentGame();
+    const supported = key => state.info.platform !== 'linux' || state.info.features?.[key];
     return [
       // (Where the Home button is goes along: the wave back to Home starts there.)
       { id: 'home', icon: 'home', label: 'Home', run: () => { const at = this.pointOf('.qm-home .qm-ic'); close(); this.router.home(undefined, at); } },
@@ -332,9 +334,9 @@ export class QuickMenu {
       // Friends, Party and Messages in one card, as the PS5's Game Base (id kept from "Party").
       { id: 'party', icon: 'party', label: 'Social', panel: () => this.gameBasePanel() },
       { id: 'search', icon: 'search', label: 'Search', run: () => (close(), this.router.openSearch()) },
-      { id: 'music', icon: 'music', label: 'Music', panel: () => this.musicPanel(), wide: true },
-      { id: 'sound', icon: 'volume', label: 'Sound', panel: () => this.soundPanel() },
-      { id: 'bluetooth', icon: 'bluetooth', label: 'Bluetooth', panel: () => this.bluetoothPanel() },
+      supported('media') && { id: 'music', icon: 'music', label: 'Music', panel: () => this.musicPanel(), wide: true },
+      supported('audio') && { id: 'sound', icon: 'volume', label: 'Sound', panel: () => this.soundPanel() },
+      supported('bluetooth') && { id: 'bluetooth', icon: 'bluetooth', label: 'Bluetooth', panel: () => this.bluetoothPanel() },
       { id: 'accessories', icon: 'gamepad', label: 'Accessories', panel: () => this.accessoriesPanel() },
       { id: 'display', icon: 'display', label: 'Screen', panel: () => this.displayPanel() },
       { id: 'settings', icon: 'settings', label: 'Settings', run: () => (close(), this.router.open('settings')) },
@@ -911,6 +913,7 @@ export class QuickMenu {
     if (!this.hints) return;
     let list = [['options', 'Customize']];
     if (this.customizing) list = [];
+    else if (this.panelIs('music') && this.musicView) list = [['options', 'Options']];
     else if (this.panel && this.panel.player) {
       const m = sys.media;
       list = m && m.active ? [['x', m.status === 'Playing' ? 'Pause' : 'Play'], ['options', 'Options']] : [['options', 'Options']];
@@ -1048,7 +1051,7 @@ export class QuickMenu {
     if (!cur || !this.panel) return;
     const els = this.panel.nav.els;
     const first = els.find((el) => !el.classList.contains('disabled'));
-    const box = this.panel.el.querySelector('.gb-main') || this.panel.el;
+    const box = this.panel.el.querySelector('.gb-main, .sp-browser .qp-rows') || this.panel.el;
     if (cur === first) {
       this.smoothScrollTo(box, 0);
       return;
@@ -1102,6 +1105,7 @@ export class QuickMenu {
     }
     if (!rebuild) sfx.select();
     if (i >= 0) this.barNav.set(i);
+    if (!rebuild) this.musicView = null;
     const def = it.panel();
     const rows = def.rows.map((r, ri) => {
       const el = h('button', {
@@ -1212,7 +1216,9 @@ export class QuickMenu {
         oldMain._scrollRaf = 0;
       }
       const from = panelEl.offsetHeight;
+      panelEl.classList.toggle('sp-browser', !!this.musicView);
       panelEl.replaceChildren(...content);
+      if (it.id === 'music') panelEl.scrollTop = 0;
       if (gbMain && prevScroll > 0) gbMain.scrollTop = prevScroll;
       panelEl.style.transition = 'none';
       panelEl.style.height = '';
@@ -1301,6 +1307,7 @@ export class QuickMenu {
   }
 
   closePanel() {
+    this.musicView = null;
     if (!this.panel) return;
     this.lastTabOpened = undefined;
     this.dcView = null;
@@ -1390,6 +1397,18 @@ export class QuickMenu {
       put(
         `<span class="gb-av">${av}${dot}</span><span class="qp-text"><span class="gb-name">${escapeHtml(f.name)}</span><span class="gb-pres">${f.game ? icon('gamepad') : ''}<span>${escapeHtml(presenceText(f))}</span></span></span><i class="gb-sep"></i>`
       );
+      return;
+    }
+    if (r.type === 'spotify') {
+      put('<span class="sp-link">' + spotifyMark + 'Spotify</span>' + icon('chevronRight'));
+      return;
+    }
+    if (r.type === 'spItem') {
+      const cover = r.item.liked ? '<span class="sp-liked">♥</span>' : r.item.image
+        ? '<img loading="lazy" decoding="async" referrerpolicy="no-referrer" alt="" src="' + escapeHtml(r.item.image) + '">' : icon('music');
+      put('<span class="sp-cover">' + cover + (r.song ? '<i>' + icon('play') + '</i>' : '') +
+        '</span><span class="qp-text"><span class="qp-label">' + escapeHtml(r.label) + '</span>' +
+        (r.sub ? '<span class="qp-sub">' + escapeHtml(r.sub) + '</span>' : '') + '</span>');
       return;
     }
     if (r.type === 'seek') {
@@ -1710,6 +1729,7 @@ export class QuickMenu {
    * focused first.
    */
   musicPanel() {
+    if (this.musicView) return this.musicList(this.musicView);
     const m = () => sys.media || {};
     const rows = [
       { type: 'seek' },
@@ -1731,104 +1751,80 @@ export class QuickMenu {
         },
       },
     ];
-    const sp = spotify.state;
-    const spReady = !!(sp && sp.status === 'ready');
-    rows.push({ type: 'section', label: 'Spotify' });
-    if (spReady) {
-      if (spotify.loadingPlaylists && !spotify.playlists) {
-        rows.push({ icon: 'music', label: 'Loading playlists…', disabled: true });
-      } else if (spotify.error && !spotify.playlists) {
-        rows.push({ icon: 'refresh', label: 'Retry Loading Playlists', sub: spotify.error, run: () => loadSpotifyPlaylists(true) });
-      } else {
-        const lists = spotify.playlists || [];
-        if (!lists.length) {
-          rows.push({ icon: 'music', label: 'No playlists found', sub: 'Create a playlist in Spotify or like some songs', run: () => loadSpotifyPlaylists(true) });
-        } else {
-          for (const pl of lists.slice(0, 25)) {
-            rows.push({
-              icon: pl.liked ? 'starFill' : 'music',
-              label: pl.name,
-              sub: pl.tracks ? t('{n} tracks', { n: pl.tracks }) : (pl.owner || ''),
-              chevron: true,
-              run: (el) => this.openSpotifyPlaylist(pl, el),
-            });
-          }
-        }
-      }
-    } else {
-      rows.push({
-        icon: 'music',
-        label: sp && sp.configured ? 'Connect to Spotify' : 'Set Up Spotify',
-        sub: 'Browse and play your Spotify playlists',
-        chevron: true,
-        run: () => {
-          this.close();
-          this.router.open('settings', { category: 'users', section: 'Spotify' });
-        },
-      });
-    }
-    return {
-      title: 'Music',
-      player: true,
-      rows,
-      initial: 1,
-      onOpen: async () => {
-        const st = await loadSpotify();
-        if (st && st.status === 'ready') loadSpotifyPlaylists();
+    if (state.info.platform !== 'linux') rows.push({
+      type: 'spotify', label: 'Spotify',
+      run: async () => {
+        const card = this.panel;
+        const st = spotify.state?.status === 'ready' ? spotify.state : await loadSpotify();
+        if (card !== this.panel || !this.ctl) return;
+        if (st?.status === 'ready') return this.openMusicList();
+        this.close();
+        this.router.open('settings', { category: 'users', section: 'Linked Platforms', platform: 'spotify' });
       },
+    });
+    return { title: 'Music', player: true, panelClass: 'music-card', rows, initial: 1 };
+  }
+
+  showMusicView(view, index = 0) {
+    if (!this.panelIs('music') || !this.ctl) return;
+    this.musicView = view;
+    this.zone = 'panel';
+    this.openPanel(this.panel.index, { keepIndex: index, item: this.panel.item });
+  }
+
+  async openMusicList(playlist = null, offset = 0, refresh = false) {
+    const parent = playlist ? (this.musicView?.playlist ? this.musicView.parent : this.musicView) : null;
+    if (parent && !this.musicView.playlist) parent.index = this.panel.nav.index;
+    const view = { playlist, parent, offset, loading: true };
+    this.showMusicView(view);
+    try {
+      const page = await spotifyPage(playlist, offset, refresh);
+      view.items = page.items || [];
+      view.next = page.next;
+    } catch (e) {
+      view.error = String(e?.message || e).replace(/^Error:\s*/, '');
+    }
+    view.loading = false;
+    if (this.musicView === view) this.showMusicView(view);
+  }
+
+  musicList(view) {
+    const { playlist, items = [], offset } = view;
+    const rows = items.map((item, index) => ({
+      type: 'spItem', item, song: !!playlist,
+      label: item.liked ? t('Liked Songs') : item.name,
+      sub: playlist ? item.artist : item.liked ? '' : item.tracks == null ? item.owner : t('Playlist · {n} songs', { n: item.tracks }),
+      run: () => playlist ? this.playMusicItem(view, index) : this.openMusicList(item),
+    }));
+    if (view.loading) rows.push({ icon: 'music', label: 'Loading…', disabled: true });
+    else if (view.error) {
+      rows.push({ icon: 'refresh', label: 'Retry', sub: view.error, run: () => this.openMusicList(playlist, offset, true) });
+      if (playlist?.uri) rows.push({ icon: 'play', label: 'Play Playlist', run: () => this.playMusicItem(view, 0) });
+    } else if (!items.length) rows.push({ icon: 'refresh', label: 'No playable songs', run: () => this.openMusicList(playlist, offset, true) });
+    if (view.next != null) rows.push({ label: 'Next Page', chevron: true, run: () => this.openMusicList(playlist, view.next) });
+    if (offset > 0) rows.push({ label: 'Previous Page', run: () => this.openMusicList(playlist, Math.max(0, offset - 50)) });
+    return {
+      title: 'Music', rows,
+      headHtml: '<span>' + escapeHtml(t('Music')) + '</span><div class="sp-heading"><span>' +
+        escapeHtml(playlist?.name || t('Your Library')) + '</span><b>' + spotifyMark + 'Spotify</b></div>',
     };
   }
 
-  async openSpotifyPlaylist(pl, anchor) {
-    const startPlay = async (opts, title) => {
-      try {
-        await spotifyPlay(opts);
-        pushNotification({ template: 'A', title: title || pl.name, body: t('Playing on Spotify'), icon: 'music', kind: 'system' });
-      } catch (e) {
-        const msg = String(e?.message || e || 'Could not start Spotify playback.').replace(/^Error:\s*/, '');
-        pushNotification({ template: 'A', error: true, title: 'Spotify', body: msg, icon: 'music', kind: 'system' });
-      }
-    };
-    let tracks = [];
+  async playMusicItem(view, index) {
+    if (this.spotifyPlaying || this.musicView !== view) return;
+    this.spotifyPlaying = true;
     try {
-      tracks = await loadSpotifyTracks(pl.id);
-    } catch (e) {
-      const msg = String(e?.message || e || 'Could not load tracks.').replace(/^Error:\s*/, '');
-      pushNotification({ template: 'A', error: true, title: pl.name, body: msg, icon: 'music', kind: 'system' });
-      return;
-    }
-    const items = [];
-    if (!pl.liked && pl.uri) {
-      items.push({ id: '__play_all__', icon: 'play', label: 'Play Playlist' });
-    } else if (tracks.length) {
-      items.push({ id: '__play_liked__', icon: 'play', label: 'Play Liked Songs' });
-    }
-    for (const tr of tracks.slice(0, 40)) {
-      items.push({
-        id: tr.uri,
-        icon: 'music',
-        label: tr.artist ? `${tr.name} — ${tr.artist}` : tr.name,
-        track: tr,
-      });
-    }
-    if (!items.length) {
-      pushNotification({ template: 'A', title: pl.name, body: t('This playlist has no playable tracks.'), icon: 'music', kind: 'system' });
-      return;
-    }
-    const choice = await optionsMenu({ title: pl.name, anchor, side: 'right', wide: true, items });
-    if (!choice) return;
-    if (choice.id === '__play_all__') {
-      await startPlay({ contextUri: pl.uri }, pl.name);
-    } else if (choice.id === '__play_liked__') {
-      await startPlay({ uris: tracks.slice(0, 50).map((x) => x.uri) }, pl.name);
-    } else if (choice.track) {
-      if (!pl.liked && pl.uri) {
-        await startPlay({ contextUri: pl.uri, trackUri: choice.track.uri }, choice.track.name);
-      } else {
-        const idx = tracks.findIndex((x) => x.uri === choice.track.uri);
-        const slice = (idx >= 0 ? tracks.slice(idx, idx + 50) : [choice.track]).map((x) => x.uri);
-        await startPlay({ uris: slice }, choice.track.name);
+      await spotifyPlay(playbackFor(view.playlist, view.items || [], index));
+      if (view === this.musicView) {
+        this.showMusicView(null, 1);
+        // Release a pinned browser session when the user explicitly picks music.
+        const session = sys.media?.sessions?.find(s => /spotify/i.test(s.app));
+        selectSession(session?.app || null);
       }
+    } catch (e) {
+      pushNotification({ template: 'A', error: true, title: 'Spotify', body: String(e?.message || e).replace(/^Error:\s*/, ''), icon: 'music', kind: 'system' });
+    } finally {
+      this.spotifyPlaying = false;
     }
   }
 
@@ -2032,7 +2028,7 @@ export class QuickMenu {
     const st = steam.state;
     const setup = () => {
       this.close();
-      this.router.open('settings', { category: 'users', section: 'Steam Friends' });
+      this.router.open('settings', { category: 'users', section: 'Linked Platforms', platform: 'steam' });
     };
     const sig = this.friendsSig();
     if (!st || !st.configured) {
@@ -2126,7 +2122,7 @@ export class QuickMenu {
     const st = party.state;
     const openSetup = () => {
       this.close();
-      this.router.open('settings', { category: 'users', section: 1 });
+      this.router.open('settings', { category: 'users', section: 'Linked Platforms', platform: 'discord' });
     };
     if (!st || st.status === 'setup') {
       return {
@@ -2334,12 +2330,12 @@ export class QuickMenu {
 
   gamePanel(g) {
     const game = () => state.games.find((x) => x.id === g.id) || g;
-    const pad = state.settings.controllerPassthrough
+    const pad = (state.info.platform === 'linux' ? state.settings.linuxVirtualController : state.settings.controllerPassthrough)
       ? [
           // Real, or the virtual one and its kind (chosen beside it).
           {
             icon: 'gamepad',
-            label: 'Controller',
+            label: state.info.platform === 'linux' ? 'Controller on Next Launch' : 'Controller',
             value: () => (game().controllerMode === 'real' ? controllerModeLabel(game()) : padEmulationLabel(game())),
             chevron: true,
             run: (el) => pickControllerMode(game(), el),
@@ -2550,19 +2546,21 @@ export class QuickMenu {
         toggle: () => setHdr(d.index, !(sys.hdr[d.index] && sys.hdr[d.index].on)),
       });
     }
-    if (typeof sys.nightLight === 'boolean') {
-      rows.push({ type: 'toggle', icon: 'nightLight', label: 'Night Light', value: () => sys.nightLight, toggle: () => setNightLight(!sys.nightLight) });
-    } else if (sys.nightLight === null) {
-      rows.push({
-        icon: 'nightLight', label: 'Night Light', value: 'Windows Settings', chevron: true,
-        run: () => {
-          this.close();
-          if (this.overlay) setTimeout(openNightLightSettings, 380);
-          else openNightLightSettings();
-        },
-      });
-    } else {
-      rows.push({ icon: 'nightLight', label: 'Night Light', value: 'Checking…' });
+    if (state.info.platform !== 'linux') {
+      if (typeof sys.nightLight === 'boolean') {
+        rows.push({ type: 'toggle', icon: 'nightLight', label: 'Night Light', value: () => sys.nightLight, toggle: () => setNightLight(!sys.nightLight) });
+      } else if (sys.nightLight === null) {
+        rows.push({
+          icon: 'nightLight', label: 'Night Light', value: 'Windows Settings', chevron: true,
+          run: () => {
+            this.close();
+            if (this.overlay) setTimeout(openNightLightSettings, 380);
+            else openNightLightSettings();
+          },
+        });
+      } else {
+        rows.push({ icon: 'nightLight', label: 'Night Light', value: 'Checking…' });
+      }
     }
     rows.push(
       { type: 'toggle', icon: 'maximize', label: 'Full Screen', value: () => state.window.fullscreen, toggle: async () => setSetting('fullscreen', !state.window.fullscreen) },
@@ -2597,7 +2595,7 @@ export class QuickMenu {
     const st = party.state;
     const openSetup = () => {
       this.close();
-      this.router.open('settings', { category: 'users', section: 'Discord' });
+      this.router.open('settings', { category: 'users', section: 'Linked Platforms', platform: 'discord' });
     };
     if (!st || st.status !== 'ready') {
       return {
@@ -2711,12 +2709,26 @@ export class QuickMenu {
       } else if (action === 'up' || action === 'down' || action === 'options') this.endAdjust(true);
     }
     if (action === 'options') {
-      if (this.panel && this.panel.player && this.zone === 'panel') this.openMusicOptions();
+      if (this.panelIs('music') && this.musicView) {
+        const view = this.musicView;
+        const items = [{ id: 'refresh', icon: 'refresh', label: 'Refresh' }];
+        if (view.playlist?.uri || view.playlist?.liked && view.items?.length)
+          items.unshift({ id: 'play', icon: 'play', label: view.playlist.liked ? 'Play Liked Songs' : 'Play Playlist' });
+        optionsMenu({ title: 'Spotify', items }).then(choice => {
+          if (this.musicView !== view) return;
+          if (choice?.id === 'play') this.playMusicItem(view, 0);
+          if (choice?.id === 'refresh') this.openMusicList(view.playlist, view.offset, true);
+        });
+      } else if (this.panel && this.panel.player && this.zone === 'panel') this.openMusicOptions();
       else this.enterCustomize();
       return true;
     }
     if (action === 'back') {
-      if (this.panel && this.baseTab('discord') && this.dcView) {
+      if (this.panelIs('music') && this.musicView) {
+        sfx.back();
+        const parent = this.musicView.parent;
+        this.showMusicView(parent, parent?.index ?? 2);
+      } else if (this.panel && this.baseTab('discord') && this.dcView) {
         this.dcView = null;
         sfx.back();
         this.openPanel(this.panel.index, { keepIndex: 0, item: this.panel.item });
@@ -2820,6 +2832,7 @@ export class QuickMenu {
   }
 
   closePanelQuiet() {
+    this.musicView = null;
     this.dismissPanelEl(this.panel.el);
     this.panel = null;
     if (!this.customizing) this.refreshBar();

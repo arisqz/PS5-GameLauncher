@@ -202,7 +202,9 @@ pub fn install_local(dir: &Path, source: &Path) -> Result<Value, String> {
     let id = format!("local-{}", clean.chars().take(40).collect::<String>());
     if source.is_dir() {
         fn walk(d: &Path, rel: &str, depth: u32, total: &mut usize, out: &mut Vec<(String, Vec<u8>)>) {
+            #[cfg(windows)]
             use std::os::windows::fs::MetadataExt;
+            #[cfg(windows)]
             const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
             const MAX_ENTRY: u64 = 32 * 1024 * 1024;
             const MAX_TOTAL: usize = 128 * 1024 * 1024;
@@ -212,6 +214,7 @@ pub fn install_local(dir: &Path, source: &Path) -> Result<Value, String> {
                 let r = if rel.is_empty() { name } else { format!("{rel}/{name}") };
                 let path = e.path();
                 let Ok(meta) = fs::symlink_metadata(&path) else { continue };
+                #[cfg(windows)]
                 if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
                     continue;
                 }

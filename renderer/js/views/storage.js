@@ -94,6 +94,13 @@ export function storageItems(router) {
   const pct = (n) => (total ? Math.max(0, Math.min(100, (n / total) * 100)) : 0);
   // Games and Apps opens on the drive with the most games.
   const busiest = [...st.drives].sort((a, b) => (b.games || 0) - (a.games || 0))[0];
+  const linux = state.info.platform === 'linux';
+  const showGames = (drive, el) => {
+    if (!linux) return openGamesAndApps(drive || busiest?.letter, { from: el });
+    const items = st.games.filter(g => !drive || g.drive === drive)
+      .map(g => ({ label: g.name, hint: g.size ? fmtSize(g.size) : t('Unknown size') }));
+    return optionsMenu({ title: 'Games and Apps', anchor: el, items: items.length ? items : [{ label: 'No games installed' }] });
+  };
   return [
     {
       type: 'block',
@@ -103,7 +110,8 @@ export function storageItems(router) {
         <div class="sb-bar"><i class="games" style="width:${pct(games)}%"></i><i class="media" style="width:${pct(media)}%"></i><i class="other" style="width:${pct(other)}%"></i></div>
         <div class="sb-free">${escapeHtml(t('Free space: {size}', { size: fmtSize(free) }))}</div>`,
     },
-    { type: 'action', dot: 'games', label: 'Games and Apps', value: fmtSize(games), chev: false, run: (el) => openGamesAndApps(busiest && busiest.letter, { from: el }) },
+    { type: 'action', dot: 'games', label: 'Games and Apps', value: linux && !games && st.games.length ? t('Unknown size') : fmtSize(games), chev: false, run: (el) => showGames(null, el) },
+    ...(linux ? [{ type: 'note', label: 'Game sizes come from store records. Games with unknown sizes count toward Other. Manage installations in their store.' }] : []),
     { type: 'action', dot: 'media', label: 'Media Gallery', value: fmtSize(media), chev: false, run: () => router && router.open('gallery') },
     { type: 'info', dot: 'other', label: 'Other', value: fmtSize(other) },
     { type: 'header', label: 'Drives' },
@@ -112,7 +120,7 @@ export function storageItems(router) {
       icon: 'drive',
       label: driveName(d),
       value: t('{free} free of {total}', { free: fmtSize(d.free), total: fmtSize(d.total) }),
-      run: (el) => openGamesAndApps(d.letter, { from: el }),
+      run: (el) => showGames(d.letter, el),
     })),
   ];
 }

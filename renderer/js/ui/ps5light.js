@@ -429,6 +429,15 @@ export function prepareBackgroundLight() {
 
 const FPS = 30; // it moves slowly: 30 frames a second look the same as 60
 
+// WebKit allocates multiple full-size buffers for these soft, full-window
+// effects. Limit their pixel area only. Text, artwork and UI stay native.
+export function effectPixelRatio(box, dpr = window.devicePixelRatio || 1, linux = document.documentElement.classList.contains('linux')) {
+  const scale = Math.min(dpr, 2);
+  return linux && box.width > 0 && box.height > 0
+    ? Math.min(scale, Math.sqrt(1920 * 1080 / (box.width * box.height)))
+    : scale;
+}
+
 /**
  * The light on a canvas of its own (Settings), with the same face as
  * ui/lightbg.js's lightBackground(): { el, start(), stop() }. Null without WebGL2.
@@ -457,7 +466,7 @@ export function ps5LightBackground({ className = 'set-bg', entry = null } = {}) 
   const draw = (dt, still) => {
     if (gl.isContextLost()) return true;
     if (box) {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = effectPixelRatio(box);
       const w = Math.max(2, Math.round(box.width * dpr));
       const h = Math.max(2, Math.round(box.height * dpr));
       box = null;

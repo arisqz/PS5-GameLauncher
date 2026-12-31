@@ -182,6 +182,20 @@ fn on_win_event(kind: winapi::WinEvent, hwnd: isize) {
     match kind {
         winapi::WinEvent::Foreground => {
             let focused = main_focused(app);
+            // Alt+Tab can bypass Quick Access entirely. Remember the window
+            // that actually played, including a late launcher → game handoff.
+            static LAST_FOREGROUND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+            let front = winapi::foreground_hwnd();
+            let previous = LAST_FOREGROUND.swap(front, Ordering::Relaxed);
+            let monitor = &launcher(app).monitor;
+            if !monitor.is_empty() {
+                if !focused {
+                    monitor.remember_window(app, front);
+                } else if previous != 0 && previous != front && previous != overlay::hwnd(app) {
+                    let app = app.clone();
+                    tauri::async_runtime::spawn(async move { monitor::follow_window(&app, previous).await; });
+                }
+            }
             if launcher(app).games.main_focused.swap(focused, Ordering::SeqCst) != focused {
                 if focused {
                     on_focus(app);
@@ -350,9 +364,13 @@ pub fn set_sleep(app: &AppHandle, on: bool) {
     // this process keep their priority (the PS button); only their memory is trimmed.
     let (browser, helpers) = winapi::webview_processes(std::process::id());
     let sys = l.system.clone();
+    let owner = app.clone();
     tauri::async_runtime::spawn(async move {
+        // Guide can arrive just as the idle timer expires. Don't enqueue
+        // stale efficiency or working-set changes after the wake request.
+        if asleep(&owner) != on { return; }
         let _ = sys.request("procQos", json!({ "pids": helpers, "eco": on, "lower": on, "trim": on && trim }), 8000).await;
-        if on && trim {
+        if on && trim && asleep(&owner) {
             let mut own = vec![std::process::id()];
             own.extend(browser);
             let _ = sys.request("procQos", json!({ "pids": own, "eco": false, "trim": true }), 8000).await;
@@ -362,7 +380,9 @@ pub fn set_sleep(app: &AppHandle, on: bool) {
         crate::steamstore::trim_cache();
         crate::gamepass::trim_cache();
     }
-    send(app, "app:sleep", on);
+    if asleep(app) == on {
+        send(app, "app:sleep", on);
+    }
 }
 
 /* ---------------------------------------------------------------- */
@@ -440,13 +460,14 @@ pub async fn update_pause(app: &AppHandle) {
     // so the game never wakes up with a button stuck down.
     let paused = *l.games.paused_pid.lock().unwrap();
     if let Some(p) = paused.filter(|p| Some(*p) != want) {
-        let _ = l.system.request("resume", json!({ "pid": p, "wait": true }), 5000).await;
-        *l.games.paused_pid.lock().unwrap() = None;
+        if !resume_paused(app, p).await { return; }
     }
     let paused = *l.games.paused_pid.lock().unwrap();
     if let Some(w) = want.filter(|w| Some(*w) != paused) {
-        let ok = l.system.request("suspend", json!({ "pid": w, "wait": true }), 5000).await.is_ok_and(|v| truthy(&v));
-        if ok {
+        let result = l.system.request("suspend", json!({ "pid": w, "wait": true }), 5000).await;
+        // A timed-out command can still run on the helper's FIFO. Its resume
+        // is idempotent and only affects processes suspended by this helper.
+        if result.is_err() || result.is_ok_and(|v| truthy(&v)) {
             *l.games.paused_pid.lock().unwrap() = Some(w);
         }
     }
@@ -471,18 +492,32 @@ async fn set_game_eco(app: &AppHandle, want: Option<u32>) {
     *l.games.eco_pid.lock().unwrap() = want;
 }
 
-pub async fn resume_now(app: &AppHandle) {
+/// Called with pause_lock held. Never lose track of a live suspended game
+/// on timeout: the next Continue must be able to retry the resume.
+async fn resume_paused(app: &AppHandle, pid: u32) -> bool {
+    let l = launcher(app);
+    let ok = l.system.request("resume", json!({ "pid": pid, "wait": true }), 5000).await.is_ok_and(|v| truthy(&v));
+    if !ok && l.monitor.list().as_array().is_some_and(|games| games.iter().any(|g| g["pid"] == pid)) {
+        crate::debug::failure("game", "resume", "helper did not confirm resume");
+        return false;
+    }
+    *l.games.paused_pid.lock().unwrap() = None;
+    true
+}
+
+async fn resume_now(app: &AppHandle) -> Option<tokio::sync::MutexGuard<'_, ()>> {
     let l = launcher(app);
     l.games.pause_gen.fetch_add(1, Ordering::SeqCst);
     // A pause still being applied (the helper first waits for the buttons to
     // be released) must finish before we look, or the game stays frozen.
-    let _one_at_a_time = l.games.pause_lock.lock().await;
+    let guard = l.inner().games.pause_lock.lock().await;
     // The game comes back at full speed.
     set_game_eco(app, None).await;
-    let paused = l.games.paused_pid.lock().unwrap().take();
+    let paused = *l.games.paused_pid.lock().unwrap();
     if let Some(p) = paused {
-        let _ = l.system.request("resume", json!({ "pid": p, "wait": true }), 5000).await;
+        if !resume_paused(app, p).await { return None; }
     }
+    Some(guard)
 }
 
 pub fn paused_pid(app: &AppHandle) -> Option<u32> {
@@ -521,12 +556,19 @@ pub fn ensure_fullscreen(app: &AppHandle) {
 }
 
 /// Bring the launcher to the front, optionally navigating somewhere.
-pub async fn show_launcher(app: &AppHandle, nav: Option<Value>) {
+pub async fn show_launcher(app: &AppHandle, mut nav: Option<Value>) {
     let Some(win) = main_window(app) else { return };
     let h = hwnd_of(&win);
     set_occluded(app, false);
     winapi::restore_and_show(h);
     ensure_fullscreen(app);
+    // Let Home paint under the overlay while Windows completes activation.
+    // An ordinary Alt+Tab or uncovered navigation still waits for focus.
+    if nav.as_ref().is_some_and(|n| n["covered"] == true && n["view"] == "home") {
+        if let Some(home) = nav.take() {
+            send(app, "navigate", home);
+        }
+    }
     if !launcher(app).system.focus_window(h).await {
         let _ = win.set_focus();
     }
@@ -576,6 +618,9 @@ pub fn on_ended(app: &AppHandle, id: &str, minutes: i64) {
     send(app, "game:exited", json!({ "id": id, "minutes": minutes, "shortLived": minutes < 1 }));
     let overlay_open = overlay::visible(app);
     let was_in_launcher = launcher_in_front(app) && !overlay_open;
+    // A background game's exit must not pull the player out of another game.
+    let front = overlay::game_window(app).map(|h| h as isize).filter(|_| overlay_open).unwrap_or_else(winapi::foreground_hwnd);
+    if l.monitor.current().is_some_and(|(_, r)| r.pid == winapi::window_pid(front)) { return; }
     let restore = truthy(&setting(app, "restoreOnExit")) && !was_in_launcher;
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -635,21 +680,45 @@ pub async fn continue_game(app: &AppHandle, id: &str) -> Value {
         crate::debug::failure("game", "continue", "not found");
         return json!({ "continued": false });
     };
-    resume_now(app).await;
+    // Hiding the overlay re-evaluates pause while Home is still in front.
+    // Finish that first, then hold pause_lock through focus transfer. Otherwise
+    // a late pause can block both Windows focus calls on a suspended game.
     if overlay::visible(app) {
         overlay::hide_now(app, false).await;
     }
+    let Some(_resume_guard) = resume_now(app).await else {
+        return json!({ "continued": false });
+    };
     // Grant foreground transfer from the active launcher window to the game process.
     winapi::allow_set_foreground_pid(r.pid);
     // A game that was in exclusive fullscreen goes back onto its own monitor first.
     let target = overlay::fullscreen_window_of(app, r.pid);
-    let mut ok = match target {
+    let requested = match target {
         Some((h, rect)) => l.system.focus_window_onto(h, rect).await,
-        None => l.system.request("focusProc", json!({ "pid": r.pid }), 4000).await.is_ok_and(|v| truthy(&v)),
+        None => match l.monitor.last_window(r.pid) {
+            Some(h) => l.system.focus_window(h).await,
+            None => l.system.request("focusProc", json!({ "pid": r.pid }), 4000).await.is_ok_and(|v| truthy(&v)),
+        },
     };
-    if !ok {
-        ok = winapi::focus_process_window(r.pid);
+    if !requested && winapi::window_pid(winapi::foreground_hwnd()) != r.pid {
+        winapi::focus_process_window(r.pid);
     }
+    // A DirectX game may replace its window as it unminimizes. Verify the
+    // foreground owner rather than the old handle or SetForegroundWindow's result.
+    let focused = || {
+        let h = winapi::foreground_hwnd();
+        winapi::window_pid(h) == r.pid && !winapi::is_iconic(h)
+    };
+    for attempt in 0..10 {
+        if focused() { break; }
+        if !l.monitor.get(id).is_some_and(|running| running.pid == r.pid) { break; }
+        if attempt == 3 && launcher_in_front(app) {
+            winapi::focus_process_window(r.pid);
+        }
+        tokio::time::sleep(Duration::from_millis(60)).await;
+    }
+    let ok = focused();
+    if ok { l.monitor.remember_window(app, winapi::foreground_hwnd()); }
     if crate::debug::on() {
         crate::debug::note("restore", json!({ "pid": r.pid, "exclusive": target.is_some(), "ok": ok,
             "foregroundMatches": crate::winapi::window_pid(crate::winapi::foreground_hwnd()) == r.pid }));
@@ -1256,7 +1325,7 @@ pub async fn close(app: &AppHandle, id: &str, from_overlay: bool) -> bool {
     let l = launcher(app);
     *l.games.closing_pid.lock().unwrap() = l.monitor.get(id).map(|r| r.pid);
     if l.games.paused_pid.lock().unwrap().is_some() {
-        resume_now(app).await;
+        drop(resume_now(app).await);
     }
     if from_overlay {
         // Put the home screen up in front of the game first and close the game

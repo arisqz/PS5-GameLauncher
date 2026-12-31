@@ -5,9 +5,9 @@
 // transparent always-on-top window above the game. Navigation targets
 // (Home, Library, Settings…) are opened in the launcher window instead.
 
-import { state, on, emit, loadState, api } from './state.js';
+import { state, on, emit, loadState, api, artUrl } from './state.js';
 import { initDualsense } from './dualsense.js';
-import { setHandler, setGamepadPolling, externalAction } from './input.js';
+import { setHandler, setGamepadPolling, externalAction, useGamepadApi, linuxDpad, linuxButton } from './input.js';
 import { configureSound, unlockAudio, setSoundPacks, resetAudio, withBuiltinPacks } from './sound.js';
 import { topOverlay } from './ui/overlay.js';
 import { watchFocusRings } from './ui/focusfx.js';
@@ -69,7 +69,8 @@ async function main() {
   applySettings();
   // Controller input comes from the native helper (the browser only sees
   // gamepads while this window is focused, which a game may not allow).
-  setGamepadPolling(false);
+  if (window.linuxHost) useGamepadApi();
+  setGamepadPolling(!!window.linuxHost);
 
   let clockTimer = 0;
   const startClock = () => {
@@ -106,10 +107,8 @@ async function main() {
     if (o) o.handle(action, meta);
   });
 
-  // A game in exclusive fullscreen: no window shows over it, and it minimizes
-  // once the menu has the focus. Its picture (taken as the menu opened) goes
-  // under the menu instead, so it looks paused rather than showing the
-  // desktop; black when there's none. The window shows once it's up.
+  // A game which loses its picture on focus change gets its own last
+  // usable frame, then game artwork. Never substitute the desktop.
   let backdrop = null;
   let backdropGen = 0;
   const dropBackdrop = () => {
@@ -117,26 +116,35 @@ async function main() {
     if (backdrop) backdrop.remove();
     backdrop = null;
   };
-  const showBackdrop = async (src) => {
+  const showBackdrop = async ({ backdrop: src, gameId }) => {
     dropBackdrop();
     const gen = backdropGen;
-    const el = typeof src === 'string' ? new Image() : document.createElement('div');
-    el.className = 'ov-backdrop';
-    if (typeof src === 'string') {
-      el.src = src;
-      await el.decode().catch(() => {});
-      if (gen !== backdropGen) return; // gone meanwhile
+    const game = state.games.find(g => g.id === gameId);
+    let el = document.createElement('div');
+    for (const url of [typeof src === 'string' && src, artUrl(game, 'hero'), artUrl(game, 'capsule')]) {
+      if (!url) continue;
+      const image = new Image();
+      image.src = url;
+      try { await image.decode(); } catch { continue; }
+      el = image;
+      break;
     }
+    if (gen !== backdropGen) return;
+    el.className = 'ov-backdrop';
     backdrop = el;
     document.body.prepend(el);
     api.overlayBackdrop().catch(() => {});
   };
 
+  api.on('overlay:fallback', (info) => {
+    if (quick.ctl || capture) showBackdrop(info);
+  });
   api.on('overlay:open', (info) => {
     clearTimeout(captureTimer);
     clearTimeout(quick.closedTimer);
     quick.endPrewarm();
-    if (info && info.backdrop) showBackdrop(info.backdrop);
+    if (info?.gameId) state.activeGame = info.gameId;
+    if (info && info.backdrop) showBackdrop(info);
     else dropBackdrop();
     if (info && info.mode === 'capture') {
       if (!capture && !quick.ctl) {
@@ -182,9 +190,25 @@ async function main() {
   let revealing = null;
   let revealEnd = null;
   let coverGen = 0;
+  let handoff = null;
+  let pendingPicture = null;
+  let prepareTimer;
+  const discardPrepared = () => {
+    clearTimeout(prepareTimer);
+    pendingPicture = null;
+  };
+  api.on('overlay:prepare', (warm) => {
+    discardPrepared();
+    if (!warm?.frame || cover || capture || (quick.ctl && !quick.prewarming)) return;
+    const img = new Image();
+    img.src = warm.frame;
+    pendingPicture = { token: warm.token, img, ready: img.decode().catch(() => {}) };
+    prepareTimer = setTimeout(discardPrepared, 1300);
+  });
   const remnants = () => [...document.body.children].filter((el) => el !== cover && el.tagName !== 'SCRIPT');
   const uncover = () => {
     coverGen++;
+    handoff = null;
     if (rip) rip.destroy();
     rip = null;
     if (cover) cover.remove();
@@ -204,28 +228,42 @@ async function main() {
   api.on('overlay:cover', async (c) => {
     uncover();
     const my = coverGen;
+    handoff = c?.handoff;
     const src = c && c.frame;
     from = (c && c.from) || null;
-    if (!src) return;
-    const img = new Image();
-    img.src = src;
-    await img.decode().catch(() => {});
+    const staged = c?.direct && c.token != null && pendingPicture?.token === c.token ? pendingPicture : null;
+    const img = staged?.img || new Image();
+    if (staged) {
+      await staged.ready;
+    } else if (src) {
+      img.src = src;
+      await img.decode().catch(() => {});
+    }
     if (my !== coverGen) return;
-    if (rippleSupported() && !document.body.classList.contains('reduce-motion')) {
+    const direct = !!c?.direct;
+    discardPrepared();
+    if (direct) {
+      // Start fading the game on the first frame. The backing stays opaque
+      // until Home has painted, even during a slow fullscreen mode switch.
+      cover = document.createElement('div');
+      cover.className = 'ov-cover guide-return';
+      if (img.naturalWidth) cover.append(img);
+      document.body.prepend(cover);
+    } else if (!img.naturalWidth) {
+      cover = document.createElement('div');
+      cover.className = 'ov-cover';
+      cover.style.background = '#070b18';
+      document.body.prepend(cover);
+    } else if (rippleSupported() && !document.body.classList.contains('reduce-motion')) {
       const canvas = document.createElement('canvas');
       canvas.className = 'ov-cover';
       document.body.prepend(canvas);
-      try {
-        rip = new Ripple(canvas);
-      } catch {}
-      if (rip && rip.ok) {
-        const w = canvas.width;
-        const h = canvas.height;
+      try { rip = new Ripple(canvas); } catch {}
+      if (rip?.ok) {
+        const { width: w, height: h } = canvas;
         const frameCanvas = layer(w, h, (ctx) => drawCover(ctx, img, { x: 0, y: 0, w, h }));
         rip.set(0, frameCanvas);
-        frameCanvas.width = 0;
-        frameCanvas.height = 0;
-        rip.set(1, null);
+        frameCanvas.width = frameCanvas.height = 0;
         rip.draw(0);
         cover = canvas;
       } else {
@@ -240,21 +278,32 @@ async function main() {
     }
     // (The same picture: the cover takes over from it.)
     dropBackdrop();
-    requestAnimationFrame(() => requestAnimationFrame(() => my === coverGen && api.overlayCovered()));
+    requestAnimationFrame(() => requestAnimationFrame(() => my === coverGen && api.overlayCovered(handoff)));
   });
-  api.on('overlay:reveal', () => {
+  api.on('overlay:reveal', (id) => {
+    if (!cover || revealing || (handoff != null && id !== handoff)) return;
+    const my = coverGen;
     const left = () => {
-      if (!revealing) return;
+      if (my !== coverGen || !revealing) return;
       clearTimeout(revealing);
       revealing = null;
       if (revealEnd) {
         document.body.removeEventListener('animationend', revealEnd);
         revealEnd = null;
       }
-      api.overlayLeft().catch(() => {});
+      api.overlayLeft(handoff).catch(() => {});
     };
     const b = document.body;
     const p = from || { x: 0.5, y: 0.5 };
+    if (cover.classList.contains('guide-return')) {
+      revealing = setTimeout(left, 700);
+      if (b.classList.contains('reduce-motion')) return left();
+      cover.classList.add('reveal');
+      cover.addEventListener('animationend', e => {
+        if (e.target === cover && e.animationName === 'arriveFade') left();
+      });
+      return;
+    }
     if (rip) {
       revealing = setTimeout(left, 2000);
       const origin = [p.x, p.y];
@@ -286,11 +335,15 @@ async function main() {
     b.addEventListener('animationend', revealEnd);
     b.classList.add('ov-reveal');
   });
-  api.on('overlay:open', uncover);
+  api.on('overlay:open', () => {
+    discardPrepared();
+    uncover();
+  });
   // The window was hidden without the page closing its menu (it opened the
   // launcher, or the game ended): close what is left, quietly.
   api.on('overlay:hidden', () => {
     stopClock();
+    discardPrepared();
     uncover();
     dropBackdrop();
     if (capture) capture.close();
@@ -306,6 +359,8 @@ async function main() {
   });
   api.on('pad:action', (a) => {
     if (!a) return;
+    if (a.dpad !== undefined) return linuxDpad(a);
+    if (a.linuxFallback) return linuxButton(a);
     if (typeof a === 'string') externalAction(a);
     else externalAction(a.action, { repeat: !!a.repeat, kind: a.kind, hd: a.hd });
   });
@@ -313,7 +368,8 @@ async function main() {
   on('settings', applySettings);
   on('clock', updateClock);
   // The menu once, unseen, while this window is still hidden (see QuickMenu.prewarm).
-  quick.prewarm().catch(() => {});
+  if (window.linuxHost) await window.linuxHost.ready();
+  else quick.prewarm().catch(() => {});
 }
 
 main().catch((err) => console.error(err));

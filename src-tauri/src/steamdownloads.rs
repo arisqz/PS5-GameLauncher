@@ -18,8 +18,10 @@
 //! by the helper about once a second), added to the exact numbers Steam logs
 //! when the download starts or resumes.
 
-use crate::util::{normalize, now_ms, send, tidy_name, truthy};
-use crate::{games, launcher, library, scanner, setting, vdf};
+use crate::util::{normalize, now_ms, send, tidy_name};
+use crate::{launcher, library, scanner, vdf};
+#[cfg(windows)]
+use crate::{games, setting, util::truthy};
 use regex::Regex;
 use serde_json::{json, Value};
 use std::{
@@ -78,6 +80,7 @@ const PUBLISH_MS: u64 = 1000;
 const START_TIMEOUT: i64 = 30000; // Steam should react to an update request within this
 
 /// "2026-10-09 00:05:45", local time.
+#[cfg(windows)]
 fn local_time(s: &str) -> i64 {
     let num = |a: usize, b: usize| s.get(a..b).and_then(|x| x.parse::<i32>().ok());
     match (num(0, 4), num(5, 7), num(8, 10), num(11, 13), num(14, 16), num(17, 19)) {
@@ -262,7 +265,8 @@ pub fn stop(app: &AppHandle) {
 fn find_libraries(app: &AppHandle) {
     let Some(sp) = steam_path(app) else { return };
     // One entry per folder (Windows paths ignore case); libraryfolders.vdf has the nicer spelling.
-    let mut libs: Vec<(String, String)> = vec![(normalize(&sp).to_lowercase(), normalize(&sp))];
+    let key_for = |p: &str| if cfg!(windows) { normalize(p).to_lowercase() } else { normalize(p) };
+    let mut libs: Vec<(String, String)> = vec![(key_for(&sp), normalize(&sp))];
     if let Ok(text) = fs::read_to_string(crate::util::join(&[&sp, "steamapps", "libraryfolders.vdf"])) {
         let root = vdf::parse(&text);
         if let Some(folders) = vdf::get_ci(&root, &["libraryfolders"]).and_then(|v| v.as_object()) {
@@ -273,7 +277,7 @@ fn find_libraries(app: &AppHandle) {
                     _ => None,
                 };
                 if let Some(p) = p {
-                    let key = normalize(&p).to_lowercase();
+                    let key = key_for(&p);
                     match libs.iter_mut().find(|(k, _)| *k == key) {
                         Some(slot) => slot.1 = normalize(&p),
                         None => libs.push((key, normalize(&p))),
@@ -427,7 +431,10 @@ fn parse_line(i: &mut Inner, line: &str) {
     static STARTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^update started : download (\d+)/(\d+)(?:.*?stage (\d+)/(\d+))?").unwrap());
     static SCHED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^scheduler finished : removed from schedule \(result ([^,]+)").unwrap());
     let Some(m) = LINE.captures(line) else { return };
+    #[cfg(windows)]
     let at = local_time(&m[1]);
+    #[cfg(target_os = "linux")]
+    let at = crate::linux::local_time(&m[1]).unwrap_or_else(now_ms);
     let msg = &m[2];
     if msg.starts_with("Client version:") {
         // Steam (re)started: what it said before no longer holds.
@@ -569,6 +576,7 @@ async fn refresh(app: &AppHandle) {
     }
     let due = !d(app).inner.lock().unwrap().anchor_due.is_empty();
     if due {
+        #[cfg(windows)]
         sample_io(app).await;
         let mut i = d(app).inner.lock().unwrap();
         let due: Vec<String> = i.anchor_due.drain().collect();
@@ -578,7 +586,9 @@ async fn refresh(app: &AppHandle) {
             }
         }
     }
+    #[cfg(windows)]
     check_requests(app);
+    #[cfg(windows)]
     auto_update(app);
     announce(app);
     publish(app, false);
@@ -617,6 +627,7 @@ fn sample(i: &mut Inner, appid: &str, bytes: f64) {
 }
 
 /// steam.exe's I/O counters now, and the network speed over the last few seconds.
+#[cfg(windows)]
 async fn sample_io(app: &AppHandle) {
     let sys = launcher(app).system.clone();
     if !sys.available() {
@@ -640,6 +651,7 @@ async fn sample_io(app: &AppHandle) {
     i.io = Some(now);
 }
 
+#[cfg(windows)]
 fn steam_running(app: &AppHandle) -> bool {
     launcher(app).monitor.program_running("steam")
 }
@@ -865,6 +877,7 @@ fn items(app: &AppHandle) -> Vec<Value> {
     out.into_iter().map(|(_, v)| v).collect()
 }
 
+#[cfg(windows)]
 pub fn public_state(app: &AppHandle) -> Value {
     // Epic installs and updates show in the same list (epicdownloads.rs).
     let mut list = items(app);
@@ -895,7 +908,8 @@ fn publish(app: &AppHandle, now: bool) {
             }
             let steam_busy = items(&app).iter().any(|i| busy_status(i["status"].as_str().unwrap_or("")));
             if steam_busy {
-                sample_io(&app).await;
+                #[cfg(windows)]
+        sample_io(&app).await;
             }
             dl.publishing.store(false, Ordering::SeqCst);
             if dl.stopped.load(Ordering::SeqCst) {
@@ -1036,6 +1050,7 @@ fn valid_appid(s: &str) -> bool {
 
 /// Ask Steam to update a game now (it would otherwise wait for its schedule or
 /// the next start of the game). Steam starts minimized to the tray if it isn't running.
+#[cfg(windows)]
 pub async fn update(app: &AppHandle, appid: &str) -> Result<Value, String> {
     let appid = appid.to_string();
     if steam_path(app).is_none() || !valid_appid(&appid) {
@@ -1073,6 +1088,7 @@ pub async fn update(app: &AppHandle, appid: &str) -> Result<Value, String> {
 /// Start an update without Steam checking the game's files: mark it started in
 /// its manifest while Steam is closed, then start Steam in the tray. One
 /// restart at a time. False when validate is the better way.
+#[cfg(windows)]
 async fn update_by_restart(app: &AppHandle, appid: &str) -> Result<bool, String> {
     let _one = d(app).restart_queue.lock().await;
     {
@@ -1116,6 +1132,7 @@ async fn update_by_restart(app: &AppHandle, appid: &str) -> Result<bool, String>
 
 /// Install a game the user owns: Steam's install dialog opens (in front of the
 /// launcher); once the user confirms, the download shows up like an update.
+#[cfg(windows)]
 pub async fn install(app: &AppHandle, appid: &str, name: &str, game_id: Value) -> Result<Value, String> {
     let appid = appid.to_string();
     if steam_path(app).is_none() || !valid_appid(&appid) {
@@ -1156,6 +1173,7 @@ pub async fn install(app: &AppHandle, appid: &str, name: &str, game_id: Value) -
 }
 
 /// The Steam libraries (drives) a game can go to, with their free space, and the game's sizes.
+#[cfg(windows)]
 pub async fn install_info(app: &AppHandle, appid: &str) -> Result<Value, String> {
     let Some(sp) = steam_path(app) else { return Err("Steam was not found.".into()) };
     find_libraries(app);
@@ -1181,6 +1199,7 @@ pub async fn install_info(app: &AppHandle, appid: &str) -> Result<Value, String>
 /// Install into a library the user picked in the launcher, without Steam's
 /// dialog: the manifest goes into that library, Steam restarts in the tray (it
 /// only reads manifests when it starts) and is told to install.
+#[cfg(windows)]
 pub async fn install_to(app: &AppHandle, appid: &str, library_dir: &str, name: &str, game_id: Value) -> Result<Value, String> {
     let appid = appid.to_string();
     let Some(sp) = steam_path(app).filter(|_| valid_appid(&appid)) else { return Err("Steam was not found.".into()) };
@@ -1266,6 +1285,7 @@ pub async fn install_to(app: &AppHandle, appid: &str, library_dir: &str, name: &
 }
 
 /// Steam closed (cleanly) and started again in the tray, signed in.
+#[cfg(windows)]
 async fn restart_steam(app: &AppHandle) -> Result<(), String> {
     d(app).restarting_steam.store(true, Ordering::SeqCst);
     publish(app, true);
@@ -1279,6 +1299,7 @@ async fn restart_steam(app: &AppHandle) -> Result<(), String> {
 }
 
 /// Steam closed cleanly (if it was running).
+#[cfg(windows)]
 async fn stop_steam(app: &AppHandle) -> Result<(), String> {
     if !steam_process() {
         return Ok(());
@@ -1294,6 +1315,7 @@ async fn stop_steam(app: &AppHandle) -> Result<(), String> {
 }
 
 /// Steam started in the tray and signed in.
+#[cfg(windows)]
 async fn start_steam(app: &AppHandle) -> Result<(), String> {
     let since = now_ms() - 2000;
     steam_url(app, "-silent").await?;
@@ -1311,6 +1333,7 @@ async fn start_steam(app: &AppHandle) -> Result<(), String> {
 /// and folders go (its files in steamapps\common, downloads, shader cache and
 /// workshop items, as Steam's own uninstall does), and Steam starts again in
 /// the tray if it was running. Cloud saves and userdata stay.
+#[cfg(windows)]
 pub async fn uninstall(app: &AppHandle, appids: Vec<String>) -> Result<Vec<String>, String> {
     if steam_path(app).is_none() {
         return Err("Steam was not found.".into());
@@ -1398,6 +1421,7 @@ pub async fn uninstall(app: &AppHandle, appids: Vec<String>) -> Result<Vec<Strin
 }
 
 /// Every visible titled window of Steam's interface.
+#[cfg(windows)]
 async fn steam_windows(app: &AppHandle) -> Vec<Value> {
     let sys = launcher(app).system.clone();
     if !sys.available() {
@@ -1416,6 +1440,7 @@ async fn steam_windows(app: &AppHandle) -> Vec<Value> {
 /// Steam's install dialog: bring it to the front when it appears, and once it
 /// is gone, put Steam's main window back in the tray if it came up with it
 /// (unless it was open before), then hand the focus back to the launcher.
+#[cfg(windows)]
 async fn follow_dialog(app: &AppHandle, before: HashSet<i64>, main_was_open: bool) {
     let sys = launcher(app).system.clone();
     let mut dialog: Option<Value> = None;
@@ -1448,6 +1473,7 @@ async fn follow_dialog(app: &AppHandle, before: HashSet<i64>, main_was_open: boo
 }
 
 /// Steam's main window (a steamwebhelper window titled "Steam"), or None.
+#[cfg(windows)]
 async fn steam_window(app: &AppHandle) -> Option<Value> {
     let list = launcher(app).system.request("appWindows", json!({ "name": "steamwebhelper", "title": "Steam" }), 3000).await.ok()?;
     let list = list.as_array()?;
@@ -1457,6 +1483,7 @@ async fn steam_window(app: &AppHandle) -> Option<Value> {
 /// Steam answers a steam:// link by showing its window on the Downloads page.
 /// The launcher stays on top meanwhile, and the window goes back to how it
 /// was: closed to the tray (its own X) if it was hidden, minimized if it was.
+#[cfg(windows)]
 async fn quietly(app: &AppHandle, url: &str) -> Result<(), String> {
     let sys = launcher(app).system.clone();
     let before = if sys.available() { steam_window(app).await } else { None };
@@ -1494,6 +1521,7 @@ async fn quietly(app: &AppHandle, url: &str) -> Result<(), String> {
 }
 
 /// Hand a steam:// link (or a switch) to Steam through steam.exe, which passes it on to a running Steam.
+#[cfg(windows)]
 async fn steam_url(app: &AppHandle, args: &str) -> Result<(), String> {
     let Some(sp) = steam_path(app) else { return Ok(()) };
     let exe = crate::util::join(&[&sp, "steam.exe"]);
@@ -1509,11 +1537,13 @@ async fn steam_url(app: &AppHandle, args: &str) -> Result<(), String> {
 }
 
 /// Is steam.exe running (checked now)?
+#[cfg(windows)]
 fn steam_process() -> bool {
     crate::winapi::processes().iter().any(|(_, _, n)| n.eq_ignore_ascii_case("steam.exe"))
 }
 
 /// Steam running and signed in; started in the tray if it isn't running.
+#[cfg(windows)]
 async fn ensure_steam(app: &AppHandle) -> Result<(), String> {
     if steam_process() {
         return Ok(());
@@ -1522,6 +1552,7 @@ async fn ensure_steam(app: &AppHandle) -> Result<(), String> {
 }
 
 /// Whether connection_log.txt says Steam signed in after `since`.
+#[cfg(windows)]
 fn signed_in_since(app: &AppHandle, since: i64) -> bool {
     let Some(sp) = steam_path(app) else { return false };
     let Ok(mut f) = fs::File::open(crate::util::join(&[&sp, "logs", "connection_log.txt"])) else { return false };
@@ -1536,6 +1567,7 @@ fn signed_in_since(app: &AppHandle, since: i64) -> bool {
 }
 
 /// Steam didn't take an update request up: say so (it may want the user in its own window).
+#[cfg(windows)]
 fn check_requests(app: &AppHandle) {
     if d(app).inner.lock().unwrap().requests.is_empty() {
         return;
@@ -1568,6 +1600,7 @@ fn check_requests(app: &AppHandle) {
 }
 
 /// Settings › Library › Update Steam Games Right Away: don't wait for Steam's schedule.
+#[cfg(windows)]
 fn auto_update(app: &AppHandle) {
     if !truthy(&setting(app, "steamAutoUpdate")) || !launcher(app).monitor.is_empty() || !steam_running(app) {
         return;
@@ -1592,4 +1625,17 @@ fn auto_update(app: &AppHandle) {
             let _ = update(&app, &appid).await;
         });
     }
+}
+
+#[cfg(target_os = "linux")]
+fn steam_running(_: &AppHandle) -> bool {
+    crate::linux::steam_running()
+}
+
+#[cfg(target_os = "linux")]
+pub fn public_state(app: &AppHandle) -> Value {
+    if steam_path(app).is_none() {
+        return json!({ "available": false, "steamRunning": false, "items": [] });
+    }
+    json!({ "available": true, "steamRunning": steam_running(app), "items": items(app) })
 }

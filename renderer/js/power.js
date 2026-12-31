@@ -10,7 +10,7 @@
 // Like the PS5, sleep goes at once. Turning off and restarting ask first:
 // unlike a PS5, a PC can have unsaved work open in other apps.
 
-import { api } from './state.js';
+import { api, state } from './state.js';
 import { confirmDialog } from './ui/dialogs.js';
 import { sfx } from './sound.js';
 
@@ -74,15 +74,15 @@ export function powerOptions({ close = () => {} } = {}) {
       id: 'exit',
       icon: 'exit',
       label: 'Exit Launcher',
-      desc: 'Close the launcher and go back to the Windows desktop.',
+      desc: state.info.platform === 'linux' ? 'Close the launcher and return to the desktop.' : 'Close the launcher and go back to the Windows desktop.',
       run: askExit,
     },
     {
       id: 'minimize',
       icon: 'minimize',
       label: 'Minimize Launcher',
-      desc: 'Go to the Windows desktop. The launcher keeps running in the background.',
+      desc: state.info.platform === 'linux' ? 'Return to the desktop and leave the launcher running.' : 'Go to the Windows desktop. The launcher keeps running in the background.',
       run: () => (close(), api.windowAction('minimize')),
     },
-  ];
+  ].filter(item => state.info.platform !== 'linux' || state.info.features?.power || ['exit','minimize'].includes(item.id));
 }

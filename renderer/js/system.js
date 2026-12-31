@@ -562,26 +562,31 @@ export async function unpairDevice(dev) {
 }
 
 let scanTimer = null;
-let scanBusy = false;
+let scanRevision = 0;
 
 export async function startScan() {
+  const revision = ++scanRevision;
+  clearInterval(scanTimer);
+  scanTimer = null;
   sys.btScan = { scanning: true, devices: [] };
   emit('btscan');
   try {
     await api.btScan('start');
   } catch (err) {
+    if (revision !== scanRevision) return;
     sys.btScan = { scanning: false, devices: [], error: cleanError(err) };
     emit('btscan');
     return;
   }
-  clearInterval(scanTimer);
-  scanBusy = false;
+  // Leaving the page while discovery starts must not restart polling.
+  if (revision !== scanRevision) return;
+  let scanBusy = false;
   scanTimer = setInterval(async () => {
     if (scanBusy) return;
     scanBusy = true;
     try {
       const r = await api.btScan('results');
-      if (!scanTimer) return;
+      if (revision !== scanRevision) return;
       const pairing = new Map(((sys.btScan && sys.btScan.devices) || []).filter((d) => d.busy).map((d) => [d.id, d.busy]));
       r.devices = (r.devices || []).map((d) => (pairing.has(d.id) ? { ...d, busy: pairing.get(d.id) } : d));
       sys.btScan = r;
@@ -590,13 +595,21 @@ export async function startScan() {
         clearInterval(scanTimer);
         scanTimer = null;
       }
-    } catch {} finally {
+    } catch (err) {
+      // bluetoothctl can start successfully, then lose the BlueZ service.
+      // End that search so Search Again is usable and polling stops.
+      if (revision !== scanRevision || state.info.platform !== 'linux') return;
+      sys.btScan = { scanning: false, devices: [], error: cleanError(err) };
+      stopScan();
+      emit('btscan');
+    } finally {
       scanBusy = false;
     }
   }, 1500);
 }
 
 export function stopScan() {
+  scanRevision++;
   clearInterval(scanTimer);
   scanTimer = null;
   if (sys.btScan && sys.btScan.scanning) {

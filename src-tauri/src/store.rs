@@ -10,7 +10,6 @@ use std::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex,
     },
-    time::Duration,
 };
 
 pub struct JsonStore {
@@ -77,7 +76,7 @@ pub fn save_soon(store: &Shared, ms: u64) {
     };
     let store = store.clone();
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(ms)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
         let snap = {
             let s = store.lock().unwrap();
             if s.gen.load(Ordering::SeqCst) != gen {

@@ -59,7 +59,11 @@ export class LibraryView {
     const savedInst = (() => { try { return localStorage.getItem('ps5.lib.installFilter') || 'all'; } catch { return 'all'; } })();
     this.tab = savedTab;
     this.sort = SORTS.some((s) => s.value === state.settings.librarySort) ? state.settings.librarySort : 'recent';
-    this.source = SOURCES.some((s) => s.value === savedSrc) ? savedSrc : 'all';
+    this.sources = state.info.platform === 'linux'
+      ? SOURCES.filter(s => !['xbox', 'ubisoft'].includes(s.value)).flatMap(s =>
+          s.value === 'gog' ? [{ ...s, label: 'GOG' }, { value: 'lutris', label: 'Lutris' }] : [s])
+      : SOURCES;
+    this.source = this.sources.some((s) => s.value === savedSrc) ? savedSrc : 'all';
     this.installFilter = INSTALL_FILTERS.some((f) => f.value === savedInst) ? savedInst : 'all';
     this.zone = 'grid';
     this.games = [];
@@ -261,6 +265,7 @@ export class LibraryView {
         const src = sourceLabel(g);
         if (this.source === 'steam') return src === 'STEAM';
         if (this.source === 'epic') return src === 'EPIC';
+        if (this.source === 'lutris') return src === 'LUTRIS';
         if (this.source === 'xbox') return src === 'XBOX';
         if (this.source === 'ubisoft') return src === 'UBISOFT';
         if (this.source === 'gog') return src === 'GOG';
@@ -556,9 +561,9 @@ export class LibraryView {
         {
           type: 'value',
           label: 'Source',
-          value: () => (this.source === 'all' ? '' : SOURCES.find((s) => s.value === this.source).label),
+          value: () => (this.source === 'all' ? '' : this.sources.find((s) => s.value === this.source).label),
           run: async (el) => {
-            const choice = await optionsMenu({ anchor: el, index: SOURCES.findIndex((s) => s.value === this.source), items: SOURCES.map((s) => ({ ...s, checked: s.value === this.source })) });
+            const choice = await optionsMenu({ anchor: el, index: this.sources.findIndex((s) => s.value === this.source), items: this.sources.map((s) => ({ ...s, checked: s.value === this.source })) });
             if (choice && choice.value !== this.source) {
               this.source = choice.value;
               try { localStorage.setItem('ps5.lib.source', this.source); } catch {}

@@ -50,11 +50,12 @@ async function sync() {
 export function profileRows(setup = false) {
   const p = active();
   const linked = state.steamView?.accounts?.find(a => a.id === p.steamId64);
-  const rows = [
-    {type:'action',label:'Login Passcode',value:hasPasscode(p)?'On':'Off', run: el => manageProfilePasscode(p,el)},
+  const rows = setup ? [{type:'text',key:'profileName',label:'Profile Name'}] : [];
+  rows.push({type:'action',label:'Login Passcode',value:hasPasscode(p)?'On':'Off', run: el => manageProfilePasscode(p,el)});
+  rows.push(
     {type:'action',label:'Steam Account',value:p.steamId64 ? linked?.name || 'Unavailable' : 'Current', run:el => linkSteam(p,el)}
-  ];
-  if (setup) return [{type:'text',key:'profileName',label:'Profile Name'}, ...rows];
+  );
+  if (setup) return rows;
   if (p.steamId64) rows.push(
     {type:'action',label:'Check Steam Account',run:() => checkSteamAccount()},
     {type:'toggle',key:'steamSwitchPrompt',label:'Ask to open Steam when accounts differ'},

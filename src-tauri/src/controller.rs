@@ -32,6 +32,7 @@ pub struct ControllerState {
     applied_emulation: Mutex<Option<Value>>,
     launching_pad: Mutex<Option<(String, i64)>>,
     last_guide: AtomicI64,
+    guide_down: AtomicI64,
     last_share: AtomicI64,
     last_mute_btn: AtomicI64,
     dualsense: Mutex<Value>,
@@ -50,6 +51,12 @@ fn main_active(app: &AppHandle) -> bool {
 pub fn on_helper_event(app: &AppHandle, event: &str, msg: Value) {
     match event {
         "guide" => on_guide(app, true),
+        "guideDown" => guide_down(app),
+        "guideUp" => {
+            if launcher(app).controller.guide_down.swap(0, Ordering::SeqCst) != 0 {
+                on_guide(app, true);
+            }
+        }
         "mute" => on_mute(app),
         "share" => {
             if setting(app, "captureCreateButton") != false {
@@ -114,6 +121,77 @@ pub fn set_mute_led(app: &AppHandle, muted: bool) {
     tauri::async_runtime::spawn(async move {
         let sys = launcher(&app).system.clone();
         let _ = sys.request("padMuteLed", json!({ "value": muted }), 1500).await;
+    });
+}
+
+// On Home the browser can see the same press, so keep immediate dispatch.
+// In a game exactly one of release and the hold deadline consumes the token.
+fn guide_down(app: &AppHandle) {
+    let l = launcher(app);
+    l.controller.guide_down.store(0, Ordering::SeqCst);
+    if games::launcher_in_front(app) || overlay::visible(app) || l.monitor.is_empty() || setting(app, "overlay") == false {
+        return on_guide(app, true);
+    }
+    if setting(app, "guideFocusLauncher") == false { return; }
+    let token = now_ms();
+    let front = crate::winapi::foreground_hwnd();
+    l.controller.guide_down.store(token, Ordering::SeqCst);
+    let started = tokio::time::Instant::now();
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        // Both tap and hold need the renderers. Wake them while input and
+        // focus still belong to the game. Keep the deadline tied to the edge.
+        use tokio::time::sleep_until;
+        let deadline = started + Duration::from_millis(420);
+        let l = launcher(&app);
+        if l.controller.guide_down.load(Ordering::SeqCst) != token { return; }
+        overlay::prepare_guide(&app);
+        sleep_until(started + Duration::from_millis(130)).await;
+        if l.controller.guide_down.load(Ordering::SeqCst) != token || overlay::visible(&app) { return; }
+        if crate::winapi::foreground_hwnd() == front {
+            let sys = l.system.clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = sys.request("captureWarm", json!({}), 3000).await;
+            });
+        }
+        // Take the picture late enough that it still resembles the live
+        // game. A slow capture cannot postpone the actual hold decision.
+        sleep_until(deadline - Duration::from_millis(125)).await;
+        if l.controller.guide_down.load(Ordering::SeqCst) != token { return; }
+        let pid = crate::winapi::window_pid(front);
+        let shot = if pid != 0 && crate::winapi::foreground_hwnd() == front
+            && l.monitor.list().as_array().is_some_and(|games| games.iter().any(|g| g["pid"] == pid)) {
+            let sys = l.system.clone();
+            let app = app.clone();
+            Some(tauri::async_runtime::spawn(async move {
+                let v = sys.request("captureWindow", json!({ "hwnd": front, "width": 1920 }), 300).await.ok()?;
+                let frame = format!("data:image/jpeg;base64,{}", v["data"].as_str()?);
+                // Decode offscreen while the game is still live. The hold owns
+                // this image only if the foreground window still matches.
+                let prepared = launcher(&app).controller.guide_down.load(Ordering::SeqCst) == token
+                    && crate::winapi::foreground_hwnd() == front && !overlay::visible(&app);
+                if prepared {
+                    send_to(&app, "overlay", "overlay:prepare", json!({ "token": token, "frame": frame }));
+                }
+                Some((frame, prepared.then_some(token)))
+            }))
+        } else { None };
+        sleep_until(deadline).await;
+        if l.controller.guide_down.compare_exchange(token, 0, Ordering::SeqCst, Ordering::SeqCst).is_err()
+            || games::launcher_in_front(&app) || overlay::visible(&app)
+            || crate::winapi::foreground_hwnd() != front || crate::winapi::window_pid(front) != pid { return; }
+        crate::monitor::follow_window(&app, front).await;
+        l.monitor.activate(&app, pid);
+        let Some((id, session)) = l.monitor.current() else { return };
+        if session.pid != pid { return; }
+        let frame = match shot {
+            Some(job) => tokio::time::timeout_at(deadline + Duration::from_millis(35), job).await.ok().and_then(Result::ok).flatten(),
+            None => None,
+        };
+        if crate::debug::on() {
+            crate::debug::note("guideHold", json!({"elapsedMs":started.elapsed().as_millis(), "captured":frame.is_some(), "prepared":frame.as_ref().is_some_and(|(_,token)| token.is_some())}));
+        }
+        overlay::home_from_game(&app, front, pid, id, frame).await;
     });
 }
 
@@ -215,8 +293,7 @@ pub fn apply_hotkey(app: &AppHandle) {
 /// A running game set to use the real controller (DualSense features):
 /// passthrough is off meanwhile.
 fn real_controller_game(app: &AppHandle) -> Option<Value> {
-    let list = launcher(app).monitor.list();
-    list.as_array()?.iter().filter_map(|r| r["id"].as_str()).filter_map(|id| library::find(app, id)).find(|g| g["controllerMode"] == "real")
+    controller_game(app).filter(|g| g["controllerMode"] == "real")
 }
 
 /// What the virtual controller is: the running game's own choice (Options ›
@@ -224,20 +301,13 @@ fn real_controller_game(app: &AppHandle) -> Option<Value> {
 /// counts already, so its controller is in place before it looks for one.
 fn controller_game(app: &AppHandle) -> Option<Value> {
     let l = launcher(app);
-    let mut running: Vec<(String, i64)> = l.monitor.list().as_array().map(|a| a.iter().map(|r| (r["id"].as_str().unwrap_or("").to_string(), r["since"].as_i64().unwrap_or(0))).collect()).unwrap_or_default();
-    running.sort_by_key(|(_, since)| -since);
-    for (id, _) in running {
-        if let Some(g) = library::find(app, &id) {
-            return Some(g);
-        }
-    }
     let launching = l.controller.launching_pad.lock().unwrap().clone();
     if let Some((id, until)) = launching {
-        if now_ms() < until {
+        if now_ms() < until && l.monitor.get(&id).is_none() {
             return library::find(app, &id);
         }
     }
-    None
+    l.monitor.current().and_then(|(id, _)| library::find(app, &id))
 }
 
 fn mode_for(app: &AppHandle, game: &Value) -> String {

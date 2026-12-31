@@ -114,9 +114,13 @@ pub async fn detect_switch(exe: &str) -> Value {
 
 pub fn detect_switch_sync(exe: &str) -> Value {
     let mut out = json!({ "exe": exe, "name": null, "userDir": null, "portable": false, "gameDirs": [], "error": null });
-    if exe.is_empty() || !exe.to_lowercase().ends_with(".exe") || !Path::new(exe).exists() {
+    if exe.is_empty() || (cfg!(windows) && !exe.to_lowercase().ends_with(".exe")) || !crate::emus::is_program(exe) {
         out["error"] = json!("The program isn’t there any more.");
         return out;
+    }
+    #[cfg(target_os = "linux")]
+    if basename(exe).to_lowercase().contains("ryujinx") {
+        return crate::linux::emulators::ryujinx(exe);
     }
     let file = basename(exe);
     let stem = if file.to_lowercase().ends_with(".exe") { file[..file.len() - 4].to_string() } else { file.clone() };
@@ -124,6 +128,7 @@ pub fn detect_switch_sync(exe: &str) -> Value {
     let fork = YUZU_FORKS.iter().find(|(k, _)| base == *k || base.starts_with(&format!("{k}-")) || base.starts_with(&format!("{k}_")) || base.starts_with(&format!("{k}.")));
     out["name"] = json!(fork.map(|f| f.1.to_string()).unwrap_or(stem));
     let portable = join(&[&dirname(exe), "user"]);
+    #[cfg(windows)]
     let appdata = std::env::var("APPDATA").unwrap_or_default();
     let mut names: Vec<&str> = vec![base.as_str()];
     if let Some(f) = fork {
@@ -137,9 +142,12 @@ pub fn detect_switch_sync(exe: &str) -> Value {
         }
     }
     let mut candidates = vec![portable.clone()];
+    #[cfg(target_os = "linux")]
+    candidates.extend(crate::linux::emulators::switch_dirs(exe, &uniq));
+    #[cfg(windows)]
     candidates.extend(uniq.iter().map(|n| join(&[&appdata, n])));
     for dir in &candidates {
-        if Path::new(&join(&[dir, "config", "qt-config.ini"])).exists() {
+        if Path::new(&crate::emus::config_path(dir,"config/qt-config.ini")).exists() {
             out["userDir"] = json!(dir);
             out["portable"] = json!(*dir == portable);
             break;
@@ -149,7 +157,7 @@ pub fn detect_switch_sync(exe: &str) -> Value {
         out["error"] = json!(if fork.is_some() { "Start it once, set up its game folders, then scan again." } else { "This doesn’t look like a yuzu-based emulator." });
         return out;
     };
-    let Ok(text) = fs::read_to_string(join(&[&user_dir, "config", "qt-config.ini"])) else {
+    let Ok(text) = fs::read_to_string(crate::emus::config_path(&user_dir,"config/qt-config.ini")) else {
         out["error"] = json!("Its settings couldn’t be read.");
         return out;
     };
@@ -385,6 +393,13 @@ pub async fn scan_switch(conf: &Value, platform: &str) -> Result<(Option<Value>,
                 }
                 let rom_name = name_from_rom(&file);
                 let fs_flag = if conf["fullscreen"] == false { "" } else { "-f " };
+                #[cfg(windows)]
+                let args=format!("{fs_flag}-g \"{file}\"");
+                #[cfg(target_os = "linux")]
+                let args={
+                    let option=if name=="Ryujinx"{""}else{"-g "};
+                    format!("{fs_flag}{option}{}",glib::shell_quote(&file).to_string_lossy())
+                };
                 games.push(json!({
                     "id": id,
                     "name": if rom_name.is_empty() { basename(&file) } else { rom_name },
@@ -394,7 +409,7 @@ pub async fn scan_switch(conf: &Value, platform: &str) -> Result<(Option<Value>,
                     "titleId": title_id,
                     "path": file,
                     "exe": exe,
-                    "launch": { "type": "exe", "target": exe, "args": format!("{fs_flag}-g \"{file}\""), "cwd": dirname(&exe) },
+                    "launch": { "type": "exe", "target": exe, "args": args, "cwd": dirname(&exe) },
                 }));
             }
         }

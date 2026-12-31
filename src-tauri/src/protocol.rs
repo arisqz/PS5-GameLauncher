@@ -29,7 +29,14 @@ use tauri::{
     AppHandle, Manager,
 };
 
+#[cfg(windows)]
 pub const ORIGIN: &str = "http://app.localhost";
+#[cfg(target_os = "linux")]
+pub const ORIGIN: &str = "app://localhost";
+
+pub fn is_ui_url(url: &tauri::Url) -> bool {
+    url.as_str().strip_prefix(ORIGIN).is_some_and(|path| path.starts_with("/ui/"))
+}
 
 /// Folders WebView2 serves itself, straight from disk
 /// (SetVirtualHostNameToFolderMapping, on the launcher's own windows only).
@@ -42,6 +49,7 @@ pub const ORIGIN: &str = "http://app.localhost";
 /// app's terminal, sees a virtualized AppData that WebView2's own process
 /// doesn't: files only in that copy fail with net::ERR_ACCESS_DENIED. The
 /// page then falls back to this protocol for pictures and clips, bridge.js.)
+#[cfg(windows)]
 pub const FOLDERS: &[(&str, &str)] = &[
     ("art", "art.ps5launcher.example"),
     ("avatar", "avatar.ps5launcher.example"),
@@ -51,6 +59,12 @@ pub const FOLDERS: &[(&str, &str)] = &[
 ];
 
 /// app://<rest> as the page reaches it.
+#[cfg(target_os = "linux")]
+pub fn web_url(rest: &str) -> String {
+    format!("{ORIGIN}/{rest}")
+}
+
+#[cfg(windows)]
 pub fn web_url(rest: &str) -> String {
     let (root, tail) = rest.split_once('/').unwrap_or((rest, ""));
     match FOLDERS.iter().find(|(r, _)| *r == root) {
@@ -64,9 +78,14 @@ pub fn app_url(s: &str) -> Option<String> {
     if let Some(rest) = s.strip_prefix(ORIGIN).and_then(|r| r.strip_prefix('/')) {
         return Some(format!("app://{rest}"));
     }
-    let (host, tail) = s.strip_prefix("https://")?.split_once('/')?;
-    let host_lower = host.to_ascii_lowercase();
-    FOLDERS.iter().find(|(_, h)| *h == host_lower).map(|(root, _)| format!("app://{root}/{tail}"))
+    #[cfg(target_os = "linux")]
+    return None;
+    #[cfg(windows)]
+    {
+        let (host, tail) = s.strip_prefix("https://")?.split_once('/')?;
+        let host_lower = host.to_ascii_lowercase();
+        FOLDERS.iter().find(|(_, h)| *h == host_lower).map(|(root, _)| format!("app://{root}/{tail}"))
+    }
 }
 
 /// A page of the interface.
@@ -76,15 +95,18 @@ pub fn ui_page(page: &str) -> tauri::Url {
 
 /// Map FOLDERS in a new window of the launcher (made on about:blank), then
 /// load its page (webview2::map_folders: the page must start after them).
+#[cfg(windows)]
 pub fn map_folders_and_load<R: tauri::Runtime>(app: &AppHandle, win: &tauri::WebviewWindow<R>, page: &str) {
     crate::webview2::map_folders(win, folders(app), Some(ui_page(page)));
 }
 
+#[cfg(windows)]
 fn folders(app: &AppHandle) -> Vec<(&'static str, PathBuf)> {
     FOLDERS.iter().filter_map(|(root, host)| root_dir(app, root).map(|p| (*host, p))).collect()
 }
 
 /// Again when the capture folder changes.
+#[cfg(windows)]
 pub fn remap_folders(app: &AppHandle) {
     for label in ["main", "overlay"] {
         if let Some(w) = app.get_webview_window(label) {
@@ -173,7 +195,13 @@ fn local_only(rel: &str) -> bool {
 /// The release's PS5 files: ps5assets\ next to the exe (scripts/build-rust.js puts them there).
 fn ps5assets_dir() -> Option<&'static PathBuf> {
     static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
-    DIR.get_or_init(|| std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.join("ps5assets"))).filter(|d| d.is_dir())).as_ref()
+    DIR.get_or_init(|| {
+        #[cfg(windows)]
+        let exe = std::env::current_exe().ok()?;
+        #[cfg(target_os = "linux")]
+        let exe = crate::linux::executable();
+        Some(exe.with_file_name("ps5assets")).filter(|d| d.is_dir())
+    }).as_ref()
 }
 
 fn root_dir(app: &AppHandle, root: &str) -> Option<PathBuf> {
@@ -182,7 +210,11 @@ fn root_dir(app: &AppHandle, root: &str) -> Option<PathBuf> {
         "art" => l.dirs.art.clone(),
         "avatar" => l.dirs.avatars.clone(),
         "sounds" => l.dirs.sounds.clone(),
+        #[cfg(windows)]
         "captures" => crate::obs::dir(app),
+        #[cfg(target_os = "linux")]
+        "captures" => crate::linux::obs::dir(),
+        #[cfg(windows)]
         "capthumbs" => crate::obs::thumb_dir(app),
         _ => return None,
     })
@@ -199,6 +231,7 @@ pub fn handle(app: &AppHandle, req: &Request<Vec<u8>>) -> Res {
         return status(StatusCode::FORBIDDEN, "forbidden");
     }
     // yt-dlp's challenge scripts, run in a worker (jsruntime.rs).
+    #[cfg(windows)]
     if root == "jsc" {
         return match crate::jsruntime::worker_script(rel) {
             Some(s) => Response::builder().status(StatusCode::OK).header(header::CONTENT_TYPE, "text/javascript; charset=utf-8").header(header::CACHE_CONTROL, "no-store").body(Cow::Owned(s.into_bytes())).unwrap(),
@@ -215,13 +248,13 @@ pub fn handle(app: &AppHandle, req: &Request<Vec<u8>>) -> Res {
     // Sony's files, from this PC's own copy when there is one. (Asked of the
     // built-in files, a missing one would come back as index.html: Tauri falls
     // back to it for any name it doesn't have.)
-    if root == "ui" && !cfg!(debug_assertions) && local_only(rel) {
-        let name = rel.replace('/', "\\");
+    if root == "ui" && local_only(rel) && (!cfg!(debug_assertions) || !ui_dir().join(rel).is_file()) {
         // The release's own (ps5assets\ next to the exe), else a copy in the data folder.
-        let file = ps5assets_dir().map(|d| d.join(&name)).filter(|f| f.is_file()).unwrap_or_else(|| app.state::<Launcher>().dirs.data.join("ps5assets").join(&name));
+        let file = ps5assets_dir().map(|d| d.join(rel)).filter(|f| f.is_file()).unwrap_or_else(|| app.state::<Launcher>().dirs.data.join("ps5assets").join(rel));
         return serve_file(&file, rel, "no-cache", req.headers().get(header::RANGE).and_then(|v| v.to_str().ok()));
     }
-    if root == "ui" && !cfg!(debug_assertions) {
+    // Only distribution builds have a filtered, embedded frontend.
+    if root == "ui" && !cfg!(debug_assertions) && cfg!(any(windows, feature = "custom-protocol")) {
         return match app.asset_resolver().get(rel.to_string()) {
             Some(a) => Response::builder()
                 .status(StatusCode::OK)
@@ -239,7 +272,9 @@ pub fn handle(app: &AppHandle, req: &Request<Vec<u8>>) -> Res {
             None => return status(StatusCode::NOT_FOUND, "not found"),
         }
     };
-    let file = base.join(rel.replace('/', "\\"));
+    let file = base.join(rel);
+    #[cfg(target_os = "linux")]
+    if root=="captures" && (rel.contains('/') || file.is_symlink()) { return status(StatusCode::FORBIDDEN, "forbidden"); }
     let cache = if root == "ui" || root == "captures" { "no-cache" } else { "max-age=31536000" };
     serve_file(&file, rel, cache, req.headers().get(header::RANGE).and_then(|v| v.to_str().ok()))
 }
@@ -286,3 +321,32 @@ fn serve_file(file: &Path, name: &str, cache: &str, range: Option<&str>) -> Res 
     base().status(StatusCode::OK).header(header::CONTENT_LENGTH, buf.len().to_string()).body(Cow::Owned(buf)).unwrap()
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_launcher_ui_can_navigate() {
+        assert!(is_ui_url(&ui_page("index.html")));
+        for url in [
+            format!("{ORIGIN}/art/game.png"),
+            format!("{ORIGIN}.example/ui/index.html"),
+            format!("{ORIGIN}/ui/../sounds/file"),
+            "https://app.localhost/ui/index.html".into(),
+            "https://localhost/ui/index.html".into(),
+        ] {
+            assert!(!is_ui_url(&url.parse().unwrap()), "{url}");
+        }
+    }
+
+    #[test]
+    fn media_urls_round_trip() {
+        for rest in ["art/cover%20one.png", "sounds/pack/select.ogg", "avatar/avatar.jpg", "ui/index.html"] {
+            let url = web_url(rest);
+            assert_eq!(app_url(&url), Some(format!("app://{rest}")));
+            #[cfg(target_os = "linux")]
+            assert_eq!(url, format!("app://localhost/{rest}"));
+        }
+    }
+}

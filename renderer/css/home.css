@@ -405,6 +405,26 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   filter: drop-shadow(0 0.3rem 0.8rem rgba(0, 0, 0, 0.7));
 }
 
+/* WebKitGTK repaints the row's logo filters during navigation. Keep the
+   existing radial shade and crop inside one composited surface per tile.
+   The oversized background has the same bounds as scale(1.15). */
+.linux .carousel .tile-art.composite {
+  contain: paint;
+  will-change: transform;
+}
+
+.linux .tile-art.composite .ta-bg {
+  inset: -7.5%;
+  width: 115%;
+  height: 115%;
+  transform: none;
+}
+
+.linux .carousel .tile-art.composite .ta-logo,
+.linux .home-view .hub-logo {
+  filter: none;
+}
+
 .tile-art.placeholder {
   display: flex;
   flex-direction: column;
@@ -1325,6 +1345,11 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
 
 html.font-sst .gh-name {
   font-size: var(--ps-normal);
+}
+
+/* Commit the resting layout under the game cover before revealing Home. */
+.home-view.returning-home :is(.carousel, .topbar, .home-scroller, .tile-title, .home-banner, .hub-cards) {
+  transition: none !important;
 }
 
 .home-view.hub-deep .tile.sel,

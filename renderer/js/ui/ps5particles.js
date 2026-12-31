@@ -23,7 +23,7 @@
 // picture of their own (half floats), which the light's pass (ui/ps5light.js)
 // adds in before its gamma, so the canvas then shows light and particles.
 
-import { Ps5LightPass, currentLightTheme, particleColors } from './ps5light.js';
+import { Ps5LightPass, currentLightTheme, particleColors, effectPixelRatio } from './ps5light.js';
 
 const MAX_ID = 6000;
 const FOV_Y = 1.207107; // 1 / tan(fovY / 2), the PS5's projection (fovY 79.3 deg)
@@ -767,7 +767,7 @@ export class Ps5Particles {
 
   resize() {
     if (!this.box) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = effectPixelRatio(this.box);
     const w = Math.max(2, Math.round(this.box.width * dpr));
     const h = Math.max(2, Math.round(this.box.height * dpr));
     this.box = null;

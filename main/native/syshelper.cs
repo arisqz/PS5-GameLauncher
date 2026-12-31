@@ -5911,6 +5911,10 @@ namespace PS5GameLauncher
                 // A DualSense sends hundreds of reports a second; nearly all repeat the same buttons.
                 if (Prev.TryGetValue(src, out prev) && prev == mask) return;
                 Prev[src] = mask;
+                // A pad may appear via two readers. Count one physical gesture
+                // until the last reader releases it, including disconnects.
+                if (((prev ^ mask) & GUIDE) != 0 && !Prev.Any(p => p.Key != src && (p.Value & GUIDE) != 0))
+                    Emit((mask & GUIDE) != 0 ? "guideDown" : "guideUp", null, false);
                 var pressed = (mask & ~prev) & ((1 << AnalogShift) - 1);
                 // A D-pad press in the same direction as a held stick still counts.
                 pressed |= (prev >> AnalogShift) & ~(mask >> AnalogShift) & mask;
@@ -5926,7 +5930,7 @@ namespace PS5GameLauncher
                     var bit = Bits[i];
                     if ((pressed & bit) != 0)
                     {
-                        if (bit == GUIDE) Emit("guide", null, false);
+                        if (bit == GUIDE) continue;
                         else if (bit == MUTE) Emit("mute", null, false);
                         else
                         {
@@ -7763,6 +7767,42 @@ namespace PS5GameLauncher
         }
 
         /// <summary>The window's client area as a JPEG (base64), at most maxWidth wide; null if it has no frame.</summary>
+        [ComImport, Guid("5B0D3235-4DBA-4D44-865E-8F1D0E4FD04D"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IMemoryBufferByteAccess
+        {
+            void GetBuffer(out IntPtr bytes, out uint capacity);
+        }
+
+        // Inspect only the captured client, never the monitor or any other window.
+        // BGRA8 alpha is ignored. Don't discard dark scenes with visible detail.
+        static bool Blank(Windows.Graphics.Imaging.SoftwareBitmap bmp, RECT crop)
+        {
+            try
+            {
+                using (var buffer = bmp.LockBuffer(Windows.Graphics.Imaging.BitmapBufferAccessMode.Read))
+                using (var reference = buffer.CreateReference())
+                {
+                    var plane = buffer.GetPlaneDescription(0);
+                    IntPtr bytes;
+                    uint capacity;
+                    ((IMemoryBufferByteAccess)reference).GetBuffer(out bytes, out capacity);
+                    if (bytes == IntPtr.Zero || plane.Stride <= 0) return false;
+                    int dx = Math.Max(1, (crop.R - crop.L) / 96);
+                    int dy = Math.Max(1, (crop.B - crop.T) / 54);
+                    for (int y = crop.T + dy / 2; y < crop.B; y += dy)
+                    for (int x = crop.L + dx / 2; x < crop.R; x += dx)
+                    {
+                        long i = plane.StartIndex + (long)y * plane.Stride + 4L * x;
+                        if (i < 0 || i + 4 > capacity || i > int.MaxValue) return false;
+                        if ((Marshal.ReadInt32(bytes, (int)i) & 0x00fcfcfc) != 0) return false;
+                    }
+                    GC.KeepAlive(reference);
+                    return true;
+                }
+            }
+            catch { return false; } // No byte access on this Windows build. Keep the frame.
+        }
+
         public static object Capture(long hwnd, int maxWidth)
         {
             var h = new IntPtr(hwnd);
@@ -7789,15 +7829,22 @@ namespace PS5GameLauncher
                         session.StartCapture();
                         Windows.Graphics.Capture.Direct3D11CaptureFrame frame;
                         var until = Pad.NowMs() + 700;
-                        while ((frame = pool.TryGetNextFrame()) == null && Pad.NowMs() < until) Thread.Sleep(4);
-                        if (frame == null) return null;
-                        using (frame)
+                        for (int attempt = 0; attempt < 3; attempt++)
                         {
-                            var bmp = Async.Await(Windows.Graphics.Imaging.SoftwareBitmap.CreateCopyFromSurfaceAsync(frame.Surface, Windows.Graphics.Imaging.BitmapAlphaMode.Ignore), 2000);
-                            using (bmp)
+                            while ((frame = pool.TryGetNextFrame()) == null && Pad.NowMs() < until) Thread.Sleep(4);
+                            if (frame == null) return attempt == 0 ? null : new { blank = true };
+                            using (frame)
+                            using (var bmp = Async.Await(Windows.Graphics.Imaging.SoftwareBitmap.CreateCopyFromSurfaceAsync(frame.Surface, Windows.Graphics.Imaging.BitmapAlphaMode.Ignore), 2000))
                             {
                                 int w = Math.Min(frame.ContentSize.Width, bmp.PixelWidth), hh = Math.Min(frame.ContentSize.Height, bmp.PixelHeight);
                                 var crop = ClientArea(h, w, hh);
+                                if (w < 64 || hh < 64 || Blank(bmp, crop))
+                                {
+                                    // Some swap chains produce an empty first frame. Bound the
+                                    // extra wait even if the game stops presenting entirely.
+                                    until = Math.Min(until, Pad.NowMs() + 100);
+                                    continue;
+                                }
                                 return new Dictionary<string, object>
                                 {
                                     { "data", Encode(bmp, crop, maxWidth) },
@@ -7806,6 +7853,7 @@ namespace PS5GameLauncher
                                 };
                             }
                         }
+                        return new { blank = true };
                     }
                 }
                 catch
@@ -8067,6 +8115,11 @@ namespace PS5GameLauncher
         {
             var h = new IntPtr(hwnd);
             if (!IsWindow(h)) return false;
+            // Synchronous window operations on a suspended target would
+            // block the serial command queue, including its own resume.
+            uint targetPid;
+            GetWindowThreadProcessId(h, out targetPid);
+            if (GameWin.IsSuspended((int)targetPid)) return false;
             var fg = GetForegroundWindow();
             if (fg == h && onto == null && !IsIconic(h)) return true;
             uint fgPid = 0;

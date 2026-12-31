@@ -4,17 +4,17 @@
 // Built-in PS5-style Web Browser overlay (modeled on Sce.Vsh.WebBrowser):
 // centered ~80% x 75% floating frame over a darkened Settings light-ray
 // backdrop, dark title/URL bar with WWW + padlock icons, bottom-right prompts
-// (△ Reload, L3 / R3 Zoom, Options), full controller pointer & on-screen
-// keyboard support, and Windows clipboard copy/paste integration.
+// (△ Reload, L3 / R3 Zoom, Options), spatial controller focus navigation &
+// on-screen keyboard support, and Windows clipboard copy/paste integration.
 
-import { h, clamp } from '../util.js';
+import { h, clamp, sleep } from '../util.js';
 import { api, pushNotification } from '../state.js';
+import { rightStick } from '../input.js';
 import { sfx } from '../sound.js';
 import { icon } from '../icons.js';
 import { overlayLight } from './ps5light.js';
 import { mountOverlay } from './overlay.js';
 import { renderHints } from './glyphs.js';
-import { WebPointer } from './webpointer.js';
 import { optionsMenu } from './dialogs.js';
 import { t } from '../i18n.js';
 
@@ -158,7 +158,195 @@ export function openBrowser(url, { title = '', autoCloseOn = '' } = {}) {
   });
   web.addEventListener('close', () => close());
 
-  const pointer = new WebPointer(body, { getWeb: () => web, onWake: () => pointer.show() });
+  let typing = false;
+  let scrollRaf = 0;
+  let lastScrollAt = 0;
+  let wheelAccX = 0;
+  let wheelAccY = 0;
+
+  function scrollPage(dx, dy) {
+    if (!web.isConnected) return;
+    const x = Math.round((body.clientWidth || 800) / 2);
+    const y = Math.round((body.clientHeight || 600) / 2);
+    try {
+      web.sendInputEvent({
+        type: 'mouseWheel',
+        x,
+        y,
+        deltaX: -Math.round(dx),
+        deltaY: -Math.round(dy),
+        canScroll: true,
+      });
+    } catch {}
+  }
+
+  // Right stick smoothly scrolls the page without showing or moving a mouse cursor.
+  function pollScroll(now) {
+    if (closed || !body.isConnected) return;
+    if (!document.hidden && !document.body.classList.contains('asleep') && !typing) {
+      const dt = Math.min(0.05, (now - (lastScrollAt || now)) / 1000);
+      lastScrollAt = now;
+      const { x, y } = rightStick();
+      const mag = Math.hypot(x, y);
+      if (mag > 0.22) {
+        const covered = [...document.querySelectorAll('#overlays > .overlay:not(.setup):not(.closing)')].some(
+          (o) => o !== root && !(root.compareDocumentPosition(o) & Node.DOCUMENT_POSITION_PRECEDING)
+        );
+        if (!covered) {
+          const speed = Math.pow(Math.min(1, (mag - 0.22) / 0.78), 1.6) * 1400;
+          wheelAccX += (x / mag) * speed * dt;
+          wheelAccY += (y / mag) * speed * dt;
+          if (Math.abs(wheelAccX) >= 30 || Math.abs(wheelAccY) >= 30) {
+            scrollPage(wheelAccX, wheelAccY);
+            wheelAccX = 0;
+            wheelAccY = 0;
+          }
+        }
+      } else {
+        wheelAccX = 0;
+        wheelAccY = 0;
+      }
+    }
+    scrollRaf = requestAnimationFrame(pollScroll);
+  }
+  scrollRaf = requestAnimationFrame(pollScroll);
+
+  // Spatial element-to-element focus navigation for D-pad / Left Stick (no virtual cursor).
+  async function moveFocus(dir) {
+    if (typing || !web.isConnected) return;
+    try {
+      const res = await web.executeJavaScript(`(() => {
+        if (!window.__ps5NavInit) {
+          window.__ps5NavInit = true;
+          const st = document.createElement('style');
+          st.textContent = '[data-ps5-nav-focus="1"]{outline:2.5px solid #fff!important;outline-offset:2px!important;box-shadow:0 0 0 4px rgba(0,112,243,.65)!important;}';
+          (document.head || document.documentElement).appendChild(st);
+          const clear = () => document.querySelectorAll('[data-ps5-nav-focus="1"]').forEach((n) => n.removeAttribute('data-ps5-nav-focus'));
+          window.addEventListener('pointerdown', clear, true);
+        }
+        const dir = ${JSON.stringify(dir)};
+        const vw = window.innerWidth || 1280;
+        const vh = window.innerHeight || 720;
+        const sel = 'a[href],button,input:not([type="hidden"]),textarea,select,summary,[role="button"],[role="link"],[role="tab"],[role="menuitem"],[role="checkbox"],[role="radio"],[role="switch"],[tabindex]:not([tabindex="-1"]),[contenteditable="true"]';
+        const items = [];
+        for (const el of document.querySelectorAll(sel)) {
+          if (el.disabled || el.getAttribute('aria-disabled') === 'true') continue;
+          const r = el.getBoundingClientRect();
+          if (r.width < 2 || r.height < 2) continue;
+          if (r.bottom < -40 || r.top > vh + 40 || r.right < -40 || r.left > vw + 40) continue;
+          const cs = getComputedStyle(el);
+          if (cs.visibility === 'hidden' || cs.display === 'none' || parseFloat(cs.opacity) === 0) continue;
+          items.push({ el, r, cx: r.left + r.width / 2, cy: r.top + r.height / 2 });
+        }
+        const cur = document.querySelector('[data-ps5-nav-focus="1"]') || (document.activeElement && document.activeElement !== document.body ? document.activeElement : null);
+        const curItem = cur ? items.find((i) => i.el === cur) : null;
+        let next = null;
+        if (!curItem) {
+          const inView = items.filter((i) => i.r.top >= 0 && i.r.bottom <= vh && i.r.left >= 0 && i.r.right <= vw);
+          next = (inView[0] || items[0])?.el || null;
+        } else {
+          let bestScore = Infinity;
+          for (const it of items) {
+            if (it.el === curItem.el) continue;
+            const dx = it.cx - curItem.cx;
+            const dy = it.cy - curItem.cy;
+            let primary = 0, ortho = 0;
+            if (dir === 'right') { if (dx <= 4) continue; primary = dx; ortho = Math.abs(dy); }
+            else if (dir === 'left') { if (dx >= -4) continue; primary = -dx; ortho = Math.abs(dy); }
+            else if (dir === 'down') { if (dy <= 4) continue; primary = dy; ortho = Math.abs(dx); }
+            else if (dir === 'up') { if (dy >= -4) continue; primary = -dy; ortho = Math.abs(dx); }
+            const score = primary + ortho * 2.5;
+            if (score < bestScore) { bestScore = score; next = it.el; }
+          }
+        }
+        if (next) {
+          document.querySelectorAll('[data-ps5-nav-focus="1"]').forEach((n) => n.removeAttribute('data-ps5-nav-focus'));
+          next.setAttribute('data-ps5-nav-focus', '1');
+          next.focus({ preventScroll: false });
+          next.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+          return 'moved';
+        }
+        return 'edge';
+      })()`);
+      if (res === 'moved') {
+        sfx.move();
+      } else if (dir === 'up' || dir === 'down') {
+        scrollPage(0, dir === 'up' ? -280 : 280);
+      } else if (dir === 'left' || dir === 'right') {
+        scrollPage(dir === 'left' ? -240 : 240, 0);
+      }
+    } catch {
+      if (dir === 'up' || dir === 'down') scrollPage(0, dir === 'up' ? -280 : 280);
+    }
+  }
+
+  async function typeIfField() {
+    if (!web.isConnected || typing || closed) return false;
+    let field = null;
+    try {
+      field = await web.executeJavaScript(`(() => {
+        const el = document.querySelector('[data-ps5-nav-focus="1"]') || document.activeElement;
+        if (!el || el === document.body) return null;
+        const type = (el.type || '').toLowerCase();
+        const text = el.isContentEditable || el.tagName === 'TEXTAREA' ||
+          (el.tagName === 'INPUT' && !['checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'image', 'range', 'color', 'hidden'].includes(type));
+        if (!text || el.disabled || el.readOnly) return null;
+        el.focus();
+        const r = el.getBoundingClientRect();
+        const label = (el.getAttribute('aria-label') || el.placeholder || (el.labels && el.labels[0] && el.labels[0].textContent) || '').trim();
+        return { password: type === 'password', value: el.isContentEditable ? el.textContent : el.value, label: label.slice(0, 60), rect: [r.left, r.top, r.width, r.height] };
+      })()`);
+    } catch {}
+    if (!field || closed) return false;
+    const wr = web.getBoundingClientRect();
+    const [fx, fy, fw, fh] = field.rect;
+    const left = wr.left + fx * zoom;
+    const top = wr.top + fy * zoom;
+    const anchor = { left, top, width: fw * zoom, height: fh * zoom, right: left + fw * zoom, bottom: top + fh * zoom };
+    typing = true;
+    try {
+      const { textDialog } = await import('./dialogs.js');
+      const v = await textDialog({ title: field.label || t('Text'), value: field.password ? '' : field.value || '', secret: field.password, anchor });
+      if (v === null || closed || !web.isConnected) return true;
+      await web.executeJavaScript(`(() => {
+        const el = document.querySelector('[data-ps5-nav-focus="1"]') || document.activeElement;
+        if (!el) return;
+        el.focus();
+        if (el.select) el.select();
+        else { const r = document.createRange(); r.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
+      })()`);
+      web.focus();
+      if (v) await web.insertText(v);
+      else await web.executeJavaScript(`document.execCommand('delete')`);
+    } catch {
+    } finally {
+      typing = false;
+      if (document.activeElement === web) web.blur();
+    }
+    return true;
+  }
+
+  async function activateFocused() {
+    if (typing || !web.isConnected) return;
+    if (await typeIfField()) return;
+    let activated = false;
+    try {
+      activated = !!(await web.executeJavaScript(`(() => {
+        const el = document.querySelector('[data-ps5-nav-focus="1"]') || (document.activeElement && document.activeElement !== document.body ? document.activeElement : null);
+        if (!el) return false;
+        el.focus();
+        el.click();
+        return true;
+      })()`));
+    } catch {}
+    if (activated) {
+      sfx.select();
+      await sleep(160);
+      if (!closed) await typeIfField();
+    } else {
+      sfx.bump();
+    }
+  }
 
   async function copySelectionOrUrl() {
     let text = '';
@@ -256,11 +444,13 @@ export function openBrowser(url, { title = '', autoCloseOn = '' } = {}) {
       if (closed) return true;
       switch (action) {
         case 'confirm':
-          pointer.click();
+          activateFocused();
           return true;
         case 'up':
         case 'down':
-          pointer.scroll(action === 'up' ? -1 : 1);
+        case 'left':
+        case 'right':
+          moveFocus(action);
           return true;
         case 'y':
           sfx.select();
@@ -309,7 +499,6 @@ export function openBrowser(url, { title = '', autoCloseOn = '' } = {}) {
   );
 
   sfx.open();
-  requestAnimationFrame(() => requestAnimationFrame(() => !closed && pointer.show()));
 
   function close() {
     if (closed) return;
@@ -323,7 +512,7 @@ export function openBrowser(url, { title = '', autoCloseOn = '' } = {}) {
     clearTimeout(body._busy);
     clearTimeout(zoomTimer);
     clearTimeout(autoCloseTimer);
-    pointer.destroy();
+    cancelAnimationFrame(scrollRaf);
     if (activeBrowser?.root === root) activeBrowser = null;
     setTimeout(() => {
       web.remove();

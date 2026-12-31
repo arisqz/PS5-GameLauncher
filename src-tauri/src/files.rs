@@ -5,15 +5,16 @@
 
 use crate::util::{dirname, extname, resolve};
 use serde_json::{json, Value};
+#[cfg(windows)]
+use std::{collections::HashMap, sync::{LazyLock, Mutex}};
 use std::{
-    collections::HashMap,
     fs,
     path::Path,
-    sync::{LazyLock, Mutex},
     time::UNIX_EPOCH,
 };
 
 /// Windows' own bookkeeping in drive roots and user folders, never what someone is looking for.
+#[cfg(windows)]
 const HIDDEN: [&str; 18] = [
     "$recycle.bin",
     "system volume information",
@@ -106,6 +107,7 @@ pub fn list(dir: &str, opts: &Value) -> Result<Value, String> {
     for e in rd.flatten() {
         let Ok(name) = e.file_name().into_string() else { continue };
         let lower = name.to_lowercase();
+        #[cfg(windows)]
         if HIDDEN.contains(&lower.as_str()) || lower.starts_with("ntuser.dat") || lower.starts_with("~$") {
             continue;
         }
@@ -146,6 +148,7 @@ pub fn list(dir: &str, opts: &Value) -> Result<Value, String> {
 }
 
 /// Where to start: the user's folders, then every drive.
+#[cfg(windows)]
 pub fn places(drives: &Value) -> Value {
     use windows::Win32::UI::Shell::{FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures, FOLDERID_Videos};
     let user = [
@@ -171,9 +174,11 @@ pub fn places(drives: &Value) -> Value {
     Value::Array(out)
 }
 
+#[cfg(windows)]
 static ICONS: LazyLock<Mutex<HashMap<String, Option<String>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// A file's own icon (programs, shortcuts) as a data URL.
+#[cfg(windows)]
 pub fn icon_of(file: &str) -> Option<String> {
     let key = file.to_lowercase();
     if let Some(v) = ICONS.lock().unwrap().get(&key) {
@@ -210,7 +215,9 @@ pub fn kind(p: &str) -> Option<&'static str> {
 /// Total size of the files in a folder (and below), iterative and safe against
 /// Windows NTFS junctions / symlink cycles.
 pub fn dir_size(d: &Path) -> u64 {
+    #[cfg(windows)]
     use std::os::windows::fs::MetadataExt;
+    #[cfg(windows)]
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
     let mut total = 0u64;
     let mut stack = vec![d.to_path_buf()];
@@ -222,6 +229,7 @@ pub fn dir_size(d: &Path) -> u64 {
                 continue;
             }
             let Ok(meta) = fs::symlink_metadata(e.path()) else { continue };
+            #[cfg(windows)]
             if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
                 continue;
             }

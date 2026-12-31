@@ -21,8 +21,9 @@ use std::{
     io::{Read, Seek, SeekFrom},
     path::Path,
     sync::LazyLock,
-    time::{Duration, Instant},
 };
+#[cfg(windows)]
+use std::time::{Duration, Instant};
 
 /// The emulators, in the order their games are scanned.
 pub const IDS: [&str; 9] = ["duckstation", "pcsx2", "rpcs3", "shadps4", "kyty", "dolphin", "cemu", "vita3k", "azahar"];
@@ -68,6 +69,7 @@ pub fn max_players(id: &str) -> usize {
 }
 
 /// Which emulator a program is, by its file name (None: not one of these).
+#[cfg(windows)]
 pub fn which(exe: &str) -> Option<&'static str> {
     let f = basename(exe).to_lowercase();
     let stem = f.strip_suffix(".exe")?;
@@ -106,11 +108,13 @@ fn env(k: &str) -> String {
     std::env::var(k).unwrap_or_default()
 }
 
+#[cfg(windows)]
 fn documents() -> String {
     crate::winapi::known_folder(&windows::Win32::UI::Shell::FOLDERID_Documents).unwrap_or_else(|| join(&[&env("USERPROFILE"), "Documents"]))
 }
 
 /// The PC's own drives (not removable or network ones), as "D:\\".
+#[cfg(windows)]
 fn fixed_drives() -> Vec<String> {
     use windows::{core::PCWSTR, Win32::Storage::FileSystem::GetDriveTypeW};
     ('C'..='Z')
@@ -123,6 +127,11 @@ fn fixed_drives() -> Vec<String> {
         .collect()
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) use crate::linux::emulators::{find_builds_sync, user_dir, which_any, is_program};
+#[cfg(windows)]
+pub fn is_program(exe: &str) -> bool { is_file(exe) }
+
 fn is_file(p: &str) -> bool {
     Path::new(p).is_file()
 }
@@ -133,9 +142,10 @@ fn is_dir(p: &str) -> bool {
 
 /// The emulator's own folder for settings and saves, and whether it is the
 /// portable one next to the program.
+#[cfg(windows)]
 pub(crate) fn user_dir(id: &str, exe: &str) -> Option<(String, bool)> {
     let dir = dirname(exe);
-    let here = |f: &str| is_file(&join(&[&dir, f])) || is_dir(&join(&[&dir, f]));
+    let here = |f: &str| is_file(&config_path(&dir, f)) || is_dir(&config_path(&dir, f));
     let first = |list: Vec<String>| list.into_iter().find(|d| is_dir(d)).map(|d| (d, false));
     match id {
         "duckstation" => {
@@ -387,6 +397,19 @@ fn xml_unescape(s: &str) -> String {
 
 /// Read (ops without "value") or change settings: each op is { file, fmt, path: [..], value }.
 /// Only the emulator's own settings files (config_files) are touched.
+pub(crate) fn config_path(dir:&str, relative:&str)->String {
+    let full = join(&[dir,relative]);
+    #[cfg(target_os = "linux")]
+    if !Path::new(&full).exists() {
+        // RPCS3, Dolphin and Qt-based emulators often use the XDG folder directly.
+        if let Some(name)=relative.strip_prefix("config/").or_else(||relative.strip_prefix("Config/")) {
+            let native=join(&[dir,name]);
+            if is_file(&native) { return native; }
+        }
+    }
+    full
+}
+
 pub fn config_sync(id: &str, user_dir: &str, ops: &Value, write: bool) -> Result<Value, String> {
     let allowed = config_files(id);
     let list = ops.as_array().cloned().unwrap_or_default();
@@ -398,7 +421,7 @@ pub fn config_sync(id: &str, user_dir: &str, ops: &Value, write: bool) -> Result
         if !allowed.contains(&file) {
             return Err(format!("Not one of the emulator’s settings files: {file}"));
         }
-        let full = join(&[user_dir, file]);
+        let full = config_path(user_dir, file);
         let text = texts.entry(full.clone()).or_insert_with(|| read(&full)).clone();
         let path: Vec<String> = op["path"].as_array().map(|a| a.iter().map(|p| p.as_str().unwrap_or("").to_string()).collect()).unwrap_or_default();
         let p: Vec<&str> = path.iter().map(String::as_str).collect();
@@ -493,7 +516,7 @@ fn own_game_dirs(id: &str, user_dir: &str) -> Vec<(String, bool)> {
             }
         }
         "azahar" => {
-            let text = read(&join(&[user_dir, "config", "qt-config.ini"]));
+            let text = read(&config_path(user_dir,"config/qt-config.ini"));
             let paths = crate::emulators::ini_section(&text, "UI");
             let count = paths.get(r"Paths\gamedirs\size").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0).min(512);
             for i in 1..=count {
@@ -512,7 +535,7 @@ fn own_game_dirs(id: &str, user_dir: &str) -> Vec<(String, bool)> {
             out.extend(ini_all(&text, "GameList", "Paths").into_iter().map(|p| (p, false)));
         }
         "dolphin" => {
-            let text = read(&join(&[user_dir, "Config", "Dolphin.ini"]));
+            let text = read(&config_path(user_dir,"Config/Dolphin.ini"));
             let n: usize = ini_get(&text, "General", "ISOPaths").and_then(|v| v.parse().ok()).unwrap_or(0).min(256);
             let deep = ini_get(&text, "General", "RecursiveISOPaths").is_some_and(|v| v.eq_ignore_ascii_case("true"));
             out.extend((0..n).filter_map(|i| ini_get(&text, "General", &format!("ISOPath{i}"))).map(|p| (p, deep)));
@@ -586,7 +609,7 @@ fn system_files(id: &str, user_dir: &str) -> (Option<&'static str>, Option<Strin
 
 pub fn detect_sync(id: &str, exe: &str) -> Value {
     let mut out = json!({ "exe": exe, "name": name_of(id), "userDir": null, "portable": false, "gameDirs": [], "system": null, "systemDir": null, "error": null, "started": false });
-    if exe.is_empty() || !exe.to_lowercase().ends_with(".exe") || !is_file(exe) {
+    if exe.is_empty() || (cfg!(windows) && !exe.to_lowercase().ends_with(".exe")) || !is_program(exe) {
         out["error"] = json!("The program isn’t there any more.");
         return out;
     }
@@ -601,7 +624,7 @@ pub fn detect_sync(id: &str, exe: &str) -> Value {
     };
     out["userDir"] = json!(dir);
     out["portable"] = json!(portable);
-    out["started"] = json!(config_files(id).iter().any(|f| is_file(&join(&[&dir, f]))) || id == "kyty");
+    out["started"] = json!(config_files(id).iter().any(|f| is_file(&config_path(&dir, f))) || id == "kyty");
     out["gameDirs"] = Value::Array(own_game_dirs(id, &dir).into_iter().map(|(p, d)| json!({ "path": p, "deep": d, "own": true })).collect());
     let (sys, sys_dir) = system_files(id, &dir);
     out["system"] = json!(sys);
@@ -923,6 +946,9 @@ fn walk(id: &str, dir: &str, deep: bool, depth: u32, budget: &mut u32, out: &mut
 }
 
 fn quote(p: &str) -> String {
+    #[cfg(target_os = "linux")]
+    return glib::shell_quote(p).to_string_lossy().into_owned();
+    #[cfg(windows)]
     format!("\"{p}\"")
 }
 
@@ -949,11 +975,11 @@ fn first_rpx(dir: &str) -> Option<String> {
 }
 
 /// RPCS3's dev_hdd0 (config/vfs.yml, "$(EmulatorDir)" being its own folder).
-fn rpcs3_hdd0(user_dir: &str) -> String {
-    let text = read(&join(&[user_dir, "config", "vfs.yml"]));
+pub(crate) fn rpcs3_hdd0(user_dir: &str) -> String {
+    let text = read(&config_path(user_dir,"config/vfs.yml"));
     let line = text.lines().find(|l| l.trim_start().starts_with("/dev_hdd0/:")).map(|l| l.split_once(':').map(|x| x.1).unwrap_or("").trim().trim_matches('"').to_string());
     match line.filter(|l| !l.is_empty()) {
-        Some(p) => normalize(&p.replace("$(EmulatorDir)", &format!("{user_dir}\\"))),
+        Some(p) => normalize(&p.replace("$(EmulatorDir)", &format!("{user_dir}{}", std::path::MAIN_SEPARATOR))),
         None => join(&[user_dir, "dev_hdd0"]),
     }
 }
@@ -979,6 +1005,7 @@ pub fn scan_sync(id: &str, conf: &Value) -> (Option<Value>, Vec<Value>) {
         }
     }
     let mut found: Vec<Found> = Vec::new();
+    #[cfg(windows)]
     let mut limited = 0;
     let mut seen_dirs = HashSet::new();
     // An explicitly added folder may also be a non-recursive emulator entry.
@@ -987,6 +1014,7 @@ pub fn scan_sync(id: &str, conf: &Value) -> (Option<Value>, Vec<Value>) {
         if seen_dirs.insert(d.to_lowercase()) {
             let mut budget = 0;
             walk(id, d, *deep, 0, &mut budget, &mut found);
+            #[cfg(windows)]
             if budget > 40000 { limited += 1; }
         }
     }
@@ -996,7 +1024,7 @@ pub fn scan_sync(id: &str, conf: &Value) -> (Option<Value>, Vec<Value>) {
         if let Ok(rd) = fs::read_dir(&hdd) {
             found.extend(rd.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).filter_map(|e| e.file_name().into_string().ok()).map(|n| Found::Folder(join(&[&hdd, &n]))));
         }
-        for line in read(&join(&[&user_dir, "config", "games.yml"])).lines() {
+        for line in read(&config_path(&user_dir,"config/games.yml")).lines() {
             if let Some((_, p)) = line.split_once(": ") {
                 let p = p.trim().trim_matches('"');
                 if !p.is_empty() && is_dir(p) {
@@ -1224,6 +1252,7 @@ pub fn scan_sync(id: &str, conf: &Value) -> (Option<Value>, Vec<Value>) {
                 game["psContent"]["related"] = Value::Array(related);
             }
         }
+        #[cfg(windows)]
         if crate::debug::on() {
             crate::debug::note("emulatorScan", json!({
                 "emulator": id, "metadataFolders": ps_dirs.len(), "games": games.len(),
@@ -1313,7 +1342,7 @@ pub fn write_players(id: &str, user_dir: &str, players: &[(usize, Option<Seat>)]
         }
         "dolphin" => {
             let pads = join(&[user_dir, "Config", "GCPadNew.ini"]);
-            let core = join(&[user_dir, "Config", "Dolphin.ini"]);
+            let core = config_path(user_dir,"Config/Dolphin.ini");
             let (mut text, mut ctext) = (read(&pads), read(&core));
             backup(&pads, &text);
             for (n, seat) in players {
@@ -1524,6 +1553,7 @@ fn rpcs3_player(seat: Option<&Seat>) -> Vec<String> {
 
 /// What a found program is: one of these emulators, or a yuzu-family one
 /// for the Switch ("switch") or the Switch 2 ("switch2", Lichii).
+#[cfg(windows)]
 pub fn which_any(exe: &str) -> Option<&'static str> {
     if let Some(id) = which(exe) {
         return Some(id);
@@ -1541,6 +1571,7 @@ const SKIP_DIRS: [&str; 34] = [
     "packages", "winsxs", "temp", "tmp", "cache", "shadercache", "shader", "__pycache__", "site-packages", ".cargo", ".rustup", ".nuget", ".gradle", ".npm", "obj", "mlc01", "dev_hdd0", "dev_flash", ".update-backup",
 ];
 
+#[cfg(windows)]
 fn find_in(dir: &str, depth: u32, max: u32, deadline: Instant, seen: &mut HashSet<String>, out: &mut Vec<String>) {
     if depth > max || Instant::now() > deadline || !seen.insert(dir.to_lowercase()) {
         return;
@@ -1568,6 +1599,7 @@ fn find_in(dir: &str, depth: u32, max: u32, deadline: Instant, seen: &mut HashSe
 
 /// Emulator programs on the PC: the usual install places, the user's own
 /// folders and the other drives, a few folders deep (at most ~25 s).
+#[cfg(windows)]
 pub fn find_builds_sync() -> Vec<String> {
     let deadline = Instant::now() + Duration::from_secs(25);
     let home = env("USERPROFILE");
@@ -1652,21 +1684,21 @@ mod tests {
     #[test]
     fn duckstation_and_pcsx2_pads() {
         let d = tmp("ds");
-        fs::write(format!("{d}\\settings.ini"), "[Main]\nSettingsVersion = 3\n\n[Pad1]\nType = AnalogController\nCross = Keyboard/K\n").unwrap();
+        fs::write(join(&[&d, "settings.ini"]), "[Main]\nSettingsVersion = 3\n\n[Pad1]\nType = AnalogController\nCross = Keyboard/K\n").unwrap();
         write_players("duckstation", &d, &[(0, seat(true, "", 0, 0)), (1, None)]).unwrap();
-        let t = read(&format!("{d}\\settings.ini"));
+        let t = read(&join(&[&d, "settings.ini"]));
         assert_eq!(ini_get(&t, "Pad1", "Cross").as_deref(), Some("SDL-0/FaceSouth"));
         assert_eq!(ini_get(&t, "Pad1", "R2").as_deref(), Some("SDL-0/+RightTrigger"));
         assert_eq!(ini_get(&t, "Pad2", "Type").as_deref(), Some("None"));
         assert_eq!(ini_get(&t, "InputSources", "SDL").as_deref(), Some("true"));
         assert_eq!(ini_get(&t, "Main", "SettingsVersion").as_deref(), Some("3"));
-        assert!(Path::new(&format!("{d}\\settings.ini.launcher-backup")).exists());
+        assert!(Path::new(&join(&[&d, "settings.ini.launcher-backup"])).exists());
 
         let p = tmp("p2");
-        fs::create_dir_all(format!("{p}\\inis")).unwrap();
-        fs::write(format!("{p}\\inis\\PCSX2.ini"), "[UI]\nStartFullscreen = false\n").unwrap();
+        fs::create_dir_all(join(&[&p, "inis"])).unwrap();
+        fs::write(join(&[&p, "inis/PCSX2.ini"]), "[UI]\nStartFullscreen = false\n").unwrap();
         write_players("pcsx2", &p, &[(1, seat(false, "dualsense", 0, 1))]).unwrap();
-        let t = read(&format!("{p}\\inis\\PCSX2.ini"));
+        let t = read(&join(&[&p, "inis/PCSX2.ini"]));
         assert_eq!(ini_get(&t, "Pad2", "Type").as_deref(), Some("DualShock2"));
         assert_eq!(ini_get(&t, "Pad2", "Triangle").as_deref(), Some("SDL-1/FaceNorth"));
         assert_eq!(ini_get(&t, "UI", "StartFullscreen").as_deref(), Some("false"));
@@ -1677,11 +1709,11 @@ mod tests {
     #[test]
     fn dolphin_gc_pads() {
         let d = tmp("dol");
-        fs::create_dir_all(format!("{d}\\Config")).unwrap();
-        fs::write(format!("{d}\\Config\\Dolphin.ini"), "[Core]\nSIDevice0 = 6\nSIDevice1 = 0\n[General]\nISOPaths = 0\n").unwrap();
+        fs::create_dir_all(join(&[&d, "Config"])).unwrap();
+        fs::write(join(&[&d, "Config/Dolphin.ini"]), "[Core]\nSIDevice0 = 6\nSIDevice1 = 0\n[General]\nISOPaths = 0\n").unwrap();
         write_players("dolphin", &d, &[(0, seat(true, "", 1, 0)), (1, seat(false, "dualshock4", 0, 1)), (2, None)]).unwrap();
-        let pads = read(&format!("{d}\\Config\\GCPadNew.ini"));
-        let core = read(&format!("{d}\\Config\\Dolphin.ini"));
+        let pads = read(&join(&[&d, "Config/GCPadNew.ini"]));
+        let core = read(&join(&[&d, "Config/Dolphin.ini"]));
         assert_eq!(ini_get(&pads, "GCPad1", "Device").as_deref(), Some("XInput/1/Gamepad"));
         assert_eq!(ini_get(&pads, "GCPad2", "Device").as_deref(), Some("SDL/0/PS4 Controller"));
         assert!(ini_get(&pads, "GCPad1", "Buttons/A").is_some_and(|v| v.starts_with('`')), "{pads}");
@@ -1694,11 +1726,11 @@ mod tests {
     #[test]
     fn rpcs3_players() {
         let d = tmp("r3");
-        let f = format!("{d}\\config\\input_configs\\global");
+        let f = join(&[&d, "config/input_configs/global"]);
         fs::create_dir_all(&f).unwrap();
-        fs::write(format!("{f}\\Default.yml"), "Player 1 Input:\n  Handler: Keyboard\n  Device: Keyboard\n  Config:\n    Start: Return\nPlayer 2 Input:\n  Handler: \"Null\"\n  Device: \"\"\n").unwrap();
+        fs::write(join(&[&f, "Default.yml"]), "Player 1 Input:\n  Handler: Keyboard\n  Device: Keyboard\n  Config:\n    Start: Return\nPlayer 2 Input:\n  Handler: \"Null\"\n  Device: \"\"\n").unwrap();
         write_players("rpcs3", &d, &[(1, seat(false, "dualsense", 0, 1)), (2, seat(true, "", 0, 0))]).unwrap();
-        let t = read(&format!("{f}\\Default.yml"));
+        let t = read(&join(&[&f, "Default.yml"]));
         let p1 = t.find("Player 1 Input:").unwrap();
         let p2 = t.find("Player 2 Input:").unwrap();
         let p3 = t.find("Player 3 Input:").unwrap();
@@ -1721,6 +1753,18 @@ mod scan_tests {
             let path = std::env::temp_dir().join(format!("psgl-{tag}-{}-{}", std::process::id(), crate::util::now_ms()));
             fs::create_dir(&path).unwrap();
             Self(path)
+        }
+
+        fn program(&self, stem: &str) -> String {
+            #[cfg(windows)]
+            return self.file(&format!("{stem}.exe"), &[]);
+            #[cfg(target_os = "linux")]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let path = self.file(stem, b"#!/bin/sh\n");
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+                path
+            }
         }
 
         fn file(&self, name: &str, data: &[u8]) -> String {
@@ -1765,7 +1809,7 @@ mod scan_tests {
     #[test]
     fn vita_uses_installed_id_and_custom_storage() {
         let f = Fixture::new("vita");
-        let exe = f.file("Vita3K.exe", &[]);
+        let exe = f.program("Vita3K");
         f.file("config.yml", b"pref-path: \"My Storage\"\n");
         f.title("My Storage/ux0/app/PCSA00001", "PCSA00001", "gd", true);
         f.title("My Storage/ux0/app/PCSA00002", "PCSA00002", "gp", true);
@@ -1774,13 +1818,16 @@ mod scan_tests {
         let (_, games) = scan_sync("vita3k", &json!({"exe":exe}));
         assert_eq!(games.len(), 1);
         assert_eq!(games[0]["id"], "vita-pcsa00001");
+        #[cfg(windows)]
         assert_eq!(games[0]["launch"]["args"], "-F -r \"PCSA00001\"");
+        #[cfg(target_os = "linux")]
+        assert_eq!(crate::linux::discovery::argv(games[0]["launch"]["args"].as_str().unwrap()).unwrap(), ["-F", "-r", "PCSA00001"]);
     }
 
     #[test]
     fn azahar_scans_qt_paths_only_for_launchable_files() {
         let f = Fixture::new("azahar");
-        let exe = f.file("azahar.exe", &[]);
+        let exe = f.program("azahar");
         let rom = normalize(&f.file("3DS Games/Sub/Test.cci", &[]));
         f.file("3DS Games/installer.cia", &[]);
         f.file("user/config/qt-config.ini", format!("[UI]\nPaths\\gamedirs\\size=2\nPaths\\gamedirs\\1\\path=INSTALLED\nPaths\\gamedirs\\2\\path={}/3DS Games\nPaths\\gamedirs\\2\\deep_scan=true\n", f.0.to_string_lossy().replace('\\', "/")).as_bytes());
@@ -1788,13 +1835,16 @@ mod scan_tests {
         let (_, games) = scan_sync("azahar", &json!({"exe":exe, "fullscreen":false}));
         assert_eq!(games.len(), 1);
         assert_eq!(games[0]["platform"], "3ds");
+        #[cfg(windows)]
         assert_eq!(games[0]["launch"]["args"], format!("--windowed \"{rom}\""));
+        #[cfg(target_os = "linux")]
+        assert_eq!(crate::linux::discovery::argv(games[0]["launch"]["args"].as_str().unwrap()).unwrap(), ["--windowed", &rom]);
     }
 
     #[test]
     fn ps4_groups_content_by_id_and_preserves_kyty_identity() {
         let f = Fixture::new("ps4");
-        let exe = f.file("shadPS4.exe", &[]);
+        let exe = f.program("shadPS4");
         f.file("user/config.json", b"{}");
         f.title("games/sub/game-update", "CUSA00001", "gd", true);
         f.title("games/other", "CUSA00001", "gp", true);
@@ -1808,10 +1858,13 @@ mod scan_tests {
         assert_eq!(games.len(), 1);
         assert_eq!(games[0]["id"], "ps4-cusa00001");
         assert_eq!(games[0]["psContent"]["related"].as_array().unwrap().len(), 2);
-        let kyty = f.file("fc_script.exe", &[]);
-        assert!(detect_sync("shadps4", &kyty)["error"].is_string());
-        let (_, other) = scan_sync("kyty", &json!({"exe":kyty, "dirs":dirs}));
-        assert_eq!(other[0]["id"], "ps5-cusa00001");
-        assert_eq!(other[0]["platform"], "ps4");
+        #[cfg(windows)]
+        {
+            let kyty = f.program("fc_script");
+            assert!(detect_sync("shadps4", &kyty)["error"].is_string());
+            let (_, other) = scan_sync("kyty", &json!({"exe":kyty, "dirs":dirs}));
+            assert_eq!(other[0]["id"], "ps5-cusa00001");
+            assert_eq!(other[0]["platform"], "ps4");
+        }
     }
 }

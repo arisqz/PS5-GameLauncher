@@ -1036,6 +1036,57 @@ html[data-appearance="ps2"] .qm.has-art .qm-hints {
   width: 78.4rem;
 }
 
+/* Music → Spotify. Keep the player and library in the same card. */
+.qm-panel.wide.music-card:not(.gamebase) { width: 65.2rem; }
+.qm-panel.sp-browser.wide:not(.gamebase) {
+  display: flex;
+  flex-direction: column;
+  height: min(81rem, calc(100% - 26rem));
+  overflow: hidden;
+  padding-bottom: 0;
+}
+.qm-panel.sp-browser:not(.gamebase) .qp-head {
+  flex: none;
+  height: 13rem;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: space-between;
+  padding: 2rem 2.1rem 0.6rem;
+}
+.sp-heading, .sp-heading b, .sp-link {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+.sp-link { flex: 1; font-weight: 600; font-size: 3.1rem; }
+.sp-link svg { width: 4.2rem; }
+.sp-heading { font-size: 2.5rem; justify-content: space-between; }
+.sp-heading span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sp-heading b { color: white; font-size: 1.8rem; }
+.sp-heading svg { width: 2.8rem; }
+.sp-browser .qp-rows {
+  overflow: hidden auto;
+  padding: .3rem 0 1.6rem;
+  scrollbar-width: thin;
+  scrollbar-color: #ffffff55 transparent;
+  animation: panelFade .22s ease-out;
+}
+.qm-panel.sp-browser:not(.gamebase) .qp-row.t-spItem {
+  gap: 2rem;
+  height: 13rem;
+  flex: none;
+  padding: 1.5rem 2.1rem;
+}
+.sp-cover, .sp-liked, .sp-cover i { display: grid; place-items: center; }
+.sp-cover { position: relative; flex: none; width: 9.6rem; height: 9.6rem; background: #ffffff0a; }
+.sp-cover img, .sp-liked { width: 100%; height: 100%; object-fit: contain; }
+.sp-liked { background: linear-gradient(135deg,#4020dd,#8075ed 50%,#b5efe5); font-size: 5rem; }
+.sp-cover i { position: absolute; width: 4rem; height: 4rem; background: white; border-radius: 50%; color: #14151a; font-size: 2.1rem; opacity: 0; }
+.focused .sp-cover i { opacity: 1; }
+.sp-browser .qp-text > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qm-panel.sp-browser:not(.gamebase) .qp-text .qp-sub { margin-top: .8rem; font-size: 2.5rem; font-weight: 300; color: var(--text-2); }
+
 /* Screen: a card that holds still (no descriptions, no scrolling): it may use
    the room up to 26rem from the top rather than stop at 81rem. */
 .qm-panel.static:not(.gamebase) {

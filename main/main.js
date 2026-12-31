@@ -54,7 +54,7 @@ const DEFAULT_SETTINGS = {
   homeGameTitle: 'full',
   showStore: true,
   background: 'animated',
-  heroMotion: true,
+  heroMotion: false,
   exploreBackground: '',
   showClock: true,
   clock24: false,

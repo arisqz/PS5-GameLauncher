@@ -12,6 +12,7 @@ import { mouseActive } from '../input.js';
 import { FocusList } from '../ui/overlay.js';
 import { hideRing, showRing } from '../ui/focusfx.js';
 import { buildSchema } from './settingsSchema.js';
+import { openPlatformPage } from './linkedPlatforms.js';
 import { rowHtml, activateRow } from '../ui/rows.js';
 import { loadVolume, loadBrightness, loadHdr } from '../system.js';
 import { settingsLight } from '../ui/ps5light.js';
@@ -172,10 +173,10 @@ export class SettingsView {
       });
     }
     if (this.cat.id === 'library' || this.cat.id === 'users') refreshInfo().then(() => this.active && this.renderList(true));
-    if (this.cat.id === 'sound') loadVolume();
+    if (this.cat.id === 'sound' && (state.info.platform !== 'linux' || state.info.features?.audio)) loadVolume();
     if (this.cat.id === 'screen') {
-      loadBrightness();
-      loadHdr();
+      if (state.info.platform !== 'linux' || state.info.features?.brightness) loadBrightness();
+      if (state.info.platform !== 'linux') loadHdr();
     }
     if (this.cat.onEnter) this.cat.onEnter();
     this.renderNav();
@@ -496,10 +497,20 @@ export class SettingsView {
       const i = this.schema.findIndex((c) => c.id === params.category);
       if (i >= 0) {
         this.rootNav.set(i, { silent: true });
-        if (params.layoutGame !== undefined) {
-          this.schema[i].sections.find(s => s.label === params.section)?.selectGame?.(params.layoutGame);
+        let sec = params.section || 0;
+        let platform = params.platform || null;
+        if (params.category === 'users' && typeof sec === 'string') {
+          const legacy = { 'Steam Friends': 'steam', Discord: 'discord', Spotify: 'spotify', Epic: 'epic', Xbox: 'xbox' }[sec];
+          if (legacy) {
+            sec = 'Linked Platforms';
+            platform = platform || legacy;
+          }
         }
-        this.openCategory(i, { sound: false, section: params.section || 0 });
+        if (params.layoutGame !== undefined) {
+          this.schema[i].sections.find(s => s.label === sec)?.selectGame?.(params.layoutGame);
+        }
+        this.openCategory(i, { sound: false, section: sec });
+        if (platform) requestAnimationFrame(() => openPlatformPage(platform));
         return;
       }
     }

@@ -14,6 +14,9 @@
     "dist": "node scripts/fetch-concentus.js && node scripts/build-native.js && node scripts/fetch-libviiper.js && node scripts/release-assets.js && electron-builder --win",
     "dist:dir": "node scripts/fetch-concentus.js && node scripts/build-native.js && node scripts/fetch-libviiper.js && node scripts/release-assets.js && electron-builder --win dir",
     "rust": "node scripts/fetch-concentus.js && node scripts/build-native.js && node scripts/fetch-libviiper.js && cargo run --manifest-path src-tauri/Cargo.toml",
+    "dist:linux": "node scripts/build-linux.js",
+    "dist:linux:electron": "node scripts/build-linux.js --electron",
+    "dist:linux:webkit": "node scripts/build-linux.js --webkit",
     "dist:rust": "node scripts/build-rust.js",
     "sim:update": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/simulate.ps1 -Mode update",
     "sim:first": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/simulate.ps1 -Mode first-start"

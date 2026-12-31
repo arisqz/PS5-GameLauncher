@@ -14,8 +14,9 @@ use crate::util::{now_ms, send, truthy};
 use crate::{launcher, scanner, secure, vdf};
 use regex::Regex;
 use serde_json::{json, Value};
+#[cfg(windows)]
+use std::collections::HashSet;
 use std::{
-    collections::HashSet,
     path::PathBuf,
     sync::{atomic::AtomicU64, atomic::Ordering, LazyLock, Mutex},
     time::Duration,
@@ -101,13 +102,18 @@ pub async fn set_key(app: &AppHandle, data: &Value) -> Result<Value, String> {
     // The key is picked out of whatever was copied or typed: Steam's key page
     // shows it as "Key: …" next to the domain name.
     let from_clipboard = truthy(&data["fromClipboard"]);
-    let text = if from_clipboard { crate::winapi::clipboard_text() } else { crate::util::js_str(&data["key"]).replace("null", "") };
+    let text = if from_clipboard { crate::clipboard_text() } else { crate::util::js_str(&data["key"]).replace("null", "") };
     static HEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[0-9A-Fa-f]{32,}").unwrap());
     let found = HEX.find_iter(&text).map(|m| m.as_str()).find(|m| m.len() == 32);
     let Some(found) = found else {
         return Err(if from_clipboard { "The clipboard has no Steam Web API key (32 letters and numbers).".into() } else { "A Steam Web API key is 32 letters and numbers (0-9, A-F).".into() });
     };
-    sf(app).creds.lock().unwrap()["key"] = secure::seal(&found.to_uppercase());
+    let sealed = secure::seal(&found.to_uppercase());
+    #[cfg(target_os = "linux")]
+    let sealed = sealed?;
+    #[cfg(target_os = "linux")]
+    secure::clear(&sf(app).creds.lock().unwrap()["key"]);
+    sf(app).creds.lock().unwrap()["key"] = sealed;
     save(app);
     set_state(app, |s| {
         s.insert("configured".into(), json!(true));
@@ -120,6 +126,8 @@ pub async fn set_key(app: &AppHandle, data: &Value) -> Result<Value, String> {
 }
 
 pub fn forget(app: &AppHandle) -> Value {
+    #[cfg(target_os = "linux")]
+    secure::clear(&sf(app).creds.lock().unwrap()["key"]);
     *sf(app).creds.lock().unwrap() = json!({});
     save(app);
     sf(app).timer.fetch_add(1, Ordering::SeqCst);
@@ -391,8 +399,13 @@ pub async fn open(app: &AppHandle, kind: &str, id: &Value) -> Result<Value, Stri
         }
         _ => return Err("Unknown action.".into()),
     };
+    #[cfg(windows)]
     let before: HashSet<i64> = steam_windows(app).await.iter().filter_map(|w| w["hwnd"].as_i64()).collect();
+    #[cfg(windows)]
     crate::winapi::open_external(&url);
+    #[cfg(target_os = "linux")]
+    crate::linux::games::open_uri(&url)?;
+    #[cfg(windows)]
     if kind != "join" {
         let name = f.as_ref().and_then(|f| f["name"].as_str().map(str::to_string));
         let app = app.clone();
@@ -401,6 +414,7 @@ pub async fn open(app: &AppHandle, kind: &str, id: &Value) -> Result<Value, Stri
     Ok(json!(true))
 }
 
+#[cfg(windows)]
 async fn steam_windows(app: &AppHandle) -> Vec<Value> {
     let sys = launcher(app).system.clone();
     if !sys.available() {
@@ -417,6 +431,7 @@ async fn steam_windows(app: &AppHandle) -> Vec<Value> {
 }
 
 /// The window Steam opened for it (new, or the chat with that friend) in front.
+#[cfg(windows)]
 async fn bring_forward(app: &AppHandle, before: HashSet<i64>, name: Option<String>) {
     for _ in 0..16 {
         tokio::time::sleep(Duration::from_millis(250)).await;

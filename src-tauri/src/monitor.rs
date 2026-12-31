@@ -9,6 +9,7 @@
 //! chosen by: the game the launcher just started, then the window title (the
 //! emulator shows the game name), then the most recently played candidate.
 
+use crate::util::NoWindow;
 use crate::scanner::EXE_SKIP;
 use crate::system::SystemBridge;
 use crate::util::{dirname, normalize, now_ms, stem};
@@ -84,6 +85,9 @@ struct State {
     pid_paths: HashMap<u32, String>,
     pid_seen: HashMap<u32, i64>,
     running: Vec<(String, Running)>,
+    active: Option<u32>,
+    // Last real foreground HWND per session, including owned game windows.
+    windows: HashMap<u32, isize>,
     launches: HashMap<String, i64>,
     /// Every process name from the last tick (for others asking whether a program runs: Steam downloads).
     proc_names: HashSet<String>,
@@ -98,6 +102,8 @@ impl Default for State {
             pid_paths: HashMap::new(),
             pid_seen: HashMap::new(),
             running: Vec::new(),
+            active: None,
+            windows: HashMap::new(),
             launches: HashMap::new(),
             proc_names: HashSet::new(),
         }
@@ -265,8 +271,14 @@ pub async fn follow_window(app: &AppHandle, hwnd: isize) -> bool {
     }
     // A concurrent tick must not overwrite the new PID with its old snapshot.
     let Ok(_guard) = tokio::time::timeout(Duration::from_millis(250), m.ticking.lock()).await else { return false };
-    let Ok(image) = tokio::time::timeout(Duration::from_millis(350), path_of(app, pid)).await else { return false };
     let Ok(procs) = tauri::async_runtime::spawn_blocking(crate::winapi::processes).await else { return false };
+    let Some((_, _, name)) = procs.iter().find(|p| p.0 == pid) else { return false };
+    let name = stem(&name.to_lowercase());
+    {
+        let st = m.state.lock().unwrap();
+        if !st.running.iter().any(|(id,_)| st.index.get(id).is_some_and(|e| e.names.contains(&name))) { return false; }
+    }
+    let Ok(image) = tokio::time::timeout(Duration::from_millis(350), path_of(app, pid)).await else { return false };
     if !crate::winapi::is_visible(hwnd) || crate::winapi::window_pid(hwnd) != pid {
         return false;
     }
@@ -276,6 +288,8 @@ pub async fn follow_window(app: &AppHandle, hwnd: isize) -> bool {
         let (id, running) = &mut st.running[i];
         crate::debug::note("gameWindow", json!({ "game": id, "from": running.pid, "pid": pid }));
         running.pid = pid;
+        st.windows.insert(pid, hwnd);
+        st.active = Some(pid);
     }
     (m.hooks.on_change)(app, m.list());
     true
@@ -338,16 +352,42 @@ impl GameMonitor {
 
     pub fn list(&self) -> Value {
         let st = self.state.lock().unwrap();
-        Value::Array(st.running.iter().map(|(id, r)| json!({ "id": id, "pid": r.pid, "since": r.since })).collect())
+        Value::Array(st.running.iter().map(|(id, r)| json!({ "id": id, "pid": r.pid, "since": r.since, "active": st.active == Some(r.pid) })).collect())
     }
 
     pub fn get(&self, id: &str) -> Option<Running> {
         self.state.lock().unwrap().running.iter().find(|(i, _)| i == id).map(|(_, r)| *r)
     }
 
-    /// Most recently started running game.
+    pub fn remember_window(&self, app: &AppHandle, hwnd: isize) {
+        let pid = crate::winapi::window_pid(hwnd);
+        if pid == 0 || !crate::winapi::is_visible(hwnd) || crate::winapi::is_iconic(hwnd) { return; }
+        {
+            let mut st = self.state.lock().unwrap();
+            if !st.running.iter().any(|(_, r)| r.pid == pid) { return; }
+            st.windows.insert(pid, hwnd);
+        }
+        self.activate(app, pid);
+    }
+
+    pub fn last_window(&self, pid: u32) -> Option<isize> {
+        let hwnd = *self.state.lock().unwrap().windows.get(&pid)?;
+        (crate::winapi::is_visible(hwnd) && crate::winapi::window_pid(hwnd) == pid).then_some(hwnd)
+    }
+
+    /// Prefer the game actually used, including switching back to an older game.
+    pub fn activate(&self, app: &AppHandle, pid: u32) {
+        {
+            let mut st = self.state.lock().unwrap();
+            if st.active == Some(pid) || !st.running.iter().any(|(_, r)| r.pid == pid) { return; }
+            st.active = Some(pid);
+        }
+        (self.hooks.on_change)(app, self.list());
+    }
+
     pub fn current(&self) -> Option<(String, Running)> {
-        self.state.lock().unwrap().running.iter().max_by_key(|(_, r)| r.since).cloned()
+        let st = self.state.lock().unwrap();
+        st.running.iter().max_by_key(|(_, r)| (st.active == Some(r.pid), r.since)).cloned()
     }
 
     /// The launcher is starting this game: it wins any "which game is it?" question.
@@ -448,6 +488,22 @@ async fn resolve(app: &AppHandle, pid: u32, ids: &[String]) -> Option<String> {
     None
 }
 
+fn is_game(g: &Value) -> bool {
+    // Wallpaper Engine is Steam software. Keep its library entry launchable,
+    // but never pause, close or attach a game session to the wallpaper.
+    g["category"] != "media" && g["id"] != "steam-431960"
+        && ![&g["steamAppId"], &g["launch"]["appid"]].iter()
+            .any(|v| v.as_str() == Some("431960") || v.as_u64() == Some(431960))
+}
+
+#[test]
+fn excludes_steam_wallpaper_utility() {
+    assert!(!is_game(&json!({"id":"steam-431960"})));
+    assert!(!is_game(&json!({"steamAppId":431960})));
+    assert!(!is_game(&json!({"launch":{"appid":"431960"}})));
+    assert!(is_game(&json!({"name":"Wallpaper", "steamAppId":"1234"})));
+}
+
 pub async fn tick(app: &AppHandle) {
     let Ok(_guard) = monitor(app).ticking.try_lock() else { return };
     tick_locked(app).await;
@@ -494,7 +550,7 @@ async fn tick_locked(app: &AppHandle) {
     let lib_ver = library::version(app);
     let need_reindex = m.state.lock().unwrap().index_ver != lib_ver;
     if need_reindex {
-        let to_index: Vec<Value> = library::with_games(app, |list| list.iter().filter(|g| g["category"] != "media").cloned().collect());
+        let to_index: Vec<Value> = library::with_games(app, |list| list.iter().filter(|g| is_game(g)).cloned().collect());
         let cached_index = m.state.lock().unwrap().index.clone();
         let rebuilt = tauri::async_runtime::spawn_blocking(move || {
             to_index
@@ -594,8 +650,18 @@ async fn tick_locked(app: &AppHandle) {
             .map(|(id, r)| (id.clone(), ((now_ms() - r.since) as f64 / 60000.0).round() as i64))
             .collect();
         let added = found.iter().any(|(id, _)| !st.running.iter().any(|(r, _)| r == id));
+        let front = crate::winapi::window_pid(crate::winapi::foreground_hwnd());
+        let next = found.iter().max_by_key(|(_, r)| (r.pid == front, !added && st.active == Some(r.pid), r.since))
+            .map(|(_, r)| r.pid);
+        let switched = st.active != next;
+        st.active = next;
+        st.windows.retain(|pid, _| found.iter().any(|(_, r)| r.pid == *pid));
+        let hwnd = crate::winapi::foreground_hwnd();
+        if next == Some(front) && crate::winapi::window_pid(hwnd) == front && crate::winapi::is_visible(hwnd) && !crate::winapi::is_iconic(hwnd) {
+            st.windows.insert(front, hwnd);
+        }
         st.running = found;
-        (ended.clone(), !ended.is_empty() || added)
+        (ended.clone(), !ended.is_empty() || added || switched)
     };
     for (id, minutes) in ended {
         (m.hooks.on_ended)(app, &id, minutes);
@@ -649,8 +715,7 @@ async fn close_pid(app: &AppHandle, id: &str, pid: u32) {
     if !closed && !gone().await {
         let p = pid.to_string();
         let out = tauri::async_runtime::spawn_blocking(move || {
-            use std::os::windows::process::CommandExt;
-            std::process::Command::new("taskkill").args(["/PID", &p, "/T", "/F"]).creation_flags(0x0800_0000).output()
+            std::process::Command::new("taskkill").args(["/PID", &p, "/T", "/F"]).no_window().output()
         })
         .await;
         killed = match out {

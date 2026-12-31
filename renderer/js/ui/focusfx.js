@@ -430,6 +430,18 @@ function screenBox(el) {
 
 /* ---- The stretch (a ghost of the ring, as it goes) ---------------------- */
 const ghosts = new Set();
+// A minimized WebView can resume in the middle of Play's press effect.
+// The return wave should reveal only the current tile's ring.
+export function clearPressEffects() {
+  for (const g of ghosts) g.div.remove();
+  ghosts.clear();
+  for (const [el, st] of active) {
+    st.press = null;
+    clearTimeout(el._fxPress);
+    el.classList.remove('fx-press');
+  }
+}
+
 function ghost(el, st) {
   if (document.body.classList.contains('reduce-motion')) return;
   const box = st.box && recentPress(st, 1) ? st.box : screenBox(el);

@@ -11,9 +11,15 @@
 .psb-overlay {
   display: grid;
   place-items: center;
-  background: rgba(6, 7, 10, 0.78);
+  background: #06070a;
   opacity: 0;
   transition: opacity 0.22s var(--ease);
+}
+
+.psb-overlay > .set-bg {
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0.42;
 }
 
 .psb-overlay.open {
@@ -21,6 +27,8 @@
 }
 
 .psb-stage {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -190,8 +198,9 @@
 }
 
 .g-slash {
-  margin: 0 0.35rem;
-  opacity: 0.72;
+  margin: 0 0.45rem;
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 1.9rem;
   font-weight: 300;
 }
 
@@ -1026,9 +1035,32 @@ body.reduce-motion .launch-overlay {
   pointer-events: none;
 }
 
+/* A Guide hold returns directly to Home. Its two opacity changes overlap
+   so the game starts fading while Windows restores the launcher. */
+.ov-cover.guide-return {
+  background: #070b18;
+}
+.guide-return > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+body:not(.reduce-motion) .guide-return > img {
+  animation: guideDim calc(0.26s * var(--spd)) ease-out both;
+}
+@keyframes guideDim {
+  from { opacity: 1; }
+  to { opacity: .7; }
+}
+.guide-return.reveal {
+  animation: arriveFade calc(0.24s * var(--spd)) var(--ease) both;
+}
+
 /* Over a game in exclusive fullscreen: its picture as the menu opened, under
    the menu (the game itself is minimized behind this window); black when
    there's none (overlay.js). */
+div.ov-backdrop { background: radial-gradient(ellipse at 75% 15%, #24374a, #080d16 75%); }
 .ov-backdrop {
   position: fixed;
   inset: 0;
@@ -2137,9 +2169,12 @@ html.font-sst .cm-item {
 /* Download a game (launcher's own "where to install", instead of Steam's dialog) */
 .install-dialog {
   width: 92rem;
+  max-height: 88vh;
+  overflow: hidden;
 }
 
 .id-head {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 2.6rem;
@@ -2179,19 +2214,63 @@ html.font-sst .cm-item {
   color: var(--text-2);
 }
 
+.id-calc {
+  opacity: 0.72;
+}
+
 .id-label {
-  margin: 3.4rem 0 1.2rem;
+  flex: none;
+  margin: 2.8rem 0 1.2rem;
   font-size: 2.1rem;
   color: var(--text-3);
 }
 
 .id-libs {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: 44rem;
   display: flex;
   flex-direction: column;
   gap: 0.8rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* Room around the rows so the focus ring overhang is never clipped while scrolling. */
+  padding: 0.8rem 1rem 0.8rem 0.8rem;
+  margin: -0.8rem -1rem -0.8rem -0.8rem;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.28) transparent;
+}
+
+.id-libs.many .id-lib {
+  padding: 1.4rem 2.2rem 2rem;
+}
+
+.id-loading {
+  display: flex;
+  align-items: center;
+  gap: 1.4rem;
+  padding: 2.2rem 2rem;
+  border-radius: 1.2rem;
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 2.1rem;
+  color: var(--text-2);
+}
+
+.id-spin {
+  width: 2.2rem;
+  height: 2.2rem;
+  border-radius: 50%;
+  border: 0.24rem solid rgba(255, 255, 255, 0.2);
+  border-top-color: #fff;
+  animation: idSpin 0.8s linear infinite;
+}
+
+@keyframes idSpin {
+  to { transform: rotate(360deg); }
 }
 
 .id-lib {
+  flex: none;
   position: relative;
   display: grid;
   grid-template-columns: auto auto 1fr auto;
@@ -2284,8 +2363,19 @@ html.font-sst .cm-item {
 }
 
 .id-note {
-  margin-top: 2.4rem;
+  flex: none;
+  margin-top: 2rem;
   font-size: 2rem;
+}
+
+.install-dialog .dlg-btns {
+  flex: none;
+  margin-top: 2.8rem;
+}
+
+.install-dialog .dlg-hints {
+  flex: none;
+  margin-top: 2.2rem;
 }
 
 .install-dialog .dlg-btn.disabled {

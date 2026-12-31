@@ -351,7 +351,7 @@ export class ExploreHub {
 
   openFriends() {
     const st = steam.state;
-    if (!st || !st.configured) this.host.openView('settings', { category: 'users', section: 'Steam Friends' });
+    if (!st || !st.configured) this.host.openView('settings', { category: 'users', section: 'Linked Platforms', platform: 'steam' });
     else this.host.openQuick('party', 'friends');
   }
 

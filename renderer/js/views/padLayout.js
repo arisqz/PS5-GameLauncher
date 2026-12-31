@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Names describe physical positions. Keep the bit values in sync with PadLayout.Frame.
-import { isInstalled, setSetting, state } from '../state.js';
-import { confirmDialog } from '../ui/dialogs.js';
+import { api, isInstalled, setSetting, state } from '../state.js';
+import { confirmDialog, infoDialog } from '../ui/dialogs.js';
 import { mountPadPreview } from './padTest.js';
 import { t } from '../i18n.js';
+import { linuxDefaultModel, linuxPadModels } from '../linuxPads.js';
 
 const buttons = [
   ['a', 'Cross', 'A', 4096], ['b', 'Circle', 'B', 8192], ['x', 'Square', 'X', 16384], ['y', 'Triangle', 'Y', 32768],
@@ -33,7 +34,8 @@ export function layoutSection(passthroughToggle, status) {
     const layout = custom || all[family] || {};
     const config = layout[group] || {};
     const ps = family === 'ps';
-    const names = buttons.filter(b => ps || b[2]).map(b => ({ value: b[0], label: b[ps ? 1 : 2], bit: b[3] }));
+    const linux = state.info.platform === 'linux';
+    const names = buttons.filter(b => (ps && !linux) || b[2]).map(b => ({ value: b[0], label: b[ps ? 1 : 2], bit: b[3] }));
     const triggers = ps ? { lt: 'L2', rt: 'R2' } : { lt: 'LT', rt: 'RT' };
     const targets = [...names, ...options(triggers), ...options({ off: 'Unassigned' })];
     const groups = { buttons: 'Buttons', left: 'Left Stick', right: 'Right Stick', lt: 'Left Trigger', rt: 'Right Trigger' };
@@ -63,11 +65,26 @@ export function layoutSection(passthroughToggle, status) {
     });
     const info = status();
     const rows = [
-      { ...passthroughToggle, label: 'Controller Passthrough', desc: 'Send a virtual controller to games. Requires HidHide and VIIPER. Turning this on reconnects your controller. Launcher and Quick Menu controls stay the same.' },
+      linux ? {
+        type: 'toggle', label: 'Virtual Controller',
+        desc: 'On the next launch, route gamepads through /dev/uinput. Menu input stays out of the virtual gamepad. Choose Real Controller in game options to bypass it.',
+        get: () => !!state.settings.linuxVirtualController,
+        set: async enabled => {
+          if (enabled && !(await api.passthroughStatus())?.available) {
+            return infoDialog({ title: 'Virtual Controller Unavailable', html: 'Your account needs write access to /dev/uinput. Check the Linux testing guide for the temporary permission. You can still edit and test layouts.' });
+          }
+          await setSetting('linuxVirtualController', enabled);
+        },
+      } : { ...passthroughToggle, label: 'Controller Passthrough', desc: 'Send a virtual controller to games. Requires HidHide and VIIPER. Turning this on reconnects your controller. Launcher and Quick Menu controls stay the same.' },
+      linux && choice('Default Output', linuxPadModels, linuxDefaultModel(state.settings).value,
+        v => setSetting('linuxPadEmulation', v),
+        'The controller games see at the next launch. Change it per game in Options → Controller. Button prompts depend on the game.'),
       info && { ...info, label: 'Status' },
-      !state.settings.controllerPassthrough && { type: 'note', label: 'You can edit layouts now. Turn on passthrough to use them in games.' },
+      linux ? { type: 'note', label: 'Game rumble requires a writable controller with force feedback. Motion, touch pad and adaptive triggers require Real Controller.' } :
+        !state.settings.controllerPassthrough && { type: 'note', label: 'You can edit layouts now. Turn on passthrough to use them in games.' },
       choice('Controller', options({ ps: 'DualSense / Edge', xbox: 'Xbox / XInput' }), family, v => { family = v; },
-        ps ? 'Applies to all DualSense and DualSense Edge controllers, including when emulating another controller.' : 'Applies to virtual Xbox controllers. Some GameInput games also read the physical controller.'),
+        linux ? 'Choose the physical controller to edit. Steam Input and games using raw HID may also see this device.' :
+          ps ? 'Applies to all DualSense and DualSense Edge controllers, including when emulating another controller.' : 'Applies to virtual Xbox controllers. Some GameInput games also read the physical controller.'),
       choice('Game', [{ value: '', label: 'All Games' }, ...games.map(g => ({ value: g.id, label: g.name, hint: all.games?.[g.id]?.[family] ? t('Custom') : '' }))],
         game, v => { game = v; }, game ? (custom ? 'This game has its own layout for this controller.' : 'Using All Games. Editing a control creates a separate layout for this game.') : 'Default for games without their own layout.'),
       selected?.controllerMode === 'real' && { type: 'note', label: 'This game uses the real controller. Change Controller in the game’s Options to use this layout.' },

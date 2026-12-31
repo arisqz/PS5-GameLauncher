@@ -15,7 +15,7 @@ Object.defineProperty(navigator, 'hardwareConcurrency', { value: 8 });
 test('a held stick or button does not activate Home when the game loses focus', async () => {
   const frames = [];
   globalThis.requestAnimationFrame = (fn) => frames.push(fn);
-  const pad = (index) => ({ index, connected: true, axes: [0, 0], buttons: [{ pressed: false }] });
+  const pad = (index) => ({ index, connected: true, axes: [0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false })) });
   const pads = [pad(0), pad(1)];
   navigator.getGamepads = () => pads;
   const input = await import('../renderer/js/input.js');
@@ -35,11 +35,13 @@ test('a held stick or button does not activate Home when the game loses focus', 
   // WebView2 can stop animation frames immediately on minimize. No poll
   // observes the intermediate unfocused state in this case.
   window.dispatchEvent(new Event('blur'));
+  pads[0].buttons[16].pressed = true; // Guide is still down after the native hold.
   pads[1].buttons[0].pressed = true;
   window.dispatchEvent(new Event('focus'));
   frame(2000);
   frame(2500);
   assert.equal(actions.length, 2);
+  pads[0].buttons[16].pressed = false;
   pads[0].axes[0] = 0;
   pads[1].buttons[0].pressed = false;
   frame(2600);
@@ -172,6 +174,26 @@ test('a new hero takes priority and an obsolete one is skipped', async () => {
   left.onerror(); // dispose the idle pool
 });
 
+test('only one full background decodes while grid tiles can still progress', async () => {
+  const { preparePicture } = await import('../renderer/js/ui/pictures.js?heroBusy');
+  const start = pool.length;
+  const hero = [3840, 2160, .32, .3];
+  const a = preparePicture('first', { hero });
+  const b = preparePicture('skipped', { hero, wanted: () => false });
+  const c = preparePicture('last', { hero });
+  assert.equal(pool.length, start + 1);
+  const tile = preparePicture('grid', { cover: [120,120], tile: true });
+  const [left, right] = pool.slice(start);
+  assert.ok(right.msg.url.endsWith('/grid'));
+  right.finish();
+  left.finish();
+  assert.ok(left.msg.url.endsWith('/last'));
+  left.finish();
+  assert.equal(await b, 'skipped');
+  await Promise.all([a, c, tile]);
+  left.onerror();
+});
+
 test('resize keeps a cover visible until its new bitmap is ready', async () => {
   const { fillPicture } = await import('../renderer/js/ui/pictures.js?resize');
   let observed;
@@ -281,6 +303,79 @@ function stubViews() {
   globalThis.ResizeObserver = globalThis.IntersectionObserver = class {};
 }
 
+test('returning from Continue settles the tile and title before Home is revealed', async (t) => {
+  stubViews();
+  t.mock.method(document, 'getElementById', () => Object.assign(new Node(), { getContext: () => null, querySelector: () => null }));
+  const { HomeView } = await import('../renderer/js/views/home.js');
+  const layers = new Set(['hub-deep', 'gh-flying', 'scrolled']);
+  const canceled = [];
+  const calls = [];
+  const home = Object.assign(Object.create(HomeView.prototype), {
+    el: { classList: { add: (k) => layers.add(k), remove: (...keys) => keys.forEach(k => layers.delete(k)) } },
+    gameHead: { children: ['tile', 'name'].map(k => ({
+      getAnimations: () => [{ cancel: () => canceled.push(k) }], replaceChildren() {},
+    })) },
+    flyToken: 3, deepFrom: {}, zone: 'actions', sel: 0, tab: 'game', selByTab: {},
+    items: ['one', 'two'].map(id => ({ key: 'g:' + id, game: { id } })),
+    carousel: new Node(), titleEl: new Node(),
+    hub: { main: new Node(), setItem: (it, opt) => calls.push([it.key, opt.animate]) },
+    updateTitle: animate => calls.push(['title', animate]),
+    layout: instant => calls.push(['layout', instant]),
+  });
+  home.returnToGameTile('one');
+  assert.deepEqual([...layers], []);
+  assert.deepEqual(canceled, ['tile', 'name']);
+  assert.equal(home.flyToken, 4);
+  assert.equal(home.deepFrom, null);
+  assert.equal(home.zone, 'carousel');
+  assert.deepEqual(calls, [['title', false], ['layout', true]]);
+  calls.length = 0;
+  home.returnToGameTile('two');
+  assert.equal(home.sel, 1);
+  assert.deepEqual(calls, [['g:two', false], ['title', false], ['layout', true]]);
+});
+
+test('Guide returns show a settled Home under the fade with no second animation', async (t) => {
+  stubViews();
+  const { arriveFromGame } = await import('../renderer/js/ui/gameactions.js');
+  const classes = new Set(['launching', 'arrive-hold', 'arriving']);
+  const app = { classList: { remove: (...keys) => keys.forEach(k => classes.delete(k)) } };
+  const old = [document.querySelectorAll, document.body.classList.contains];
+  t.after(() => { [document.querySelectorAll, document.body.classList.contains] = old; });
+  t.mock.method(document, 'getElementById', () => app);
+  const oldWave = new Node();
+  document.querySelectorAll = () => [oldWave];
+  document.body.classList.contains = () => false;
+  arriveFromGame({}, { under: true, fromGuide: true });
+  assert.equal(classes.size, 0);
+  assert.ok(oldWave.removed);
+});
+
+test('a late reveal cannot release the next Home transition', async (t) => {
+  stubViews();
+  const { arriveFromGame } = await import('../renderer/js/ui/gameactions.js');
+  const classes = new Set(['launching']);
+  const app = { classList: {
+    add: (...keys) => keys.forEach(k => classes.add(k)),
+    remove: (...keys) => keys.forEach(k => classes.delete(k)),
+  } };
+  const previous = [document.querySelectorAll, document.body.classList.contains];
+  t.after(() => { [document.querySelectorAll, document.body.classList.contains] = previous; });
+  t.mock.method(document, 'getElementById', () => app);
+  document.querySelectorAll = () => [];
+  document.body.classList.contains = () => false;
+  let release;
+  const first = new Promise(resolve => { release = resolve; });
+  arriveFromGame({}, { under: true, wait: first });
+  arriveFromGame({}, { under: true, wait: new Promise(() => {}) });
+  release();
+  await first;
+  assert.deepEqual([...classes], ['arriving', 'arrive-hold']);
+  document.body.classList.contains = (key) => key === 'reduce-motion';
+  arriveFromGame({}, { under: true });
+  assert.equal(classes.size, 0);
+});
+
 test('a thousand games only mount nearby buttons and release evicted canvases', async () => {
   stubViews();
   const { LibraryView } = await import('../renderer/js/views/library.js');
@@ -365,6 +460,29 @@ test('library grid adapts columns automatically for ultrawide displays and respe
     state.settings.libraryColumns = prev;
     globalThis.getComputedStyle = origCs;
   }
+});
+
+test('Spotify keeps duplicate track positions and queues liked songs from the selected row', async () => {
+  const { playbackFor } = await import('../renderer/js/spotify.js');
+  const list = [{ uri: 'spotify:track:same', index: 50 }, { uri: 'spotify:track:same', index: 52 }, { uri: 'spotify:track:next', index: 53 }];
+  assert.deepEqual(playbackFor({ uri: 'spotify:playlist:one' }, list, 1), {
+    contextUri: 'spotify:playlist:one', trackUri: list[1].uri, position: 52,
+  });
+  assert.deepEqual(playbackFor({ liked: true }, list, 1), { uris: [list[1].uri, list[2].uri] });
+});
+
+test('the game card follows the active window and falls back after exit', async () => {
+  const { state, currentGame } = await import('../renderer/js/state.js');
+  const { games, running, runningSince, activeGame } = state;
+  try {
+    state.games = [{ id: 'a' }, { id: 'b' }];
+    state.running = new Set(['a','b']);
+    state.runningSince = { a: 10, b: 20 };
+    state.activeGame = 'a';
+    assert.equal(currentGame().id, 'a');
+    state.running.delete('a');
+    assert.equal(currentGame().id, 'b');
+  } finally { Object.assign(state, { games, running, runningSince, activeGame }); }
 });
 
 test('an early exit dismisses Starting and allows a retry that resumes an existing game', async (t) => {

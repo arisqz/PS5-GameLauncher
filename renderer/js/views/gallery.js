@@ -675,7 +675,7 @@ export class GalleryView {
 async function removeCapture(c) {
   const ok = await confirmDialog({
     title: t(c.kind === 'image' ? 'Delete this screenshot?' : 'Delete this video?'),
-    message: 'It goes to the Recycle Bin.',
+    message: state.info.platform === 'linux' ? 'It goes to the Trash.' : 'It goes to the Recycle Bin.',
     confirmLabel: 'Delete',
     danger: true,
   });

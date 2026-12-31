@@ -33,6 +33,7 @@ const r2 = (x) => Math.round(x * 100) / 100;
 let page = 'main';
 let router = null;
 let active = false;
+let linux = false;
 let since = 0;
 
 /* ---------------- Frames ---------------- */
@@ -130,6 +131,7 @@ let hitchTimer = 0;
 
 function hitch(start, len) {
   hitches++;
+  if (linux) return; // Linux exports the frame ring on demand, with no background log.
   hitchQueue.push({ start, len });
   // Chromium reports the long animation frame a moment after it ends.
   if (!hitchTimer) hitchTimer = setTimeout(sendHitches, 150);
@@ -196,9 +198,14 @@ function tick() {
       focused: document.hasFocus(),
     };
     ticks.push(t);
-    outbox.push(t);
+    if (!linux) outbox.push(t);
   }
   sec = { from: now, lens: [], worst: 0 };
+  if (linux) {
+    trim(events, wall(now) - KEEP_MS);
+    trim(ticks, wall(now) - KEEP_MS);
+    return;
+  }
   // What happened since the last tick (small, frequent requests left out).
   for (const e of events) {
     if (e.t <= sentUpTo || e.k === 'error') continue;
@@ -270,6 +277,7 @@ export function describeError(error) {
 let errorCount = 0;
 function recordError(operation, data = {}) {
   if (!active || ++errorCount > 32) return;
+  if (linux) return ev('error', { operation });
   const entry = ev('error', { operation, ...data });
   // Persist promptly in case the webview is about to disappear.
   api.debugRecord?.([{ ...entry, type: 'error', page }]).catch(() => {});
@@ -357,8 +365,25 @@ const onVis = () => {
 };
 const onFocus = () => ev('focus', { focused: true });
 const onBlur = () => ev('focus', { focused: false });
+// WebKit can pause requestAnimationFrame for the entire minimized interval,
+// so the frame loop may never see a hidden document. Start a new interval
+// at the boundary instead of counting time in the game as a launcher hitch.
+const breakFrameInterval = () => { lastTs = 0; };
 
 function taps(on) {
+  setMarkTap(on ? (src) => report(src) : null);
+  if (linux) {
+    // Keep only failure categories. No button presses, filenames, URLs or stacks.
+    setProbe(on ? kind => { if (kind.endsWith('Failure')) recordError(kind); } : null);
+    const fn = on ? 'addEventListener' : 'removeEventListener';
+    document[fn]('visibilitychange', breakFrameInterval);
+    window[fn]('blur', breakFrameInterval);
+    window[fn]('focus', breakFrameInterval);
+    window[fn]('error', onError, true);
+    window[fn]('unhandledrejection', onRejection);
+    window[fn]('webglcontextlost', onContextLost, true);
+    return;
+  }
   setInputTap(
     on
       ? (action, source, t0, t1) => {
@@ -367,7 +392,6 @@ function taps(on) {
         }
       : null
   );
-  setMarkTap(on ? (src) => report(src) : null);
   setProbe(on ? (kind, data) => {
     if (kind.endsWith('Failure')) recordError(kind, data);
     else ev('probe', { p: kind, ...data });
@@ -407,7 +431,17 @@ async function report(src, recover = false) {
       const t = wall(fAt[j]);
       if (t >= from) frames.push([t, r2(fLen[j])]);
     }
-    const dump = {
+    const dump = linux ? {
+      frames,
+      ticks: ticks.filter(t => t.t >= from).map(({ t, fps, worst, p99, late, anims, focused, screen }) => {
+        const view = screen.includes('quick menu') ? 'quickMenu' : screen.includes('setup') ? 'setup'
+          : screen.includes('dialog') ? 'dialog' : screen.split(' · ')[0];
+        return { t, fps, worst, p99, late, anims, focused, view };
+      }),
+      errors: events.filter(e => e.t >= from && e.k === 'error').map(e => e.operation),
+      gamepads: connectedPads().length,
+      width: innerWidth, height: innerHeight, dpr: devicePixelRatio,
+    } : {
       reason: src,
       page,
       t: wall(now),
@@ -428,7 +462,8 @@ async function report(src, recover = false) {
     const trace = r?.traceStatus && r.traceStatus !== 'off' ? ' · Trace ' + r.traceStatus : '';
     const name = r.file.split(/[\\/]/).pop();
     pushNotification({ title: name.endsWith('.zip') ? 'Diagnostic ZIP saved' : 'Debug report saved', body: name + trace, icon: 'info', kind: 'system', template: 'A' });
-    if (src === 'settings') await api.debugOpenFolder();
+    if (src === 'settings' && !linux) await api.debugOpenFolder();
+    return r;
   } catch (e) {
     pushNotification({ title: 'Debug report not saved', body: String((e && e.message) || e), icon: 'info', kind: 'system', template: 'A' });
   } finally { saving = false; }
@@ -462,7 +497,7 @@ function showHud(on) {
   cv.style.cssText = 'display:block;width:360px;height:64px;margin-top:6px';
   hud.append(text, cv);
   document.body.append(hud);
-  offSample = api.on ? api.on('debug:sample', (s) => (nativeSample = s)) : null;
+  offSample = !linux && api.on ? api.on('debug:sample', (s) => (nativeSample = s)) : null;
   const ctx = cv.getContext('2d');
   hudTimer = setInterval(() => {
     const last = ticks[ticks.length - 1];
@@ -471,7 +506,7 @@ function showHud(on) {
     // draw; its compositor animations still run at the screen's rate.)
     const lines = [
       `page ${last ? last.fps : '-'} frames/s  slowest ${last ? last.worst.toFixed(1) : '-'} ms  hitches ${hitches}`,
-      `heap ${heapMB() ?? '-'} MB  anims ${runningAnims()}`,
+      linux ? `p99 ${last?.p99 ?? '-'} ms  anims ${runningAnims()}` : `heap ${heapMB() ?? '-'} MB  anims ${runningAnims()}`,
     ];
     if (s) lines.push(`cpu ${s.cpu.launcher.toFixed(1)}% (pc ${s.cpu.system.toFixed(0)}%)  gpu ${s.gpu ? s.gpu.launcher.toFixed(1) : '-'}% (all ${s.gpu ? s.gpu.total3d.toFixed(0) : '-'}%)  host lag ${s.mainLagMax.toFixed(1)} ms`);
     text.textContent = lines.join('\n');
@@ -496,12 +531,13 @@ function showHud(on) {
 
 function start() {
   active = true;
+  linux = state.info.platform === 'linux';
   fAt = new Float64Array(FN);
   fLen = new Float32Array(FN);
   sec = { from: performance.now(), lens: [], worst: 0 };
   errorCount = recentN = fHead = sentUpTo = 0;
   lastReport = -Infinity;
-  if (page === 'main') {
+  if (!linux && page === 'main') {
     api.debugState?.().then(s => {
       if (active && s.recovery) pushNotification({ title: 'Previous debug session ended unexpectedly',
         body: 'Open Settings → System → Debug → Recover Interrupted Session to save its last records.',
@@ -513,13 +549,15 @@ function start() {
   fCount = 0;
   hitches = 0;
   heapLast = 0;
-  startObservers();
-  wrapRouter();
-  watchDialogs();
+  if (!linux) {
+    startObservers();
+    wrapRouter();
+    watchDialogs();
+  }
   taps(true);
   raf = requestAnimationFrame(frame);
   tickTimer = setInterval(tick, 1000);
-  heapTimer = setInterval(watchHeap, 250);
+  if (!linux) heapTimer = setInterval(watchHeap, 250);
   ev('start', { screen: screen(), w: innerWidth, h: innerHeight, dpr: devicePixelRatio });
 }
 
@@ -528,6 +566,7 @@ function stop() {
   cancelAnimationFrame(raf);
   clearInterval(tickTimer);
   clearInterval(heapTimer);
+  tickTimer = heapTimer = 0;
   clearTimeout(hitchTimer);
   hitchTimer = 0;
   observers.forEach((o) => o.disconnect());

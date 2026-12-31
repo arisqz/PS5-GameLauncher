@@ -521,7 +521,7 @@ async function update(id, conf) {
 
 /** Pick the emulator's program; its games are scanned in right after. */
 async function chooseProgram(e, start = null, exe = null) {
-  exe = exe || (await browseFiles({ title: t('Choose {name}’s Program', { name: e.yuzu ? e.console : e.name }), mode: 'file', exts: ['exe'], key: 'emulator', start }));
+  exe = exe || (await browseFiles({ title: t('Choose {name}’s Program', { name: e.yuzu ? e.console : e.name }), mode: 'file', exts: state.info.platform === 'linux' ? null : ['exe'], key: 'emulator', start }));
   if (!exe) return;
   const r = await busy(() => api.emulatorsSet(e.id, { exe })).catch((err) => ({ [e.id]: { error: errText(err) }, rejected: true }));
   const info = r[e.id];
@@ -618,7 +618,7 @@ function cardRow(e) {
 
 export function emulatorItems() {
   const finding = !!state.emulatorsFinding;
-  const ps = EMULATORS.filter((e) => e.family === 'PlayStation');
+  const ps = EMULATORS.filter((e) => e.family === 'PlayStation' && (state.info.platform !== 'linux' || e.id !== 'kyty'));
   const nin = EMULATORS.filter((e) => e.family === 'Nintendo');
   return [
     {
@@ -744,7 +744,7 @@ export function openEmulatorPage(id, { from = null } = {}) {
         { type: 'action', icon: 'search', label: 'Find Emulators on This PC', value: state.emulatorsFinding ? 'Looking…' : '', disabled: !!state.emulatorsFinding, run: () => findEmulators() },
         ...builtRows(info),
         e.url ? { type: 'action', icon: 'external', label: t('{name} Website', { name: e.name }), value: e.url.replace(/^https:\/\/|\/$/g, ''), run: () => openBrowser(e.url, { title: e.name }) } : null,
-        { type: 'note', label: e.note || t('Choose {name}’s program ({exe}) or let the launcher find it. Its games join the library, and its settings can be changed here.', { name: e.name, exe: EXE_HINT[id] || 'exe' }) },
+        { type: 'note', label: state.info.platform === 'linux' ? 'Choose an executable or AppImage, or search for installed emulators.' : e.note || t('Choose {name}’s program ({exe}) or let the launcher find it. Its games join the library, and its settings can be changed here.', { name: e.name, exe: EXE_HINT[id] || 'exe' }) },
       ];
     }
     const sys = info.system && SYSTEM[info.system];
@@ -900,6 +900,7 @@ export function openEmulatorPage(id, { from = null } = {}) {
   }
 
   function controlsRows() {
+    if (state.info.platform === 'linux') return [{ type: 'note', label: 'Set up controllers in the emulator’s own input settings.' }];
     const info = infoOf(id);
     if (!info) return [{ type: 'note', label: t('Set up {name} first (Overview).', { name: e.yuzu ? e.console : e.name }) }];
     if (!e.players) {

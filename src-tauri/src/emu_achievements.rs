@@ -218,7 +218,7 @@ pub fn ra_set(app: &AppHandle, data: &Value) -> Result<Value, String> {
     }
     let from_clipboard = truthy(&data["fromClipboard"]);
     let raw_key = if from_clipboard {
-        Some(crate::winapi::clipboard_text())
+        Some(crate::clipboard_text())
     } else {
         data.get("key").and_then(|v| v.as_str()).map(String::from)
     };
@@ -232,7 +232,12 @@ pub fn ra_set(app: &AppHandle, data: &Value) -> Result<Value, String> {
                     "A RetroAchievements Web API key is letters and numbers (from retroachievements.org/settings).".into()
                 });
             }
-            c["key"] = secure::seal(cleaned);
+            let sealed = secure::seal(cleaned);
+            #[cfg(target_os = "linux")]
+            let sealed = sealed?;
+            #[cfg(target_os = "linux")]
+            secure::clear(&c["key"]);
+            c["key"] = sealed;
         }
     }
     drop(c);
@@ -242,6 +247,8 @@ pub fn ra_set(app: &AppHandle, data: &Value) -> Result<Value, String> {
 }
 
 pub fn ra_forget(app: &AppHandle) -> Value {
+    #[cfg(target_os = "linux")]
+    secure::clear(&st(app).creds.lock().unwrap()["key"]);
     *st(app).creds.lock().unwrap() = json!({});
     save_creds(app);
     st(app).cache.lock().unwrap().clear();
@@ -485,7 +492,10 @@ fn find_rpcs3_trophy_dir(rpcs3_dir: &str, game: &Value) -> (Option<PathBuf>, Opt
     let npcommid = from_game.as_ref().map(|(id, _)| id.clone());
     let trp_file = from_game.and_then(|(_, t)| t);
 
+    #[cfg(windows)]
     let home_root = PathBuf::from(join(&[rpcs3_dir, "dev_hdd0", "home"]));
+    #[cfg(target_os = "linux")]
+    let home_root = PathBuf::from(emus::rpcs3_hdd0(rpcs3_dir)).join("home");
     let mut user_dirs: Vec<PathBuf> = fs::read_dir(&home_root)
         .ok()
         .into_iter()
@@ -532,7 +542,10 @@ fn read_rpcs3(app: &AppHandle, game: &Value, lang: &str) -> Option<(Value, Optio
     if exe.is_empty() {
         return None;
     }
+    #[cfg(windows)]
     let rpcs3_dir = dirname(exe);
+    #[cfg(target_os = "linux")]
+    let rpcs3_dir = emus::user_dir("rpcs3",exe)?.0;
     let (trophy_dir, trp_file) = find_rpcs3_trophy_dir(&rpcs3_dir, game);
 
     if let Some(dir) = trophy_dir {

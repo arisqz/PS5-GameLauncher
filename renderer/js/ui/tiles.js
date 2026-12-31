@@ -125,8 +125,10 @@ export function tileArt(game, style = state.settings.tileStyle || 'auto', lazy =
   const capsule = artUrl(game, 'capsule');
   const banner = artUrl(game, 'banner');
 
+  // The Linux tile's 15% crop is already included in its measured width.
+  const margin = state.info.platform === 'linux' ? 1.1 : 1.27;
   const composite = () =>
-    hero && logo ? h('div', { class: 'tile-art composite' }, art(hero, 'ta-bg', { margin: 1.27, lazy }), h('div', { class: 'ta-shade' }), art(logo, 'ta-logo', { fit: 'contain', lazy })) : null;
+    hero && logo ? h('div', { class: 'tile-art composite' }, art(hero, 'ta-bg', { margin, lazy }), h('div', { class: 'ta-shade' }), art(logo, 'ta-logo', { fit: 'contain', lazy })) : null;
   const cover = (src, pos = 'center') => (src ? h('div', { class: `tile-art cover pos-${pos}` }, art(src, 'ta-img', { lazy })) : null);
 
   const orders = {

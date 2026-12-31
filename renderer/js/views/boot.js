@@ -166,6 +166,9 @@ class ColdBoot {
 
   /** The PS5's button animation, ready to play (null without it). */
   async loadMovie() {
+    // WebKitGTK can block the UI thread when this transparent WebM starts
+    // playing. Use the pulsing icon without even priming a video decoder.
+    if (state.info.platform === 'linux') return null;
     try {
       const m = await fetch('media/ps5boot/manifest.json').then((r) => (r.ok ? r.json() : null));
       if (!m || !m.psButton) return null;
