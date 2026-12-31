@@ -19,6 +19,7 @@ import { renderHints } from '../ui/glyphs.js';
 import { t } from '../i18n.js';
 import { showFolder } from '../ui/filebrowser.js';
 import { fillPicture } from '../ui/pictures.js';
+import { tabHtml, markTabs } from '../ui/tabs.js';
 
 const COLS = 3;
 const TABS = [
@@ -125,7 +126,7 @@ export class GalleryView {
       h('button', {
         class: 'lib-tab fx',
         'aria-label': t(tab.label),
-        html: `<span class="lib-tab-name">${escapeHtml(t(tab.label))}</span><span class="lib-tab-name sel" aria-hidden="true">${escapeHtml(t(tab.label))}</span>`,
+        html: tabHtml(t(tab.label)),
         onclick: () => {
           this.setZone('tabs', i, true, 'mouse');
           this.setTab(tab.key);
@@ -230,7 +231,7 @@ export class GalleryView {
   render(keep = false) {
     const prev = keep && this.items[this.gridIndex] ? this.keyOf(this.items[this.gridIndex]) : null;
     this.items = this.list();
-    this.tabEls.forEach((el, i) => el.classList.toggle('active', TABS[i].key === this.tab));
+    markTabs(this.tabEls, (i) => TABS[i].key === this.tab);
     this.sideEls[0].classList.toggle('filtered', this.kinds.size > 0);
     this.sortLabel.textContent = `${t('Sort by:')} ${t(SORTS.find((s) => s.value === this.sort).label)}`;
     const inAlbum = this.tab === 'albums' && this.album !== null;

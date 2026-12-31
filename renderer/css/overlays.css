@@ -3046,17 +3046,22 @@ html.font-sst .pom-head {
   font-size: var(--ps-small);
 }
 
+.pom-profile .pom-item {
+  transition: color 0.15s linear, --row-line var(--row-line-t);
+}
+
 html.font-sst .pom-profile .pom-item {
   font-size: 3rem;
 }
 
 .pom-profile .pom-item + .pom-item {
-  background: linear-gradient(rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.06)) no-repeat 9.7rem 0 / calc(100% - 12.3rem) 0.1rem;
+  background: linear-gradient(rgba(255, 255, 255, calc(0.06 * var(--row-line))) 0 100%) no-repeat 9.7rem 0 / calc(100% - 12.3rem) 0.1rem;
 }
 
 .pom-profile .pom-item.focused,
 .pom-profile .pom-item.focused + .pom-item {
-  background-size: 0 0;
+  --row-line: 0;
+  --row-line-t: var(--row-line-off);
 }
 
 .pom-box.open-sub .pom-item:not(.active) {
