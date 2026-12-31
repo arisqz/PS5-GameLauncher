@@ -264,7 +264,6 @@
   transition: transform calc(0.4s * var(--spd)) var(--ease-out), height 0.3s;
 }
 
-/* Category page --------------------------------------------------------- */
 .set-page {
   position: absolute;
   inset: 0;
@@ -522,7 +521,6 @@ body.reduce-motion .si-desc {
   display: block;
 }
 
-/* A radio row's tick (the chosen one of a few rows). */
 .si-radio {
   display: flex;
   width: 3rem;
@@ -556,7 +554,6 @@ body.reduce-motion .si-desc {
   text-align: right;
 }
 
-/* ---- Focus ring integration ----------------------------------------- */
 /* Row separators are painted as a 1px background line so ::before/::after
    stay free for the focus ring and its area light. */
 .set-root-item {
@@ -983,9 +980,7 @@ body:has(.design-overlay.open) .settings-view .set-page { visibility: hidden; }
 }
 .design-panel .dlg-btn { min-width: 0; flex: 1; }
 
-/* ------------------------------------------------------------------ */
 /* Linked Platforms (PS5 Linked Services layout & Link-with-QR screen) */
-/* ------------------------------------------------------------------ */
 .set-item.t-service {
   min-height: 9.6rem;
 }

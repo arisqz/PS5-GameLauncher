@@ -1,9 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 /* Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher */
 
-/* ------------------------------------------------------------------ */
-/* Top bar                                                             */
-/* ------------------------------------------------------------------ */
 .topbar {
   position: absolute;
   top: 0;
@@ -114,7 +111,6 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   transition: background 0.25s, box-shadow 0.25s, transform 0.25s var(--ease);
 }
 
-/* Selected icon inverts (light disc, dark glyph), like the quick menu. */
 .tb-icon.focused {
   background: radial-gradient(circle at 50% 30%, #ffffff 0%, #e6e7ea 55%, #c9cbd0 100%);
   color: #16181d;
@@ -152,11 +148,9 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   top: -0.15rem;
 }
 
-/* ------------------------------------------------------------------ */
 /* A 30th Anniversary design's band across the top (System › Appearance, */
 /* js/views/home.js updateBanner), placed as the PS5's HomeBanner: from  */
 /* the top left, its 1080p screen's width, behind the bar and the tiles. */
-/* ------------------------------------------------------------------ */
 .home-banner {
   position: absolute;
   top: 0;
@@ -181,7 +175,6 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   translate: 0 calc(16.6rem - 100%);
 }
 
-/* At start-up it comes in with the top bar. */
 .home-view.boot-in .home-banner,
 .home-view.boot-ring:not(.boot-top) .home-banner {
   opacity: 0;
@@ -191,9 +184,6 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   animation: fadeIn var(--boot-slow-dur, 0.75s) var(--boot-slow, var(--ease)) both;
 }
 
-/* ------------------------------------------------------------------ */
-/* Scroller (moves up when the cards are focused)                       */
-/* ------------------------------------------------------------------ */
 .home-scroller {
   position: absolute;
   inset: 0;
@@ -219,9 +209,6 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   transform: translateY(-4rem);
 }
 
-/* ------------------------------------------------------------------ */
-/* Carousel                                                            */
-/* ------------------------------------------------------------------ */
 .carousel {
   position: absolute;
   top: 12.6rem;
@@ -355,7 +342,6 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   box-shadow: 0 0 0 0.3rem rgba(0, 0, 0, 0.5), 0 0 1.2rem var(--green);
 }
 
-/* Tile art --------------------------------------------------------- */
 .tile-art {
   position: absolute;
   inset: 0;
@@ -480,7 +466,6 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   stroke-width: 1.4;
 }
 
-/* Title beside the selected tile ------------------------------------ */
 .tile-title {
   position: absolute;
   left: 36.6rem;
@@ -514,9 +499,6 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   to { opacity: 1; transform: none; }
 }
 
-/* ------------------------------------------------------------------ */
-/* Hub (hero content + cards)                                          */
-/* ------------------------------------------------------------------ */
 .hub {
   position: absolute;
   inset: 0;
@@ -670,7 +652,6 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   box-shadow: 0 0 1rem var(--green);
 }
 
-/* Cards row ---------------------------------------------------------- */
 .hub-cards {
   position: absolute;
   left: 0;
@@ -848,7 +829,6 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   font-size: 1.2rem;
 }
 
-/* Now playing (Media tab) ------------------------------------------- */
 .np-head {
   width: 120rem;
   align-items: center;
@@ -928,8 +908,6 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   cursor: pointer;
 }
 
-/* ---- Focus ring integration ---------------------------------- */
-/* (The tabs' ring: measured on the PS5, see .tb-tab above.) */
 .tb-tab {
   position: relative;
   --fx-r: 0.4rem;
@@ -949,10 +927,6 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   box-shadow: none;
 }
 
-/* Let the ring follow the button's hover scale. Its shared 1.05 -> 1
-   animation otherwise shrinks against the growing button, with different
-   durations, and changes the masked edge's rasterization as it settles.
-   (No fade of its own: ui/focusfx.js times it, and it goes at once.) */
 .topbar .fx::before {
   transform: none;
 }
@@ -1035,11 +1009,9 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   height: 54.5%;
 }
 
-/* ------------------------------------------------------------------ */
 /* PS5 game screen on Home: just the logo with Play and … under it.     */
 /* The activity cards only appear once you move down past Play, and a   */
 /* newly selected game's logo and buttons rise into place.              */
-/* ------------------------------------------------------------------ */
 .home-view .hub-desc {
   display: none;
 }
@@ -1100,8 +1072,6 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   background: rgb(var(--accent) / 0.12);
 }
 
-/* Steam updates ----------------------------------------------------- */
-/* Under the hub buttons: what the update is doing and how far it is. */
 .hub-dl {
   position: absolute;
   left: 0;
@@ -1153,7 +1123,6 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   transition: width 0.9s linear;
 }
 
-/* On game tiles: a progress bar while it downloads, a badge when one is waiting. */
 .tile-dl {
   position: absolute;
   left: 1.2rem;
@@ -1201,11 +1170,9 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   color: #fff;
 }
 
-/* ------------------------------------------------------------------ */
 /* Explore (ui/explore.js): the first tile, and its widgets under the   */
 /* tile row, laid out as on the PS5 (measured from a 2560 × 1440 shot:  */
 /* "Welcome back" at 48.5rem, widgets 50.4 × 15.2rem, 2.4rem apart).    */
-/* ------------------------------------------------------------------ */
 .hub .explore {
   display: none;
 }
@@ -1372,7 +1339,6 @@ html.font-sst .gh-name {
   translate: 0 calc(16.6rem - 100%);
 }
 
-/* Explore scrolled in: the tile row goes, its name stays top left. */
 .explore-head {
   position: absolute;
   left: 5rem;
@@ -2144,10 +2110,6 @@ html.font-sst .gh-name {
   text-overflow: ellipsis;
 }
 
-/* These buttons grow when focused, and the ring grows with them (it is drawn
-   by the button), so it doesn't also shrink into place on its own, which
-   would go on after the button has settled. It still goes at once when focus
-   moves on (base.css). */
 .tb-icon::before,
 .hub-btn::before {
   transform: none;
@@ -2316,7 +2278,6 @@ html.font-sst .hub-title.big {
   align-items: flex-end;
 }
 
-/* A compact version of the game's trophy page, under Play. */
 .hub-card.card-trophies { gap: 1.8rem; }
 .card-trophies .tr-summary { gap: 2rem; }
 .card-trophies .tr-stat { height: 7.2rem; min-width: 7.2rem; gap: .3rem; }
@@ -2581,7 +2542,6 @@ html.font-sst .hub-title.big {
   width: 44rem;
 }
 
-/* 4 horizontal underline slots with PS5 asterisk & active glossy highlight */
 .pc-slots {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -2642,7 +2602,6 @@ html.font-sst .hub-title.big {
   color: #ff8080;
 }
 
-/* Dark translucent 3x4 keypad panel exactly like PS5 */
 .pc-keypad {
   width: 100%;
   padding: 3.2rem 3.4rem 3rem;

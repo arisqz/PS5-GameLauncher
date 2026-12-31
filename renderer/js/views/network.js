@@ -28,7 +28,7 @@ function statusRows() {
   ];
 }
 
-// No background monitoring. Display the cached Windows list first, then scan on entry.
+// No background monitoring. Display the cached list first, then scan on entry.
 async function update(request) {
   // Ignore a pending scan if a connection command supersedes it.
   if (busy && (busy !== 'Searching for networks' || request.op === 'scan')) return;

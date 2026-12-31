@@ -117,8 +117,6 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
 
     if (mode === 'file' && exts && exts.length) filter.textContent = t('Shows: {types}', { types: exts.map((e) => `.${e}`).join('  ') });
 
-    /* ---- Loading ------------------------------------------------- */
-
     async function loadPlaces() {
       try {
         placesList = await api.fsPlaces();
@@ -289,7 +287,6 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
       placeEls.forEach((el, i) => el.classList.toggle('active', i === best));
     }
 
-    // The programs' own icons, for the rows on screen.
     let iconTimer = null;
     function loadIcons() {
       clearTimeout(iconTimer);
@@ -308,8 +305,6 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
         }
       }, 60);
     }
-
-    /* ---- Focus ---------------------------------------------------- */
 
     function paint() {
       rowEls.forEach((el) => el.classList.toggle('on', marked.has(el._path)));
@@ -378,8 +373,6 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
       updateHints();
       loadIcons();
     }
-
-    /* ---- Actions -------------------------------------------------- */
 
     function finish(value) {
       if (done) return;
@@ -533,8 +526,6 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
       });
     }
 
-    /* ---- Input ---------------------------------------------------- */
-
     const ctl = mountOverlay(
       root,
       (action) => {
@@ -652,10 +643,6 @@ export function browseFiles({ title, mode = 'file', exts = null, multi = false, 
     })();
   });
 }
-
-/* ------------------------------------------------------------------ */
-/* What the launcher picks with it                                      */
-/* ------------------------------------------------------------------ */
 
 const IMAGES = ['png', 'jpg', 'jpeg', 'webp', 'gif'];
 

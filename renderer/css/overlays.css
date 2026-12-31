@@ -7,7 +7,6 @@
   z-index: 400;
 }
 
-/* Dialogs ---------------------------------------------------------------- */
 .psb-overlay {
   display: grid;
   place-items: center;
@@ -428,7 +427,6 @@
   color: var(--text-3);
 }
 
-/* Info */
 .info-dialog {
   width: 110rem;
 }
@@ -519,7 +517,6 @@ body.home-top #toasts {
   transition: opacity 0.3s var(--ps5-breeze);
 }
 
-/* The picture: 6.4rem, on top. */
 .toast-icon {
   position: relative;
   flex: none;
@@ -545,8 +542,6 @@ body.home-top #toasts {
   font-size: 4.92rem;
 }
 
-/* A picture (Url): on a faint base; a person's round; a capture's wide
-   (11.4rem) and whole. */
 .toast-icon.ti-url {
   background: rgba(255, 255, 255, 0.05);
   overflow: hidden;
@@ -829,7 +824,6 @@ html.font-sst .info-body {
   to { transform: translateX(285.714%); }
 }
 
-/* Screenshot viewer ------------------------------------------------------ */
 .viewer-overlay {
   background: rgba(0, 0, 0, 0.92);
   display: grid;
@@ -893,7 +887,6 @@ html.font-sst .info-body {
   right: 3rem;
 }
 
-/* Launch ----------------------------------------------------------------- */
 /* It comes in as on the PS5 (measured frame by frame from a recording): the
    game's art spreads out from what was pressed (--lx/--ly: its cover, the Play
    Game button…) in a wide, soft-edged circle, across the screen in about half
@@ -1204,7 +1197,6 @@ body.ov-reveal {
   animation: fadeIn 0.6s var(--ease) 1s both;
 }
 
-/* Search ----------------------------------------------------------------- */
 .search-overlay {
   background: rgba(4, 6, 12, 0.6);
   opacity: 0;
@@ -1330,7 +1322,6 @@ body.ov-reveal {
   bottom: 3.6rem;
 }
 
-/* ---- Focus ring integration ---------------------------------- */
 .dlg-btn {
   position: relative;
   --fx-r: 3.2rem;
@@ -1362,9 +1353,6 @@ body.ov-reveal {
   padding-bottom: 2.4rem;
 }
 
-/* ------------------------------------------------------------------ */
-/* Sound theme store                                                    */
-/* ------------------------------------------------------------------ */
 .sound-store {
   position: fixed;
   inset: 0;
@@ -1570,9 +1558,6 @@ body.ov-reveal {
   color: var(--text-3);
 }
 
-/* ------------------------------------------------------------------ */
-/* Discord conversation                                                 */
-/* ------------------------------------------------------------------ */
 .chat-dialog {
   width: 92rem;
   max-width: 92vw;
@@ -1704,7 +1689,6 @@ body.ov-reveal {
   height: 2.4rem;
 }
 
-/* Capture menu (Create button) -------------------------------------------- */
 .capture-bar {
   position: fixed;
   inset: 0;
@@ -1759,7 +1743,7 @@ body.ov-reveal {
 }
 
 .cb-btn {
-  --fx-r: 4.2rem; /* round focus ring */
+  --fx-r: 4.2rem;
   width: 8.4rem;
   height: 8.4rem;
   border-radius: 50%;
@@ -1859,7 +1843,7 @@ body.ov-reveal {
   transition: opacity var(--fade-in);
 }
 
-/* Media Gallery viewer (the gallery itself is in library.css) -------------- */
+/* Media Gallery viewer (the gallery itself is in library.css) */
 .gallery-viewer {
   /* Same layer as other overlays: menus opened from it stack above it. */
   position: fixed;
@@ -1901,7 +1885,6 @@ body.ov-reveal {
   height: 100%;
 }
 
-/* Full screen: the picture takes the whole screen, the bar floats over it and fades when idle. */
 .gallery-viewer.full .gv-bar {
   position: absolute;
   left: 0;
@@ -2706,10 +2689,6 @@ body[data-input="mouse"] .fb-crumb:hover {
 .sgdb-store .ss-img img { object-fit: contain; }
 .sgdb-store .ss-foot { flex-wrap: wrap; gap: 1.4rem; }
 
-/* These buttons grow when focused, and the ring grows with them (it is drawn
-   by the button), so it doesn't also shrink into place on its own, which
-   would go on after the button has settled. It still goes at once when focus
-   moves on (base.css). */
 .dlg-btn::before {
   transform: none;
 }
@@ -2985,7 +2964,6 @@ html.font-sst .psel-item {
   transition: none !important;
 }
 
-/* The ring comes on from a touch larger. */
 /* (As in the PS5's videos: from 1.04x, 0.18 s, on its c10 curve.) */
 .pom-overlay.ring-in .pom-item.focused::before {
   animation: pomRingIn 0.18s var(--ps5-c10) both;
@@ -3039,8 +3017,7 @@ html.font-sst .psel-item {
 /* The profile menu, as the PS5's Home builds it (NPXS40002, its "my mini
    profile" function control): a 65.2rem x 21.6-81rem frame at 118.8rem across
    and 12.6rem down, corners 1.6rem, on the light mat. Its name sits in an 8rem
-   header, Small at 70%, 3.2rem in (the header's 2.4rem inside the list's
-   0.8rem). Rows from a video at 1440p: 9.8rem apart,
+   header, Small at 70%, 3.2rem in. Rows from a video at 1440p: 9.8rem apart,
    a solid icon (3.6rem) 3.4rem in, the name 10rem in, faint lines between them
    (not round the focused one). Opening, the frame fades in over 0.25 s (Blast)
    after 0.05 s and its contents over 0.15 s (linear); closing, the contents go

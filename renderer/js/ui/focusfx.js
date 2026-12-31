@@ -51,7 +51,6 @@ import { recentMove } from '../input.js';
 
 const ACTIVE = '.fx.focused, .focused > .fx, .fx.sel:not(.tile), .qm.customizing .qm-btn.fx.press';
 
-/* ---- The PS5's numbers ------------------------------------------------ */
 const TABLE = [
   [204, 255, 255],
   [199, 227, 255],
@@ -91,7 +90,6 @@ const lineAfterMove = (t) => clamp01(1 - 4 * (1 - C5(t / DUR)));
 const RING_FPS = 20; // the light drifts slowly
 const LIVE_FPS = 60; // the flash, the shimmer, the press and the stretch
 
-/* ---- The arrival flash (from the PS5's videos) ------------------------- */
 // The distance its head has left to the far edge (a fraction of the element
 // along the move) is a quick jump plus a long glide, each shrinking by e every
 // tau seconds; it adds light (the PS5's adds ~50 of 255, whatever it's on),
@@ -112,7 +110,6 @@ const comet = (vertical, reverse) => {
 const COMETS = { right: comet(false, false), left: comet(false, true), down: comet(true, false), up: comet(true, true) };
 const FLASH_PROPS = ['background-image', 'background-size', 'background-position', 'opacity', 'mix-blend-mode'];
 
-/* ---- The noise -------------------------------------------------------- */
 const N = 64;
 let noise = makeNoise();
 fetch('media/ps5focus/noise.r8')
@@ -171,7 +168,6 @@ function sample(u, v) {
 /** The noise at a point of the focus rectangle (x, y: -1..1, y up) at time t (s). */
 const noiseAt = (x, y, t) => sample(0.5 + 0.1 * x + 0.5 * Math.sin(NOISE_FREQ * t), 0.5 + 0.1 * y + 0.5 * Math.cos(NOISE_FREQ * t));
 
-/* ---- Colours ---------------------------------------------------------- */
 // The design's own focus colour (the 30th Anniversary ones; appearance.js sets
 // --focus-theme to "r, g, b"), or none: the colour table.
 let theme = null;
@@ -217,13 +213,11 @@ function shimmer(t) {
 /** The shimmer at a point (d: 0.5 + 0.354 (y - x), the diagonal from bottom-right to top-left). */
 const shimmerAt = (s, d) => Math.max(0, (s[0] + d * (s[1] - s[0])) / 2);
 
-/* ---- Sizes ------------------------------------------------------------ */
 const remPx = () => window.innerWidth / 192;
 const px1080 = (v) => (v / remPx()) * 10; // screen px -> the PS5's 1080p px
 /** The area's opacity by size (the focus rectangle's half sizes). */
 const areaOpacity = (w, h) => Math.max(1 - 30 * (px1080(w / 2) / 1920) * (px1080(h / 2) / 1080), 0.5);
 
-/* ---- The ring's geometry ---------------------------------------------- */
 /**
  * The ring's box (its ::before) against the element, unscaled: its insets, size,
  * corner radius and line width. (Pseudo-elements keep content-box sizing, so
@@ -299,7 +293,6 @@ function ringImage(pts, t, th) {
   return `conic-gradient(${stops.join(',')})`;
 }
 
-/* ---- State ------------------------------------------------------------ */
 const active = new Map(); // element -> state (see start)
 let raf = 0;
 let timer = 0;
@@ -348,7 +341,6 @@ function dropRules(el, rules) {
   rulePool.push(rules);
 }
 
-/* ---- Press ------------------------------------------------------------ */
 /** The PS5's press effect on what's focused (the line: base.css .fx-press, 0.3 s in, 0.6 s out; the area here). */
 export function pressRing() {
   const now = performance.now();
@@ -374,7 +366,6 @@ function pressing(st, now) {
   return 0;
 }
 
-/* ---- Showing and hiding ----------------------------------------------- */
 /**
  * The ring comes (back) in. kind 'back' (a menu over it closed): from 1.04x in
  * 0.18 s; 'show' (its page coming in): its opacity on the c10 curve in 0.3 s.
@@ -428,7 +419,6 @@ function screenBox(el) {
   return { x: r.left + box.l * k, y: r.top + box.t * k, w: box.W * k, h: box.H * k, radius: box.radius * k, line: box.line * k, pressIn: Math.max(0, pressIn) * k };
 }
 
-/* ---- The stretch (a ghost of the ring, as it goes) ---------------------- */
 const ghosts = new Set();
 // A minimized WebView can resume in the middle of Play's press effect.
 // The return wave should reveal only the current tile's ring.
@@ -483,7 +473,6 @@ function drawGhost(g, now) {
   return true;
 }
 
-/* ---- Drawing ---------------------------------------------------------- */
 function drawRing(el, st, t, th) {
   st.rules.ring.style.setProperty('background', ringImage(ringPoints(el, st), t, th), 'important');
 }
@@ -571,7 +560,6 @@ function drawArea(el, st, now, t, th) {
   return true;
 }
 
-/* ---- The loop --------------------------------------------------------- */
 function stop(el) {
   const st = active.get(el);
   active.delete(el);

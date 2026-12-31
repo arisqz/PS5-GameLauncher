@@ -1,4 +1,4 @@
-//! Finding installed games (port of main/scanner.js): shortcut folders,
+//! Finding installed games: shortcut folders,
 //! Steam, Epic Games, Ubisoft Connect, GOG Galaxy and Xbox / Microsoft Store games.
 //! Everything here is blocking (file system, registry, COM, PowerShell), so
 //! it runs on a blocking thread.
@@ -72,11 +72,7 @@ fn launch_exe(target: &str, args: &str, cwd: &str) -> Value {
     json!({ "type": "exe", "target": target, "args": args, "cwd": cwd })
 }
 
-/* ------------------------------------------------------------------ */
-/* Shortcut folders                                                    */
-/* ------------------------------------------------------------------ */
-
-/// describeFile: a .lnk / .url / .exe / .bat / .cmd file as a library record.
+/// A .lnk / .url / .exe / .bat / .cmd file as a library record.
 /// `extra` is merged in like `{ ...base, ...extra }` (folder or source).
 #[cfg(windows)]
 pub fn describe_file(file: &str, extra: &Map<String, Value>) -> Option<Value> {
@@ -131,7 +127,7 @@ pub fn describe_file(file: &str, extra: &Map<String, Value>) -> Option<Value> {
     Some(Value::Object(g))
 }
 
-/// scanner.js similarity: 1 for equal, 0.8 for containment, else bigram Dice.
+/// Similarity score: 1 for equal, 0.8 for containment, else bigram Dice.
 #[cfg(windows)]
 pub fn similarity(a: &str, b: &str) -> f64 {
     let norm = |s: &str| s.to_lowercase().chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>();
@@ -260,11 +256,7 @@ pub fn scan_folder(folder: &str) -> Vec<Value> {
     games
 }
 
-/* ------------------------------------------------------------------ */
-/* Steam                                                               */
-/* ------------------------------------------------------------------ */
-
-/// The Steam folder, looked up once (library.js keeps it too).
+/// The Steam folder, looked up once.
 pub async fn find_steam_path_cached() -> Option<String> {
     static CACHE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     if let Some(c) = CACHE.get() {
@@ -604,10 +596,6 @@ pub(crate) fn scan_steam_at(steam_path: String, owned: bool, all_accounts: bool)
     Some(SteamScan { path: steam_path, persona: user.persona, games, shortcuts: user.shortcuts, installed_count, owned_error })
 }
 
-/* ------------------------------------------------------------------ */
-/* Epic Games                                                          */
-/* ------------------------------------------------------------------ */
-
 #[cfg(windows)]
 struct EpicItem<'a> {
     app_name: &'a str,
@@ -922,10 +910,6 @@ pub fn scan_epic(owned: bool) -> Option<Vec<Value>> {
     Some(games)
 }
 
-/* ------------------------------------------------------------------ */
-/* Ubisoft Connect                                                     */
-/* ------------------------------------------------------------------ */
-
 /// (found, games)
 #[cfg(windows)]
 pub fn scan_ubisoft() -> (bool, Vec<Value>) {
@@ -980,10 +964,6 @@ pub fn scan_ubisoft() -> (bool, Vec<Value>) {
     }
     (true, games)
 }
-
-/* ------------------------------------------------------------------ */
-/* GOG Galaxy                                                          */
-/* ------------------------------------------------------------------ */
 
 #[cfg(windows)]
 fn build_gog_entry(id: &str, name_raw: &str, dir: &str, exe_raw: Option<&str>, args_raw: Option<&str>, work_dir: Option<&str>, galaxy_exe: Option<&str>) -> Value {
@@ -1064,10 +1044,6 @@ pub fn scan_gog() -> (bool, Vec<Value>) {
     }
     (any_root, games)
 }
-
-/* ------------------------------------------------------------------ */
-/* Xbox / Microsoft Store (PC Game Pass)                               */
-/* ------------------------------------------------------------------ */
 
 // Installed packages that ship a MicrosoftGame.config are games. The package
 // folder under WindowsApps is usually a junction into <drive>:\XboxGames.

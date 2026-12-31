@@ -1,4 +1,4 @@
-//! SteamGridDB (port of main/sgdb.js): browsing in the artwork picker, and
+//! SteamGridDB: browsing in the artwork picker, and
 //! the lookups behind the automatic artwork (metadata::sgdb_candidates).
 //!
 //! The user's own key comes first (Settings › Library › Artwork, or picked
@@ -25,7 +25,6 @@ pub enum Access {
     Proxy(String),
 }
 
-/// The user's key (None when there is none).
 fn key_for(user_key: &str) -> Option<String> {
     let k = user_key.trim();
     (!k.is_empty()).then(|| k.to_string())

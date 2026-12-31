@@ -105,7 +105,7 @@ self.onmessage = async (e) => {
       const colour = tint ? await tintOf(bmp).catch(() => null) : undefined;
       // Small game tiles, cached logos and cards keep the resized pixels
       // instead of sharing an accelerated canvas texture with the page after
-      // the worker exits (#40, #66).
+      // the worker exits.
       if (tile) {
         self.postMessage({ id, bmp }, [bmp]);
         bmp = null;

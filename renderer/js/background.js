@@ -67,12 +67,10 @@ function spawn(anywhere) {
 
 function drawFrame(now) {
   const t = (now - t0) / 1000;
-  // Base gradient
   ctx.globalCompositeOperation = 'source-over';
   ctx.fillStyle = baseGrad;
   ctx.fillRect(0, 0, W, H);
 
-  // Colour fields
   ctx.globalCompositeOperation = 'lighter';
   const maxWH = Math.max(W, H);
   for (const b of blobs) {
@@ -86,7 +84,6 @@ function drawFrame(now) {
     ctx.fillRect(0, 0, W, H);
   }
 
-  // Light ribbons
   ctx.lineWidth = 1;
   for (let band = 0; band < 2; band++) {
     const baseY = H * (band === 0 ? 0.62 : 0.72);
@@ -109,7 +106,6 @@ function drawFrame(now) {
     }
   }
 
-  // Particles
   ctx.fillStyle = 'rgb(200,220,255)';
   for (const p of particles) {
     const tw = 0.55 + Math.sin(t * 1.7 + p.tw) * 0.45;
@@ -120,7 +116,6 @@ function drawFrame(now) {
   }
   ctx.globalAlpha = 1;
 
-  // Vignette
   ctx.globalCompositeOperation = 'source-over';
   ctx.fillStyle = vigGrad;
   ctx.fillRect(0, 0, W, H);

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
 
-// Modal UI: options menus, confirmations, text entry, sliders, Steam match
-// picker and the screenshot viewer.
+// Modal UI: options menus, filter panel, check menu, confirmations, text entry,
+// sliders, Steam match picker, theme track picker, screenshot viewer and info dialogs.
 
 import { h, escapeHtml, clamp } from '../util.js';
 import { icon } from '../icons.js';
@@ -18,9 +18,9 @@ import { t } from '../i18n.js';
 import { themePreview } from '../thememusic.js';
 import { selectMenu } from './psselect.js';
 
-/* ------------------------------------------------------------------ */
-/* Options menu                                                        */
-/* ------------------------------------------------------------------ */
+let openingParent = null; // the menu whose submenu row is being opened (its run() makes the next menu)
+
+const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 10;
 
 /**
  * The PS5's options menu (measured from PS5 videos of a game's options, frame
@@ -40,10 +40,6 @@ import { selectMenu } from './psselect.js';
  * anchor: DOMRect | Element | null (null = centred); wide: the game menu's width.
  * Resolves with the chosen item (after running item.run) or null.
  */
-let openingParent = null; // the menu whose submenu row is being opened (its run() makes the next menu)
-
-const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 10;
-
 export function optionsMenu({ items: all, anchor = null, index = 0, side = 'right', wide = false, look = '', title = '', at = null }) {
   const items = all.filter((it) => !it.section);
   // From a settings row: the PS5's drop-down beside it, as every other choice there.
@@ -260,10 +256,6 @@ export function optionsMenu({ items: all, anchor = null, index = 0, side = 'righ
   });
 }
 
-/* ------------------------------------------------------------------ */
-/* Sort / filter panel (PS5 library and media gallery)                 */
-/* ------------------------------------------------------------------ */
-
 /**
  * The panel that opens beside the round sort button, as the PS5's (measured
  * from a PS5 video of the Game Library's): the screen dims (no blur), a flat
@@ -330,7 +322,6 @@ export function filterPanel({ anchor = null, rows }) {
       sfx.select();
       const value = el._def.type === 'value';
       if (value) {
-        // Its choices come in beside the panel; the panel greys out meanwhile.
         el.classList.add('active');
         panel.classList.add('open-sub');
         openingParent = host;
@@ -514,10 +505,6 @@ export function checkMenu({ items, anchor = null, onChange }) {
   });
 }
 
-/* ------------------------------------------------------------------ */
-/* Confirm                                                             */
-/* ------------------------------------------------------------------ */
-
 // quietYes: no sound for the positive button (what it does plays its own, e.g. logging out).
 export function confirmDialog({ title, message = '', confirmLabel = 'OK', cancelLabel = 'Cancel', danger = false, quietYes = false }) {
   return new Promise((resolve) => {
@@ -573,10 +560,6 @@ export function confirmDialog({ title, message = '', confirmLabel = 'OK', cancel
     }
   });
 }
-
-/* ------------------------------------------------------------------ */
-/* Text entry                                                          */
-/* ------------------------------------------------------------------ */
 
 /** What the user was on when a keyboard was asked for: the focused element of the screen in front. */
 function focusAnchor() {
@@ -687,10 +670,6 @@ export function textDialog({ title, value = '', placeholder = '', secret = false
   });
 }
 
-/* ------------------------------------------------------------------ */
-/* Slider                                                              */
-/* ------------------------------------------------------------------ */
-
 export function sliderDialog({ title, value, min = 0, max = 100, step = 5, unit = '%', onChange }) {
   return new Promise((resolve) => {
     let v = value;
@@ -747,10 +726,6 @@ export function sliderDialog({ title, value, min = 0, max = 100, step = 5, unit 
     sfx.open();
   });
 }
-
-/* ------------------------------------------------------------------ */
-/* Steam match picker                                                  */
-/* ------------------------------------------------------------------ */
 
 export function matchDialog(game) {
   return new Promise((resolve) => {
@@ -857,10 +832,6 @@ export function matchDialog(game) {
     search();
   });
 }
-
-/* ------------------------------------------------------------------ */
-/* Theme music track picker                                            */
-/* ------------------------------------------------------------------ */
 
 const duration = (s) => (s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : '');
 
@@ -986,10 +957,6 @@ export function themeTrackDialog(game) {
   });
 }
 
-/* ------------------------------------------------------------------ */
-/* Screenshot viewer                                                   */
-/* ------------------------------------------------------------------ */
-
 const loadedShots = new Set();
 
 export function preloadShot(url) {
@@ -1073,10 +1040,6 @@ export function screenshotViewer(shots, index = 0) {
   });
   sfx.open();
 }
-
-/* ------------------------------------------------------------------ */
-/* Info                                                                */
-/* ------------------------------------------------------------------ */
 
 export function infoDialog({ title, html }) {
   return new Promise((resolve) => {

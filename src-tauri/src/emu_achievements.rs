@@ -13,7 +13,7 @@
 //!   RetroAchievements via the official Web API (`API_GetGameList.php` +
 //!   `API_GetGameInfoAndUserProgress.php`). Auto-detects the user's RA username
 //!   from the emulators' own config files, and stores the RA Web API key
-//!   encrypted with Windows DPAPI (`secure.rs`).
+//!   OS-protected (`secure.rs`).
 
 use crate::util::{dirname, join, now_ms, send, truthy};
 use crate::{emus, launcher, library, secure};
@@ -128,10 +128,6 @@ pub fn read_icon(app: &AppHandle, rel: &str) -> Option<Vec<u8>> {
     }
 }
 
-/* ------------------------------------------------------------------ */
-/* RetroAchievements credentials (DPAPI-sealed) + auto-detection       */
-/* ------------------------------------------------------------------ */
-
 fn ini_value(path: &Path, section: &str, key: &str) -> Option<String> {
     let text = fs::read_to_string(path).ok()?;
     let mut in_sec = false;
@@ -156,7 +152,6 @@ fn ini_value(path: &Path, section: &str, key: &str) -> Option<String> {
     None
 }
 
-/// Auto-detect the user's RetroAchievements username from configured DuckStation, PCSX2, or Dolphin settings.
 fn detect_ra_username(app: &AppHandle) -> Option<String> {
     let ems = crate::setting(app, "emulators");
     let checks = [
@@ -254,10 +249,6 @@ pub fn ra_forget(app: &AppHandle) -> Value {
     st(app).cache.lock().unwrap().clear();
     ra_state(app)
 }
-
-/* ------------------------------------------------------------------ */
-/* XML & timestamp helpers (RPCS3 TROPCONF.SFM + shadPS4 TROP.XML)     */
-/* ------------------------------------------------------------------ */
 
 fn xml_unescape(s: &str) -> String {
     s.replace("&amp;", "&")
@@ -373,10 +364,6 @@ fn parse_sony_or_unix_ts(raw: &str) -> Option<i64> {
         None
     }
 }
-
-/* ------------------------------------------------------------------ */
-/* RPCS3 (PS3) local trophies: TROPCONF.SFM + TROPUSR.DAT + TROPHY.TRP */
-/* ------------------------------------------------------------------ */
 
 /// Parse RPCS3's `TROPUSR.DAT` binary trophy progress file -> map of trophy_id -> (unlocked, time_ms).
 fn parse_tropusr_dat(bytes: &[u8]) -> Option<HashMap<u32, (bool, Option<i64>)>> {
@@ -659,10 +646,6 @@ fn read_rpcs3(app: &AppHandle, game: &Value, lang: &str) -> Option<(Value, Optio
     None
 }
 
-/* ------------------------------------------------------------------ */
-/* shadPS4 (PS4) local trophies: <user>/trophy/<TITLE_ID>/Xml/TROP.XML */
-/* ------------------------------------------------------------------ */
-
 fn find_shadps4_trophy_dir(exe: &str, title_id: &str) -> Option<PathBuf> {
     if title_id.is_empty() {
         return None;
@@ -755,10 +738,6 @@ fn read_shadps4(app: &AppHandle, game: &Value) -> Option<(Value, Option<PathBuf>
     Some((out, Some(xml_path)))
 }
 
-/* ------------------------------------------------------------------ */
-/* RetroAchievements (DuckStation PS1, PCSX2 PS2, Dolphin GC & Wii)    */
-/* ------------------------------------------------------------------ */
-
 fn ra_console_id(platform: &str) -> Option<u32> {
     match platform {
         "ps1" => Some(12),
@@ -788,11 +767,9 @@ fn match_ra_game(list: &[RaGame], game_name: &str) -> Option<u64> {
         return None;
     }
     let want_no_the = strip_the(&want);
-    // 1. Exact normalized title match
     if let Some(g) = list.iter().find(|g| g.norm == want) {
         return Some(g.id);
     }
-    // 2. Exact match ignoring leading "the" or trailing ", the"
     if let Some(g) = list.iter().find(|g| {
         let gn = strip_the(&g.norm);
         gn == want_no_the || g.norm.strip_suffix(" the").is_some_and(|x| x == want_no_the)
@@ -835,7 +812,7 @@ fn parse_ra_date(s: &str) -> Option<i64> {
     let hh: i64 = s[11..13].parse().ok()?;
     let mm: i64 = s[14..16].parse().ok()?;
     let ss: i64 = s[17..19].parse().ok()?;
-    // Howard Hinnant's civil-from-days formula (UTC)
+    // Howard Hinnant's days-from-civil formula (UTC)
     let y_adj = if m <= 2 { y - 1 } else { y };
     let era = y_adj.div_euclid(400);
     let yoe = y_adj.rem_euclid(400);
@@ -1010,10 +987,6 @@ async fn read_retroachievements(app: &AppHandle, game: &Value) -> Result<Option<
         "error": Value::Null,
     })))
 }
-
-/* ------------------------------------------------------------------ */
-/* Public entrypoint + live in-game trophy watcher                     */
-/* ------------------------------------------------------------------ */
 
 pub fn supports_game(g: &Value) -> bool {
     g["source"].as_str() == Some("emulator")

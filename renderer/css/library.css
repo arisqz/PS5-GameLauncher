@@ -1,9 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 /* Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher */
 
-/* ------------------------------------------------------------------ */
-/* Game Library (PS5 layout)                                           */
-/* ------------------------------------------------------------------ */
 .lib-view {
   background:
     radial-gradient(70% 80% at 85% 10%, rgba(70, 80, 110, 0.18), transparent 60%),
@@ -118,7 +115,6 @@ html.font-sst .lib-tab-name.sel {
   color: #fff;
 }
 
-/* Round sort / filter button left of the grid */
 @property --lib-filter-lit {
   syntax: "<number>";
   inherits: false;
@@ -164,10 +160,6 @@ html.font-sst .lib-tab-name.sel {
     top 0.5s var(--ease-out);
 }
 
-
-/* The ring grows with the button (it is drawn by it), so it doesn't also
-   shrink into place on its own, which would go on after the button has
-   settled. */
 .lib-filter::before {
   transform: none;
   transition: opacity 0.2s var(--ease);
@@ -177,7 +169,6 @@ html.font-sst .lib-tab-name.sel {
   box-shadow: inset 0 0 0 0.25rem var(--blue);
 }
 
-/* Grid */
 .lib-grid-wrap {
   position: absolute;
   top: 25.2rem;
@@ -266,7 +257,6 @@ html.font-sst .lib-count {
   box-shadow: 0 1.6rem 3.6rem rgba(0, 0, 0, 0.55);
 }
 
-/* Name + store badge, only on the focused cover */
 .lt-info {
   position: absolute;
   left: 0;
@@ -372,7 +362,6 @@ html.font-sst .lib-count {
   transition: opacity var(--fade-in-slow);
 }
 
-/* Stand-alone hub view ---------------------------------------------- */
 .hub-view .hubv-scroller {
   position: absolute;
   inset: 0;
@@ -413,9 +402,6 @@ html.font-sst .lib-count {
   left: 1.2rem;
 }
 
-/* ------------------------------------------------------------------ */
-/* Downloads (PS5 Downloads/Uploads layout)                            */
-/* ------------------------------------------------------------------ */
 .dl-view {
   background:
     radial-gradient(60% 70% at 20% 0%, rgba(120, 110, 100, 0.22), transparent 60%),
@@ -620,9 +606,6 @@ html.font-sst .lib-count {
   bottom: 4.4rem;
 }
 
-/* ------------------------------------------------------------------ */
-/* Media Gallery (the library's layout, 16:9 tiles in three columns)   */
-/* ------------------------------------------------------------------ */
 .gal-view {
   background:
     radial-gradient(70% 80% at 15% 20%, rgba(70, 80, 140, 0.2), transparent 60%),
@@ -747,7 +730,6 @@ html.font-sst .lib-count {
   font-size: 2rem;
 }
 
-/* Game and date, on the focused tile (always on albums) */
 .gt-info {
   position: absolute;
   left: 0;
@@ -799,7 +781,6 @@ html.font-sst .lib-count {
   bottom: 4.4rem;
 }
 
-/* Select Media ------------------------------------------------------- */
 .sel-overlay {
   background:
     radial-gradient(70% 80% at 15% 20%, rgba(70, 80, 140, 0.2), transparent 60%),
@@ -920,7 +901,6 @@ html.font-sst .lib-count {
   margin-top: 9.6rem;
 }
 
-/* Owned on Steam, not on this PC: the cover a little dimmed, a download mark. */
 .lib-tile.not-installed .lt-art .tile-art {
   filter: saturate(0.55) brightness(0.72);
   transition: filter 0.3s var(--ease);
@@ -950,7 +930,6 @@ html.font-sst .lib-count {
   display: none;
 }
 
-/* Settings › Storage › Games and Apps (PS5 "Items You Can Delete") -------- */
 /* Into Games and Apps and back, as between Settings' pages (see settings.css):
    Storage fades (0.2 s) and shrinks to 0.97 about the chosen row; 0.11 s in,
    Games and Apps fades in (0.23 s) and grows from 0.97 about it (0.32 s).
@@ -1287,8 +1266,7 @@ body.ga-back .settings-view .set-page {
   color: var(--text-2);
 }
 
-/* A game's achievements (ui/achievements.js): the game and how far along on
-   the left, the list on the right, laid out as Games and Apps above. It is on
+/* A game's achievements (ui/achievements.js). It is on
    Settings' background (the PS5's light, its canvas put in by ps5light.js
    overlayLight) and comes in as Settings does (base.css .view.anim-in): the
    screen behind fades (0.2 s) and shrinks to 0.97 (0.22 s); 0.11 s in, this
@@ -1537,7 +1515,6 @@ body.ach-back #views {
 .tr-rarity svg { width: 2.4rem; height: 2.4rem; }
 .tro-stats p { margin-top: 1.6rem; }
 
-/* Trophy Detail modal body */
 .tr-detail {
   display: flex;
   gap: 2.8rem;

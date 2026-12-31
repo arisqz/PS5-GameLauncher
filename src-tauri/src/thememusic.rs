@@ -1,4 +1,4 @@
-//! Game theme music (port of main/thememusic.js; as on the PS5: a selected
+//! Game theme music (as on the PS5: a selected
 //! game's music plays behind its hub). It is found on YouTube with yt-dlp
 //! (ytdlp.rs, optional): a search for "<game> theme music", the best fitting
 //! video's audio downloaded once into the data folder (thememusic\, the least
@@ -32,7 +32,6 @@ const MAX_FILE: u64 = 40 * 1024 * 1024;
 static AUDIO_FILES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\.(mp3|m4a|aac|ogg|oga|opus|wav|flac|webm)$").unwrap());
 static VIDEO_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_-]{11}$").unwrap());
 
-// Video titles: what a game's theme is called, and what isn't one.
 static THEME: LazyLock<Vec<(Regex, f64)>> = LazyLock::new(|| {
     vec![
         (Regex::new(r"\b(main theme|main menu|menu theme|menu music|title theme|title screen|theme song)\b").unwrap(), 4.0),

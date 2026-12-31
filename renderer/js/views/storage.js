@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
 
-// Settings › Storage › Games and Apps, like the PS5's storage screens: a card
-// per drive (games, other files, free space), and a screen to tick games on a
-// drive and delete them. Deleting goes through main/storage.js.
-
 import { h, escapeHtml, fmtDate } from '../util.js';
 import { icon } from '../icons.js';
 import { api, state, emit, on, artUrl, findGame, sourceLabel, pushNotification } from '../state.js';
@@ -125,7 +121,6 @@ export function storageItems(router) {
   ];
 }
 
-/** Why a game can't be deleted from here. */
 function blockedText(g) {
   if (g.running) return 'Close the game to delete it';
   if (g.reason === 'launcher') return t('Uninstall it in {launcher}', { launcher: g.launcher });
@@ -145,7 +140,6 @@ export async function deleteGames(list) {
   const steam = list.filter((g) => g.source === 'steam');
   const epic = list.filter((g) => g.source === 'epic');
   const pc = list.filter((g) => g.source !== 'steam' && g.source !== 'epic' && g.source !== 'emulator');
-  // Emulated games: their ROM file (saves stay with the emulator).
   const roms = list.filter((g) => g.source === 'emulator');
   const names = list.slice(0, 5).map((g) => `• ${g.name}`);
   if (list.length > 5) names.push(t('and {n} more', { n: list.length - 5 }));
@@ -193,7 +187,7 @@ export async function deleteGame(game) {
   return deleteGames([g]);
 }
 
-/** Whether a game's Options get a Delete entry (Steam, Epic and PC games on this PC). */
+/** Whether a game's Options get a Delete entry (Steam, Legendary Epic, PC, and emulator games on this PC). */
 export function offersDelete(game) {
   return game && (game.source === 'steam' || (game.source === 'epic' && game.legendaryApp && game.launch?.type === 'legendary') || game.source === 'folder' || game.source === 'manual' || game.source === 'emulator') && game.installed !== false;
 }
@@ -203,10 +197,6 @@ const SORTS = [
   { value: 'size', label: 'Size' },
   { value: 'name', label: 'Name' },
 ];
-
-/* ------------------------------------------------------------------ */
-/* Games and Apps                                                      */
-/* ------------------------------------------------------------------ */
 
 /** from: the row it was opened from (the screen grows out of it, as between Settings' pages). */
 export function openGamesAndApps(letter, { from = null } = {}) {
@@ -289,7 +279,6 @@ export function openGamesAndApps(letter, { from = null } = {}) {
     return [...list].sort(by);
   }
 
-  /** (Re)build from state.storage, keeping the ticks and the focused game. */
   function build() {
     const st = state.storage || { drives: [], games: [] };
     drives = st.drives.filter((d) => d.count > 0 || d.letter === drive);
@@ -324,7 +313,6 @@ export function openGamesAndApps(letter, { from = null } = {}) {
           }</span>
           <span class="ga-meta"><span class="ga-size">${g.size == null ? escapeHtml(t('Calculating…')) : fmtSize(g.size)}</span><span class="ga-date">${escapeHtml(g.lastUsed ? fmtDate(g.lastUsed) : t('Not played yet'))}</span></span>`,
       });
-      // No art (or it doesn't load): the gamepad instead of a broken picture.
       const img = el.querySelector('.ga-art img');
       if (img) img.addEventListener('error', () => (img.parentElement.innerHTML = icon('gamepad')), { once: true });
       el._game = g;
@@ -402,7 +390,6 @@ export function openGamesAndApps(letter, { from = null } = {}) {
     listNav.setItems([], 0);
     sfx.move();
     build();
-    // As Settings' tabs: this drive's games go at once, the next's fade in a moment later.
     for (const el of [list, side]) {
       el.classList.remove('swap');
       void el.offsetWidth;
@@ -523,7 +510,6 @@ export function openGamesAndApps(letter, { from = null } = {}) {
     ctl.close();
   }
 
-  // Sizes coming in, games gone after a delete: shown as they change.
   const off = on('storage', () => !done && build());
 
   // The Settings background (with its animation) stays; the page in front of it makes way.

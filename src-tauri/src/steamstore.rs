@@ -54,7 +54,7 @@ pub fn trim_cache() {
     c.shrink_to_fit();
 }
 
-/// The store's region: Windows' (Settings › Time & language › Region), else the US.
+/// The store's region: Windows' (Settings › Time & language › Region), Linux locale env (`LC_ALL`/`LC_MESSAGES`/`LANG`), else the US.
 pub fn country() -> String {
     COUNTRY.clone()
 }
@@ -449,10 +449,6 @@ pub async fn tags(l: &str) -> Result<Value, String> {
     Ok(j["response"]["tags"].clone())
 }
 
-/* ------------------------------------------------------------------ */
-/* A game's page                                                       */
-/* ------------------------------------------------------------------ */
-
 fn decode_entities(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
@@ -528,7 +524,6 @@ pub fn html_text(html: &str) -> String {
     }
     out.push_str(rest);
     let text = decode_entities(&out);
-    // Tidy the lines: no trailing spaces, at most one empty line in a row.
     let mut lines: Vec<String> = Vec::new();
     for line in text.lines() {
         let l = line.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -563,7 +558,6 @@ pub async fn app(appid: &str, l: &str) -> Result<Value, String> {
     }
     let text = |k: &str| d[k].as_str().map(html_text).filter(|s| !s.is_empty());
     let req = |k: &str| d["pc_requirements"][k].as_str().map(html_text).filter(|s| !s.is_empty());
-    // Editions and their prices, as Steam offers them for this region.
     let mut editions = Vec::new();
     for g in d["package_groups"].as_array().into_iter().flatten() {
         if g["name"] != "default" {

@@ -1,6 +1,6 @@
-//! The game library (port of main/library.js): scanning and merging, artwork
-//! and metadata, and the per-game actions. Games are kept as JSON objects in
-//! library.json exactly like the Electron version, so both read the same file.
+//! The game library: scanning and merging, artwork and metadata, and the
+//! per-game actions. Games are kept as JSON objects in library.json for
+//! compatibility with earlier releases.
 //!
 //! Locking: the library store is only locked for short reads and writes,
 //! never across a network request or a file system scan.
@@ -45,7 +45,7 @@ pub struct Info {
     pub xbox: bool,
     pub ubisoft: bool,
     pub gog: bool,
-    /// platform -> what the emulator is (emulators::detect_switch) and its game count
+    /// platform -> what the emulator is (emulators::detect_switch or emus::scan) and its game count
     pub emulators: Map<String, Value>,
 }
 
@@ -83,7 +83,6 @@ pub fn has_source(app: &AppHandle, source: &str) -> bool {
     with_games(app, |list| list.iter().any(|g| s(g, "source") == source))
 }
 
-/// A copy of every game.
 pub fn games(app: &AppHandle) -> Vec<Value> {
     launcher(app).library.lock().unwrap().data["games"].as_array().cloned().unwrap_or_default()
 }
@@ -115,8 +114,6 @@ pub fn with_game<R>(app: &AppHandle, id: &str, f: impl FnOnce(&mut Map<String, V
     out
 }
 
-/* ---------------------------------------------------------------- */
-
 /// Theme music for games that newly appear installed (a scan found them, a
 /// download finished): Settings › Sound › Get Theme Music for New Games.
 fn theme_game(g: &Value) -> bool {
@@ -147,7 +144,7 @@ fn on_library_changed(app: &AppHandle, list: &[Value]) {
     }
 }
 
-/// library:changed, debounced like the Electron version (250 ms), or now.
+/// library:changed, debounced (250 ms), or now.
 pub fn publish(app: &AppHandle, now: bool) {
     let l = launcher(app);
     let gen = l.lib.publish_gen.fetch_add(1, Ordering::SeqCst) + 1;
@@ -173,7 +170,7 @@ fn save_now(app: &AppHandle) {
     let _ = launcher(app).library.lock().unwrap().save();
 }
 
-/// library.js save(): write soon and tell the windows (soon).
+/// Write soon and tell the windows (soon).
 pub fn save(app: &AppHandle) {
     crate::store::save_soon(&launcher(app).library, 400);
     publish(app, false);
@@ -226,10 +223,6 @@ fn delete_art_batch(app: &AppHandle, ids: Vec<String>) {
         }
     });
 }
-
-/* ---------------------------------------------------------------- */
-/* Scanning                                                          */
-/* ---------------------------------------------------------------- */
 
 /// Scan every enabled store and folder, merge, then fetch missing artwork.
 /// If a second call arrives while a scan is running, mark a rescan pending so
@@ -379,7 +372,6 @@ async fn scan_inner(app: &AppHandle, silent: bool) -> Value {
             Err(e) => eprintln!("[scan] {platform} failed {e}"),
         }
     }
-    // The other emulators: PlayStation 1-4, GameCube / Wii, Wii U.
     for id in crate::emus::IDS {
         let conf = settings["emulators"][id].clone();
         if !t(conf.get("exe")) {
@@ -421,7 +413,7 @@ async fn scan_inner(app: &AppHandle, silent: bool) -> Value {
 
     progress(app, json!({ "active": false }));
     let total = games(app).len();
-    // Owned Steam games that aren't installed join quietly (the library shows them as downloadable).
+    // Uninstalled owned games join quietly (the library shows them as downloadable).
     let fresh: Vec<&Value> = added.iter().filter(|g| g["installed"] != false).collect();
     if !silent || !fresh.is_empty() {
         if !fresh.is_empty() {
@@ -435,7 +427,6 @@ async fn scan_inner(app: &AppHandle, silent: bool) -> Value {
     json!({ "added": added.len(), "total": total })
 }
 
-/// Merge scan results into the library. Returns the newly added games.
 fn merge(app: &AppHandle, settings: &Value, found: Vec<Value>, steam_shortcuts: &[scanner::SteamShortcut]) -> Vec<Value> {
     let l = launcher(app);
     let mut lib = l.library.lock().unwrap();
@@ -668,10 +659,6 @@ pub async fn import_paths(app: &AppHandle, paths: Vec<String>) -> usize {
     added.len()
 }
 
-/* ---------------------------------------------------------------- */
-/* Artwork and metadata                                              */
-/* ---------------------------------------------------------------- */
-
 fn has_description(meta: &Value) -> bool {
     meta["description"].as_str().is_some_and(|s| !s.trim().is_empty())
 }
@@ -772,7 +759,7 @@ pub async fn fetch_metadata(app: &AppHandle, ids: Vec<String>, refresh: ArtRefre
     // art requests so existing imports keep their artwork, even after a failed lookup.
     let mut descriptions = HashSet::new();
     // 1. Resolve Steam app ids by name for non-Steam entries (emulated games
-    // aren't on Steam: they get Nintendo's art in fetch_art_for).
+    // skip Steam lookup; Switch/Switch 2 get Nintendo's art in fetch_art_for).
     for id in &ids {
         let Some(g) = find(app, id) else { continue };
         if refresh == ArtRefresh::Pending && s(&g, "source") == "epic"
@@ -802,11 +789,9 @@ pub async fn fetch_metadata(app: &AppHandle, ids: Vec<String>, refresh: ArtRefre
         metadata::sleep(150).await;
     }
 
-    // 2. Batch store lookups.
     let appids: Vec<String> = ids.iter().filter(|id| !descriptions.contains(*id)).filter_map(|id| find(app, id)).map(|g| crate::util::js_str(&g["steamAppId"])).filter(|a| a != "null" && !a.is_empty()).collect();
     let items = Arc::new(metadata::fetch_store_items(&appids).await);
 
-    // 3. Artwork downloads, four at a time.
     let sem = Arc::new(Semaphore::new(4));
     let settings = Arc::new(settings);
     let mut tasks = tokio::task::JoinSet::new();
@@ -1021,7 +1006,7 @@ async fn fetch_art_for(app: &AppHandle, g: &Value, item: Option<&Value>, refresh
             g.insert("meta".into(), m);
             g.insert("screenshots".into(), json!([]));
         } else if let Some(m) = g.get("emuMeta").filter(|m| m.is_object()).cloned() {
-            // From the emulator's own game database (DuckStation's: publisher, genre, release date).
+            // From the emulator's own game database (e.g. DuckStation / PCSX2: publisher, genre, release date).
             g.insert("meta".into(), m);
             g.insert("screenshots".into(), json!([]));
         } else if !t(g.get("steamAppId")) {
@@ -1063,10 +1048,6 @@ async fn steam_local_assets(appid: &str) -> Vec<(&'static str, String)> {
     .await
     .unwrap_or_default()
 }
-
-/* ---------------------------------------------------------------- */
-/* Per-game actions                                                  */
-/* ---------------------------------------------------------------- */
 
 pub async fn set_match(app: &AppHandle, id: &str, appid: Option<String>) -> Value {
     let found = with_game(app, id, |g| {

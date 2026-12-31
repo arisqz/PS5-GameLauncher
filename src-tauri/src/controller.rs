@@ -1,7 +1,7 @@
-//! The controller side of main/main.js: the Guide / PS button (from the
-//! helper) and its keyboard shortcut, the Create button (capture menu),
-//! controller buttons for the overlay, controller passthrough (HidHide +
-//! libVIIPER), DualSense info, and the Switch emulator's players.
+//! The controller side: the Guide / PS button (from the helper) and its
+//! keyboard shortcut, the Create button (capture menu), controller buttons
+//! for the overlay, controller passthrough (HidHide + libVIIPER), DualSense
+//! info, and the Switch emulator's players.
 
 use crate::util::{now_ms, send, send_to, truthy};
 use crate::{emulators, emus, games, launcher, library, obs, overlay, setting};
@@ -91,7 +91,6 @@ pub fn on_helper_event(app: &AppHandle, event: &str, msg: Value) {
             *launcher(app).controller.state.lock().unwrap() = next.clone();
             send(app, "passthrough:state", next);
         }
-        // DualSense info for Settings › Accessories and the quick menu's battery.
         "dualsense" => {
             let pads = if msg["pads"].is_array() { msg["pads"].clone() } else { json!([]) };
             *launcher(app).controller.dualsense.lock().unwrap() = pads.clone();
@@ -253,7 +252,7 @@ pub fn on_share(app: &AppHandle) {
     tauri::async_runtime::spawn(async move { overlay::show(&app, info).await });
 }
 
-/// While recording is on, the Create button belongs to the capture menu (the
+/// While captures are enabled, the Create button belongs to the capture menu (the
 /// virtual controller of controller passthrough doesn't pass it on).
 pub fn apply_capture_button(app: &AppHandle) {
     let l = launcher(app);
@@ -284,11 +283,10 @@ pub fn apply_hotkey(app: &AppHandle) {
     }
 }
 
-/* ---------------- Controller passthrough (HidHide + libVIIPER) ----------------
-   Games get a virtual DualSense that the launcher feeds from the real one (the
-   helper makes it with libVIIPER, see main/native/syshelper.cs). Whenever the
-   launcher or the quick menu is in front it is muted, so the game can't react
-   to the menu's button presses. */
+// Games get a virtual DualSense that the launcher feeds from the real one (the
+// helper makes it with libVIIPER, see main/native/syshelper.cs). Whenever the
+// launcher or the quick menu is in front it is muted, so the game can't react
+// to the menu's button presses.
 
 /// A running game set to use the real controller (DualSense features):
 /// passthrough is off meanwhile.
@@ -526,7 +524,6 @@ pub fn blocking_drivers_installed() -> bool {
     ["HidHide", "usbip2_ude"].iter().all(|s| hklm.open_subkey(format!(r"SYSTEM\CurrentControlSet\Services\{s}")).is_ok())
 }
 
-/// Pad rates changed in Settings.
 pub fn apply_rates(app: &AppHandle) {
     let l = launcher(app);
     let usb = crate::util::num(&setting(app, "padRateUsb")) as i64;
@@ -569,8 +566,6 @@ pub async fn dualsense_info(app: &AppHandle, refresh: bool) -> Value {
     *l.controller.dualsense.lock().unwrap() = v.clone();
     v
 }
-
-/* ---------------- Switch emulator players ---------------- */
 
 /// Right before a Switch game starts: the players get the controllers chosen
 /// in Settings › Library › Emulators, as the emulator will see them (with
@@ -693,7 +688,6 @@ pub async fn prepare_emu_launch(app: &AppHandle, g: &Value) -> Result<Option<Str
     Ok((missing > 0).then(|| "A player’s controller isn’t connected, so the emulator’s own setting is used for that player.".to_string()))
 }
 
-/// Wait helper used by others.
 #[allow(dead_code)]
 pub async fn sleep_ms(ms: u64) {
     tokio::time::sleep(Duration::from_millis(ms)).await;

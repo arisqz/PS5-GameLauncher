@@ -1,6 +1,5 @@
-//! The JavaScript runtime yt-dlp needs for YouTube's challenges. The Electron
-//! version lent its own Electron as Node; here the launcher does the same with
-//! the V8 it already has (WebView2): yt-dlp is told the launcher's exe is
+//! The JavaScript runtime yt-dlp needs for YouTube's challenges, reusing the
+//! V8 the launcher already has (WebView2): yt-dlp is told the launcher's exe is
 //! "node" (`--js-runtimes node:<exe>`). Started that way, the exe answers
 //! `--version` like Node 22 and, for a script on stdin (`--permission -`),
 //! hands it over a private pipe to the running launcher, which runs it in a
@@ -166,7 +165,6 @@ async fn serve(app: AppHandle) {
     }
 }
 
-/// Run a script in a worker of the launcher's page: what it printed.
 async fn run(app: &AppHandle, script: String) -> Result<String, String> {
     let _ = launcher(app);
     let token = format!("{:x}{:x}", crate::util::now_ms(), NEXT.fetch_add(1, Ordering::SeqCst));

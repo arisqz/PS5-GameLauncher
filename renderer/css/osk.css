@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 /* Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher */
 
-/* ------------------------------------------------------------------ */
 /* On-screen keyboard (ui/osk.js), as the PS5's, by its own numbers     */
 /* (Sce.Vsh.ShellUI.Ime, 1080p px = 0.1rem): 87.2rem wide              */
 /* (DefaultUnitViewManager.DefaultWidth 872), a suggestions bar, the    */
@@ -9,7 +8,6 @@
 /* from the edges, 26.6rem in all; 3.6rem at the sides) and the        */
 /* function keys (FunctionAreaPanel: 5.4rem high, 0.2rem apart, 11.2rem */
 /* in all). The panel lets a little of what's behind it through.       */
-/* ------------------------------------------------------------------ */
 .osk {
   /* The arrival flash, measured on the PS5's keyboard: it adds ~135 of 255 at
      its head (list rows: ~50) and fades by e every 0.07 s; the ring comes in
@@ -73,7 +71,6 @@
   color: rgba(255, 255, 255, 0.92);
 }
 
-/* The focused character turns bold and a size up at once. */
 .osk-key.focused {
   font-size: 3.5rem;
   font-weight: 700;
@@ -176,7 +173,6 @@
   height: 2.9rem;
 }
 
-/* The controller shortcut, top right. */
 .osk-btn {
   position: absolute;
   top: 0.5rem;
@@ -191,7 +187,6 @@
   height: 1.35rem;
 }
 
-/* Pressed: the key gives a little and lights up. */
 .osk-key.press,
 .osk-cell.press {
   animation: oskPress 0.28s var(--ease-out);
@@ -280,7 +275,7 @@
   color: rgba(255, 255, 255, 0.42);
 }
 
-/* ---- Docked (search): the keyboard stays put; its panel is its own. */
+/* Docked (search): the keyboard stays put; its panel is its own. */
 .search-osk .osk {
   border-radius: 0.6rem;
   overflow: hidden;

@@ -1,4 +1,4 @@
-//! Secrets on disk (the Discord client secret and tokens).
+//! Secrets on disk (OS-protected credentials: Discord, Spotify, Steam Friends, Xbox).
 //!
 //! New values are protected with Windows DPAPI for the current user:
 //!   { "enc": "dpapi", "v": base64 }
@@ -62,7 +62,7 @@ fn electron_decrypt(raw: &[u8]) -> Option<String> {
     dpapi(raw, false).and_then(|p| String::from_utf8(p).ok())
 }
 
-/// Protect a secret for discord.json.
+/// Protect a secret for storage on disk.
 pub fn seal(text: &str) -> Value {
     if text.is_empty() {
         return Value::Null;
@@ -73,7 +73,7 @@ pub fn seal(text: &str) -> Value {
     }
 }
 
-/// Read a secret from discord.json (either version's format).
+/// Read a secret from disk (either version's format).
 pub fn open(sealed: &Value) -> Option<String> {
     let raw = B64.decode(sealed.get("v")?.as_str()?).ok()?;
     match sealed.get("enc") {

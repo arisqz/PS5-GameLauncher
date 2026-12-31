@@ -136,10 +136,6 @@ fn emit(app: &AppHandle) {
     });
 }
 
-/* ---------------------------------------------------------------- */
-/* Sign-in                                                           */
-/* ---------------------------------------------------------------- */
-
 /// Microsoft's sign-in page for the user's app ID (with PKCE): where the web view starts.
 pub fn login_url(app: &AppHandle) -> Result<Value, String> {
     let Some(client) = client_id(app) else { return Err("Enter your Xbox app ID first.".into()) };
@@ -492,10 +488,6 @@ pub async fn logout(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/* ---------------------------------------------------------------- */
-/* The library                                                       */
-/* ---------------------------------------------------------------- */
-
 /// The Store product ID of a titlehub title (9N…, 9P…, BX…), wherever this title has it.
 fn product_id(t: &Value) -> Option<String> {
     let ok = |s: &str| s.len() == 12 && s.chars().all(|c| c.is_ascii_alphanumeric());
@@ -681,10 +673,6 @@ pub fn watch_install(app: &AppHandle, id: String) {
         }
     });
 }
-
-/* ---------------------------------------------------------------- */
-/* Start and stop                                                    */
-/* ---------------------------------------------------------------- */
 
 pub fn start(app: &AppHandle) {
     STOPPED.store(false, Ordering::SeqCst);

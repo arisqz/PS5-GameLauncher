@@ -32,7 +32,6 @@ const trophyArtReady = fetch('media/ps5trophy/manifest.json')
 function listen() {
   if (listening || !api.on) return;
   listening = true;
-  // A game unlocked trophies while running: invalidate cache and refresh UI.
   api.on('achievements:changed', (e) => {
     if (!e || !e.appId) return;
     cache.delete(String(e.appId));
@@ -53,8 +52,8 @@ const GRADE_LABELS = {
   bronze: 'Bronze trophy',
 };
 
-/** Clear cached achievements (e.g. after RetroAchievements credentials change). */
 on('profile-changed', clearAchievementsCache);
+/** Clear cached achievements (e.g. after RetroAchievements credentials change). */
 export function clearAchievementsCache() {
   revision++;
   pending.clear();
@@ -93,7 +92,6 @@ function keyOf(g) {
   return steamAppOf(g);
 }
 
-/** Whether a game qualifies to show its achievements. */
 function forGame(g, d) {
   if (!d) return null;
   if (isEmuAchievementGame(g)) return d.total > 0 || d.error ? d : null;
@@ -130,8 +128,6 @@ export function achievementsFor(g, { refresh = false, rarity = false } = {}) {
   pending.set(k, p);
   return p.then((d) => forGame(g, d));
 }
-
-/* ---------------- PS5 Trophy Grade, Rarity & Level math ---------------- */
 
 /**
  * Determine a trophy's PlayStation grade (platinum / gold / silver / bronze):
@@ -287,15 +283,12 @@ export function summarizeTrophies(g, d) {
   };
 }
 
-/** Compact Platinum / Gold / Silver / Bronze earned counts strip. */
 function tierStripHtml(counts, { showZeroPlat = true } = {}) {
   const list = showZeroPlat ? GRADES : GRADES.filter((gr) => gr !== 'platinum' || counts.platinum > 0);
   return `<span class="tr-tiers">${list
     .map((gr) => `<span class="tr-tier tr-t-${gr}">${gradeIconHtml(gr)}<b>${counts[gr] || 0}</b></span>`)
     .join('')}</span>`;
 }
-
-/* ---------------- Home Trophy Box & Game Hub Trophy Card ---------------- */
 
 /*
  * Home's trophy box (bottom right of a game on Home): the PS5's dark box with

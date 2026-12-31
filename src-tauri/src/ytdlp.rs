@@ -1,4 +1,4 @@
-//! yt-dlp, for game theme music from YouTube (port of main/ytdlp.js; optional:
+//! yt-dlp, for game theme music from YouTube (optional:
 //! setup's Extras page or Settings › Sound › Game Theme Music downloads it).
 //! It lives in the data folder (tools\yt-dlp.exe), comes from its official
 //! GitHub releases and is checked against the release's SHA2-256SUMS.
@@ -210,7 +210,6 @@ pub fn start_updates(app: &AppHandle) {
     });
 }
 
-/// The JavaScript runtime yt-dlp uses for YouTube's challenges.
 fn js_runtime_args() -> Vec<String> {
     crate::jsruntime::ytdlp_args()
 }

@@ -1,4 +1,4 @@
-//! Starting games (port of main/launcher.js).
+//! Starting games.
 //!
 //! How a game starts:
 //!  - "direct": its own .exe, no store client involved (Xbox games are always

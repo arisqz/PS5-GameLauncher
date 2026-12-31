@@ -275,7 +275,6 @@ export class ColdBootLayer {
     gl.uniform4fv(p.u('uRv'), flat((g) => (g.rv ? [g.rv.inner, g.rv.outer, g.rv.strength, 1] : [0, 1, 0, 0])));
     gl.useProgram(null);
 
-    // The colour maps: a look-alike until the PS5's own has loaded.
     this.tex = [0, 1].map(() => this.texture(fallbackMap()));
     this.loadMaps();
   }
@@ -335,7 +334,6 @@ export class ColdBootLayer {
     return new Promise((resolve) => this.waiters.push({ t, resolve }));
   }
 
-  /** The preset's time now. */
   get time() {
     return this.start + this.t;
   }
@@ -416,7 +414,6 @@ export class ColdBootLayer {
     const drawn = this.drawn(t);
     gl.bindVertexArray(this.drawVao);
 
-    // The discs.
     const L = this.large;
     gl.useProgram(L);
     gl.uniform1f(L.u('uAspect'), W / H);
@@ -454,7 +451,6 @@ export class ColdBootLayer {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, null);
 
-    // The flakes.
     const F = this.flakes;
     gl.useProgram(F);
     gl.uniform1f(F.u('uCamZ'), CAM_Z);

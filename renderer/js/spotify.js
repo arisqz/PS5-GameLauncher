@@ -30,7 +30,6 @@ export async function loadSpotify() {
     spotify.state = await api.spotifyState();
     emit('spotify', spotify.state);
   } catch {
-    /* ignore */
   }
   return spotify.state;
 }

@@ -634,7 +634,6 @@ export function openStoreMediaViewer(items, startIndex = 0, { gameName = '', onC
       return;
     }
 
-    // Screenshot mode
     root.classList.remove('is-trailer', 'hud-hide');
     root.classList.add('is-shot');
     vid.classList.remove('in');

@@ -1,4 +1,4 @@
-//! Steam friends for the Game Base (port of main/steamfriends.js): who is
+//! Steam friends for the Game Base: who is
 //! online and what they are playing, for the account signed in to Steam on
 //! this PC.
 //!
@@ -374,8 +374,6 @@ fn schedule_background(app: &AppHandle) {
         }
     });
 }
-
-/* Actions (the Steam client does them) -------------------------------- */
 
 /// message | profile | join | friends: a steam:// link for Steam, then its
 /// window is brought in front of the launcher.

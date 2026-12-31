@@ -181,8 +181,6 @@ void main() {
   outColor = vec4(col + n, uState.y);
 }`;
 
-/* ------------------------------------------------------------ textures */
-
 const N = 128;
 let textures = null;
 
@@ -259,8 +257,6 @@ function madeTextures() {
   }
   return { floor, volume };
 }
-
-/* ------------------------------------------------------------ the pass */
 
 function compile(gl, type, src) {
   const s = gl.createShader(type);
@@ -393,8 +389,6 @@ export class Ps5LightPass {
     if (this.volume) gl.deleteTexture(this.volume);
   }
 }
-
-/* ------------------------------------------------- the light on its own */
 
 /** Settings' background: the PS5's light, or without WebGL2 the one worked out on the CPU. */
 export function settingsLight() {

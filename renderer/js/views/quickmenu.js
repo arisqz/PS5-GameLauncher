@@ -64,7 +64,7 @@ import {
   deviceStatus,
 } from '../system.js';
 
-/** Choose the Windows playback device (shared with Settings › Sound). */
+/** Choose the playback device (shared with Settings › Sound). */
 export async function pickOutputDevice(anchor) {
   const list = sys.outputs && sys.outputs.length ? sys.outputs : await loadOutputs();
   if (!list.length) {
@@ -86,7 +86,7 @@ export async function pickOutputDevice(anchor) {
   }
 }
 
-/** Choose the Windows recording device, the microphone (shared with Settings › Sound). */
+/** Choose the recording device, the microphone (shared with Settings › Sound). */
 export async function pickInputDevice(anchor) {
   const list = sys.inputs && sys.inputs.length ? sys.inputs : await loadInputs();
   if (!list.length) {
@@ -132,9 +132,7 @@ const SOLID = {
 };
 const solid = (name) => SOLID[name] || name;
 
-/** A DualSense's battery as the PS5 draws it (dualsense.js batteryIcon). */
 function batteryHtml(p) {
-  // (A pad that doesn't report one: no battery icon at all.)
   if (p.power === 'notReported') return '';
   const n = typeof p.battery === 'number' && p.battery >= 0 && p.battery <= 100 ? p.battery : null;
   const tip = escapeHtml(n === null ? t(powerLabel(p)) : `${n}% · ${t(powerLabel(p))}`);
@@ -280,7 +278,6 @@ export class QuickMenu {
     if (!this.ctl) return;
     if (this.customizing) this.exitCustomize({ quiet: true });
     if (!quiet) sfx.menuOut();
-    // Close anything stacked above us first.
     let o = topOverlay();
     while (o && o !== this.ctl) {
       o.close();
@@ -292,9 +289,6 @@ export class QuickMenu {
     if (this.onClosed) this.closedTimer = setTimeout(this.onClosed, 340);
   }
 
-  /* ---------------------------------------------------------------- */
-
-  /** Every control, in order (the running game appears right after Home). */
   allItems() {
     const close = () => this.close();
     const g = currentGame();
@@ -331,7 +325,7 @@ export class QuickMenu {
       g ? { id: 'game', game: g, label: g.name, panel: () => this.gamePanel(g) } : null,
       { id: 'library', icon: 'library', label: 'Game Library', run: () => (close(), this.router.open('library')) },
       { id: 'notifications', icon: 'bell', label: 'Notifications', panel: () => this.notificationsPanel() },
-      // Friends, Party and Messages in one card, as the PS5's Game Base (id kept from "Party").
+      // Friends, Party, Messages and Discord in one card, as the PS5's Game Base (id kept from "Party").
       { id: 'party', icon: 'party', label: 'Social', panel: () => this.gameBasePanel() },
       { id: 'search', icon: 'search', label: 'Search', run: () => (close(), this.router.openSearch()) },
       supported('media') && { id: 'music', icon: 'music', label: 'Music', panel: () => this.musicPanel(), wide: true },
@@ -356,7 +350,6 @@ export class QuickMenu {
     return this.allItems().filter((it) => FIXED.has(it.id) || !hidden.has(it.id));
   }
 
-  /** (Re)build the icon bar for this.items, keeping focus on the same control. */
   renderBar(focusId = null) {
     const keepId = focusId || (this.barNav && this.items[this.barNav.index] ? this.items[this.barNav.index].id : null);
     const hidden = this.customHidden || new Set(state.settings.qmHidden || []);
@@ -406,8 +399,6 @@ export class QuickMenu {
     this.renderBar(focus);
   }
 
-  /* ------------------------------ customize ------------------------------ */
-
   enterCustomize() {
     if (this.customizing) return;
     if (this.panel) this.closePanelQuiet();
@@ -418,7 +409,6 @@ export class QuickMenu {
     this.items = this.allItems();
     this.zone = 'bar';
     this.el.classList.add('customizing');
-    // As on the PS5: no button prompts while customizing.
     this.updateHints();
     this.renderBar(id);
   }
@@ -496,7 +486,6 @@ export class QuickMenu {
         run: () => this.openPanelById('game'),
       });
     }
-    // A clip / screenshot just saved: its card opens the Media Gallery (as on the PS5).
     const shot = state.lastCapture;
     if (shot && Date.now() - shot.time < 30 * 60000) {
       const img = shot.image ? (window.appUrl ? window.appUrl(shot.image) : shot.image) : null;
@@ -513,7 +502,6 @@ export class QuickMenu {
         },
       });
     }
-    // Steam updates under way: like the PS5's Downloads/Uploads card.
     const dls = activeDownloads();
     if (dls.length) {
       const d = dls[0];
@@ -588,7 +576,6 @@ export class QuickMenu {
     return cards.slice(0, 4);
   }
 
-  /** What a card shows: the same means its element can stay as it is. */
   cardSig1(c) {
     const st = party.state;
     const who = c.party && st && st.members ? st.members.map((m) => `${m.id}${m.speaking ? '*' : ''}`).join(',') : '';
@@ -596,7 +583,6 @@ export class QuickMenu {
   }
 
   renderCards(animate) {
-    // animate: the menu is opening (everything built afresh).
     const fresh = animate;
     const keep = this.cardNav ? this.cardNav.index : 0;
     const wasFocused = this.zone === 'cards';
@@ -641,7 +627,6 @@ export class QuickMenu {
           h('div', { class: 'qcm-bar', html: sliderHtml(0, 'no-knob') })
         );
       } else if (c.tile) {
-        // No wide artwork: show the game's own tile art.
         img = h('div', { class: 'qc-img qc-tile' }, tileArt(c.tile));
       } else {
         img = h(
@@ -688,7 +673,6 @@ export class QuickMenu {
     this.paintDownloadCard();
   }
 
-  /** The download card's bar and words, in place. */
   paintDownloadCard() {
     const i = this.cards ? this.cards.findIndex((c) => c.download) : -1;
     if (i < 0 || !this.cardNav.els[i]) return;
@@ -756,7 +740,6 @@ export class QuickMenu {
 
     this.cardRow = h('div', { class: 'qm-cards' });
 
-    // Bar
     this.customizing = false;
     this.items = this.barItems();
     this.barNav = null;
@@ -767,9 +750,6 @@ export class QuickMenu {
     this.hints = h('div', { class: 'qm-hints' });
     this.hintSig = null;
     this.updateHints();
-    // A 30th Anniversary design's art (System › Appearance), as the PS5's
-    // control center has it: a corner behind the clock, top right, at its own
-    // size, and a band across the bottom behind the cards and the bar.
     const top = designArt('top');
     const bottom = designArt('bottom');
     this.el = h(
@@ -790,7 +770,6 @@ export class QuickMenu {
     });
     this.renderCards(true);
     this.ticker = setInterval(() => this.tickProgress(), 500);
-    // The Friends tab stays current while it is on screen (main asks Steam at most every 30 s).
     this.friendsTicker = setInterval(() => {
       if (!document.hidden && this.panelIs('display')) loadNightLight();
       if (this.baseTab('friends')) loadFriends();
@@ -880,7 +859,6 @@ export class QuickMenu {
     if (!b) return;
     const connected = inCall();
     const muted = !!(party.state?.voice?.mute || party.state?.voice?.deaf);
-    // How many Steam friends are online, next to the icon (as the PS5 shows it).
     const n = onlineCount();
     const el = b.querySelector('.qm-online');
     if (el) {
@@ -905,10 +883,6 @@ export class QuickMenu {
     this.updateHints();
   }
 
-  /**
-   * The button prompts at the bottom: Options customizes the control center;
-   * on the Music card (PS5) □ plays or pauses and Options opens its menu.
-   */
   updateHints() {
     if (!this.hints) return;
     let list = [['options', 'Customize']];
@@ -1089,10 +1063,6 @@ export class QuickMenu {
     }
   }
 
-  /* ---------------------------------------------------------------- */
-  /* Panels                                                            */
-  /* ---------------------------------------------------------------- */
-
   openPanel(i, { keepIndex = null, item = null } = {}) {
     const it = item || this.items[i];
     if (!it || !it.panel) return;
@@ -1176,7 +1146,6 @@ export class QuickMenu {
       player,
       rows.length ? h('div', { class: 'qp-rows' }, ...rows) : h('div', { class: 'qp-empty', text: t(def.empty || 'Nothing here') }),
     ].filter(Boolean);
-    // The Game Base: its tabs on a rail at the left, the open one's content beside it.
     let rail = null;
     let gbMain = null;
     if (def.tabs) {
@@ -1266,13 +1235,11 @@ export class QuickMenu {
     this.updateHints();
   }
 
-  /** Re-render the open panel in place (e.g. after async data arrived). */
   rebuildPanel() {
     if (!this.panel) return;
     this.openPanel(this.panel.index, { keepIndex: Math.max(0, this.panel.nav.index), item: this.panel.item });
   }
 
-  /** Play the exit animation of a panel element, then remove it. */
   dismissPanelEl(el) {
     if (!el || el._dismissed) return;
     if (this.adjusting && el.contains(this.adjusting)) this.endAdjust(true);
@@ -1372,7 +1339,6 @@ export class QuickMenu {
       put(`<span class="gb-search"><span class="gb-pill fx${focused && r.bi === 0 ? ' sel' : ''}" data-bi="0"><span>${escapeHtml(pillLabel)}</span></span><span class="gb-sq fx${focused && r.bi === 1 ? ' sel' : ''}" data-bi="1" title="${escapeHtml(sqLabel)}">${icon(sq.icon)}</span></span>`);
       return;
     }
-    // Discord tab: Direct Voice Chats, a server, a voice channel / direct chat (who is in it on the right).
     if (r.type === 'dc') {
       const d = r.item();
       const lead = r.lead === 'phone'
@@ -1509,14 +1475,12 @@ export class QuickMenu {
         }
         return;
       }
-      // As on the PS5's Sound card: icon, name and the slider on one line.
       put(`${icName ? `<span class="qp-ic" data-ic="${icName}">${icon(icName)}</span>` : ''}<span class="qp-text"><span class="qp-label">${escapeHtml(t(r.label))}</span></span>${sliderHtml(pct)}`);
       return;
     }
     let right = '';
     if (r.type === 'toggle') right = `<span class="switch${val ? ' on' : ''}"><i></i></span>`;
     else if (val !== undefined && val !== null && val !== '') right = `<span class="qp-val">${escapeHtml(t(val))}</span>`;
-    // Something drawn on the right instead of a value (a controller's battery).
     if (r.rightHtml) right += r.rightHtml();
     if (r.chevron) right += `<span class="qp-chev">${icon('chevronRight')}</span>`;
     // A secondary line and a description (PS5: the description shows under the focused row only, see quickmenu.css .qp-desc).
@@ -1676,8 +1640,6 @@ export class QuickMenu {
     return true;
   }
 
-  /* -------------------------- media player ------------------------- */
-
   buildPlayer() {
     return h(
       'div',
@@ -1828,7 +1790,6 @@ export class QuickMenu {
     }
   }
 
-  /** The Music card's options (its … button and Options): shuffle, repeat and the app it controls. */
   musicOptions() {
     const m = sys.media || {};
     const items = [];
@@ -1839,7 +1800,6 @@ export class QuickMenu {
     }
     const sessions = (m.sessions || []).filter((x) => x.app);
     if (sessions.length > 1) {
-      // The apps playing, beside it (the PS5's submenu).
       items.push({
         id: 'source',
         icon: 'refresh',
@@ -1872,7 +1832,6 @@ export class QuickMenu {
     else if (choice.id === 'repeat') await mediaCommand('repeat', m.repeat === 'List' ? 1 : m.repeat === 'Track' ? 0 : 2);
   }
 
-  /** L1 / □ / R1 on the Music card: their button, pressed. */
   mediaKey(action) {
     const row = this.panel && this.panel.nav.els.find((el) => el._row && el._row.volume);
     if (!row) return false;
@@ -1916,7 +1875,6 @@ export class QuickMenu {
           },
           run: (el) => pickInputDevice(el),
         },
-        // (The PS5's Sound card: Output Device, then Volume with its speaking icon.)
         {
           type: 'range',
           icon: () => (sys.muted || sys.volume === 0 ? 'mute' : 'soundSpeaking'),
@@ -1956,14 +1914,10 @@ export class QuickMenu {
     };
   }
 
-  /* ------------------------------ Game Base ----------------------------- */
-
-  /** Is the Game Base open on this tab? */
   baseTab(id) {
     return this.panelIs('party') && (this.gbTab || 'friends') === id;
   }
 
-  /** The Game Base, on its open tab (Friends, Party or Messages), as on the PS5. */
   gameBasePanel() {
     const tab = this.gbTab || 'friends';
     const def = tab === 'party' ? this.partyPanel() : tab === 'messages' ? this.messagesPanel() : tab === 'discord' ? this.discordPanel() : this.friendsPanel();
@@ -1979,7 +1933,6 @@ export class QuickMenu {
     };
   }
 
-  /** The rail's state: the open tab lit, friends online / a call going as a dot. */
   renderRail() {
     const p = this.panel;
     if (!p || !p.rail) return;
@@ -1991,7 +1944,6 @@ export class QuickMenu {
     });
   }
 
-  /** Show another tab of the Game Base (from its rail). */
   switchTab(id) {
     if (!this.panelIs('party')) return;
     if ((this.gbTab || 'friends') === id) {
@@ -2002,7 +1954,6 @@ export class QuickMenu {
     sfx.move();
     const zone = this.zone;
     this.openPanel(this.panel.index, { keepIndex: 0, item: this.panel.item });
-    // As Settings' tabs: the old tab's rows go at once, the new ones fade in a moment later.
     const main = this.panel.el.querySelector('.gb-main');
     if (main) main.classList.add('swap');
     // The rows start from the top again; focus stays where it was (the rail).
@@ -2018,7 +1969,6 @@ export class QuickMenu {
     return `${st.configured}|${st.status}|${st.updated ? 1 : 0}|${this.friendFilter || ''}|${friendsList().map((f) => `${f.id}:${f.state === 'offline' ? 0 : 1}`).join(',')}`;
   }
 
-  /** Friends changed: rebuild when who is where changed, else repaint the rows. */
   refreshFriends() {
     if (this.friendsSig() !== this.panel.sig) this.rebuildPanel();
     else this.panel.nav.els.forEach((el) => this.renderRow(el));
@@ -2101,7 +2051,6 @@ export class QuickMenu {
     await openFriend(choice.id, f.id);
   }
 
-  /** Update the party panel in place, or rebuild it when its rows changed. */
   refreshParty() {
     const sig = this.partySig();
     if (sig !== this.panel.partySig) {
@@ -2213,17 +2162,11 @@ export class QuickMenu {
     };
   }
 
-  /** The Discord tab's rows when Discord isn't connected (as the Party tab's). */
   discordSetupRows() {
     const def = this.partyPanel();
     return def.rows;
   }
 
-  /**
-   * The Discord tab, as on the PS5: Direct Voice Chats, then the servers with
-   * who is in voice on each; a server opens its voice channels, a channel (or
-   * direct chat) joins its call. Back goes up again.
-   */
   discordPanel() {
     const st = party.state;
     if (!st || st.status !== 'ready') return { title: 'Discord', rows: this.discordSetupRows() };
@@ -2283,7 +2226,6 @@ export class QuickMenu {
     this.loadDiscordView();
   }
 
-  /** Load what the Discord tab shows (servers, a server's voice channels, direct chats), then show it. */
   async loadDiscordView(fresh = false) {
     const view = this.dcView;
     try {
@@ -2332,7 +2274,6 @@ export class QuickMenu {
     const game = () => state.games.find((x) => x.id === g.id) || g;
     const pad = (state.info.platform === 'linux' ? state.settings.linuxVirtualController : state.settings.controllerPassthrough)
       ? [
-          // Real, or the virtual one and its kind (chosen beside it).
           {
             icon: 'gamepad',
             label: state.info.platform === 'linux' ? 'Controller on Next Launch' : 'Controller',
@@ -2390,9 +2331,6 @@ export class QuickMenu {
     if (!bt.available) {
       return { title: 'Bluetooth', rows: [{ icon: 'bluetooth', label: 'Bluetooth', sub: bt.error || 'No Bluetooth adapter found', value: 'Unavailable' }] };
     }
-    // In the PS5's design language (its Settings › Accessories › Bluetooth
-    // Accessories): the switch, the paired accessories with their state as
-    // the second line, what pressing one does under the focused one.
     const rows = [{ type: 'toggle', icon: 'bluetooth', label: 'Bluetooth', value: () => !!(sys.bt && sys.bt.on), toggle: () => setBluetooth(!(sys.bt && sys.bt.on)) }];
     if (bt.on && bt.devices.length) {
       rows.push({ type: 'section', label: 'Bluetooth Accessories' });
@@ -2425,7 +2363,6 @@ export class QuickMenu {
     return { title: 'Bluetooth', rows, onOpen: () => loadBluetooth() };
   }
 
-  /** The DualSense battery on the Accessories icon, as in the PS5's control center. */
   updateBattery() {
     const el = this.barRow && this.barRow.querySelector('.qm-accessories .qm-batt');
     if (!el) return;
@@ -2564,7 +2501,6 @@ export class QuickMenu {
     }
     rows.push(
       { type: 'toggle', icon: 'maximize', label: 'Full Screen', value: () => state.window.fullscreen, toggle: async () => setSetting('fullscreen', !state.window.fullscreen) },
-      // (The PS5's own wording, from Settings › Accessibility › Display and Visual Effects.)
       { type: 'toggle', icon: 'sparkle', label: 'Reduce Motion', value: () => s().reduceMotion, toggle: () => setSetting('reduceMotion', !s().reduceMotion) },
       {
         icon: 'display',
@@ -2632,7 +2568,6 @@ export class QuickMenu {
 
   notificationsPanel() {
     const list = state.notifications.slice(0, 8);
-    // Steam updates under way come first, with their progress (opens Downloads).
     const dls = activeDownloads();
     const dlRows = dls.length
       ? [
@@ -2688,8 +2623,6 @@ export class QuickMenu {
   powerPanel() {
     return { title: 'Power', rows: powerOptions({ close: () => this.close() }) };
   }
-
-  /* ---------------------------------------------------------------- */
 
   handle(action) {
     if (this.customizing) {

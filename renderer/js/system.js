@@ -9,7 +9,7 @@ import { api, state, emit, pushNotification } from './state.js';
 import { t } from './i18n.js';
 
 export const sys = {
-  media: null, // last media state from the helper
+  media: null,
   mediaApp: null, // session the user picked (null = automatic)
   art: null, // cover art data URL
   artKey: null,
@@ -23,10 +23,6 @@ export const sys = {
   bt: null, // { available, on, devices: [...] }
   btScan: null, // { scanning, devices: [...] }
 };
-
-/* ------------------------------------------------------------------ */
-/* Playback clock                                                      */
-/* ------------------------------------------------------------------ */
 
 // Apps only refresh their timeline now and then, and right after a play/pause
 // they keep reporting the old position for a moment. We run our own clock and
@@ -173,7 +169,7 @@ export async function mediaCommand(action, value) {
 }
 
 // Use explicit target states: repeated native toggles can race the app's
-// delayed status updates. While one request runs, retain only the latest intent.
+// delayed status updates.
 function requestPlayback(m) {
   const request = { app: m.app, status: m.status, sending: true, until: Infinity };
   pending = request;
@@ -247,10 +243,6 @@ export function fmtTime(sec) {
   return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
 }
 
-/* ------------------------------------------------------------------ */
-/* Volume                                                              */
-/* ------------------------------------------------------------------ */
-
 export async function loadVolume() {
   try {
     const v = await api.getVolume();
@@ -297,10 +289,6 @@ export function setMute(m) {
   return api.setMute(sys.muted).catch(() => {});
 }
 
-/* ------------------------------------------------------------------ */
-/* Playback device                                                     */
-/* ------------------------------------------------------------------ */
-
 export async function loadOutputs() {
   try {
     sys.outputs = await api.audioOutputs();
@@ -342,10 +330,6 @@ export async function setOutput(id) {
   loadVolume();
 }
 
-/* ------------------------------------------------------------------ */
-/* Recording device (microphone)                                       */
-/* ------------------------------------------------------------------ */
-
 export async function loadInputs() {
   try {
     sys.inputs = await api.audioInputs();
@@ -379,10 +363,6 @@ export async function setInput(id) {
   }
 }
 
-/* ------------------------------------------------------------------ */
-/* Brightness                                                          */
-/* ------------------------------------------------------------------ */
-
 export async function loadBrightness() {
   try {
     sys.displays = await api.getBrightness();
@@ -401,10 +381,6 @@ export function setBrightness(index, v) {
   emit('brightness');
   return api.setBrightness(v, index).catch(() => {});
 }
-
-/* ------------------------------------------------------------------ */
-/* Night Light                                                         */
-/* ------------------------------------------------------------------ */
 
 // Don't show a change until Windows confirms it. A write supersedes any
 // outstanding refresh, including reads started before opening the panel.
@@ -449,10 +425,6 @@ export function openNightLightSettings() {
   return api.openExternal('ms-settings:nightlight');
 }
 
-/* ------------------------------------------------------------------ */
-/* HDR                                                                 */
-/* ------------------------------------------------------------------ */
-
 export async function loadHdr() {
   try {
     sys.hdr = (await api.getHdr()) || [];
@@ -480,10 +452,6 @@ export async function setHdr(index, on) {
   // What Windows ended up with (a display can refuse).
   setTimeout(loadHdr, 1500);
 }
-
-/* ------------------------------------------------------------------ */
-/* Bluetooth                                                           */
-/* ------------------------------------------------------------------ */
 
 function cleanError(err) {
   return String((err && err.message) || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');

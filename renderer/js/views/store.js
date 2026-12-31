@@ -3,10 +3,9 @@
 
 // Steam Store, laid out as the PS5's PlayStation Store (NPXS40047, its code's
 // layout values in 1080p px, here / 10 as rem): tabs along the top (Latest,
-// Collections, Deals, Browse) and Search; Latest opens on the store's featured
+// Collections, Deals, Game Pass, Browse) and Search; Latest opens on the store's featured
 // games over the focused one's art, then strands of tiles; a game's page
 // (StoreAppView) with its art, price, buttons, pictures, editions and details.
-//
 //  - The content 172 in (CONTAINER_MARGIN); a strand 1576 wide (STRAND_WIDTH)
 //    with a 32-high label (STRAND_LABEL_HEIGHT), 6 tiles 32 apart (pitch 268)
 //    or 4 wide ones (pitch 392) (HORIZONTAL_SPACING).
@@ -15,7 +14,6 @@
 //    column 1048 wide with 48 between its parts (DETAIL_CONTAINER_WIDTH,
 //    VERTICAL_SPACING); editions 504 wide, 30 apart, on black at 50%, their art
 //    283.5 high (EDITION_ART_HEIGHT); pictures at most 648 high (MAX_LIGHTBOX_HEIGHT).
-//
 // Data: Steam's public store API through steamstore.rs. The pictures load
 // straight from Steam's CDN (streamed: only the WebView's own HTTP cache keeps
 // them, nothing goes into the artwork folder). Buying is Steam's: a game's
@@ -36,10 +34,6 @@ import { renderHints } from '../ui/glyphs.js';
 import { launchGame } from '../ui/gameactions.js';
 import { startInstall, startXboxProductInstall } from '../ui/downloads.js';
 import { t, language } from '../i18n.js';
-
-/* ------------------------------------------------------------------ */
-/* Data                                                                */
-/* ------------------------------------------------------------------ */
 
 const STEAM_LANG = { de: 'german', fr: 'french', es: 'spanish', pt: 'brazilian', ru: 'russian', vi: 'vietnamese', zh: 'schinese' };
 const lang = () => STEAM_LANG[language()] || 'english';
@@ -89,8 +83,8 @@ export function ownedGame(appid, item = null) {
   return state.games.find((g) => g.source === 'steam' && String(g.steamAppId) === id) || null;
 }
 
-/** A featured game for Home's Steam Store tile (its art and name), once loaded. */
 let featuredCache = null;
+/** Featured games array for Home's Steam Store tile and the Latest tab, once loaded. */
 export function storeFeatured() {
   if (!featuredCache) {
     featuredCache = api
@@ -111,11 +105,6 @@ export function heroOf(item) {
   return item.art.background || item.art.hero;
 }
 
-/* ------------------------------------------------------------------ */
-/* Tiles                                                               */
-/* ------------------------------------------------------------------ */
-
-/** A picture from Steam's CDN (streamed, not saved); fallback when it isn't there. */
 function remoteImg(src, fallback = null, cls = '') {
   const img = h('img', { class: cls, alt: '', loading: 'lazy', decoding: 'async', draggable: 'false' });
   img.onerror = () => {
@@ -193,10 +182,6 @@ function storeTile(item, kind = 'tall') {
   return el;
 }
 
-/* ------------------------------------------------------------------ */
-/* A strand: a labelled row of tiles that scrolls along                 */
-/* ------------------------------------------------------------------ */
-
 class Strand {
   constructor({ title = '', kind = 'tall', cls = '' } = {}) {
     this.kind = kind;
@@ -246,7 +231,6 @@ class Strand {
     return this.items[this.nav.index] || null;
   }
 
-  /** Keep the focused tile in view: the row moves once it reaches the edge. */
   scroll(instant = false) {
     const cur = this.nav.current;
     if (!cur || !this.els.length) {
@@ -271,10 +255,6 @@ class Strand {
     }
   }
 }
-
-/* ------------------------------------------------------------------ */
-/* Pages                                                               */
-/* ------------------------------------------------------------------ */
 
 /**
  * Strands one under the other. The focused one sits 26rem down (under the
@@ -328,7 +308,6 @@ class StrandsPage {
     return s ? s.item : null;
   }
 
-  /** Has something to focus. */
   get ready() {
     return this.strands.some((s) => s.els.length);
   }
@@ -361,7 +340,6 @@ class StrandsPage {
     this.view.el.classList.toggle('st-deep', !this.featured || this.r > 0);
   }
 
-  /** Latest's block over its first strand: the focused game's logo, line, rating and price. */
   showPromo(item) {
     if (!this.promo || !item) return;
     if (this.promo._appid === item.appid) return;
@@ -425,12 +403,11 @@ class StrandsPage {
   }
 }
 
-/** A grid of tiles, 6 across, that loads more as it gets near its end (Deals, Browse). */
 class GridPage {
   constructor(view, { load, filter = null, empty = 'Nothing here right now.' }) {
     this.view = view;
     this.load = load;
-    this.filter = filter; // () => opens the sort / filter panel
+    this.filter = filter;
     this.empty = empty;
     this.items = [];
     this.els = [];
@@ -642,10 +619,6 @@ class GridPage {
   }
 }
 
-/* ------------------------------------------------------------------ */
-/* The store                                                           */
-/* ------------------------------------------------------------------ */
-
 const TABS = [
   { key: 'latest', label: 'Latest' },
   { key: 'collections', label: 'Collections' },
@@ -736,8 +709,6 @@ export class StoreView {
       { passive: true }
     );
   }
-
-  /* ---------------------------------------------------------------- */
 
   makePage(key) {
     if (this.pages[key]) return this.pages[key];
@@ -1008,7 +979,7 @@ export class StoreView {
   }
 }
 
-/** Options on a store tile: its page, store page, a download for owned, free, or Game Pass games. */
+/** Options on a store tile: store page, and play or download for owned, free, or Game Pass games. */
 export function storeItemOptions(item, anchor) {
   const g = ownedGame(item.appid, item);
   if (item.source === 'xbox') {
@@ -1043,10 +1014,6 @@ function installFree(item) {
   api.openExternal(`steam://install/${item.appid}`);
   pushNotification({ title: 'Confirm the install in Steam', body: item.name, icon: 'download', kind: 'downloads', silent: true });
 }
-
-/* ------------------------------------------------------------------ */
-/* A game's page                                                       */
-/* ------------------------------------------------------------------ */
 
 const textHtml = (s) =>
   String(s || '')
@@ -1205,7 +1172,6 @@ export class StoreAppView {
     this.openMediaAt(0);
   }
 
-  /** Paint at once from the tile's item, then fill in the page's details. */
   async load(appid, item) {
     const targetId = String(appid || '');
     this.appid = null;
@@ -1243,7 +1209,6 @@ export class StoreAppView {
     }
   }
 
-  /** The CTA as the PS5's: Play / Download for what the library or Game Pass has, else the store's page. */
   primary() {
     const it = this.item;
     const g = ownedGame(this.appid, it);
@@ -1474,7 +1439,6 @@ export class StoreAppView {
     if (i !== null) row.nav.set(Math.max(0, Math.min(i, row.els.length - 1)), { silent: true });
     row.nav.refocus();
     if (changed && !silent) sfx.move();
-    // Along the row: it moves once the focus reaches the edge.
     if (row.track && row.nav.current) {
       const els = row.els;
       const pitch = els.length > 1 ? els[1].offsetLeft - els[0].offsetLeft : els[0].offsetWidth;
@@ -1587,10 +1551,6 @@ export class StoreAppView {
     heroBg.deep(false);
   }
 }
-
-/* ------------------------------------------------------------------ */
-/* Search                                                              */
-/* ------------------------------------------------------------------ */
 
 let searching = false;
 

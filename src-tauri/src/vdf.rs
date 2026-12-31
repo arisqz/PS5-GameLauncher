@@ -1,4 +1,4 @@
-//! Minimal parser for Valve's text KeyValues (VDF/ACF) format (port of main/vdf.js).
+//! Minimal parser for Valve's text KeyValues (VDF/ACF) format.
 
 use serde_json::{Map, Value};
 

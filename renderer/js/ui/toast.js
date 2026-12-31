@@ -167,7 +167,7 @@ export function toast({
   });
   // Its sound, by the PS5's rule (NPXS40011): an error's, else one for a
   // pop-up that can be opened, else the one for something to read. A
-  // trophy (a Steam achievement) has its own, the platinum's for the one
+  // trophy has its own, the platinum's for the one
   // that completes the game.
   if (sound) error ? sfx.toastError() : kind === 'trophy' ? sfx.trophy(complete) : ps ? sfx.toastAction() : sfx.notify();
   // The glow round the PS button mark comes 0.3 s in (as on the PS5).

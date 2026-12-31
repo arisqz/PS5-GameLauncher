@@ -198,10 +198,6 @@ const P = {
     '<mask id="clm-info"><rect width="24" height="24" fill="#fff"/><circle cx="12" cy="7.6" r="1.35" fill="#000"/><rect x="10.85" y="10.3" width="2.3" height="7" rx="1.1" fill="#000"/></mask><circle cx="12" cy="12" r="9.6" fill="currentColor" stroke="none" mask="url(#clm-info)"/>',
 };
 
-/* ------------------------------------------------------------------ */
-/* One stroke per icon                                                 */
-/* ------------------------------------------------------------------ */
-
 // Most icons are drawn in a see-through colour. Each line or shape was its
 // own element, so where two met or crossed (a music note's stem and head, a
 // magnifier's handle and lens) the colour was painted twice and showed as a
@@ -254,7 +250,6 @@ function joinStrokes(markup) {
 }
 
 P.windowed = P.minimize;
-// The power options (power.js): sleep as a moon, turning off as the power sign.
 P.rest = P.moon;
 P.powerOff = P.power;
 // The quick menu's panels (their PS5 icons in scripts/ps5-icons.js).
@@ -284,7 +279,6 @@ export const hasPs5Icons = !!PS5;
 // no icon of; used with its icons only.
 const BOX64 = '7.4 7.4 49.2 49.2';
 const OWN = {
-  // Sleep: a crescent moon.
   moon: [BOX64, '<path d="M27.91 15.11A19 19 0 1 0 48.89 36.09 15 15 0 0 1 27.91 15.11z"/>'],
   // Night light: a smaller moon with a sparkle in its hollow.
   nightLight: [
@@ -301,7 +295,6 @@ const OWN = {
     BOX64,
     '<path fill-rule="evenodd" d="M8.5 32C14 23.5 22.5 16 32 16s18 7.5 23.5 16C50 40.5 41.5 48 32 48S14 40.5 8.5 32zm5 0c4.5 5.5 11 12 18.5 12s14-6.5 18.5-12C46 26.5 39.5 20 32 20s-14 6.5-18.5 12zm10 0a8.5 8.5 0 1 0 17 0 8.5 8.5 0 1 0-17 0z"/>',
   ],
-  // A label (a game's store).
   tag: [
     BOX64,
     '<path fill-rule="evenodd" d="M13 15a2 2 0 0 1 2-2h16.2a2 2 0 0 1 1.4.6l19.8 19.8a2 2 0 0 1 0 2.8L35.2 51.4a2 2 0 0 1-2.8 0L13.6 32.6a2 2 0 0 1-.6-1.4zm9 3.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 1 0 0-7z"/>',
@@ -311,7 +304,6 @@ const OWN = {
     BOX64,
     '<path d="M27 20c1.9 9.6 6.4 14.1 16 16-9.6 1.9-14.1 6.4-16 16-1.9-9.6-6.4-14.1-16-16 9.6-1.9 14.1-6.4 16-16zM45.5 11c1 4.9 3.1 7 8 8-4.9 1-7 3.1-8 8-1-4.9-3.1-7-8-8 4.9-1 7-3.1 8-8z"/>',
   ],
-  // The Options button's three lines.
   menu: [BOX64, '<path d="M15 17h34a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H15a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1zm0 12.5h34a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H15a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1zM15 42h34a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H15a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1z"/>'],
   // Steam's logo, solid (Simple Icons, CC0), in the PS5's third-party manner.
   steam: [

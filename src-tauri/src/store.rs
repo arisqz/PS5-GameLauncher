@@ -1,4 +1,4 @@
-//! Tiny JSON-file store (port of main/store.js): top-level keys saved in the
+//! Tiny JSON-file store: top-level keys saved in the
 //! file override the defaults, writes are atomic (temp file + rename), and
 //! save_soon debounces them.
 
@@ -48,7 +48,7 @@ impl JsonStore {
         }
     }
 
-    /// saveNow: write it out right away (and drop a pending save_soon).
+    /// Write it out right away (and drop a pending save_soon).
     pub fn save(&self) -> Result<(), String> {
         self.gen.fetch_add(1, Ordering::SeqCst);
         let text = serde_json::to_string_pretty(&self.data).map_err(|e| e.to_string())?;
@@ -66,7 +66,7 @@ impl JsonStore {
     }
 }
 
-/// saveSoon(delay): the last call within `ms` wins. Serializes under the lock
+/// The last call within `ms` wins. Serializes under the lock
 /// and writes on a blocking thread so async workers and the store mutex never
 /// stall on disk I/O.
 pub fn save_soon(store: &Shared, ms: u64) {

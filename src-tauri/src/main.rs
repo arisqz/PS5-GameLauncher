@@ -17,7 +17,6 @@ mod linux;
 #[cfg(target_os = "linux")]
 use linux::{debug, games, ipc, secure, ytdlp, Launcher};
 
-// Native desktop services still specific to the Windows backend.
 mod achievements;
 #[cfg(windows)]
 mod controller;
@@ -105,8 +104,7 @@ use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 #[cfg(windows)]
 use tauri::Runtime;
 
-/// Shared launcher state (the counterpart of the stores and managers that
-/// main/main.js keeps in its closure).
+/// Shared launcher state.
 #[cfg(windows)]
 pub struct Launcher {
     pub dirs: Arc<data::Dirs>,
@@ -149,9 +147,8 @@ pub fn stay_in_app(url: &tauri::Url) -> bool {
 }
 
 /// Chromium switches for every WebView2 window (they share one browser
-/// process, so they must be the same): the Electron version's switches
-/// (main.js), plus what WebView2 itself needs off (Edge's mini menu and
-/// SmartScreen). The audio and network services run inside WebView2's browser
+/// process, so they must be the same): what WebView2 itself needs off
+/// (Edge's mini menu and SmartScreen). The audio and network services run inside WebView2's browser
 /// process instead of a process each: ~25 MB and 2 processes less (sounds,
 /// theme music and pictures from the web checked). (Making an audio context
 /// takes WebView2 8-20 ms either way, so sound.js builds it ahead of input.)
@@ -176,11 +173,10 @@ fn browser_args_for(hardware_acceleration: bool, debug_mode: bool) -> String {
         a.push(' ');
         a.push_str(&x);
     }
-    // Settings › Screen › Hardware Acceleration (applies on the next start, as in Electron).
+    // Settings › Screen › Hardware Acceleration (applies on the next start).
     if !hardware_acceleration {
         a.push_str(" --disable-gpu");
     } else {
-        // Settings › Screen › Launcher GPU.
         a.push_str(&gpu::adapter_switch());
     }
     // Debug mode (Settings › System › Debug): a troubleshooter can attach, and
@@ -199,7 +195,6 @@ pub fn browser_args<'a, R: Runtime, M: Manager<R>>(b: WebviewWindowBuilder<'a, R
         .zoom_hotkeys_enabled(false)
         .general_autofill_enabled(false)
         .devtools(cfg!(debug_assertions))
-        // A page asking for a new window gets none (setWindowOpenHandler deny).
         .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
 }
 
@@ -280,7 +275,7 @@ fn migrate_data_dir(dir: &std::path::Path) {
 
 static APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
 
-/// Another start of the launcher on this data folder (Electron's second-instance).
+/// Another start of the launcher on this data folder.
 #[cfg(windows)]
 fn bring_forward() {
     let Some(app) = APP.get() else {
@@ -478,7 +473,6 @@ fn start_services(handle: tauri::AppHandle) {
     library::init(&handle);
     thememusic::init(&handle);
     ytdlp::start_updates(&handle);
-    // The native helper (controller events go to controller.rs).
     let h = handle.clone();
     l.system.set_event_handler(Arc::new(move |event, msg| controller::on_helper_event(&h, event, msg)));
     l.system.start();
@@ -515,7 +509,6 @@ fn start_services(handle: tauri::AppHandle) {
         let h = handle.clone();
         tauri::async_runtime::spawn(async move { obs::on_settings(&h).await });
     }
-    // Look for new games shortly after start.
     let (rescan, empty) = {
         let s = l.settings.lock().unwrap();
         let empty = l.library.lock().unwrap().data["games"].as_array().is_none_or(|g| g.is_empty());
@@ -539,7 +532,6 @@ fn stop_services(app: &tauri::AppHandle) {
     if debug::on() {
         debug::shutdown();
     }
-    // window-all-closed in main.js.
     steamdownloads::stop(app);
     epicdownloads::stop();
     legendary::stop();
@@ -571,11 +563,10 @@ fn create_window(app: &tauri::AppHandle) -> tauri::Result<WebviewWindow> {
         .visible(false)
         .fullscreen(fullscreen)
         // Frameless: in windowed mode the page draws the title strip and the
-        // window buttons (Electron's titleBarOverlay).
+        // window buttons.
         .decorations(false)
         .background_color(tauri::window::Color(0, 0, 0, 255))
         .on_navigation(stay_in_app)
-        // ready-to-show: shown once the page has loaded.
         .on_page_load(|w, p| {
             if matches!(p.event(), tauri::webview::PageLoadEvent::Finished) && !w.is_visible().unwrap_or(true) {
                 let _ = w.show();

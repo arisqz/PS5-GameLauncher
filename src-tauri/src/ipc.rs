@@ -1,6 +1,4 @@
 //! One entry point for every `window.api` call (see renderer/js/bridge.js).
-//! Channels keep the Electron names from main/main.js, so each handler there
-//! has its counterpart here.
 
 use crate::ipc_common::{arg, arg_str, s_or_empty, save_settings, settings_changed};
 use crate::util::NoWindow;
@@ -59,7 +57,6 @@ fn capture_saved(app: &AppHandle, mut n: Value) {
 pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Value>) -> Result<Value, String> {
     let l = launcher(&app);
     match channel {
-        /* ---------------- State and settings ---------------- */
         "state:get" => {
             let mut i = info(&app);
             for (k, v) in [
@@ -179,7 +176,6 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             Ok(saved)
         }
 
-        // Epic Games through Legendary (legendary.rs): Settings › Users and Accounts.
         "legendary:state" => Ok(crate::legendary::state(&app).await),
         "legendary:install" => {
             crate::legendary::install_tool(&app).await?;
@@ -195,7 +191,6 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             tauri::async_runtime::spawn(async move { crate::legendary::refresh_library(&a).await });
             Ok(Value::Null)
         }
-        // The Xbox library through Microsoft sign-in (xboxlive.rs).
         "xbox:state" => Ok(crate::xboxlive::state(&app).await),
         "xbox:loginUrl" => crate::xboxlive::login_url(&app),
         "xbox:login" => crate::xboxlive::login(&app, &s_or_empty(&arg(&args, 0)), &s_or_empty(&arg(&args, 1))).await,
@@ -222,7 +217,6 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             ytdlp::remove(&app).await;
             Ok(ytdlp::state(&app).await)
         }
-        /* ---------------- The launcher's file browser ---------------- */
         "fs:places" => {
             let drives = storage::drives(&app).await;
             Ok(files::places(&drives))
@@ -250,7 +244,6 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             })
         }
 
-        /* ---------------- Emulators ---------------- */
         "emulators:pads" => Ok(emulators::describe_pads(&l.system.request("gamepads", json!({}), 4000).await.unwrap_or(json!([])))),
         // The emulator's own window (its settings, its own game list).
         "emulators:open" => {
@@ -268,7 +261,6 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             std::process::Command::new(&exe).current_dir(crate::util::dirname(&exe)).spawn().map_err(|e| e.to_string())?;
             Ok(json!(true))
         }
-        /* ---------------- Running games ---------------- */
         "game:launch" => games::launch(&app, &arg_str(&args, 0)).await,
         "game:launchCancel" => {
             games::stop_watch(&app);
@@ -279,7 +271,6 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
         "game:frame" => Ok(games::frame(&app, &arg_str(&args, 0)).await),
         "game:close" => Ok(json!(games::close(&app, &arg_str(&args, 0), from == "overlay").await)),
 
-        /* ---------------- In-game overlay ---------------- */
         "tv:state" if from == "main" => {
             crate::tv::OPEN.store(arg(&args, 0) == true, std::sync::atomic::Ordering::Release);
             Ok(Value::Null)
@@ -344,19 +335,16 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             Ok(Value::Null)
         }
 
-        /* ---------------- Controller ---------------- */
         "pad:fallback" => {
             controller::set_fallback(&app, truthy(&arg(&args, 0))).await?;
             Ok(Value::Null)
         }
-        // live: straight from the helper (its output counters), not the last state it announced.
         "passthrough:status" => Ok(controller::status(&app, truthy(&arg(&args, 0))).await),
         "pad:preview" => Ok(l.system.request("padPreview", json!({ "family": arg(&args, 0), "layouts": arg(&args, 1) }), 1500).await.unwrap_or(Value::Null)),
         "dualsense:info" => Ok(controller::dualsense_info(&app, truthy(&arg(&args, 0))).await),
         // The PS5's menu haptics on the DualSense pressed last ({ name, pcm?, gain? }; see renderer/js/haptics.js).
         "pad:haptic" => Ok(l.system.request("padHaptic", arg(&args, 0), 3000).await.unwrap_or(Value::Null)),
 
-        /* ---------------- Captures (OBS) ---------------- */
         "capture:last" => Ok(l.last_capture.lock().unwrap().clone()),
         "capture:state" => Ok(obs::public_state(&app)),
         "capture:encoders" => Ok(obs::encoder_info(&app).await),
@@ -437,7 +425,6 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             r
         }
 
-        /* ---------------- Media, volume, displays, Bluetooth (helper) ---------------- */
         "sys:available" => Ok(json!(l.system.available())),
         "sys:media" => l.system.media(&s_or_empty(&arg(&args, 0)), &arg_str(&args, 1)).await,
         "sys:mediaPlaying" => Ok(l.system.request("mediaPlaying", json!({}), 3000).await.unwrap_or(json!(false))),
@@ -498,7 +485,6 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             l.system.request(cmd, json!({}), 10000).await
         }
 
-        /* ---------------- Updates, friends, Discord ---------------- */
         "update:state" => Ok(updater::public_state(&app)),
         "update:check" => Ok(updater::check(&app).await),
         "update:download" => updater::download(&app).await,
@@ -516,7 +502,6 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
         "spotify:tracks" => crate::spotify::tracks(&app, &arg_str(&args, 0), arg(&args, 1).as_u64().unwrap_or(0).min(1_000_000)).await,
         "spotify:play" => crate::spotify::play(&app, &arg(&args, 0)).await,
 
-        /* ---------------- Steam downloads and storage ---------------- */
         // Update a Steam game now (by library id or Steam app id).
         "downloads:update" => {
             let id = s_or_empty(&arg(&args, 0));
@@ -658,7 +643,6 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             };
             storage::remove(&app, ids).await
         }
-        // PC Game Pass public catalog (gamepass.rs): zero login required.
         "gamepass:shelves" => crate::gamepass::shelves(&app, &s_or_empty(&arg(&args, 0))).await,
         "gamepass:browse" => {
             let q = arg(&args, 0);
@@ -682,7 +666,6 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             Ok(Value::Null)
         }
 
-        /* ---------------- Debug mode (debug.rs, renderer/js/debug.js) ---------------- */
         "debug:record" => {
             crate::debug::record(&from, &arg(&args, 0));
             Ok(Value::Null)
@@ -697,7 +680,6 @@ pub async fn dispatch(app: AppHandle, from: String, channel: &str, args: Vec<Val
             Ok(Value::Null)
         }
 
-        /* ---------------- Hitch log (renderer/js/perflog.js) ---------------- */
         "perf:hitch" => {
             let h = arg(&args, 0);
             if !h.is_object() {
@@ -771,7 +753,6 @@ fn steam_game(app: &AppHandle, id: &Value) -> Result<Value, String> {
     library::find(app, &s_or_empty(id)).filter(|g| truthy(&g["steamAppId"])).ok_or_else(|| "This game has no Steam app id.".to_string())
 }
 
-/* ---- Hitch log: stutters, one line each ---- */
 fn write_hitch(app: &AppHandle, text: &str) {
     static HITCH_LOCK: std::sync::LazyLock<std::sync::Mutex<()>> = std::sync::LazyLock::new(|| std::sync::Mutex::new(()));
     let file = launcher(app).dirs.data.join("logs").join("hitches.log");

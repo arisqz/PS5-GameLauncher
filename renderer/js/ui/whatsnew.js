@@ -59,7 +59,6 @@ export class WhatsNew {
         ),
         h('div', { class: 'wn-nav' }, ...rows),
         (this.scroller = h('div', { class: 'wn-scroll' }, (this.body = h('div', { class: 'wn-body' })))),
-        // Bottom right: how to browse, and Continue / Close.
         h(
           'div',
           { class: 'wn-foot' },
@@ -122,7 +121,6 @@ export class WhatsNew {
     this.scroller.classList.toggle('fade-bottom', s.scrollTop + s.clientHeight < s.scrollHeight - 2);
   }
 
-  /** The right stick scrolls the cards. */
   stickLoop() {
     let last = performance.now();
     const step = (now) => {

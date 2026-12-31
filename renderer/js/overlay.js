@@ -62,13 +62,12 @@ async function main() {
   watchDebug('overlay');
   const lang = state.settings.language || 'auto';
   setLanguage(lang);
-  // The launcher changed the language: rebuild this window too.
   on('settings', () => (state.settings.language || 'auto') !== lang && location.reload());
   loadDiscord();
   loadFriends();
   applySettings();
-  // Controller input comes from the native helper (the browser only sees
-  // gamepads while this window is focused, which a game may not allow).
+  // On Windows, controller input comes from the native helper (the browser only
+  // sees gamepads while this window is focused, which a game may not allow).
   if (window.linuxHost) useGamepadApi();
   setGamepadPolling(!!window.linuxHost);
 
@@ -165,7 +164,6 @@ async function main() {
     startClock();
   });
   api.on('overlay:toast', (n) => toast({ ...n, sound: true }));
-  // Controller passthrough (the quick menu's controller rows show it).
   const setPassthrough = (st) => {
     state.passthrough = st || null;
     emit('passthrough');
@@ -174,7 +172,6 @@ async function main() {
   api.passthroughStatus().then(setPassthrough).catch(() => {});
   initDualsense();
   watchFocusRings();
-  // In-game sleep: close the audio output until the next menu or notification.
   on('sleep', (asleep) => asleep && resetAudio());
   // Going to the launcher with the game's picture: it goes under our closing
   // menu (the game as it is, frozen), so the launcher coming up behind this

@@ -1,8 +1,8 @@
 //! Detects which library game is running, however it was started (launcher,
-//! Steam, Epic, a desktop shortcut…) (port of main/gamemonitor.js). Works from
-//! the system process list: process names first, then the full image path of
-//! the few candidates, both read through the helper without opening a handle
-//! to any game process.
+//! Steam, Epic, a desktop shortcut…). Works from the system process list:
+//! process names first (via Win32 ToolHelp / `winapi::processes()`), then the
+//! full image path of the few candidates read through the helper without
+//! opening a handle to any game process.
 //!
 //! Several library entries can share one executable (e.g. Switch games that
 //! all start the same emulator). A process is only ever counted for ONE game,
@@ -60,7 +60,7 @@ pub fn title_score(title: &str, name: &str) -> f64 {
 
 #[derive(Clone)]
 struct Entry {
-    /// In folder order, files before sub-folders (as the JS Set): the first
+    /// In folder order, files before sub-folders: the first
     /// one running is the one followed, so the game's own program comes
     /// before helpers that run beside it (CRS\crs-handler.exe, a crash
     /// reporter, was followed instead of the game now and then).
@@ -576,7 +576,6 @@ async fn tick_locked(app: &AppHandle) {
         st.index_ver = lib_ver;
     }
 
-    // Match running processes against the cached index in library order.
     let (mut found, mut taken, hits): (Vec<(String, Running)>, HashSet<u32>, Vec<(String, Entry, Vec<u32>)>) = {
         let mut st = m.state.lock().unwrap();
         st.pid_paths.retain(|p, _| alive.contains(p));

@@ -417,7 +417,6 @@ function watchGameShown(id) {
  */
 export async function launchGame(game, { from = null } = {}) {
   if (!game || launching || continuing || closing.size) return;
-  // Owned on Steam but not on this PC: download it instead.
   if (!isInstalled(game)) return startInstall(game);
   if (state.running.has(game.id)) return continueGame(game, { from });
   // Turning multitasking off never silently closes a running session.
@@ -451,7 +450,6 @@ ${t('You’ll lose any unsaved progress.')}`,
   const ripple = !reduced() && rippleSupported();
   const status = h('div', { class: 'launch-status' }, h('div', { class: 'spinner' }), h('span', { text: t('Starting…') }));
   const el = h('div', { class: `overlay launch-overlay${ripple ? ' ripple' : ''}` }, ...launchArt(game, status, { bg: !ripple }));
-  // Where it comes from: the middle of what was pressed (else the screen's).
   wavePoint(el, from);
   let rip = null;
   let ended = false;
@@ -627,7 +625,6 @@ async function gameOptionsMenu(game, anchor, { extra = [] } = {}) {
   const items = [
     ...extra,
     running ? { label: 'Close Game', icon: 'close', danger: true, run: () => closeRunningGame(findGame(id) || game) } : null,
-    // A Steam update waiting (or one that stopped): start it from here too.
     dl && (dl.status === 'available' || dl.status === 'error' || dl.status === 'paused')
       ? { label: dl.status === 'paused' ? 'Resume Update' : 'Update', icon: 'download', run: () => startUpdate(findGame(id) || game) }
       : null,
@@ -734,7 +731,6 @@ async function gameOptionsMenu(game, anchor, { extra = [] } = {}) {
   return optionsMenu({ title: game.name, anchor, wide: true, items: items.filter(Boolean) });
 }
 
-/** A Steam or Epic game that isn't on this PC: download it, or tidy up its library entry. */
 function notInstalledOptions(game, anchor, dl) {
   const id = game.id;
   return optionsMenu({
@@ -760,7 +756,6 @@ function notInstalledOptions(game, anchor, dl) {
   });
 }
 
-/** Options › Manage: Open File Location, Rename, Move to Media, Hide from Home, Launch Options, Delete, Remove from Library. */
 async function manageGame(game, anchor) {
   const id = game.id;
   const installed = isInstalled(game);
@@ -885,8 +880,6 @@ async function pickGameCollection(game, anchor) {
 export function isRunning(game) {
   return state.running.has(game.id);
 }
-
-/* Controller passthrough, per game ---------------------------------- */
 
 const CONTROLLER_MODES = [
   { value: 'virtual', label: 'Virtual Controller', hint: 'Ignores presses in menus' },

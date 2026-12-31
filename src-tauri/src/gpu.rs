@@ -1,11 +1,9 @@
-//! Windows' per-user graphics preference for this launcher (port of
-//! main/gpu.js). Windows stays the source of truth, so a change in its
-//! Settings app shows here too.
+//! Windows' per-user graphics preference for this launcher. Windows stays
+//! the source of truth, so a change in its Settings app shows here too.
 //!
 //! The pages are drawn by WebView2's own GPU process, which Windows' setting
 //! for this program doesn't reach, so the same choice also picks the graphics
-//! adapter WebView2 uses (--use-adapter-luid, applied on the next start like
-//! the Electron version's).
+//! adapter WebView2 uses (--use-adapter-luid, applied on the next start).
 
 use serde_json::{json, Value};
 use winreg::{enums::HKEY_CURRENT_USER, RegKey};

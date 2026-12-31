@@ -1,6 +1,6 @@
-//! Steam achievements for a game, shown the PS5's trophy way (port of
-//! main/achievements.js): the hub's trophy chip and card, the list
-//! (renderer/js/ui/achievements.js), and a trophy pop-up when one unlocks.
+//! Steam achievements for a game, shown the PS5's trophy way: the hub's
+//! trophy chip and card, the list (renderer/js/ui/achievements.js), and a
+//! trophy pop-up when one unlocks.
 //! Nothing here touches the game.
 //!
 //! Read first from the Steam client's own files on this PC, which need no key
@@ -72,8 +72,6 @@ pub(crate) fn cur_lang(app: &AppHandle) -> String {
         l
     }
 }
-
-/* Steam's binary KeyValues ------------------------------------------- */
 
 struct Kv<'a> {
     b: &'a [u8],
@@ -164,8 +162,6 @@ fn sorted(m: &Map<String, Value>) -> Vec<(&String, &Value)> {
     v.sort_by_key(|(k, _)| k.parse::<u64>().unwrap_or(u64::MAX));
     v
 }
-
-/* Sources -------------------------------------------------------------- */
 
 async fn paths(app: &AppHandle) -> Result<(PathBuf, Option<String>), String> {
     let sp = scanner::find_steam_path_cached().await.ok_or_else(|| "Steam was not found on this PC.".to_string())?;
@@ -282,7 +278,6 @@ async fn api(method: &str, params: &[(&str, String)]) -> Result<Value, WebError>
     res.json::<Value>().await.map_err(|e| err(&e.to_string()))
 }
 
-/// Which are unlocked, from the Web API (None without a key).
 async fn web_unlocked(app: &AppHandle, app_id: &str) -> Result<Option<HashMap<String, (bool, i64)>>, WebError> {
     let Some(key) = steamfriends::api_key(app) else { return Ok(None) };
     let me = steamfriends::my_steam_id(app).await.map_err(|msg| WebError { msg, none: false })?;
@@ -299,7 +294,6 @@ async fn web_unlocked(app: &AppHandle, app_id: &str) -> Result<Option<HashMap<St
     Ok(Some(out))
 }
 
-/// The list from the Web API (None without a key).
 async fn web_schema(app: &AppHandle, app_id: &str, lang: &str) -> Result<Option<Vec<Value>>, WebError> {
     let Some(key) = steamfriends::api_key(app) else { return Ok(None) };
     let j = api("ISteamUserStats/GetSchemaForGame/v2", &[("key", key), ("appid", app_id.to_string()), ("l", lang.to_string())]).await?;
@@ -453,8 +447,6 @@ pub async fn get(app: &AppHandle, app_id: &str, opts: &Value) -> Result<Value, S
     Ok(out)
 }
 
-/* Unlocks while a game runs --------------------------------------------- */
-
 /// The monitor's running games changed: watch the Steam, emulator, and external ones, stop the rest (after a last look).
 pub fn on_running(app: &AppHandle, list: &Value) {
     crate::emu_achievements::on_running(app, list);
@@ -542,7 +534,6 @@ async fn watch(app: AppHandle, app_id: String, g: Value, stop: Arc<AtomicBool>) 
     }
 }
 
-/// Read the game's achievements again; each one unlocked since pops up.
 async fn check(app: &AppHandle, app_id: &str, g: &Value, have: &mut HashSet<String>, seeded: &mut bool, web: bool) {
     let lang = cur_lang(app);
     let account = crate::steamowned::linked(app);

@@ -1,5 +1,4 @@
-//! Running games, the counterpart of the launch / pause / sleep / close parts
-//! of main/main.js: game:launch with the "Starting…" cover, continuing and
+//! Running games: game:launch with the "Starting…" cover, continuing and
 //! closing games, pausing a game while a menu is in front of it, the
 //! launcher's in-game sleep, what happens when a game ends, and quitting.
 
@@ -26,14 +25,14 @@ pub struct GamesState {
     closing_pid: Mutex<Option<u32>>,
     pause_gen: AtomicU64,
     pause_lock: tokio::sync::Mutex<()>,
-    /// The launch watch (whenGameShows): its token, the game, and when it
+    /// The launch watch: its token, the game, and when it
     /// exited while still starting.
     launch_watch: AtomicU64,
     launch_watch_id: Mutex<Option<String>>,
     launch_ended_at: AtomicI64,
     cover_on: AtomicBool,
     dl_cover: AtomicBool,
-    /// In-game sleep (setSleep).
+    /// In-game sleep.
     asleep: AtomicBool,
     sleep_gen: AtomicU64,
     /// Last focus state the window events were sent for.
@@ -68,7 +67,7 @@ pub fn main_hwnd(app: &AppHandle) -> isize {
     main_window(app).map(|w| hwnd_of(&w)).unwrap_or(0)
 }
 
-/// win.isFocused(): the launcher window is the active window.
+/// The launcher window is the active window.
 pub fn main_focused(app: &AppHandle) -> bool {
     let h = main_hwnd(app);
     h != 0 && winapi::foreground_hwnd() == h
@@ -78,7 +77,6 @@ pub fn main_minimized(app: &AppHandle) -> bool {
     winapi::is_iconic(main_hwnd(app))
 }
 
-/// launcherInFront(): visible, not minimized, focused.
 pub fn launcher_in_front(app: &AppHandle) -> bool {
     let h = main_hwnd(app);
     h != 0 && winapi::is_visible(h) && !winapi::is_iconic(h) && winapi::foreground_hwnd() == h
@@ -100,7 +98,7 @@ fn push_state(app: &AppHandle) {
     send(app, "window:state", window_state(app));
 }
 
-/// isFullScreen() can lag the event on Windows, so re-check shortly after.
+/// is_fullscreen() can lag the event on Windows, so re-check shortly after.
 fn push_soon(app: &AppHandle) {
     push_state(app);
     for ms in [250u64, 800] {
@@ -111,10 +109,6 @@ fn push_soon(app: &AppHandle) {
         });
     }
 }
-
-/* ---------------------------------------------------------------- */
-/* The launcher window's events                                      */
-/* ---------------------------------------------------------------- */
 
 static APP: OnceLock<AppHandle> = OnceLock::new();
 
@@ -245,9 +239,6 @@ fn on_focus(app: &AppHandle) {
     }
 }
 
-/* ---------------------------------------------------------------- */
-/* Out of sight                                                      */
-/* ---------------------------------------------------------------- */
 // Electron's Chromium stops a page's animation frames while its window is
 // minimized or covered by another one (a full-screen game), and the page
 // reads as hidden. WebView2 leaves that to the app, and its own switch for it
@@ -306,9 +297,6 @@ fn watch_occlusion(app: &AppHandle) {
     });
 }
 
-/* ---------------------------------------------------------------- */
-/* In game: the launcher steps aside                                 */
-/* ---------------------------------------------------------------- */
 // While a game is in front (launcher minimized or behind it, no menu or
 // notification over the game) the launcher's renderer, GPU and service
 // processes run in Windows' efficiency mode at a lower priority, all of its
@@ -350,7 +338,7 @@ pub fn set_sleep(app: &AppHandle, on: bool) {
     // 438 MB of GPU memory; the trimming below does the work), but Chromium
     // dropped its decoded pictures and caches, and coming back rebuilt them
     // while the frames waited: 9 hitches of 21-89 ms in the first seconds,
-    // against 2 of 22-36 ms without it (debug mode, 2026-11-29). Testing
+    // against 2 of 22-36 ms without it. Testing
     // builds can still try it: PS5GL_SLEEP=low.
     let testing = cfg!(debug_assertions) || std::env::args().any(|x| x == "--remote-debug");
     let depth = if testing { std::env::var("PS5GL_SLEEP").unwrap_or_default() } else { String::new() };
@@ -385,9 +373,6 @@ pub fn set_sleep(app: &AppHandle, on: bool) {
     }
 }
 
-/* ---------------------------------------------------------------- */
-/* Pausing the game while a menu is in front                         */
-/* ---------------------------------------------------------------- */
 // Windows has no safe way to stop a game from reading the controller, so
 // while the quick menu (or the home screen) is in front of a running game we
 // suspend the game process - but only for games without anti-cheat files.
@@ -447,8 +432,8 @@ pub async fn update_pause(app: &AppHandle) {
         // and a lower priority for the game, so the launcher's drawing gets the
         // fast cores. Brawlhalla kept ~3 threads busy behind Home and WebView2's
         // compositor thread then ran 15-50x slower in bursts (Home, Explore and
-        // the Library hitched), while HFW, idle in the background, was smooth
-        // (debug mode, 2026-12-09). Never behind the quick menu: a match going
+        // the Library hitched), while HFW, idle in the background, was smooth.
+        // Never behind the quick menu: a match going
         // on behind it must keep its pace. Same rules as pausing otherwise.
         let mode = g.as_ref().and_then(|g| g["pauseMode"].as_str()).unwrap_or("auto");
         if want != Some(r.pid) && launcher_front && settled && closing != Some(r.pid) && setting(app, "pauseGames") != false && mode != "never" && !l.monitor.has_anti_cheat(id) {
@@ -511,7 +496,6 @@ async fn resume_now(app: &AppHandle) -> Option<tokio::sync::MutexGuard<'_, ()>> 
     // A pause still being applied (the helper first waits for the buttons to
     // be released) must finish before we look, or the game stays frozen.
     let guard = l.inner().games.pause_lock.lock().await;
-    // The game comes back at full speed.
     set_game_eco(app, None).await;
     let paused = *l.games.paused_pid.lock().unwrap();
     if let Some(p) = paused {
@@ -523,8 +507,6 @@ async fn resume_now(app: &AppHandle) -> Option<tokio::sync::MutexGuard<'_, ()>> 
 pub fn paused_pid(app: &AppHandle) -> Option<u32> {
     *launcher(app).games.paused_pid.lock().unwrap()
 }
-
-/* ---------------------------------------------------------------- */
 
 static USER_WINDOWED: AtomicBool = AtomicBool::new(false);
 
@@ -591,7 +573,7 @@ pub fn on_change(app: &AppHandle, list: Value) {
             controller::apply_passthrough(&app, false).await;
         });
     }
-    // A Steam game's achievements are watched while it runs (their pop-ups).
+    // The game's achievements are watched while it runs (their pop-ups).
     crate::achievements::on_running(app, &list);
     // Recording follows the game: OBS's replay buffer runs while one is open.
     let app = app.clone();
@@ -632,10 +614,6 @@ pub fn on_ended(app: &AppHandle, id: &str, minutes: i64) {
         }
     });
 }
-
-/* ---------------------------------------------------------------- */
-/* Launching                                                         */
-/* ---------------------------------------------------------------- */
 
 /// A running game's window as it is now (a JPEG data URL; null without one):
 /// Continue's wave brings it in, as a PS5 does with the game's screen.
@@ -781,7 +759,6 @@ pub async fn launch(app: &AppHandle, id: &str) -> Result<Value, String> {
             send(app, "notify", json!({ "title": g["name"], "body": note, "icon": "gamepad", "kind": "game", "gameId": g["id"] }));
         }
     }
-    // The other emulators: the players' controllers, and Kyty's start script.
     if g["source"] == "emulator" && g["emu"].is_string() {
         let note = match controller::prepare_emu_launch(app, &g).await {
             Ok(n) => n,
@@ -1350,11 +1327,8 @@ pub async fn close(app: &AppHandle, id: &str, from_overlay: bool) -> bool {
     r
 }
 
-/* ---------------------------------------------------------------- */
-/* Steam downloads: while Steam is asked to update a game it shows    */
-/* its window; the launcher stays in front of it.                     */
-/* ---------------------------------------------------------------- */
-
+/// Steam downloads: while Steam is asked to update a game it shows
+/// its window; the launcher stays in front of it.
 pub fn downloads_cover(app: &AppHandle, on: bool) {
     let l = launcher(app);
     let h = main_hwnd(app);
@@ -1390,11 +1364,7 @@ pub fn downloads_focus(app: &AppHandle) {
     }
 }
 
-/* ---------------------------------------------------------------- */
-/* Quitting                                                          */
-/* ---------------------------------------------------------------- */
-
-/// app.quit(): resume a paused game, close OBS cleanly first (it was started
+/// Resume a paused game, close OBS cleanly first (it was started
 /// by the launcher, in the tray). That can take a while (giving OBS its own
 /// profile and scenes back, then waiting for it to exit), so the launcher is
 /// gone from the screen at once and the clean-up gets 8 s at most.

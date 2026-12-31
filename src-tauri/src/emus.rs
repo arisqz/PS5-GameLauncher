@@ -100,10 +100,6 @@ pub fn resolve_exe(id: &str, exe: &str) -> String {
     exe.to_string()
 }
 
-/* ------------------------------------------------------------------ */
-/* Where each one keeps its settings                                   */
-/* ------------------------------------------------------------------ */
-
 fn env(k: &str) -> String {
     std::env::var(k).unwrap_or_default()
 }
@@ -217,10 +213,6 @@ pub fn config_files(id: &str) -> &'static [&'static str] {
 fn read(p: &str) -> String {
     fs::read(p).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
 }
-
-/* ------------------------------------------------------------------ */
-/* Settings files: .ini, two-level YAML, JSON, Cemu's XML               */
-/* ------------------------------------------------------------------ */
 
 fn lines_of(text: &str) -> Vec<String> {
     text.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l).to_string()).collect()
@@ -395,8 +387,6 @@ fn xml_unescape(s: &str) -> String {
     s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
 }
 
-/// Read (ops without "value") or change settings: each op is { file, fmt, path: [..], value }.
-/// Only the emulator's own settings files (config_files) are touched.
 pub(crate) fn config_path(dir:&str, relative:&str)->String {
     let full = join(&[dir,relative]);
     #[cfg(target_os = "linux")]
@@ -410,6 +400,8 @@ pub(crate) fn config_path(dir:&str, relative:&str)->String {
     full
 }
 
+/// Read (ops without "value") or change settings: each op is { file, fmt, path: [..], value }.
+/// Only the emulator's own settings files (config_files) are touched.
 pub fn config_sync(id: &str, user_dir: &str, ops: &Value, write: bool) -> Result<Value, String> {
     let allowed = config_files(id);
     let list = ops.as_array().cloned().unwrap_or_default();
@@ -483,10 +475,6 @@ pub fn config_sync(id: &str, user_dir: &str, ops: &Value, write: bool) -> Result
     }
     Ok(Value::Array(out))
 }
-
-/* ------------------------------------------------------------------ */
-/* What a picked program is                                            */
-/* ------------------------------------------------------------------ */
 
 pub async fn detect(id: &str, exe: &str) -> Value {
     let (id, exe) = (id.to_string(), exe.to_string());
@@ -632,10 +620,6 @@ pub fn detect_sync(id: &str, exe: &str) -> Value {
     out
 }
 
-/* ------------------------------------------------------------------ */
-/* Reading games                                                       */
-/* ------------------------------------------------------------------ */
-
 fn u16le(b: &[u8], at: usize) -> u32 {
     b.get(at..at + 2).map(|s| u16::from_le_bytes([s[0], s[1]]) as u32).unwrap_or(0)
 }
@@ -751,7 +735,6 @@ fn referenced(path: &str) -> Vec<String> {
     names.into_iter().map(|n| normalize(&join(&[&dir, &n])).to_lowercase()).collect()
 }
 
-/// Serial for a PS1/PS2 game file, if it can be read.
 fn ps_serial(path: &str) -> Option<(String, bool)> {
     match crate::util::extname(path).as_str() {
         ".iso" | ".bin" | ".img" => disc_serial(path),
@@ -841,7 +824,6 @@ impl NameDb {
         (!text.is_empty()).then_some(NameDb { text, kind })
     }
 
-    /// (name, publisher, developer, release date, genre).
     fn lookup(&self, key: &str) -> Option<(String, Value)> {
         if self.kind == "tdb" {
             let needle = format!("\n{key} = ");
@@ -952,7 +934,7 @@ fn quote(p: &str) -> String {
     format!("\"{p}\"")
 }
 
-/// How the launcher starts a game (exe, its arguments).
+/// Arguments the launcher passes when starting a game.
 fn launch_args(id: &str, exe: &str, rom: &str, fullscreen: bool) -> String {
     match id {
         "duckstation" | "pcsx2" => format!("-batch{} -- {}", if fullscreen { " -fullscreen" } else { "" }, quote(rom)),
@@ -1264,10 +1246,6 @@ pub fn scan_sync(id: &str, conf: &Value) -> (Option<Value>, Vec<Value>) {
     (Some(info), games)
 }
 
-/* ------------------------------------------------------------------ */
-/* Right before a game starts                                          */
-/* ------------------------------------------------------------------ */
-
 /// Kyty starts a game from a Lua script, as its own launcher writes it.
 pub fn write_kyty_script(exe: &str, conf: &Value, game_dir: &str) -> Result<(), String> {
     let opts = &conf["opts"];
@@ -1546,10 +1524,6 @@ fn rpcs3_player(seat: Option<&Seat>) -> Vec<String> {
     out.push("  Buddy Device: \"Null\"".into());
     out
 }
-
-/* ------------------------------------------------------------------ */
-/* Finding emulators on the PC                                         */
-/* ------------------------------------------------------------------ */
 
 /// What a found program is: one of these emulators, or a yuzu-family one
 /// for the Switch ("switch") or the Switch 2 ("switch2", Lichii).

@@ -55,7 +55,7 @@ function decodeLogo(url) {
     };
     // Pass tile: true so the worker returns CPU-backed resized pixels instead
     // of a worker OffscreenCanvas GPU texture that goes blank once the idle
-    // worker terminates (#66).
+    // worker terminates.
     p = preparePicture(url, { contain: [1000, 360], tile: true }).then((ready) => {
       if (ready) return ready.bmp;
       return attempt(url).catch(() => {
@@ -162,9 +162,7 @@ export class HubPanel {
     this.cardNav = new FocusList([], { onChange: (el) => this.scrollCards(el) });
     this.actionDefs = [];
     this.cardDefs = [];
-    // A Steam update starting, moving on or finishing for the game shown.
     on('downloads', () => !state.asleep && this.el.closest('.view.active') && this.onDownloads());
-    // Achievements unlocked while the game ran: shown again.
     on('achievements', (e) => {
       if (state.asleep || !this.el.closest('.view.active')) return;
       const g = this.item && this.item.type === 'game' ? this.item.game : null;
@@ -186,7 +184,6 @@ export class HubPanel {
     this.paintDownload(d);
   }
 
-  /** The progress strip under the buttons. */
   paintDownload(d) {
     const el = this.main.querySelector('.hub-dl');
     if (!el) return;
@@ -205,7 +202,6 @@ export class HubPanel {
     el.classList.toggle('error', d.status === 'error');
   }
 
-  /** item: { type: 'game'|'library'|'explore'|'add', game? } */
   setItem(item, { animate = true } = {}) {
     const sameItem = !!(this.item && item && this.item.key && this.item.key === item.key);
     this.item = item;
@@ -231,8 +227,6 @@ export class HubPanel {
     this.renderCards(sameItem);
   }
 
-  /* ---------------------------------------------------------------- */
-
   buildGame(g) {
     const logo = artUrl(g, 'logo');
     const desc = g.meta?.description || g.epicMeta?.description || '';
@@ -250,14 +244,14 @@ export class HubPanel {
         pt ? h('div', { class: 'pill hub-pt', html: `${icon('clock')}<span>${fmtPlaytime(pt)}</span>` }) : null
       )
     );
-    // Its Steam achievements: the PS5's trophy box. A game with trophies shows
+    // Its achievements: the PS5's trophy box. A game with trophies shows
     // that, one without its play time: one or the other.
     const trophies = hasAchievements(g) ? cachedAchievements(g) : null;
     const box = h('button', { class: 'hub-trophy', tabindex: -1, onclick: () => openAchievements(findGame(g.id) || g) });
     // Not read yet: keep the play time back until we know, so it doesn't flash.
     this.fillStatBox(box, trophies, hasAchievements(g) && !trophies);
     if (hasAchievements(g)) this.main.querySelector('.hub-stats').append(box);
-    // A Steam update waiting: "Update" instead of "Play" (like the PS5).
+    // A store update waiting: "Update" instead of "Play" (like the PS5).
     // While it downloads, the button opens Downloads and the strip below shows how far it is.
     const dl = downloadFor(g);
     this.dlMode = dl ? (ACTIVE.has(dl.status) ? 'active' : 'update') : isInstalled(g) ? 'play' : 'download';
@@ -331,11 +325,6 @@ export class HubPanel {
     return { cls: 'card-trophies', html: trophyCardHtml(d, g), run: () => openAchievements(findGame(g.id) || g) };
   }
 
-  /**
-   * Steam's answer for the game shown (quick: read from Steam on this PC):
-   * the box and the card filled in, the card added or taken away when that
-   * changed (focus stays on the same card).
-   */
   loadTrophies(g) {
     achievementsFor(g, { rarity: true }).then((d) => {
       const cur = this.item && this.item.type === 'game' ? this.item.game : null;
@@ -498,8 +487,6 @@ export class HubPanel {
     ];
     this.cardDefs = [];
   }
-
-  /* ---------------------------------------------------------------- */
 
   renderActions(keep = 0) {
     const row = h('div', { class: 'hub-actions' });

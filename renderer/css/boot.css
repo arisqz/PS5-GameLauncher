@@ -1,9 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 /* Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher */
 
-/* ------------------------------------------------------------------ */
 /* Boot stage: spotlight, haze and particles (behind the welcome UI)    */
-/* ------------------------------------------------------------------ */
 .boot-stage {
   position: absolute;
   inset: 0;
@@ -35,7 +33,6 @@
     linear-gradient(180deg, #1b1a20 0%, #15161d 50%, #191a22 80%, #22242d 100%);
 }
 
-/* The light cone: a soft ellipse rotated so it falls down and to the right. */
 .bs-beam {
   left: -16%;
   top: -10%;
@@ -138,9 +135,6 @@ body.booting.views-ready .boot-stage {
   z-index: 1;
 }
 
-/* ------------------------------------------------------------------ */
-/* Welcome back / user select                                          */
-/* ------------------------------------------------------------------ */
 .welcome {
   position: absolute;
   inset: 0;
@@ -392,7 +386,6 @@ body.booting.views-ready .boot-stage {
 .welcome.chosen .ws-av::before, .welcome.chosen .ws-av::after { display: none; }
 .welcome.chosen, .welcome.chosen * { pointer-events: none; }
 
-/* Drag & drop */
 .drop-hint {
   position: fixed;
   inset: 2rem;
@@ -427,9 +420,7 @@ body.booting.views-ready .boot-stage {
   color: var(--text-2);
 }
 
-/* ------------------------------------------------------------------ */
 /* Cold boot (views/boot.js ColdBoot): the warning, then the PS button */
-/* ------------------------------------------------------------------ */
 /* Placed as on the PS5 (its boot recording, 2560 x 1440 = 192 x 108 rem). */
 .cold-boot {
   position: absolute;

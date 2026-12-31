@@ -166,7 +166,6 @@ export function createOSK({ input, onChange = () => {}, onDone, doneLabel = 'Don
     )
   );
 
-  /* ---- What the keys show ---------------------------------------------- */
   const charAt = (ri, ci) => {
     const c = PAGES[page][ri][ci];
     if (shift === 'off') return c;
@@ -184,7 +183,6 @@ export function createOSK({ input, onChange = () => {}, onDone, doneLabel = 'Don
     tabEls.forEach((e) => e.classList.toggle('active', e.dataset.k === page));
   }
 
-  /* ---- Focus ------------------------------------------------------------ */
   function setFocus(r, c) {
     const next = rows[r][c];
     if (!next) return;
@@ -215,7 +213,6 @@ export function createOSK({ input, onChange = () => {}, onDone, doneLabel = 'Don
     return true;
   }
 
-  /* ---- Editing ---------------------------------------------------------- */
   const changed = () => {
     if (capitalize && !input.value && shift === 'off') {
       shift = 'once';
@@ -274,7 +271,6 @@ export function createOSK({ input, onChange = () => {}, onDone, doneLabel = 'Don
 
   const pressFx = (e) => e && replayClass(e, 'press');
 
-  /** A key or function key, chosen with the cross (or clicked). */
   function activate(r, c) {
     const target = rows[r][c];
     if (r < 4) {
@@ -287,7 +283,6 @@ export function createOSK({ input, onChange = () => {}, onDone, doneLabel = 'Don
     run(target.dataset.k, target);
   }
 
-  /** What a function key (or its controller shortcut) does. */
   function run(k, target) {
     pressFx(target);
     switch (k) {

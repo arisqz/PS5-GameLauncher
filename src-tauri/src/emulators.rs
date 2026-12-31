@@ -1,5 +1,5 @@
-//! Emulators (port of main/emulators.js): their games join the library like any
-//! other. For now the Nintendo Switch, through yuzu and its forks (Eden,
+//! Emulators: their games join the library like any other. For now the
+//! Nintendo Switch, through yuzu and its forks (Eden,
 //! Citron, Sudachi, Torzu, suyu): the user picks the emulator's program, and
 //! its games come from the game folders set in the emulator itself
 //! (user\config\qt-config.ini, in the portable "user" folder next to the
@@ -30,10 +30,6 @@ pub const PLATFORMS: [&str; 2] = ["switch", "switch2"];
 const ROM_EXT: [&str; 7] = [".nsp", ".xci", ".nro", ".nsz", ".xcz", ".nx", ".nup"];
 /// Game folders that are the emulator's own storage, not folders on the PC.
 const SPECIAL_DIRS: [&str; 3] = ["sdmc", "usernand", "sysnand"];
-
-/* ------------------------------------------------------------------ */
-/* The emulator and its configuration                                  */
-/* ------------------------------------------------------------------ */
 
 /// A QSettings .ini value: quotes and backslash escapes undone.
 fn ini_value(raw: &str) -> String {
@@ -75,7 +71,7 @@ fn ini_value(raw: &str) -> String {
     out
 }
 
-/// decodeURIComponent for section names (lenient).
+/// Percent-decode QSettings section names (lenient).
 fn uri_decode(s: &str) -> String {
     crate::protocol::percent_decode(s)
 }
@@ -174,10 +170,6 @@ pub fn detect_switch_sync(exe: &str) -> Value {
     out["gameDirs"] = Value::Array(dirs);
     out
 }
-
-/* ------------------------------------------------------------------ */
-/* ROM files                                                           */
-/* ------------------------------------------------------------------ */
 
 /// The title ID in a file name, e.g. "Mario Kart 8 Deluxe [0100152000022000][v0].nsp".
 fn title_id_from_name(file: &str) -> Option<String> {
@@ -431,10 +423,6 @@ pub fn rom_of_launch(launch: &Value) -> Option<String> {
     (!p.is_empty()).then(|| normalize(p).to_lowercase())
 }
 
-/* ------------------------------------------------------------------ */
-/* Names and artwork (Nintendo's game search)                          */
-/* ------------------------------------------------------------------ */
-
 const NINTENDO_SEARCH: &str = "https://searching.nintendo-europe.com/en/select";
 const FIELDS: &str = "title,application_id_s,image_url,image_url_sq_s,image_url_h2x1_s,excerpt,publisher,developer,date_from,pretty_game_categories_txt,system_type";
 
@@ -519,9 +507,6 @@ pub fn nintendo_meta(d: &Value) -> Value {
     })
 }
 
-/* ------------------------------------------------------------------ */
-/* Players: which controller each one uses                             */
-/* ------------------------------------------------------------------ */
 // The emulator reads controllers through SDL and keeps each player's buttons
 // as SDL bindings with the device's GUID and a port (the n-th device with that
 // GUID). SDL's GUID (CRC left out, as yuzu does): bus, vendor, product,
@@ -538,7 +523,7 @@ struct Guid {
 }
 
 fn virtual_pad(kind: &str) -> Guid {
-    // What the launcher's controller passthrough gives games (measured 2026-10-19).
+    // What the launcher's controller passthrough gives games.
     match kind {
         "dualsenseedge" => Guid { bus: 3, vid: 0x054c, pid: 0x0df2, version: 0x0100, driver: b'h', data: 0 },
         "dualshock4" => Guid { bus: 3, vid: 0x054c, pid: 0x09cc, version: 0x0100, driver: b'h', data: 0 },
@@ -589,7 +574,6 @@ fn n(v: &Value) -> u64 {
     crate::util::num(v) as u64
 }
 
-/// A name people know the controller by.
 fn pad_name(p: &Value) -> String {
     if p["kind"] == "ps" {
         let name = match n(&p["pid"]) {

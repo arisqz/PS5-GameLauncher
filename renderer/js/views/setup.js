@@ -1,18 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
 
-// First-time setup, like a new PS5's: a full-screen flow over the Settings
-// light rays and the welcome screen's particles, the first thing a new user
-// sees. Choosing the language comes first and can't be skipped; the rest
-// (the design, Discord, Epic Games, Xbox, game folders, sounds, game theme
-// music) can.
-// (Artwork needs no step: SteamGridDB comes built in, see src-tauri/src/sgdb.rs.)
-// Progress shows bottom left, one bar per part, as on the PS5.
-//
-// Shown by app.js at start-up while setupDone isn't set (over the boot stage,
-// which then carries on into the home screen), or from Settings › System ›
-// Startup › Run Setup Again (with a stage of its own).
-
 import { h, sleep, clamp, escapeHtml } from '../util.js';
 import { icon } from '../icons.js';
 import { api, state, on, emit, setSetting, pushNotification } from '../state.js';
@@ -64,18 +52,15 @@ const WEB = {
   },
 };
 
-/** SHA-256 of a string, in hex. */
 async function digest(s) {
   const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
   return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
 }
 
-/** The setup's rows from Settings › Network › Discord, less the ones the page beside them does. */
 function discordSetupRows() {
   const st = party.state || {};
   const got = !!st.configured;
   const items = discordItems().filter((d) => d.label !== 'Open Discord Developer Portal');
-  // Once it's all in, the status and connecting come first.
   const top = got ? items.filter((d) => d.label === 'Status' || (d.type === 'action' && /Connect/i.test(d.label))) : [];
   const rest = items.filter((d) => !top.includes(d));
   return [
@@ -91,10 +76,6 @@ function discordSetupRows() {
 
 const notSignOut = (d) => d && !/^Sign Out\b/.test(d.label || '');
 
-/**
- * The setup's Epic rows: how it goes while not signed in (Epic's page is on
- * the right), then Settings' rows (less signing out: that's for Settings).
- */
 function epicSetupRows() {
   const s = epic.state;
   if (!s) return [];
@@ -115,10 +96,6 @@ function epicSetupRows() {
   ];
 }
 
-/**
- * The setup's Xbox rows: making the app ID on the Azure portal (on the
- * right), signing in with it, then Settings' rows (less signing out).
- */
 function xboxSetupRows() {
   const s = xbox.state;
   if (!s) return [];
@@ -145,7 +122,6 @@ function xboxSetupRows() {
   ];
 }
 
-// The parts of the progress bar, and the steps in each.
 const SECTIONS = ['Language', 'Appearance', 'Games and Friends', 'Sound'];
 
 // Rows the setup leaves to Settings (removing things, long explanations go to the side).
@@ -201,9 +177,6 @@ const STEPS = [
     section: 2,
     title: 'Connect Discord',
     sub: 'See your voice channel and party in the quick menu, mute and leave calls with the controller, and read your messages.',
-    // The Discord Developer Portal on the right, where the application the
-    // launcher signs in with is made; its Client ID and a new Client Secret
-    // are picked up by themselves (Setup.watchDiscord).
     web: 'discord',
     onEnter: () => loadDiscord(),
     done: () => !!(party.state && party.state.configured),
@@ -221,8 +194,6 @@ const STEPS = [
     title: 'Sign In to Epic Games',
     sub: 'Every game on your Epic account in the Game Library, downloading in the background without the Epic Games Launcher.',
     art: 'accounts',
-    // Epic's own sign-in page on the right (Setup.watchEpic); the drawing
-    // once signed in.
     web: (su) => su.epicSide(),
     onEnter: () => loadEpic(),
     done: () => !!(epic.state && epic.state.account),
@@ -238,8 +209,6 @@ const STEPS = [
     title: 'Sign In to Xbox',
     sub: 'Your Xbox PC games in the Game Library, downloading in the background through the Microsoft Store.',
     art: 'accounts',
-    // The Azure portal on the right, where the app ID signing in needs is
-    // made (Setup.watchAzure), then Microsoft's sign-in (Setup.watchXbox).
     web: (su) => su.xboxSide(),
     onEnter: () => loadXbox(),
     done: () => !!(xbox.state && xbox.state.account),
@@ -315,7 +284,6 @@ const STEPS = [
   },
 ];
 
-// Line drawings beside the rows, in the spirit of the PS5's setup pictures.
 const ART = {
   guideButton: '<g fill="none" stroke="currentColor" stroke-width="2.4"><path d="M37 33C20 29 15 53 11 77C8 95 18 98 32 78L40 70H80L88 78C102 98 112 95 109 77C105 53 100 29 83 33Q60 37 37 33Z"/><circle cx="60" cy="51" r="8"/><path d="M26 50H42M34 42V58"/><circle cx="85" cy="45" r="2"/><circle cx="92" cy="52" r="2"/></g>',
   appearance:
@@ -355,7 +323,6 @@ const PAD_SVG = `<svg class="su-pad-art" viewBox="1100 800 700 325" aria-hidden=
   <path class="pad-x-mark" d="M1620 972l16 16M1636 972l-16 16"/>
 </svg>`;
 
-/** The setup on screen (null when it isn't). */
 let current = null;
 
 /**
@@ -433,17 +400,11 @@ class Setup {
     return this.steps[this.index];
   }
 
-  /* ---------------------------------------------------------------- */
-  /* Pages                                                             */
-  /* ---------------------------------------------------------------- */
-
-  /** Show the current step; dir: 1 forward, -1 back, 0 the first one. */
   async show(dir) {
     const st = this.step;
     this.busy = true;
     // (app.js: the intro's music plays through the language step only.)
     emit('setup-step', st.id);
-    // The step's web page (if it was up) goes with it, and its pointer.
     clearInterval(this.webTimer);
     this.web = null;
     if (this.pointer) this.pointer.destroy();
@@ -493,7 +454,6 @@ class Setup {
     requestAnimationFrame(() => this.scrollLanguages(true));
   }
 
-  /** The chosen language row sits in the middle of the screen, as on the PS5. */
   scrollLanguages(instant = false) {
     const el = this.langNav.current;
     if (!el) return;
@@ -538,27 +498,17 @@ class Setup {
     const side = this.buildSide(st);
     this.side = side;
     this.page.append(this.listWrap, side, this.descEl, this.btnRow);
-    // Pictures of the choices (where there are some), in place of the drawing.
     this.previewEl = st.preview ? h('div', { class: 'su-preview' }) : null;
     if (this.previewEl) this.page.append(this.previewEl);
     this.renderRows(false);
   }
 
-  /* ---------------------------------------------------------------- */
-  /* Web pages in the setup (Discord, Epic Games, Azure, Microsoft)    */
-  /* ---------------------------------------------------------------- */
-
-  /** Beside the rows: the step's web page (when it has one now), or its drawing. */
   buildSide(st) {
     const kind = (typeof st.web === 'function' ? st.web(this) : st.web) || null;
     this.sideKind = kind;
     return kind ? this.buildWeb(kind) : h('div', { class: 'su-art', html: `<svg viewBox="0 0 120 120" aria-hidden="true">${ART[st.art] || ''}</svg>` });
   }
 
-  /**
-   * The side again when what it should show has changed: signed in (the
-   * drawing), or the Xbox app ID made (Microsoft's sign-in after Azure).
-   */
   updateSide() {
     const st = this.step;
     if (!st || typeof st.web !== 'function' || !this.side || !this.side.isConnected) return;
@@ -571,7 +521,6 @@ class Setup {
     this.applyZone();
   }
 
-  /** The step's page goes (if one is up), with its pointer. */
   dropWeb() {
     clearInterval(this.webTimer);
     clearTimeout(this.webBusyTimer);
@@ -582,11 +531,6 @@ class Setup {
     this.pointer = null;
   }
 
-  /**
-   * A site's own pages where the picture would be: Discord's applications,
-   * Epic's sign-in, the Azure portal or Microsoft's sign-in.
-   * src-tauri/src/webview.rs keeps each view on its own sites, in a session of its own.
-   */
   buildWeb(kind) {
     this.webKind = kind;
     this.webBox = h('div', { class: 'su-web loading' }, h('div', { class: 'su-web-load', html: '<span class="spinner"></span>' }));
@@ -597,13 +541,11 @@ class Setup {
     return this.webBox;
   }
 
-  /** Where the step's page starts. */
   async webHome() {
     const { home } = WEB[this.webKind];
     return typeof home === 'function' ? home(this) : home;
   }
 
-  /** The page the step's view starts on, again. */
   async reloadWeb() {
     const web = this.web;
     if (!web || !this.webKind) return;
@@ -736,7 +678,6 @@ class Setup {
     }, 1000);
   }
 
-  /** Every 0.7 s while the step's page is up: fn(url, view), one call at a time. */
   watchWeb(fn) {
     clearInterval(this.webTimer);
     let checking = false;
@@ -759,16 +700,12 @@ class Setup {
     this.webTimer = timer;
   }
 
-  /** After a sign-in that didn't work: the row to try again (first) gets the focus, when the rows have it. */
   focusFirstRow() {
     if (this.zone !== 'list' || !this.listNav || !this.listNav.els.length) return;
     this.listNav.set(0);
     this.onRowFocus();
   }
 
-  /* Epic Games ------------------------------------------------------- */
-
-  /** Epic's page, or the drawing: signed in, signing in, or after a try that didn't work. */
   epicSide() {
     const s = epic.state;
     if (!s || s.account || s.installing || s.signingIn || this.epicBusy || this.epicHold) return null;
@@ -781,7 +718,6 @@ class Setup {
     this.renderRows(true);
   }
 
-  /** Epic's page ends on its code: Legendary signs in with it (downloaded first when it isn't yet). */
   watchEpic() {
     this.watchWeb(async (url, web) => {
       if (this.epicBusy) return;
@@ -802,9 +738,6 @@ class Setup {
     });
   }
 
-  /* Xbox ------------------------------------------------------------ */
-
-  /** The Azure portal (no app ID yet, or asked for), Microsoft's sign-in, or the drawing. */
   xboxSide() {
     const s = xbox.state;
     if (!s || s.account || s.signingIn || this.xboxBusy || this.xboxHold) return null;
@@ -825,7 +758,6 @@ class Setup {
     this.renderRows(true);
   }
 
-  /** "New registration" on the Azure portal, for a controller. */
   azureNewApp() {
     if (this.web && this.webKind === 'azure') this.web.loadURL(AZURE_NEW_APP).catch(() => {});
   }
@@ -855,7 +787,6 @@ class Setup {
     });
   }
 
-  /** Microsoft's page ends on the redirect URI with a code: signing in finishes with it. */
   watchXbox() {
     this.watchWeb(async (url, web) => {
       if (this.xboxBusy) return;
@@ -872,9 +803,6 @@ class Setup {
     });
   }
 
-  /* Discord --------------------------------------------------------- */
-
-  /** "New Application" on the applications page, for a controller. */
   async discordNewApp() {
     if (!this.web) return;
     if (!/\/developers\/applications\/?(?:[?#]|$)/i.test(this.webUrl || '')) {
@@ -890,14 +818,12 @@ class Setup {
     } catch {}
   }
 
-  /** The application's OAuth2 page (or the applications, to pick one first). */
   discordOAuth() {
     if (!this.web) return;
     if (this.discordApp) this.web.loadURL(`${DISCORD_APPS}/${this.discordApp}/oauth2`).catch(() => {});
     else this.reloadWeb();
   }
 
-  /** The step's rows (again, when something they show has changed). */
   renderRows(keep) {
     const st = this.step;
     if (!st || st.id === 'language' || !this.list) return;
@@ -973,7 +899,6 @@ class Setup {
     this.btnNav = new FocusList(els, { index: keepPrimary ? els.length - 1 : 0 });
   }
 
-  /** The focused row's explanation (or the step's) beside the rows. */
   onRowFocus(instant = false) {
     const el = this.listNav && this.zone === 'list' ? this.listNav.current : null;
     const d = el && el._def;
@@ -982,13 +907,11 @@ class Setup {
     if (st.preview) this.showPreview((d && d.design) || appearance());
     if (this.descEl && this.descEl.textContent !== t(text)) {
       this.descEl.textContent = t(text);
-      // A long explanation in smaller type, under a smaller picture.
       this.page.classList.toggle('long-desc', t(text).length > 150);
     }
     this.scrollList(instant);
   }
 
-  /** The PS5's picture of a design beside the rows (cross-faded). */
   showPreview(id) {
     if (!this.previewEl) return;
     const url = designPreview(id);
@@ -1044,7 +967,6 @@ class Setup {
     await activateRow(el._def, el, () => this.renderRows(true));
   }
 
-  /** Bottom left: one bar per part; done parts get a tick, the current one its name. */
   renderProgress() {
     const sec = this.step.section;
     const inSec = this.steps.filter((s) => s.section === sec);
@@ -1070,10 +992,6 @@ class Setup {
     else if (this.pointer && getPromptStyle(state.settings.prompts) !== 'keyboard') list = [['rstick', 'Pointer'], ...list];
     this.hints.innerHTML = list.map(([a, label]) => `<span class="su-hint">${glyph(a)}<span>${escapeHtml(t(label))}</span></span>`).join('');
   }
-
-  /* ---------------------------------------------------------------- */
-  /* Moving on                                                         */
-  /* ---------------------------------------------------------------- */
 
   async go(d) {
     if (this.busy) return;
@@ -1127,14 +1045,9 @@ class Setup {
     this.resolve();
   }
 
-  /* ---------------------------------------------------------------- */
-  /* Input                                                             */
-  /* ---------------------------------------------------------------- */
-
   handle(action) {
     unlockAudio();
     if (this.busy) return;
-    // On the page: the pointer's buttons; Back (or left / right) leaves it.
     if (this.zone === 'web') {
       switch (action) {
         case 'confirm':
@@ -1188,7 +1101,6 @@ class Setup {
       sfx.bump();
       return;
     }
-    // The buttons at the bottom right.
     switch (action) {
       case 'left':
       case 'right':

@@ -40,7 +40,6 @@ static GEN: AtomicU64 = AtomicU64::new(0);
 /// The performance overlay is showing (samples go to the page too).
 static HUD: AtomicBool = AtomicBool::new(false);
 
-/// What the native side kept of the last RING_MS.
 const RING_MS: f64 = 60_000.0;
 /// Rotate on the writer thread so even long sessions keep recent records.
 const SESSION_CAP: u64 = 64 * 1024 * 1024;
@@ -76,7 +75,6 @@ fn stamp() -> String {
     crate::util::iso_now().replace([':', '.'], "-").trim_end_matches('Z').replace('T', "_")
 }
 
-/// Keep a record: in the ring, and in the session file when `file`.
 fn keep(v: Value, file: bool) {
     let mut r = REC.lock().unwrap();
     if !on() {
@@ -266,7 +264,6 @@ pub fn watch_webview(win: &tauri::WebviewWindow, enable: bool) {
     });
 }
 
-/// Keep a Chromium trace only while Advanced Debug is on.
 fn sync_trace(app: &AppHandle) {
     let want = truthy(&setting(app, "debugTrace")) && PORT_OPEN.load(Ordering::Relaxed);
     let has = TRACE.lock().unwrap().is_some();
@@ -277,7 +274,7 @@ fn sync_trace(app: &AppHandle) {
     }
 }
 
-/// The browser was started with the debugging port (debug mode at start).
+/// The browser was started with the debugging port (Advanced Debug at start).
 pub static PORT_OPEN: AtomicBool = AtomicBool::new(false);
 
 /// What the launcher runs on, for the session's first line and reports.
@@ -354,8 +351,6 @@ fn prune(dir: &std::path::Path) {
     }
 }
 
-/* ---------------- Records from the pages ---------------- */
-
 /// debug:record: the page's hitches and its per-second ticks.
 pub fn record(from: &str, recs: &Value) {
     if !on() {
@@ -381,8 +376,6 @@ pub fn state(app: &AppHandle) -> Value {
         "trace": TRACING.load(Ordering::Relaxed),
     })
 }
-
-/* ---------------- Once a second: CPU, memory, GPU ---------------- */
 
 #[derive(Default)]
 struct ProcTimes {
@@ -579,7 +572,6 @@ fn start_sampler(app: AppHandle, gen: u64) {
                 wall = Instant::now();
                 let procs = winapi::processes();
                 let names: HashMap<u32, &str> = procs.iter().map(|(p, _, n)| (*p, n.as_str())).collect();
-                // Ours: the launcher, its helper and WebView2's processes.
                 let (browser, helpers) = winapi::webview_processes(own);
                 let mut ours: Vec<u32> = vec![own];
                 ours.extend(procs.iter().filter(|(_, pp, n)| *pp == own && n.eq_ignore_ascii_case("syshelper.exe")).map(|p| p.0));
@@ -656,8 +648,6 @@ fn start_sampler(app: AppHandle, gen: u64) {
         .ok();
 }
 
-/* ---------------- Main thread stalls ---------------- */
-
 /// The longest main-thread wait since the last sample (f64 bits).
 static MAIN_LAG_MAX: AtomicU64 = AtomicU64::new(0);
 
@@ -698,8 +688,6 @@ fn start_watchdog(app: AppHandle, gen: u64) {
         })
         .ok();
 }
-
-/* ---------------- Chromium trace (Record Chromium Trace) ---------------- */
 
 static TRACING: AtomicBool = AtomicBool::new(false);
 

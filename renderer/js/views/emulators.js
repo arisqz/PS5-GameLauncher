@@ -1,14 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
 
-// Settings › Library › Emulators: a card for each emulator (PlayStation 1-5,
-// GameCube / Wii, Wii U, Switch and Switch 2). A card opens the emulator's
-// own page, with tabs: Overview (its program, system files), Graphics (render
-// scale and the like, written to the emulator's own settings), Controls (which
-// controller each player uses) and Games (its game folders and games).
-// "Find Emulators on This PC" looks for their programs and sets up the ones
-// that aren't yet (main: src-tauri/src/emus.rs, emulators.rs).
-
 import { h, escapeHtml } from '../util.js';
 import { icon } from '../icons.js';
 import { api, state, emit, on, pushNotification } from '../state.js';
@@ -67,10 +59,6 @@ export const EMULATORS = [
 ];
 
 const byId = (id) => EMULATORS.find((e) => e.id === id);
-
-/* ------------------------------------------------------------------ */
-/* Graphics: settings in the emulator's own files                      */
-/* ------------------------------------------------------------------ */
 
 const TF = ['true', 'false'];
 const TF_CAP = ['True', 'False'];
@@ -473,10 +461,6 @@ const GRAPHICS = {
   switch2: YUZU_GFX,
 };
 
-/* ------------------------------------------------------------------ */
-/* State                                                               */
-/* ------------------------------------------------------------------ */
-
 /** What is set up, from the main process (state.emulators; undefined while loading), and the controllers connected now. */
 export async function loadEmulators() {
   try {
@@ -519,7 +503,6 @@ async function update(id, conf) {
   }
 }
 
-/** Pick the emulator's program; its games are scanned in right after. */
 async function chooseProgram(e, start = null, exe = null) {
   exe = exe || (await browseFiles({ title: t('Choose {name}’s Program', { name: e.yuzu ? e.console : e.name }), mode: 'file', exts: state.info.platform === 'linux' ? null : ['exe'], key: 'emulator', start }));
   if (!exe) return;
@@ -583,10 +566,6 @@ export async function findEmulators() {
   }
 }
 
-/* ------------------------------------------------------------------ */
-/* The cards (Settings › Library › Emulators)                          */
-/* ------------------------------------------------------------------ */
-
 function status(e) {
   const em = state.emulators;
   if (em === undefined) return { text: 'Checking…', cls: 'dim' };
@@ -638,10 +617,6 @@ export function emulatorItems() {
   ];
 }
 
-/* ------------------------------------------------------------------ */
-/* An emulator's page                                                  */
-/* ------------------------------------------------------------------ */
-
 const TABS = [
   { id: 'overview', label: 'Overview' },
   { id: 'graphics', label: 'Graphics' },
@@ -663,7 +638,6 @@ const SYSTEM = {
   'keys-missing': { label: 'Disc Keys (keys.txt)', value: 'Not Found', cls: 'dim', desc: 'Only needed for encrypted .wud and .wux discs: put keys.txt in Cemu’s folder.' },
 };
 
-/** A setting's key for the values read from the emulator's files. */
 const keyOf = (d) => (d.opt ? `opt:${d.opt}` : `${d.file}|${(d.pair ? d.pair[0] : d.path).join('.')}`);
 
 /** The page of one emulator: opens zoomed from its card. */
@@ -721,7 +695,6 @@ export function openEmulatorPage(id, { from = null } = {}) {
     applyZone();
   });
 
-  /* ---------- the hero (left) ---------- */
   function paintSide() {
     const info = infoOf(id);
     heroName.textContent = e.yuzu ? (info && info.name) || t('Not set up') : t(e.console);
@@ -734,7 +707,6 @@ export function openEmulatorPage(id, { from = null } = {}) {
     heroPath.textContent = info ? info.exe || '' : '';
   }
 
-  /* ---------- rows for each tab ---------- */
   function overviewRows() {
     const info = infoOf(id);
     if (state.emulators === undefined) return [{ type: 'info', label: 'Emulator', value: 'Checking…' }];
@@ -760,7 +732,6 @@ export function openEmulatorPage(id, { from = null } = {}) {
     ];
   }
 
-  /** Other copies of the emulator found on the PC (Find Emulators on This PC). */
   function builtRows(info) {
     const builds = ((state.emulatorBuilds || {})[id] || []).filter((b) => !info || b.exe.toLowerCase() !== String(info.exe || '').toLowerCase());
     if (!builds.length) return [];
@@ -999,7 +970,6 @@ export function openEmulatorPage(id, { from = null } = {}) {
     return ([overviewRows, graphicsRows, controlsRows, gamesRows][i]() || []).filter(Boolean);
   }
 
-  /* ---------- drawing ---------- */
   function itemHtml(d) {
     const desc = typeof d.desc === 'function' ? d.desc() : d.desc;
     return desc ? `<span class="si-head">${rowHtml(d)}</span><span class="si-desc"><span>${escapeHtml(t(desc))}</span></span>` : rowHtml(d);

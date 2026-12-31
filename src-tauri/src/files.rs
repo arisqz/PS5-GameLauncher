@@ -1,4 +1,4 @@
-//! The launcher's own file browser (port of main/files.js, used by
+//! The launcher's own file browser (used by
 //! renderer/js/ui/filebrowser.js) instead of Windows' file dialogs and
 //! Explorer: folder listings, the places to start from (user folders and
 //! drives) and file icons.
@@ -41,8 +41,8 @@ fn mtime_ms(m: &fs::Metadata) -> f64 {
     m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs_f64() * 1000.0).unwrap_or(0.0)
 }
 
-/// localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }), near enough:
-/// case-insensitive, runs of digits compared by value, zero heap allocations.
+/// Natural string sort: case-insensitive, runs of digits compared by value,
+/// zero heap allocations.
 pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     let mut ai = a.char_indices().peekable();
@@ -193,7 +193,6 @@ pub fn icon_of(file: &str) -> Option<String> {
     url
 }
 
-/// A new folder inside `dir`.
 pub fn mkdir(dir: &str, name: &str) -> Result<String, String> {
     let clean = name.trim();
     if clean.is_empty() || clean.contains(['<', '>', ':', '"', '/', '\\', '|', '?', '*']) || clean.chars().all(|c| c == '.') {

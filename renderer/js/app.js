@@ -39,10 +39,6 @@ import { setLanguage, t, language } from './i18n.js';
 
 const viewsRoot = $('#views');
 
-/* ------------------------------------------------------------------ */
-/* Router                                                              */
-/* ------------------------------------------------------------------ */
-
 export const router = {
   views: {},
   stack: [],
@@ -133,10 +129,6 @@ function transition(from, to, params, dir) {
   to.show(params, dir);
 }
 
-/* ------------------------------------------------------------------ */
-/* Settings → UI                                                       */
-/* ------------------------------------------------------------------ */
-
 let appliedLanguage = null;
 let packsKey = null;
 let packsLoading = null; // the sound and music packs, while they load
@@ -149,13 +141,13 @@ let ambientReady = false;
 let bootMusic = false;
 // The start's boot screens (the cold boot, the user select) play the PS5's own
 // music, and the cold boot its chime, whatever the sound theme and menu music
-// settings (the user's choice, 2026-12-05): on a PS5 nobody is signed in yet.
+// settings: on a PS5 nobody is signed in yet.
 // Home follows the settings.
 let bootOwn = false;
 // A user was picked: the boot screens' music is done (a late start of it stays away).
 let bootEnded = false;
 // The cold boot's version: an install that hasn't seen this one plays it once
-// on its next start (settings.introSeen). 2: the PS5's cold boot, new in 2.0.0.
+// on its next start (settings.introSeen). 2: the PS5's cold boot.
 const INTRO = 2;
 
 // Another app is playing media (Spotify, a video…): the menu and theme music wait.
@@ -228,7 +220,6 @@ async function checkOtherMedia() {
   updateAmbient();
 }
 
-/** Load the chosen sound / music packs when they change. */
 async function applySoundPacks(force = false) {
   const s = state.settings;
   // Avoid retaining a full decoded track when menu music is switched off.
@@ -248,7 +239,6 @@ async function applySoundPacks(force = false) {
   packsLoading = job;
   await job;
   if (packsLoading === job) packsLoading = null;
-  // The menu music switches to the newly loaded track by itself.
   updateAmbient();
 }
 on('soundpacks', () => applySoundPacks(true));
@@ -325,7 +315,6 @@ function warmAudio(tries = 0) {
 }
 
 function applyWindow() {
-  // Recover the output on return after a long focus loss.
   let deferredAudio = false;
   if (state.window.focused === false) awaySince = awaySince || Date.now();
   else if (awaySince) {
@@ -344,10 +333,6 @@ function applyWindow() {
   // don't synchronously allocate AudioContext during the first return frame.
   if (!deferredAudio) updateAmbient();
 }
-
-/* ------------------------------------------------------------------ */
-/* Boot                                                                */
-/* ------------------------------------------------------------------ */
 
 let booting = true;
 let bootHandler = null;
@@ -389,7 +374,6 @@ async function main() {
   router.register(new GalleryView(router));
   router.register(new StoreView(router));
   router.register(new StoreAppView(router));
-  // A Steam game's page in the store (Options › View in Steam Store).
   on('open-store', (p) => p && p.appid && router.open('storeapp', { appid: String(p.appid) }));
   quick = new QuickMenu(router);
   api.on('tv:close', closeYouTube);
@@ -426,7 +410,6 @@ async function main() {
   on('settings', applySettings);
   on('window', applyWindow);
   on('theme-music', updateAmbient);
-  // In-game sleep: close the audio output (the next sound opens a fresh one).
   on('sleep', (asleep) => {
     if (asleep) {
       resetAudio();
@@ -440,7 +423,6 @@ async function main() {
   on('clock', updateClocks);
   setInterval(updateClocks, 5000);
 
-  // Guide button read natively (works for every controller type).
   api.on('pad:action', (a) => {
     if (a?.linuxFallback) return linuxButton(a);
     // Let the selected stick move freely during live tuning, including sliders.
@@ -619,7 +601,6 @@ async function main() {
   const notes = notesFor(version);
   const whatsNew = notes && !needSetup && !reopen && state.settings.notesSeen !== version ? { notes, version, seen: () => setSetting('notesSeen', version) } : null;
   if (notes && needSetup && !reopen && state.settings.notesSeen !== version) setSetting('notesSeen', version);
-  // The boot screens' track loads while they come in.
   bootOwn = coldBoot || welcome;
   if (bootOwn) setMusicScene('boot', { own: true });
   // A new install's intro: its music carries into the language step and fades
@@ -670,8 +651,6 @@ async function main() {
     });
     if (!needSetup && !reopen) {
       showPadStatus();
-      // One-time, non-intrusive GitHub star reminder on the 3rd launch once
-      // the user has already come back to the launcher.
       if (!sessionStorage.getItem('launchCounted')) {
         sessionStorage.setItem('launchCounted', '1');
         const launches = (Number(state.settings.launchCount) || 0) + 1;
@@ -709,7 +688,6 @@ async function main() {
     intro: (stage) => home.playBootIntro(stage, { quiet: !!reopen, shown: homeMusic, settled: notifyHomeUp }),
   });
   booting = false;
-  // Back from the PC's sleep: the PS5's sound for waking from rest mode.
   watchWake(() => !booting && sfx.warmBoot());
   bootHandler = null;
   setTimeout(notifyHomeUp, 1500);
@@ -783,7 +761,6 @@ function controllerNotice(e) {
   if (now < padNotice.quietUntil) return;
   const pending = padNotice.pending.get(name);
   if (pending) {
-    // Disconnected and back again (or the other way round): say nothing.
     clearTimeout(pending.timer);
     padNotice.pending.delete(name);
     if (pending.connected !== e.connected) return;
@@ -792,7 +769,6 @@ function controllerNotice(e) {
     padNotice.pending.delete(name);
     const t0 = Date.now();
     if (t0 < padNotice.quietUntil) return;
-    // The same news about the same pad twice in a row isn't worth repeating.
     const key = `${name}|${e.connected}`;
     if (t0 - (padNotice.recent.get(key) || 0) < 30000) return;
     if (t0 - padNotice.lastShown < 4000) return;

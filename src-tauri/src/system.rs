@@ -1,4 +1,4 @@
-//! Bridge to syshelper.exe (port of main/system.js): media sessions, volume,
+//! Bridge to syshelper.exe: media sessions, volume,
 //! playback devices, brightness, Bluetooth, processes, windows and the
 //! controller. The helper is a long-running child process that speaks one
 //! JSON object per line over stdin/stdout. It exits by itself (resuming any
@@ -21,7 +21,7 @@ use std::{
 };
 use tokio::sync::oneshot;
 
-/// Node's spawn({ detached: true, windowsHide: true }): outside the launcher's
+/// Outside the launcher's
 /// console and process group, so the helper outlives a crashed launcher long
 /// enough to resume a paused game.
 const DETACHED_PROCESS: u32 = 0x0000_0008;
@@ -325,8 +325,6 @@ impl SystemBridge {
         }
         rx.await.unwrap_or(Value::Null)
     }
-
-    /* ---------------------------------------------------------------- */
 
     /// Now playing, with cover art only when it changed (knownKey).
     pub async fn media(self: &Arc<Self>, app: &str, known_key: &str) -> Result<Value, String> {

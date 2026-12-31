@@ -32,9 +32,6 @@
   font-display: swap;
 }
 
-/* ------------------------------------------------------------------ */
-/* Tokens                                                              */
-/* ------------------------------------------------------------------ */
 :root {
   --ui-scale: 1;
   --font: "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "SF Pro Display", system-ui, sans-serif;
@@ -77,7 +74,7 @@
   --popup-in: 0.5s var(--ease) 0.1s;
   --popup-out: 0.2s var(--ease) 0.1s;
   /* The PS5's text sizes (its UI framework's UIFont sizes, which its apps use
-     by name as FontSizePS.Size*), in px at 1080p, so rem / 10. Its text is
+     by name as FontSizePS.Size*), in px at 1080p, so px / 10. Its text is
      SST in three weights, Light, Medium and Bold (see html.font-sst below):
      list names Normal, descriptions, values and section names XSmall, panel
      titles Small at 70%, all Light. */
@@ -287,9 +284,6 @@ svg.ic.ps5 {
   transition-duration: 0.08s !important;
 }
 
-/* ------------------------------------------------------------------ */
-/* App shell                                                           */
-/* ------------------------------------------------------------------ */
 #app {
   position: fixed;
   inset: 0;
@@ -412,9 +406,7 @@ html.windowed .boot {
   top: var(--chrome) !important;
 }
 
-/* ------------------------------------------------------------------ */
 /* Hero background (shared by Home and Game Hub)                       */
-/* ------------------------------------------------------------------ */
 #hero-bg {
   position: absolute;
   inset: 0;
@@ -529,16 +521,10 @@ html.windowed .boot {
   transition: opacity calc(0.6s * var(--spd)) var(--ease), visibility 0s;
 }
 
-/* ------------------------------------------------------------------ */
-/* Shared bits                                                         */
-/* ------------------------------------------------------------------ */
 .focus-ring {
   box-shadow: var(--ring);
 }
 
-/* ------------------------------------------------------------------ */
-/* Focus (PS5 style)                                                   */
-/* ------------------------------------------------------------------ */
 /*
  * .fx elements get the PS5's focus while focused, as its firmware draws it
  * (PUI UI3 FocusRenderWidget and its line and area shaders; ui/focusfx.js has
@@ -620,7 +606,6 @@ html.windowed .boot {
   will-change: transform;
 }
 
-/* List rows: the line on the row's edge, the area just inside it. */
 .fx-in {
   --fx-gap: 0rem;
   --fx-at: 0rem;
@@ -813,9 +798,6 @@ html.windowed .boot {
   object-fit: cover;
 }
 
-/* ------------------------------------------------------------------ */
-/* Toggle switch (PS5 style)                                           */
-/* ------------------------------------------------------------------ */
 /* Measured from a PS5 screenshot (its quick menu, at 1080p): a flat pill
    6.34 x 3.17rem, 12% white over the card; off, the knob is only a ring,
    2.6rem across, its line 0.24rem and ~32% white, 0.29rem in from the ends.
@@ -871,9 +853,6 @@ html.windowed .boot {
   opacity: 1;
 }
 
-/* ------------------------------------------------------------------ */
-/* Slider (PS5 style)                                                  */
-/* ------------------------------------------------------------------ */
 /* Measured from PS5 videos (1440p, in rem): a flat track 0.38 thick, its
    filled part 60% white and the rest 16%; a flat grey knob (#cccccc) 1.5
    across. While it's being moved (.adjusting, see ui/psselect.js and the quick
@@ -983,13 +962,11 @@ html.windowed .boot {
   width: calc(100% * var(--p));
 }
 
-/* ------------------------------------------------------------------ */
 /* Focus move wave (see playWave in ui/overlay.js): light shaped like    */
 /* the item, its leading sides bowed and corners rounded, sweeps across  */
 /* the newly focused element the way focus moved, at any angle, always   */
 /* square to the item. Sizes are set from JS in container units of       */
 /* .fx-wave, which fills the host, so the light follows it as it resizes. */
-/* ------------------------------------------------------------------ */
 .fx-wave {
   position: absolute;
   inset: 0;

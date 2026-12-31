@@ -1,22 +1,18 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 /* Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher */
 
-/* ------------------------------------------------------------------ */
 /* Steam Store (views/store.js), laid out as the PS5's PlayStation      */
 /* Store (NPXS40047's layout values, 1080p px / 10): the content 17.2rem */
 /* in, strands 157.6rem wide holding 6 tiles 3.2rem apart, buttons      */
 /* 7.2rem high 1.6rem apart, the detail column 104.8rem, editions        */
 /* 50.4rem wide 3rem apart with art 28.35rem high, 4.8rem between parts. */
 /* Pictures are Steam's, streamed from its CDN.                          */
-/* ------------------------------------------------------------------ */
 
 .store-view,
 .storeapp-view {
   overflow: hidden;
 }
 
-/* Over the focused game's art: dark at the left and the bottom (the text's
-   side), and darker still once the page has moved down past the top. */
 .store-view::before,
 .storeapp-view::before {
   content: "";
@@ -89,7 +85,6 @@
   opacity: 0;
 }
 
-/* The pages, under the header (the content slides up beneath it). */
 .st-body {
   position: absolute;
   inset: 0;
@@ -110,7 +105,6 @@
   animation: fadeIn 0.3s var(--ease) backwards;
 }
 
-/* Strands -------------------------------------------------------------- */
 .st-strands {
   position: relative;
   padding: 26rem 0 40rem;
@@ -293,7 +287,6 @@
   text-transform: uppercase;
 }
 
-/* Loading: the tiles' places, pulsing. */
 .st-tile.ghost .st-art {
   box-shadow: none;
 }
@@ -313,7 +306,6 @@
   50% { opacity: 1; }
 }
 
-/* Latest's top: the focused featured game's logo, line, rating and price. */
 .st-promo {
   position: absolute;
   left: 17.2rem;
@@ -386,7 +378,6 @@
   font-size: 2.1rem;
 }
 
-/* Grids (Deals, Browse) ------------------------------------------------- */
 .st-page.grid {
   top: 25.2rem;
   bottom: 0;
@@ -454,7 +445,6 @@
   font-size: 1.7rem;
 }
 
-/* A game's page ---------------------------------------------------------- */
 .sa-scroller {
   position: absolute;
   left: 0;
@@ -600,7 +590,6 @@
   align-items: flex-start;
 }
 
-/* Screenshots, 4 across; the PS5's lightbox opens them. */
 .sa-shot {
   position: relative;
   flex: none;
@@ -625,7 +614,6 @@
   transform: scale(1.02);
 }
 
-/* Editions: 50.4rem on black at 50%, the art 28.35rem high. */
 .sa-edition {
   flex: none;
   width: 50.4rem;
@@ -684,7 +672,6 @@
   height: 2rem;
 }
 
-/* Details: cards that open the whole text. */
 .sa-card {
   flex: none;
   width: 50.4rem;
@@ -773,10 +760,7 @@ body.reduce-motion .sa-scroller {
   transition: none;
 }
 
-
-/* -------------------------------------------------------------------------- */
 /* 1:1 PS5 Store Trailers: Hero Background Video, Cards & Fullscreen Player   */
-/* -------------------------------------------------------------------------- */
 .storeapp-view::before {
   z-index: 1;
 }

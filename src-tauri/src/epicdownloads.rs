@@ -144,10 +144,6 @@ pub fn stop() {
     GEN.fetch_add(1, Ordering::SeqCst);
 }
 
-/* ---------------------------------------------------------------- */
-/* The log                                                           */
-/* ---------------------------------------------------------------- */
-
 fn newest_log() -> Option<PathBuf> {
     fs::read_dir(base().join("logs"))
         .ok()?
@@ -307,10 +303,6 @@ fn status_of(state: &str) -> Option<&'static str> {
     }
 }
 
-/* ---------------------------------------------------------------- */
-/* Progress                                                          */
-/* ---------------------------------------------------------------- */
-
 fn launcher_running(app: &AppHandle) -> bool {
     launcher(app).monitor.program_running(PROCESS)
 }
@@ -443,10 +435,6 @@ pub fn items(app: &AppHandle) -> Vec<Value> {
     }
     out
 }
-
-/* ---------------------------------------------------------------- */
-/* Telling the interface                                             */
-/* ---------------------------------------------------------------- */
 
 fn publish(app: &AppHandle) {
     let list = items(app);

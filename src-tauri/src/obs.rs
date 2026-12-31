@@ -1,9 +1,9 @@
-//! Recording and clips through OBS Studio, run silently in the background
-//! (port of main/obs.js).
+//! Recording and clips through OBS Studio, run silently in the background.
 //!
 //! The launcher starts OBS minimized to the tray and drives it over OBS's
 //! built-in WebSocket server (obs-websocket 5). It uses its own profile and
-//! scene collection ("PS5 Game Launcher") with a single Game Capture source,
+//! scene collection ("PS5 Game Launcher") using WGC, Game Capture, or Display
+//! Capture plus game-only WASAPI audio,
 //! so the user's own OBS setup is left alone; the previous profile and
 //! collection are switched back when the launcher closes OBS again. While a
 //! game runs, OBS keeps a replay buffer (the last N seconds), so "Save Recent
@@ -204,8 +204,6 @@ pub fn safe_name(s: &str) -> String {
     }
 }
 
-/* ---------------- Video lengths from file headers ---------------- */
-
 /// Length of a video in seconds, from the file's header (MP4/MOV: mvhd, MKV: Segment Info).
 fn video_seconds(file: &Path) -> Option<f64> {
     let mut f = fs::File::open(file).ok()?;
@@ -343,8 +341,6 @@ fn obs_window(title: &str, cls: &str, exe: &str) -> String {
     let esc = |s: &str| s.replace('#', "#22").replace(':', "#3A");
     format!("{}:{}:{}", esc(title), esc(cls), esc(exe))
 }
-
-/* ---------------- State ---------------- */
 
 #[derive(Default)]
 struct Inner {
@@ -489,8 +485,6 @@ fn state_of(app: &AppHandle, k: &str) -> Value {
     o(app).inner.lock().unwrap().state[k].clone()
 }
 
-/* ---------------- Finding and starting OBS ---------------- */
-
 fn find_obs() -> Option<PathBuf> {
     let reg = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE).open_subkey(r"SOFTWARE\OBS Studio").ok().and_then(|k| k.get_value::<String, _>("").ok());
     let pf = std::env::var("ProgramFiles").unwrap_or_else(|_| "C:\\Program Files".into());
@@ -544,7 +538,6 @@ fn prepare_websocket(app: &AppHandle) {
 }
 
 fn getrandom(buf: &mut [u8]) -> Result<(), ()> {
-    // Windows' own generator.
     unsafe { windows::Win32::Security::Cryptography::BCryptGenRandom(None, buf, windows::Win32::Security::Cryptography::BCRYPT_USE_SYSTEM_PREFERRED_RNG).ok().map_err(|_| ()) }
 }
 
@@ -609,8 +602,6 @@ async fn start(app: &AppHandle) -> Result<(), ObsError> {
     Err(last.into())
 }
 
-/* ---------------- obs-websocket 5 ---------------- */
-
 fn sha256_b64(s: &str) -> String {
     base64::engine::general_purpose::STANDARD.encode(Sha256::digest(s.as_bytes()))
 }
@@ -629,7 +620,6 @@ async fn connect(app: &AppHandle) -> Result<(), String> {
     let (ready_tx, ready_rx) = oneshot::channel::<Result<(), String>>();
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
     let gen = o(app).conn_gen.fetch_add(1, Ordering::SeqCst) + 1;
-    // Writer.
     tauri::async_runtime::spawn(async move {
         while let Some(text) = rx.recv().await {
             if write.send(Message::Text(text.into())).await.is_err() {
@@ -638,7 +628,6 @@ async fn connect(app: &AppHandle) -> Result<(), String> {
         }
         let _ = write.close().await;
     });
-    // Reader.
     let a = app.clone();
     let tx2 = tx.clone();
     tauri::async_runtime::spawn(async move {
@@ -809,7 +798,6 @@ fn on_event(app: &AppHandle, ty: &str, d: &Value) {
     }
 }
 
-/* ---------------- Our OBS profile (written as a file) ---------------- */
 // OBS builds its outputs (the replay buffer included) when it loads a profile,
 // and asks to restart when a profile's audio format differs from the current
 // one. So the launcher writes its profile file itself, with the audio format
@@ -1148,7 +1136,7 @@ async fn apply_settings(app: &AppHandle) -> Result<bool, String> {
     let _ = req(app, "SetRecordDirectory", json!({ "recordDirectory": dir(app).to_string_lossy() })).await;
     let method = capture_method(app);
     let game_only = s["captureGameAudioOnly"] != false;
-    // Audio: game audio via Game Capture or WASAPI Process Loopback (for WGC), or full desktop audio.
+    // Audio: game audio via Game Capture or WASAPI Process Loopback (for WGC/Display), or full desktop audio.
     if method == "game" {
         req(app, "SetInputSettings", json!({ "inputName": CAPTURE, "inputSettings": { "capture_audio": game_only } })).await?;
     }
@@ -1351,8 +1339,6 @@ async fn check_hook(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/* ---------------- Lifecycle ---------------- */
-
 /// Bring OBS up and the replay buffer running for the current game.
 async fn ensure(app: &AppHandle) {
     let ob = o(app);
@@ -1530,8 +1516,6 @@ pub async fn shutdown(app: &AppHandle) {
     set_state(app, json!({ "status": "off", "replay": false, "recording": false, "hooked": false }));
 }
 
-/* ---------------- Captures ---------------- */
-
 fn ready(app: &AppHandle) -> Result<Value, String> {
     if !truthy(&setting(app, "captureEnabled")) {
         return Err("Turn on recording in Settings › Captures.".into());
@@ -1666,8 +1650,6 @@ async fn stop_recording(app: &AppHandle, game: &Value) -> Result<Value, String> 
     add_to_index(app, entry.clone());
     Ok(json!({ "stopped": true, "capture": describe(&entry) }))
 }
-
-/* ---------------- Gallery ---------------- */
 
 fn describe(e: &Value) -> Value {
     let url = |root: &str, f: &str| format!("app://{root}/{}", crate::util::encode_uri_component(f));

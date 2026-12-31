@@ -1,6 +1,6 @@
 //! Where the launcher keeps its files.
 //!
-//! Release builds use the same folder as the Electron version
+//! On Windows, release builds use the same folder as the Electron version
 //! (%APPDATA%\PS5 Game Launcher), so switching over keeps the library,
 //! settings and artwork. Debug builds use their own folder and fill it once
 //! with a copy of the Electron data, so development never touches the real
@@ -15,7 +15,7 @@ fn appdata() -> PathBuf {
     PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default())
 }
 
-/// --user-data-dir=<folder> (as with Electron): a separate instance for testing.
+/// --user-data-dir=<folder>: a separate instance for testing.
 pub fn arg_data_dir() -> Option<PathBuf> {
     std::env::args().find_map(|a| a.strip_prefix("--user-data-dir=").map(PathBuf::from))
 }
@@ -106,7 +106,6 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
-/// Copy a file, or a folder with everything in it.
 #[cfg(windows)]
 pub fn copy_dir_or_file(from: &Path, to: &Path) {
     if from.is_dir() {

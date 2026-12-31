@@ -286,7 +286,6 @@ function spotifyItems() {
   return items;
 }
 
-/** Download yt-dlp (its progress shows in Settings › Sound › Game Theme Music). True once it's there. */
 async function downloadYtdlp() {
   try {
     ytdlp.state = await api.ytdlpInstall();
@@ -297,7 +296,6 @@ async function downloadYtdlp() {
   }
 }
 
-/** Turn game theme music on (downloading yt-dlp first if it isn't there) or off. */
 async function setThemeMusic(on) {
   if (!on) return setSetting('themeMusic', false);
   if (!(ytdlp.state && ytdlp.state.installed)) {
@@ -312,7 +310,6 @@ async function setThemeMusic(on) {
   await setSetting('themeMusic', true);
 }
 
-/** Settings › Sound › Game Theme Music. */
 function themeMusicItems() {
   const y = ytdlp.state;
   const installed = !!(y && y.installed);
@@ -340,7 +337,6 @@ function themeMusicItems() {
       }
     );
   }
-  // Every installed game's theme, found and downloaded now instead of when it's first selected.
   const f = ytdlp.fetch;
   if (installed) items.push(onOff('themeMusicNewGames', 'Get Theme Music for New Games', 'Download the theme music of games as they’re added to your library.'));
   if (installed && f && f.running) {
@@ -380,7 +376,6 @@ function themeMusicItems() {
   return items;
 }
 
-/** Settings › System › System Software: this launcher's updates from its GitHub Releases page. */
 function updateItems() {
   const s = update.state;
   const l = s && s.latest;
@@ -507,7 +502,6 @@ function outputItems() {
   ];
 }
 
-// The PS5's Sound › Microphone: its Input Device.
 function inputItems() {
   const list = sys.inputs;
   if (list === null) return [{ type: 'header', label: 'Looking for microphones', busy: true }];
@@ -533,7 +527,6 @@ function inputItems() {
   ];
 }
 
-/* RetroAchievements (DuckStation, PCSX2, Dolphin) -------------------- */
 let raInfo = { username: '', savedUsername: '', detectedUsername: '', hasKey: false };
 async function loadRa() {
   if (!api.raState) return;
@@ -599,8 +592,6 @@ function achievementItems() {
   return items;
 }
 
-/* DualSense info ---------------------------------------------------- */
-// The same details DualSense Client shows on its device page.
 function dualsenseItems() {
   const pads = (state.dualsense || []).filter((p) => p.model !== 'xbox');
   if (!pads.length) return [{ type: 'info', label: 'No DualSense connected', value: 'Connect it with USB or Bluetooth' }];
@@ -656,7 +647,6 @@ function dualsenseItems() {
   return items;
 }
 
-/* Controller passthrough ------------------------------------------- */
 function passthroughItems() {
   if (!state.settings.controllerPassthrough) return [];
   const st = state.passthrough;
@@ -720,7 +710,6 @@ function passthroughItems() {
   ];
 }
 
-/* Sound themes ------------------------------------------------------ */
 let packList = null;
 async function loadPacks() {
   try {
@@ -737,7 +726,6 @@ on('soundpacks-changed', () => loadPacks());
 const isUiPack = (p) => p.ui || p.files.some((f) => /^(deck_ui_|confirmation_|bumper_end)/i.test(f)) || Object.keys(p.mappings || {}).length > 0;
 const isMusicPack = (p) => !!p.music;
 
-/** Sound Effects / Home Screen Music: the theme in use (a drop-down), browsing, removing. */
 function packChoiceItems(kind) {
   const music = kind === 'music';
   const key = music ? 'musicPack' : 'soundPack';
@@ -910,7 +898,6 @@ const NOTIFY_KINDS = [
   { id: 'system', label: 'System', icon: 'settings' },
 ];
 
-/* Captures (recording through OBS) ---------------------------------- */
 function captureStatus() {
   const c = state.capture;
   if (!c) return { value: 'Checking…', cls: '' };
@@ -1567,7 +1554,6 @@ export function buildSchema(router) {
             // With passthrough on the launcher doesn't use the browser's controller list (see input.js):
             // DualSense controllers come from the helper then.
             const pads = connectedPads().map((p) => ({ label: p.id.replace(/\s*\(.*\)\s*$/, '') || 'Gamepad', value: p.kind === 'ps' ? 'PlayStation' : 'Xbox / XInput' }));
-            // With passthrough the helper reads them all: its list (Xbox pads too).
             const ds = state.dualsense || [];
             if (!pads.length) for (const p of ds) pads.push({ label: modelName(p), value: p.model === 'xbox' ? 'Xbox / XInput' : 'PlayStation' });
             // Xbox / XInput controllers' batteries (the helper: GameInput, else XInput).
@@ -1671,7 +1657,6 @@ export function buildSchema(router) {
               options: APPEARANCES.map((a) => ({ value: a.value, label: a.label })),
               desc: 'Choose a PlayStation design or select Custom to change the background, light rays and particle colours.',
             },
-            // With a design picked: what else it may change.
             ...(appearance() === 'custom' ? designRows() : appearance() === 'ps5'
               ? []
               : [

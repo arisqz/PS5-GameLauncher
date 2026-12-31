@@ -1,6 +1,5 @@
-//! Windows shell bits the library needs: reading .lnk shortcuts (what
-//! Electron's shell.readShortcutLink did) and an executable's icon as PNG
-//! (what app.getFileIcon did). Both are called from blocking threads.
+//! Win32 helpers: shortcuts, icons, monitors and occlusion, processes,
+//! clipboard, shell, sleep, and single-instance locking.
 
 use std::{ffi::c_void, path::Path};
 use windows::core::{Interface, HSTRING};
@@ -179,8 +178,6 @@ unsafe fn icon_to_png(icon: HICON) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/* ---------------- Overlay window placement ---------------- */
-
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromRect, MONITORINFO, MONITOR_DEFAULTTOPRIMARY};
 use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW};
@@ -300,8 +297,6 @@ pub fn hide_window(h: isize) {
     }
 }
 
-/* ---------------- Launcher window state ---------------- */
-
 pub fn foreground_hwnd() -> isize {
     unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow().0 as isize }
 }
@@ -324,7 +319,7 @@ pub fn allow_set_foreground(h: isize) {
 }
 
 /// Pure-Win32 fallback to restore and focus the largest visible top-level window of `pid`
-/// directly from the foreground launcher process (used if syshelper fails, e.g. #69).
+/// directly from the foreground launcher process (used if syshelper fails).
 pub fn focus_process_window(pid: u32) -> bool {
     use windows::core::BOOL;
     use windows::Win32::Foundation::{HWND, LPARAM, RECT};
@@ -515,7 +510,6 @@ pub fn set_topmost(h: isize, on: bool) {
     }
 }
 
-/// win.moveTop()
 pub fn move_top(h: isize) {
     use windows::Win32::UI::WindowsAndMessaging::HWND_TOP;
     unsafe {
@@ -626,8 +620,6 @@ pub fn webview_processes(own: u32) -> (Vec<u32>, Vec<u32>) {
     }
     (browser, helpers)
 }
-
-/* ---------------- Shell, clipboard, time ---------------- */
 
 pub(crate) fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()

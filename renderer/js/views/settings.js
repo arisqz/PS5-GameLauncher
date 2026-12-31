@@ -114,8 +114,6 @@ export class SettingsView {
     this.el = h('section', { class: 'view settings-view' }, this.light.el, this.root, this.page);
   }
 
-  /* ---------------------------------------------------------------- */
-
   scrollRoot(instant = false) {
     const el = this.rootNav.current;
     const wrapH = this.rootWrap.clientHeight;
@@ -136,7 +134,6 @@ export class SettingsView {
       void this.rootList.offsetWidth;
       this.rootList.style.transition = '';
     }
-    // Scroll indicator
     const show = listH > wrapH + 1;
     this.rootBar.style.opacity = show ? '1' : '0';
     if (show) {
@@ -146,7 +143,6 @@ export class SettingsView {
     }
   }
 
-  /** i: the category's index in the root list. */
   openCategory(i, { sound = true, section = 0 } = {}) {
     if (this.mode === 'page') this.leaveSection();
     this.cat = this.schema[i];
@@ -254,7 +250,6 @@ export class SettingsView {
     return this.cat.sections[this.section].items().filter(Boolean);
   }
 
-  /** swap: another tab of the same page (its rows come in a moment later, as on the PS5). */
   renderList(keep = false, { swap = false } = {}) {
     const prev = keep && this.listNav ? this.listNav.index : 0;
     const defs = this.items();
@@ -350,7 +345,6 @@ export class SettingsView {
     return true;
   }
 
-  /** desc: a line or two that opens under the row while it's focused (as on the PS5; css/settings.css). */
   itemHtml(d) {
     const desc = typeof d.desc === 'function' ? d.desc() : d.desc;
     return desc ? `<span class="si-head">${rowHtml(d)}</span><span class="si-desc"><span>${escapeHtml(t(desc))}</span></span>` : rowHtml(d);
@@ -419,8 +413,6 @@ export class SettingsView {
   activate(d, el) {
     return activateRow(d, el, () => this.active && this.mode === 'page' && this.renderList(true));
   }
-
-  /* ---------------------------------------------------------------- */
 
   handle(action, meta) {
     if (this.mode === 'root') {

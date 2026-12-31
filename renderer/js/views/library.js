@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
 
-// Game Library: header, collection tabs, a round sort / filter button and a
-// grid of large covers. The focused cover shows its name and store badge.
-
 import { h, escapeHtml, bump, clamp } from '../util.js';
 import { icon } from '../icons.js';
 import { getCollections, createCollection, deleteCollection, renameCollection, state, on, gamesIn, sortGames, api, setSetting, sourceLabel, isInstalled } from '../state.js';
@@ -212,7 +209,6 @@ export class LibraryView {
     });
 
     this.grid = h('div', { class: 'lib-grid' });
-    // Over the covers, as on the PS5: how many, and the order.
     this.countAll = h('span', { class: 'lc-all' });
     this.countSort = h('span', { class: 'lc-sort' });
     this.countEl = h('div', { class: 'lib-count' }, this.countAll, this.countSort);
@@ -247,9 +243,6 @@ export class LibraryView {
     );
   }
 
-  /* ---------------------------------------------------------------- */
-
-  /** The covers a tab shows (with the filters that are set), in order. */
   list(tab = this.tab) {
     let list;
     if (tab === 'favorites') list = state.games.filter((g) => g.favorite);
@@ -539,7 +532,6 @@ export class LibraryView {
 
   async openFilterMenu() {
     sfx.select();
-    // The PS5's panel beside the button: Sort by, then Filters (the Media Gallery has the same).
     await filterPanel({
       anchor: this.filterBtn,
       rows: () => [
@@ -668,7 +660,6 @@ export class LibraryView {
       if (action === 'confirm') this.openFilterMenu();
       else if (action === 'right') {
         if (this.games.length) {
-          // Return to the first cover of the row that is in view.
           const row = Math.floor(this.gridIndex / this.cols);
           this.setGridIndex(row * this.cols);
           this.setZone('grid');

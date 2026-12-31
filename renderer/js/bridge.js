@@ -348,9 +348,7 @@
 
   if (thisWindow.label !== 'main') return;
 
-  /* ---------------------------------------------------------------- */
-  /* Out of sight (src-tauri/src/games.rs, update_occlusion)            */
-  /* ---------------------------------------------------------------- */
+  // Out of sight (src-tauri/src/games.rs, update_occlusion).
   // Electron's Chromium stops a page's animation frames while its window is
   // minimized or covered by another one (a full-screen game), and the page
   // reads as hidden. WebView2 leaves that to the app: the launcher tells the
@@ -443,9 +441,6 @@
     });
   }
 
-  /* ---------------------------------------------------------------- */
-  /* <webview> (the setup's SteamGridDB and Discord pages)              */
-  /* ---------------------------------------------------------------- */
   // Electron's <webview> was part of the page. Here the page is a WebView2 of
   // its own (src-tauri/src/webview.rs) laid over the element, following it
   // every frame. Whenever something of the launcher's is drawn over it (the
@@ -453,7 +448,7 @@
   // its place so that shows above it, as it did in Electron. The pointer
   // (ui/webpointer.js) is drawn inside the page itself.
   const webCall = (op, args) => invoke('ipc', { channel: `web:${op}`, args: [args] });
-  const webs = new Map(); // id -> element
+  const webs = new Map();
   let nextWeb = 1;
   thisWindow.listen('web:event', (e) => {
     const p = e.payload || {};

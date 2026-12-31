@@ -500,7 +500,6 @@ export class FocusList {
     let i = this.index + delta;
     if (this.wrap) i = ((i % n) + n) % n;
     if (i < 0 || i >= n) return false;
-    // Skip disabled entries
     let checked = 0;
     while (this.els[i] && this.els[i].classList.contains('disabled')) {
       if (++checked >= n) return false;

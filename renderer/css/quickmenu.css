@@ -78,7 +78,6 @@ html[data-appearance="ps2"] .qm.has-art .qm-hints {
   font-weight: 300;
 }
 
-/* Cards ----------------------------------------------------------------- */
 /* As the PS5's control centre cards (its activity cards, from its code): 36 x
    40rem, the selected one 43.2 x 52rem, growing in 0.3 s (Blast). The cards
    share their bottom line, and the row slides (about 0.4 s, from a recording)
@@ -217,7 +216,6 @@ html[data-appearance="ps2"] .qm.has-art .qm-hints {
   overflow: hidden;
 }
 
-/* Bar ------------------------------------------------------------------- */
 .qm-bar {
   position: absolute;
   left: 0;
@@ -339,7 +337,6 @@ html[data-appearance="ps2"] .qm.has-art .qm-hints {
   visibility: hidden !important;
 }
 
-/* Panels ---------------------------------------------------------------- */
 .qm-panel-host {
   position: absolute;
   inset: 0;
@@ -381,7 +378,6 @@ html[data-appearance="ps2"] .qm.has-art .qm-hints {
   to { opacity: 0; }
 }
 
-/* Going with the whole menu (its 0.3 s). */
 @keyframes panelDown {
   to { opacity: 0; transform: translateY(3rem); }
 }
@@ -419,7 +415,6 @@ html[data-appearance="ps2"] .qm.has-art .qm-hints {
   transition: background 0.18s, box-shadow 0.18s;
 }
 
-/* Focused: only the ring, no fill. */
 .qp-row.focused {
   box-shadow: inset 0 0 0 0.2rem #fff;
 }
@@ -922,7 +917,6 @@ html[data-appearance="ps2"] .qm.has-art .qm-hints {
   to { transform: none; }
 }
 
-/* ---- Focus ring integration ---------------------------------- */
 .qm-card {
   --fx-r: 1.6rem;
 }
@@ -1028,7 +1022,6 @@ html[data-appearance="ps2"] .qm.has-art .qm-hints {
   max-height: min(81rem, calc(100% - 26rem));
   padding: 0 0.3rem 1.7rem;
   border-radius: 1.2rem;
-  /* The PS5's light mat, from its shader (base.css). */
   background: var(--light-mat);
 }
 
@@ -1306,7 +1299,6 @@ html.font-sst .qm-panel:not(.gamebase) .qp-section {
   font-size: var(--ps-xs);
 }
 
-/* The line between two rows, from the names to the values' edge. */
 .qm-panel:not(.gamebase) .qp-row:not(.t-section) + .qp-row:not(.t-section) {
   background: linear-gradient(rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.06)) no-repeat 9.7rem 0 / calc(100% - 11.8rem) 0.1rem;
 }
@@ -1343,7 +1335,6 @@ html.font-sst .qm-panel:not(.gamebase) .qp-section {
   animation: panelDown 0.3s var(--ps5-blast) both;
 }
 
-/* ---- Party (Discord) ------------------------------------------------- */
 .qp-head em {
   margin-left: auto;
   font-style: normal;
@@ -1447,7 +1438,6 @@ html.font-sst .qm-panel:not(.gamebase) .qp-section {
   font-size: 2.4rem;
 }
 
-/* Labelled round buttons (Mute / Deafen / Leave) */
 .qp-btns.labelled {
   gap: 4.4rem;
   padding: 0.8rem 0 0.4rem;
@@ -1563,7 +1553,6 @@ html.font-sst .qm-panel:not(.gamebase) .qp-section {
   transform: none;
 }
 
-/* Party card */
 .qc-img.qc-party {
   position: relative;
   display: grid;
@@ -1601,7 +1590,6 @@ html.font-sst .qm-panel:not(.gamebase) .qp-section {
   color: var(--text-2);
 }
 
-/* ---- Running game in the bar ----------------------------------------- */
 .yt-page.parked { visibility: hidden; pointer-events: none; }
 .qm-youtube .qm-ic .yt-mark { display: grid; place-items: center; width: 4.8rem; }
 .qm-youtube .yt-mark svg { width: 100%; height: auto; stroke: none; }
@@ -1642,13 +1630,11 @@ html.font-sst .qm-panel:not(.gamebase) .qp-section {
   box-shadow: 0 0 0 0.25rem rgba(0, 0, 0, 0.45), 0 0 1.2rem var(--green);
 }
 
-/* ---- In-game: the game stays visible behind the menu ----------------- */
 /* From the cards down as dark as the launcher's (its Home adds a fade of its own under the menu). */
 .qm.in-game .qm-shade {
   background: linear-gradient(180deg, rgba(0, 0, 0, 0.05) 0%, rgba(0, 0, 0, 0.15) 25%, rgba(0, 0, 0, 0.62) 50%, rgba(0, 0, 0, 0.74) 65%, rgba(0, 0, 0, 0.82) 85%, rgba(0, 0, 0, 0.86) 100%);
 }
 
-/* ---- Customize mode ------------------------------------------------- */
 .qm-custom-msg {
   position: absolute;
   left: 0;
@@ -1727,7 +1713,6 @@ html.font-sst .qm-panel:not(.gamebase) .qp-section {
   transform: none;
 }
 
-/* Selected: the ring gives a little press and springs back. */
 .qm.customizing .qm-btn.press::before {
   animation: qmPress 0.34s cubic-bezier(0.3, 0.6, 0.35, 1);
 }
@@ -1776,7 +1761,6 @@ html.font-sst .qm-panel:not(.gamebase) .qp-section {
   stroke-width: 2.4;
 }
 
-/* Bottom-right "Customize" prompt, like the console */
 .qm-hints {
   font-size: 2.6rem;
 }
@@ -1806,7 +1790,6 @@ html.font-sst .qm-panel:not(.gamebase) .qp-section {
   display: block;
 }
 
-/* Downloads (Steam updates) in the Notifications panel and the card row -- */
 .qp-row.t-section {
   min-height: 0;
   padding: 1.2rem 1.8rem 0.6rem;
@@ -1891,7 +1874,6 @@ html.font-sst .qm-panel:not(.gamebase) .qp-section {
   width: 0;
 }
 
-/* ---- Game Base (Friends / Party / Messages / Discord), unified with the PS5 light-mat cards -- */
 .qm-panel.gamebase {
   display: flex;
   bottom: 19.9rem;
@@ -2093,7 +2075,6 @@ html.font-sst .gamebase .qp-section {
   font-size: var(--ps-xs);
 }
 
-/* Row dividers in Game Base tabs (Party, Messages, etc.), matching the other panels. */
 .gamebase .qp-row:not(.t-section):not(.t-buttons):not(.t-friend):not(.t-dc) + .qp-row:not(.t-section):not(.t-buttons):not(.t-friend):not(.t-dc) {
   background: linear-gradient(rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.06)) no-repeat 9.7rem 0 / calc(100% - 11.8rem) 0.1rem;
 }
@@ -2274,7 +2255,6 @@ html.font-sst .gamebase .qp-section {
   opacity: 0.55;
 }
 
-/* A thin line between friends, from the name on (as on the PS5). */
 .gb-sep {
   position: absolute;
   left: 10.6rem;
@@ -2342,7 +2322,6 @@ html.font-sst .gamebase .qp-section {
   background: #34c66a;
 }
 
-/* ---- Game Base › Discord (as on the PS5) -------------------------------- */
 .gamebase .qp-head.dc-head {
   gap: 2rem;
   padding: 1.8rem 2.1rem 1.8rem;
@@ -2464,7 +2443,6 @@ html.font-sst .gamebase .qp-section {
   color: #6ee7a0;
 }
 
-/* Who is in voice: two pictures and how many in all */
 .dc-stack {
   flex: none;
   display: flex;
@@ -2545,10 +2523,6 @@ html.font-sst .gamebase .qp-section {
   z-index: 2;
 }
 
-/* These buttons grow when focused, and the ring grows with them (it is drawn
-   by the button), so it doesn't also shrink into place on its own, which
-   would go on after the button has settled. It still goes at once when focus
-   moves on (base.css). */
 .qp-btn::before,
 .qm-btn::before {
   transform: none;

@@ -117,10 +117,6 @@ fn notify(app: &AppHandle, n: Value) {
     send(app, "notify", out);
 }
 
-/* ---------------------------------------------------------------- */
-/* The Downloads list                                                */
-/* ---------------------------------------------------------------- */
-
 /// (status, phase) for the Downloads list, from the service's install state.
 fn status_of(e: &Entry) -> Option<(&'static str, &'static str)> {
     Some(match e.state.as_str() {
@@ -198,10 +194,6 @@ fn publish(app: &AppHandle, now: bool) {
     }
     send(app, "downloads:state", crate::steamdownloads::public_state(app));
 }
-
-/* ---------------------------------------------------------------- */
-/* Reading the queue                                                 */
-/* ---------------------------------------------------------------- */
 
 fn entry_from(q: &Value) -> Entry {
     Entry {
@@ -394,10 +386,6 @@ async fn finish(app: &AppHandle, e: Entry) {
         notify(app, json!({ "error": true, "icon": "info", "title": "Download failed", "body": format!("{} · {}", e.name, error_text(e.hresult)), "gameId": e.game_id }));
     }
 }
-
-/* ---------------------------------------------------------------- */
-/* Installing, pausing, cancelling                                   */
-/* ---------------------------------------------------------------- */
 
 fn product_of(g: &Value) -> Result<String, String> {
     let product = g["storeId"].as_str().unwrap_or("").to_uppercase();
@@ -666,10 +654,6 @@ pub async fn control(app: &AppHandle, product: &str, what: &str) -> Result<(), S
     WAKE.notify_one();
     Ok(())
 }
-
-/* ---------------------------------------------------------------- */
-/* Start and stop                                                    */
-/* ---------------------------------------------------------------- */
 
 pub fn start(app: &AppHandle) {
     STOPPED.store(false, Ordering::SeqCst);

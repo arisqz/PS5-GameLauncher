@@ -151,10 +151,6 @@ fn humanize_ach_id(id: &str) -> String {
     }
 }
 
-/* ------------------------------------------------------------------ */
-/* 1. GOG Galaxy SQLite (galaxy-2.0.db)                                */
-/* ------------------------------------------------------------------ */
-
 fn gog_db_path() -> PathBuf {
     let prog_data = std::env::var("PROGRAMDATA").unwrap_or_else(|_| r"C:\ProgramData".into());
     PathBuf::from(prog_data).join("GOG.com").join("Galaxy").join("storage").join("galaxy-2.0.db")
@@ -301,10 +297,6 @@ fn sql_to_f64(v: rusqlite::types::Value) -> Option<f64> {
         _ => None,
     }
 }
-
-/* ------------------------------------------------------------------ */
-/* 2. Epic Games Achievements (EOS API via our Legendary sign-in)      */
-/* ------------------------------------------------------------------ */
 
 struct EpicCreds {
     access_token: String,
@@ -537,10 +529,6 @@ async fn read_epic_eos(app: &AppHandle, game: &Value, lang: &str) -> Option<Valu
     parse_epic_graphql(game["id"].as_str().unwrap_or(""), &def_json, prog_json.as_ref())
 }
 
-/* ------------------------------------------------------------------ */
-/* 3. Achievement Watcher / Local Steam Emulators                      */
-/* ------------------------------------------------------------------ */
-
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct AwUnlock {
     achieved: bool,
@@ -753,7 +741,6 @@ fn parse_goldberg_schema(app: Option<&AppHandle>, ss_dir: &Path, text: &str, ste
     out
 }
 
-/// Standard Achievement Watcher save file locations for a Steam AppID + game directory.
 fn aw_candidate_files(app_id: &str, dirs: &[PathBuf]) -> Vec<PathBuf> {
     let mut out = Vec::new();
     #[cfg(target_os = "linux")]
@@ -1198,15 +1185,10 @@ async fn read_aw(app: &AppHandle, game: &Value, lang_code: &str, want_rarity: bo
     (Some(payload), scan.watch_files)
 }
 
-/* ------------------------------------------------------------------ */
-/* Public entrypoint + live in-game trophy watcher                     */
-/* ------------------------------------------------------------------ */
-
 async fn read_game(app: &AppHandle, game: &Value, lang_code: &str, want_rarity: bool) -> (Option<Value>, Vec<PathBuf>, bool) {
     let src = game["source"].as_str().unwrap_or("");
     let gid = game["id"].as_str().unwrap_or("").to_string();
 
-    // 1. GOG Galaxy SQLite
     if src == "gog" || game.get("gogId").is_some_and(truthy) {
         if let Some(gog_id) = gog_id_of(game) {
             let db = gog_db_path();
@@ -1222,14 +1204,12 @@ async fn read_game(app: &AppHandle, game: &Value, lang_code: &str, want_rarity: 
         }
     }
 
-    // 2. Epic Games (EOS API via Legendary sign-in)
     if src == "epic" {
         if let Some(res) = read_epic_eos(app, game, lang_code).await {
             return (Some(res), Vec::new(), true);
         }
     }
 
-    // 3. Achievement Watcher / Steam emulator local files
     let (res, watch) = read_aw(app, game, lang_code, want_rarity).await;
     (res, watch, false)
 }

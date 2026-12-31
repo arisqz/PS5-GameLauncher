@@ -36,8 +36,6 @@ let active = false;
 let linux = false;
 let since = 0;
 
-/* ---------------- Frames ---------------- */
-
 const FN = 1 << 15; // ~90 s at 360 Hz
 let fAt = null;
 let fLen = null;
@@ -89,8 +87,6 @@ function frame(ts) {
   lastTs = ts;
 }
 
-/* ---------------- Everything else, by time ---------------- */
-
 const events = [];
 const loafs = [];
 const ticks = [];
@@ -124,8 +120,6 @@ function screen() {
   return s;
 }
 
-/* ---------------- Hitches ---------------- */
-
 let hitchQueue = [];
 let hitchTimer = 0;
 
@@ -145,7 +139,6 @@ function sendHitches() {
     const t = wall(start);
     const end = t + len;
     const a = lastAction();
-    // The frames just before it (time, length).
     const frames = [];
     for (let i = 1; i <= Math.min(fCount, 40); i++) {
       const j = (fHead - i + FN) % FN;
@@ -160,7 +153,6 @@ function sendHitches() {
       vsync: r2(vsync),
       screen: screen(),
       focused: document.hasFocus(),
-      // The last button press, and how long before the slow frame began.
       input: a.action ? { a: a.action, ago: Math.round(start - a.at) } : null,
       loaf: loafs.filter((l) => l.t < end + 5 && l.t + l.ms > t - 5),
       recent: events.filter((e) => e.t >= t - 3000 && e.t <= end + 50),
@@ -171,8 +163,6 @@ function sendHitches() {
   }
   flush();
 }
-
-/* ---------------- Once a second ---------------- */
 
 let tickTimer = 0;
 let sentUpTo = 0;
@@ -225,8 +215,6 @@ function flush() {
   api.debugRecord(outbox.splice(0)).catch(() => {});
 }
 
-/* ---------------- Memory and running animations ---------------- */
-
 let heapLast = 0;
 let heapTimer = 0;
 function heapMB() {
@@ -247,8 +235,6 @@ function runningAnims() {
   for (const a of document.getAnimations()) if (a.playState === 'running') n++;
   return n;
 }
-
-/* ---------------- Chromium's own timing ---------------- */
 
 let observers = [];
 function observe(type, opts, fn) {
@@ -326,8 +312,6 @@ function startObservers() {
     if (e.duration >= 30 || kb >= 1024) ev('load', { t: wall(e.startTime), url: short(e.name), ms: r2(e.duration), kb });
   });
 }
-
-/* ---------------- Taps in the other modules ---------------- */
 
 function wrapRouter() {
   if (!router || router.__debugWrapped) return;
@@ -408,8 +392,6 @@ function taps(on) {
   window[fn]('webglcontextlost', onContextLost, true);
 }
 
-/* ---------------- Reports ---------------- */
-
 let lastReport = -Infinity;
 let saving = false;
 
@@ -469,8 +451,6 @@ async function report(src, recover = false) {
   } finally { saving = false; }
 }
 
-/* ---------------- Performance overlay ---------------- */
-
 let hud = null;
 let hudTimer = 0;
 let nativeSample = null;
@@ -510,7 +490,6 @@ function showHud(on) {
     ];
     if (s) lines.push(`cpu ${s.cpu.launcher.toFixed(1)}% (pc ${s.cpu.system.toFixed(0)}%)  gpu ${s.gpu ? s.gpu.launcher.toFixed(1) : '-'}% (all ${s.gpu ? s.gpu.total3d.toFixed(0) : '-'}%)  host lag ${s.mainLagMax.toFixed(1)} ms`);
     text.textContent = lines.join('\n');
-    // The last 2 seconds of frames: one bar per frame, red past the hitch limit.
     ctx.clearRect(0, 0, cv.width, cv.height);
     const scale = cv.height / Math.max(limit() * 2, 34);
     const n = Math.min(fCount, Math.round(2000 / vsync), cv.width);
@@ -526,8 +505,6 @@ function showHud(on) {
     ctx.fillRect(0, cv.height - limit() * scale, cv.width, 1);
   }, 250);
 }
-
-/* ---------------- On and off ---------------- */
 
 function start() {
   active = true;
@@ -592,7 +569,7 @@ function apply() {
   showHud(want && !!s.debugHud);
 }
 
-/** Called once by app.js (router) and overlay.js. */
+/** Called once by watchDebug() in state.js. */
 export function startDebug(which, r = null) {
   page = which;
   router = r;

@@ -135,8 +135,6 @@ export function webSignIn({ title, sub, partition, start, check }) {
   });
 }
 
-/* Epic Games -------------------------------------------------------- */
-
 // Epic's sign-in, ending on the page that shows the code for Legendary's client.
 const EPIC_REDIRECT = 'https://www.epicgames.com/id/api/redirect?clientId=34a02cf8f4414e29b15921876da36f9a&responseType=code';
 export const EPIC_LOGIN = `https://www.epicgames.com/id/login?redirectUrl=${encodeURIComponent(EPIC_REDIRECT)}`;
@@ -165,8 +163,6 @@ export function epicLoginPage() {
     check: epicCodeOn,
   });
 }
-
-/* Microsoft (Xbox) --------------------------------------------------- */
 
 /**
  * Microsoft's sign-in for the user's own app ID: resolves with { code, state }

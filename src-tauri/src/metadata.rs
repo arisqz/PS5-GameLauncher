@@ -1,5 +1,5 @@
-//! Game artwork and details (port of main/metadata.js): Steam store search
-//! and items, SteamGridDB (the user's key or the built-in access), image downloads.
+//! Game artwork and details: Steam store search and items, SteamGridDB (the
+//! user's key or the built-in access), image downloads.
 
 use crate::util::encode_uri_component;
 use regex::Regex;
@@ -17,7 +17,7 @@ pub fn client() -> &'static reqwest::Client {
     &CLIENT
 }
 
-/// Date.parse for the dates Nintendo's search gives (ISO 8601, e.g. 2017-04-28T00:00:00Z).
+/// Parse ISO 8601 dates (e.g. 2017-04-28T00:00:00Z) to epoch milliseconds.
 pub fn parse_date_ms(s: &str) -> Option<i64> {
     let d = s.trim();
     let num = |a: usize, b: usize| d.get(a..b).and_then(|x| x.parse::<i64>().ok());
@@ -46,10 +46,6 @@ async fn get_json(url: &str) -> Result<Value, String> {
     }
     res.json::<Value>().await.map_err(|e| e.to_string())
 }
-
-/* ------------------------------------------------------------------ */
-/* Name matching                                                       */
-/* ------------------------------------------------------------------ */
 
 fn normalize(s: &str) -> String {
     let lower = s.to_lowercase().replace(['™', '®', '©'], "").replace('&', " and ");
@@ -179,10 +175,6 @@ pub async fn resolve_steam_app_id(name: &str) -> Result<Option<Match>, String> {
     Ok(best.filter(|(_, s)| *s >= 0.62).map(|(m, _)| m))
 }
 
-/* ------------------------------------------------------------------ */
-/* Steam store data                                                    */
-/* ------------------------------------------------------------------ */
-
 pub async fn fetch_store_items(appids: &[String]) -> HashMap<String, Value> {
     let mut out = HashMap::new();
     let mut ids: Vec<&String> = Vec::new();
@@ -285,10 +277,6 @@ pub fn steam_screenshots(item: &Value) -> Value {
     )
 }
 
-/* ------------------------------------------------------------------ */
-/* Epic Games Store metadata (descriptions for Epic-only / imported)  */
-/* ------------------------------------------------------------------ */
-
 fn epic_slugify(name: &str) -> String {
     let mut out = String::new();
     let mut dash = false;
@@ -374,10 +362,6 @@ pub async fn fetch_epic_meta(slug: Option<&str>, name: &str) -> Option<(Value, V
     None
 }
 
-/* ------------------------------------------------------------------ */
-/* SteamGridDB (the user's key or the launcher's built-in access)     */
-/* ------------------------------------------------------------------ */
-
 /// Background lookups wait out a busy SteamGridDB (or the Worker's limit) a few times.
 async fn sgdb_get(access: &crate::sgdb::Access, p: &str) -> Result<Value, String> {
     crate::sgdb::get(access, p, 3).await
@@ -430,10 +414,6 @@ pub async fn sgdb_candidates(access: &crate::sgdb::Access, steam_app_id: Option<
     );
     Some(Candidates { hero, logo, capsule, grid, ..Default::default() })
 }
-
-/* ------------------------------------------------------------------ */
-/* Downloads                                                           */
-/* ------------------------------------------------------------------ */
 
 /// Try the URLs in order; save the first real image as <dest_no_ext>.<ext>
 /// and return its file name.

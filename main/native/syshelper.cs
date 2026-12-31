@@ -1,22 +1,7 @@
-// PS5 Game Launcher system helper.
-//
-// A tiny console program the launcher talks to over stdin/stdout (one JSON
-// request per line, one JSON response per line). It exposes things Electron
-// cannot reach on its own:
-//   * now-playing media from any app (Windows media sessions), incl. cover art
-//   * the system master volume / mute and the playback device (Core Audio)
-//   * monitor brightness over DDC/CI, with a WMI fallback for laptop panels
-//   * Bluetooth: radio on/off, paired devices, scanning, pairing and
-//     connecting audio devices
-//   * Windows Night Light on/off
-//   * controller Guide/PS button + navigation for the in-game overlay
-//   * running-game detection and closing games, foreground window handling
-//
-// Requests are handled on the thread pool, so a slow Bluetooth operation
-// never blocks media updates.
-//
-// Built with the .NET Framework compiler that ships with Windows — see
-// build.cmd in this folder.
+// PS5 Game Launcher system helper (JSON-lines over stdin/stdout).
+// Dispatches SerialCmds on a dedicated serial thread and everything else on the
+// ThreadPool so slow operations never block media or input updates.
+// Built with the .NET Framework compiler that ships with Windows — see build.cmd.
 
 using System;
 using System.Collections.Generic;
@@ -32,7 +17,6 @@ using Windows.Devices.Radios;
 using Windows.Foundation;
 using Windows.Media.Control;
 
-// Version details shown in the file's Properties › Details.
 [assembly: System.Reflection.AssemblyTitle("PS5 Game Launcher system helper")]
 [assembly: System.Reflection.AssemblyProduct("PS5 Game Launcher")]
 [assembly: System.Reflection.AssemblyCompany("Aris")]
@@ -212,9 +196,9 @@ namespace PS5GameLauncher
         }
 
         /// <summary>
-        /// Start a program through the Windows shell. Unlike spawning from Node,
-        /// nothing from the launcher (pipes, sockets) is inherited by the game,
-        /// and games that need administrator rights get the normal UAC prompt.
+        /// Start a program through the Windows shell. Nothing from the launcher
+        /// (pipes, sockets) is inherited by the game, and games that need
+        /// administrator rights get the normal UAC prompt.
         /// </summary>
         static object Launch(string file, string args, string cwd)
         {
@@ -328,7 +312,6 @@ namespace PS5GameLauncher
                 case "padHaptic": return UiHaptics.Play(Str(req, "name"), Str(req, "pcm"), Dbl(req, "gain", 1));
                 case "padHapticStatus": return UiHaptics.Status();
                 case "drives":
-                    // Local drives (Settings › Storage): letter, label, size and free space.
                     return DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady).Select(d => new Dictionary<string, object>
                     {
                         { "root", d.RootDirectory.FullName },
@@ -428,10 +411,6 @@ namespace PS5GameLauncher
             }
         }
     }
-
-    /* ------------------------------------------------------------------ */
-    /* Microsoft Store installs                                            */
-    /* ------------------------------------------------------------------ */
 
     // Xbox PC games (and other Store apps) installed through the Store's own
     // install service, the one the Xbox app and the Store use: it downloads in
@@ -587,10 +566,6 @@ namespace PS5GameLauncher
         }
     }
 
-    /* ------------------------------------------------------------------ */
-    /* Media sessions                                                      */
-    /* ------------------------------------------------------------------ */
-
     static class Media
     {
         static GlobalSystemMediaTransportControlsSessionManager mgr;
@@ -635,8 +610,6 @@ namespace PS5GameLauncher
             return false;
         }
 
-        // The requested app if it has a session, else something that is playing
-        // (preferring Windows' "current" session), else the current session.
         static GlobalSystemMediaTransportControlsSession Pick(string app)
         {
             var sessions = Manager().GetSessions().ToList();
@@ -705,7 +678,6 @@ namespace PS5GameLauncher
             var tl = s.GetTimelineProperties();
             d["active"] = true;
             d["app"] = s.SourceAppUserModelId;
-            // The app's own volume (the Music card's volume button changes only that app).
             try { var av = AppVolume.Get(s.SourceAppUserModelId); if (av != null) d["appVolume"] = av; } catch { }
             d["title"] = p.Title;
             d["artist"] = string.IsNullOrEmpty(p.Artist) ? p.AlbumArtist : p.Artist;
@@ -715,7 +687,6 @@ namespace PS5GameLauncher
             d["canNext"] = pb.Controls.IsNextEnabled;
             d["canToggle"] = pb.Controls.IsPlayPauseToggleEnabled;
             d["canSeek"] = pb.Controls.IsPlaybackPositionEnabled;
-            // Shuffle and repeat, where the app reports them (the PS5 music card's options).
             d["canShuffle"] = pb.Controls.IsShuffleEnabled;
             d["canRepeat"] = pb.Controls.IsRepeatEnabled;
             if (pb.IsShuffleActive.HasValue) d["shuffle"] = pb.IsShuffleActive.Value;
@@ -757,10 +728,6 @@ namespace PS5GameLauncher
             return false;
         }
     }
-
-    /* ------------------------------------------------------------------ */
-    /* System volume (Core Audio)                                          */
-    /* ------------------------------------------------------------------ */
 
     [ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IAudioEndpointVolume
@@ -871,7 +838,8 @@ namespace PS5GameLauncher
 
     // Not in the SDK, but stable since Windows 7: the interface Windows' own
     // Sound settings use to change the default playback device. Only
-    // SetDefaultEndpoint is called; the slots before it keep the vtable order.
+    // SetDefaultEndpoint and SetEndpointVisibility are called; the slots before
+    // them keep the vtable order.
     [ComImport, Guid("F8679F50-850A-41CF-9C72-430F290290C8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IPolicyConfig
     {
@@ -1060,10 +1028,6 @@ namespace PS5GameLauncher
             finally { ReleaseCom(pc); }
         }
     }
-
-    /* ------------------------------------------------------------------ */
-    /* The playing app's own volume (the Volume Mixer's per-app level)     */
-    /* ------------------------------------------------------------------ */
 
     [ComImport, Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IAudioSessionManager2
@@ -1293,10 +1257,6 @@ namespace PS5GameLauncher
         }
     }
 
-    /* ------------------------------------------------------------------ */
-    /* Monitor brightness (DDC/CI + WMI fallback)                          */
-    /* ------------------------------------------------------------------ */
-
     static class Monitors
     {
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -1494,10 +1454,6 @@ namespace PS5GameLauncher
         }
     }
 
-    /* ------------------------------------------------------------------ */
-    /* Bluetooth                                                           */
-    /* ------------------------------------------------------------------ */
-
     static class Bluetooth
     {
         const string ProtoClassic = "{e0cbf06c-cd8b-4647-bb8a-263b43f0f974}";
@@ -1612,9 +1568,8 @@ namespace PS5GameLauncher
                 catch { audio = new HashSet<string>(); }
                 var names = new HashSet<string>();
 
-                // Classic Bluetooth (speakers, headsets, controllers, keyboards…)
                 var classic = Async.Await(DeviceInformation.FindAllAsync(Windows.Devices.Bluetooth.BluetoothDevice.GetDeviceSelectorFromPairingState(true)), 8000);
-                // Bounded Bluetooth lookup adapted from ByTiku (issue #52).
+                // Bounded Bluetooth lookup adapted from ByTiku.
                 var classicItems = new Dictionary<string, object>[classic.Count];
                 System.Threading.Tasks.Parallel.For(0, classic.Count, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = 3 }, i =>
                 {
@@ -1647,7 +1602,6 @@ namespace PS5GameLauncher
                     list.Add(item);
                 }
 
-                // Bluetooth LE (mice, keyboards, some headphones)
                 try
                 {
                     var le = Async.Await(DeviceInformation.FindAllAsync(Windows.Devices.Bluetooth.BluetoothLEDevice.GetDeviceSelectorFromPairingState(true)), 8000);
@@ -1905,10 +1859,6 @@ namespace PS5GameLauncher
         }
     }
 
-    /* ------------------------------------------------------------------ */
-    /* HDR                                                                 */
-    /* ------------------------------------------------------------------ */
-
     /// <summary>
     /// HDR per display, as Windows' own "Use HDR" switch (Settings > Display) sets
     /// it. Windows 11 24H2 and later have their own HDR state (advanced color can
@@ -2088,21 +2038,8 @@ namespace PS5GameLauncher
         }
     }
 
-    /* ------------------------------------------------------------------ */
-    /* Controller input (for the in-game overlay)                          */
-    /* ------------------------------------------------------------------ */
-
-    // Reads controllers passively, independent of window focus:
-    //  * Xbox / XInput pads through XInputGetStateEx (includes the Guide button)
-    //  * DualSense / DualShock 4 through their HID input reports
-    // The Guide/PS button is always reported. Other buttons are only reported
-    // while the overlay is open (Forward = true).
-    /* ------------------------------------------------------------------ */
-    /* Controller passthrough (HidHide + VIIPER)                           */
-    /* ------------------------------------------------------------------ */
-
     /// <summary>
-    /// Games never see the real PlayStation controller: HidHide hides it from
+    /// Games never see the real PlayStation/Xbox controller: HidHide hides it from
     /// every program except this helper, and a virtual DualSense made by VIIPER
     /// (usbip-win2) takes its place. The helper forwards the real controller's
     /// input to the virtual one and the game's rumble / lightbar back. While a
@@ -2139,14 +2076,12 @@ namespace PS5GameLauncher
         static byte Scaled(byte v) { return (byte)Math.Round(v * Gain); }
 
         static string hidhide = "unknown"; // ok | missing | denied | error
-        static string viiper = "unknown"; // ok | missing | error
+        static string viiper = "unknown"; // ok | nodriver | missing | error
         static string lastError = null;
         static bool restoreInactive;
         static bool inverse;
         static List<string> allowed = new List<string>(); // other programs HidHide lets see hidden controllers
         static int busId = -1;
-
-        /* ---------------- HidHide ---------------- */
 
         [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
         static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string path, uint access, uint share, IntPtr sec, uint disposition, uint flags, IntPtr template);
@@ -2170,7 +2105,6 @@ namespace PS5GameLauncher
             return false;
         }
 
-/// <summary>Send a request; input may be null (requests without data).</summary>
         static void Put(int fn, byte[] input)
         {
             int got;
@@ -2384,8 +2318,6 @@ namespace PS5GameLauncher
                 restoreInactive = false;
             }
         }
-
-        /* ---------------- VIIPER (libVIIPER) ---------------- */
 
         /*
          * The virtual controllers come from libVIIPER, the VIIPER fork DualSense
@@ -2610,12 +2542,12 @@ namespace PS5GameLauncher
             catch { return null; }
         }
 
-        /// <summary>What a DualSense is shown to games as: dualsense | dualshock4 | xbox360.</summary>
+        /// <summary>What a DualSense is shown to games as: dualsense | dualshock4 (also Xbox pads) | xbox360.</summary>
         static volatile string emulation = "dualsense";
 
         class Virtual
         {
-            public string Path;      // real DualSense device path
+            public string Path;
             public string Kind;      // dualsense | dualsenseedge | dualshock4 | xbox360
             public UIntPtr Dev;
             public string DevId;
@@ -2628,16 +2560,16 @@ namespace PS5GameLauncher
             public int Battery = -1; // battery byte last given to the virtual pad
             public byte[] LastOut;   // last rumble / lights from a DualShock 4 / Xbox pad
             public PadWriter Out;
-            public BluetoothHaptics Haptics; // over Bluetooth: the game's HD haptics
-            public BluetoothSpeaker Speaker; // over Bluetooth: the game's controller-speaker sound
-            public WiredOutput Sound;        // over USB: the game's controller audio on the pad's own audio device
+            public BluetoothHaptics Haptics;
+            public BluetoothSpeaker Speaker;
+            public WiredOutput Sound;
             public int FullAsks;     // calibration reads tried (Bluetooth: switches to full reports)
             public int LastFullAsk;
             public int GameOutputs;  // output reports the game sent (status, for diagnostics)
             public int XSlot = -1;   // for a real Xbox controller: its XInput slot (helper's view)
             public string XInst;     // that controller's xusb22 device, when it gave its slot to this pad
-            public Lib.X360State XLast; // its last state
-            public uint XPacket;     // XInput packet number of that state
+            public Lib.X360State XLast;
+            public uint XPacket;
             public PadLayout XLayout;
             public bool XSent;
             public bool XMuted;
@@ -2826,8 +2758,6 @@ namespace PS5GameLauncher
             if (v.Kind == "xbox360") XInputForgetVirtual(v.DevId);
         }
 
-        /* ---------------- DualSense frame -> other pads ---------------- */
-
         /// <summary>VIIPER DualShock 4 state (31 bytes) from a DualSense frame.</summary>
         static byte[] ToDs4(byte[] f)
         {
@@ -2905,8 +2835,6 @@ namespace PS5GameLauncher
                 LX = I16(x, 6), LY = I16(x, 8), RX = I16(x, 10), RY = I16(x, 12),
             };
         }
-
-        /* ---------------- Input: real -> virtual ---------------- */
 
         [DllImport("hid.dll")] static extern bool HidD_GetFeature(Microsoft.Win32.SafeHandles.SafeFileHandle h, byte[] buf, int len);
 
@@ -3225,9 +3153,8 @@ namespace PS5GameLauncher
             catch { v.XSent = false; return false; }
         }
 
-        /* ---------------- Our own virtual Xbox 360 pads ----------------
-           With "emulate as Xbox" the virtual pad shows up in XInput; the XInput
-           reader must not take it for a real controller. */
+        /* Our own virtual Xbox 360 pads: with "emulate as Xbox" the virtual pad
+           shows up in XInput; the XInput reader must not take it for a real controller. */
 
         static readonly HashSet<int> VirtualSlots = new HashSet<int>();
         static readonly Dictionary<string, int> SlotOfDev = new Dictionary<string, int>();
@@ -3367,9 +3294,6 @@ namespace PS5GameLauncher
         }
 
         /* ---------------- Xbox controllers ----------------
-           (Turned off for a few hours on 2026-12-08 and back on: without it games
-           like Brawlhalla keep reading the Xbox pad while a menu is open. Why it
-           didn't work in games was its XInput slot, fixed below.)
            A real Xbox controller is handed over like the DualSense, through XInput:
            HidHide hides its XInput device from games (the "XINPUT compatible HID
            device" of an Xbox One/Series controller, the XUSB device of an Xbox 360
@@ -3388,19 +3312,18 @@ namespace PS5GameLauncher
         static readonly HashSet<string> XboxHidden = new HashSet<string>();
         static readonly Guid XusbInterface = new Guid("EC87F1E3-C13B-4100-B5F7-8B84D54260CB");
 
-        /* ---- Player 1 stays player 1 ----
+        /* Player 1 stays player 1:
            An XInput slot belongs to the device (its player light), not to what a
            game can see: a hidden real pad kept slot 0 and its virtual pad got
-           slot 1, so games that only listen to player 1 got nothing from it
-           (2026-12-08: the user's GameSir did nothing in games, and Steam had the
-           virtual pad in slot 1). So an Xbox 360-type controller (xusb22: Xbox
-           360 pads and receivers, third-party pads in Xbox 360 mode) is taken off
-           while its virtual pad is added, which then gets its slot, and put back
-           (hidden from games, in the next free slot). Taking it off also closes
-           the handles games that were already running had on it. Xbox One/Series
-           controllers are never taken off (see above): their virtual pad stays
-           player 2. Turned off, the real pad is restarted to get the first free
-           slot again (UnhideAll). */
+           slot 1, so games that only listen to player 1 got nothing from it.
+           So an Xbox 360-type controller (xusb22: Xbox 360 pads and receivers,
+           third-party pads in Xbox 360 mode) is taken off while its virtual pad
+           is added, which then gets its slot, and put back (hidden from games,
+           in the next free slot). Taking it off also closes the handles games
+           that were already running had on it. Xbox One/Series controllers are
+           never taken off (see above): their virtual pad stays player 2. Turned
+           off, the real pad is restarted to get the first free slot again
+           (UnhideAll). */
 
         static readonly HashSet<string> XboxSwapped = new HashSet<string>(StringComparer.OrdinalIgnoreCase); // real pads that gave their slot away
         static readonly HashSet<string> XboxTakeOffVetoed = new HashSet<string>(StringComparer.OrdinalIgnoreCase); // avoids repeating 11s PnP veto timeouts
@@ -3941,8 +3864,6 @@ namespace PS5GameLauncher
             Notify();
         }
 
-        /* ---------------- Output: game -> real controller ---------------- */
-
         static readonly uint[] crcTable = BuildCrcTable();
         static readonly uint CrcSeedA2 = Crc32Byte(0xA2, 0xFFFFFFFF);
 
@@ -4453,7 +4374,6 @@ namespace PS5GameLauncher
                     }
                     if (Environment.TickCount - peakAt >= 1000)
                     {
-                        // Once a second while the game streams: only when there was sound, or a stream is open.
                         if (peakFront > 16 || open)
                             Log(string.Format("audio from the game: {0} transfers of {1} bytes, loudest speaker sample {2}, loudest haptics sample {3}{4}",
                                 transfers, length, peakFront, peakRear, open ? " (stream open)" : ""));
@@ -4725,8 +4645,6 @@ namespace PS5GameLauncher
             }
         }
 
-        /* ---------------- Control ---------------- */
-
         static void Notify()
         {
             Program.Emit(new Dictionary<string, object> { { "event", "passthrough" }, { "state", Status() } });
@@ -4780,7 +4698,7 @@ namespace PS5GameLauncher
             return status;
         }
 
-        /// <summary>Change what the DualSense is shown as; live virtual pads are rebuilt.</summary>
+        /// <summary>Change what the DualSense (and Xbox pads for dualshock4) is shown as; live virtual pads are rebuilt.</summary>
         public static object Configure(string mode)
         {
             if (mode != "dualsense" && mode != "dualshock4" && mode != "xbox360") mode = "dualsense";
@@ -4889,8 +4807,6 @@ namespace PS5GameLauncher
             }
             return confirmed;
         }
-
-        /* ---- Held through an unmute ---- */
 
         const int TriggerHeld = 24; // of 255: a trigger counts as held above this
 
@@ -5017,7 +4933,6 @@ namespace PS5GameLauncher
         [PreserveSig] int ReleaseBuffer(uint frames, uint flags);
     }
 
-    /// <summary>Audio endpoints: the one of a given device, the defaults, and keeping the defaults.</summary>
     static class Endpoints
     {
         [StructLayout(LayoutKind.Sequential)]
@@ -5220,7 +5135,6 @@ namespace PS5GameLauncher
                             finally { ReleaseCom(col); }
                         }
 
-                        // Restore previous default playback & recording endpoints if a virtual pad stole them.
                         for (int flow = 0; flow < 2; flow++)
                         {
                             for (int role = 0; role < 3; role++)
@@ -5438,10 +5352,6 @@ namespace PS5GameLauncher
 
         public void Dispose() { stop = true; }
     }
-
-    /* ------------------------------------------------------------------ */
-    /* The PS5's menu haptics on a DualSense                              */
-    /* ------------------------------------------------------------------ */
 
     /// <summary>
     /// The PS5 menus' haptics: its *_vibration waveforms (48 kHz stereo, one channel
@@ -6068,8 +5978,6 @@ namespace PS5GameLauncher
             }
         }
 
-        /* ---------------- XInput ---------------- */
-
         [StructLayout(LayoutKind.Sequential)]
         struct XINPUT_GAMEPAD { public ushort wButtons; public byte bLeftTrigger; public byte bRightTrigger; public short sThumbLX; public short sThumbLY; public short sThumbRX; public short sThumbRY; }
 
@@ -6364,7 +6272,6 @@ namespace PS5GameLauncher
                         // Our own virtual Xbox pads aren't menu input (also evict stale virtual slots reused by a real pad).
                         if (Passthrough.ReconcileVirtualSlot((int)i)) continue;
                         padsChanged |= NoteXSlot((int)i);
-                        // Controller passthrough: games get it through a virtual pad.
                         var gp = st.Gamepad;
                         Passthrough.OnXInput((int)i, st.dwPacketNumber, gp.wButtons, gp.bLeftTrigger, gp.bRightTrigger, gp.sThumbLX, gp.sThumbLY, gp.sThumbRX, gp.sThumbRY);
                         if (hasPacket[i] && st.dwPacketNumber == lastPacket[i]) continue;
@@ -6398,8 +6305,6 @@ namespace PS5GameLauncher
                 Thread.Sleep(Passthrough.XboxActive ? 4 : busy ? 16 : 100);
             }
         }
-
-        /* ---------------- HID (PlayStation controllers) ---------------- */
 
         [StructLayout(LayoutKind.Sequential)]
         struct SP_DEVICE_INTERFACE_DATA { public int cbSize; public Guid InterfaceClassGuid; public int Flags; public IntPtr Reserved; }
@@ -6704,10 +6609,6 @@ namespace PS5GameLauncher
         }
     }
 
-    /* ------------------------------------------------------------------ */
-    /* DualSense info (Settings › Accessories, the quick menu's battery)   */
-    /* ------------------------------------------------------------------ */
-
     /// <summary>
     /// What a DualSense tells about itself, as on DualSense Client's device page:
     /// battery and connection state from its input reports (status bytes 52 and
@@ -6933,18 +6834,14 @@ namespace PS5GameLauncher
         }
     }
 
-    /* ------------------------------------------------------------------ */
-    /* Xbox controllers through GameInput (battery, Share button)          */
-    /* ------------------------------------------------------------------ */
-
     /// <summary>
     /// What XInput can't tell about an Xbox controller, from GameInput (the v0
     /// API of Windows' own GameInput.dll; vtables and offsets as in the Windows
     /// SDK's um/GameInput.h): its battery (IGameInputDevice::GetBatteryState:
     /// controllers on the Xbox Wireless protocol, also licensed ones such as a
     /// GameSir in Xbox mode; a pad on a cable or in Xbox 360 mode has none) and
-    /// its Share button (a system-button callback, as SDL reads it; GameInput's
-    /// default focus policy delivers it in the background, so in game too).
+    /// its Share button (a system-button callback, as SDL reads it; configured
+    /// with FocusBackgroundShare via SetFocusPolicy so it delivers in the background, in game too).
     /// Only read: nothing is ever sent to a controller.
     /// </summary>
     static class XboxPads
@@ -7089,7 +6986,6 @@ namespace PS5GameLauncher
                 }
             }
             catch { }
-            // (One press, once.)
             var now = Environment.TickCount;
             if (now - Interlocked.Read(ref lastShare) < 300) return;
             Interlocked.Exchange(ref lastShare, now);
@@ -7424,10 +7320,6 @@ namespace PS5GameLauncher
         }
     }
 
-    /* ------------------------------------------------------------------ */
-    /* Processes (running-game detection, closing games)                   */
-    /* ------------------------------------------------------------------ */
-
     // Process names come from the system process list and full image paths
     // from NtQuerySystemInformation(SystemProcessIdInformation), so no handle to
     // any (game) process is ever opened.
@@ -7679,10 +7571,6 @@ namespace PS5GameLauncher
         }
     }
 
-    /* ------------------------------------------------------------------ */
-    /* One frame of a window (Windows.Graphics.Capture)                    */
-    /* ------------------------------------------------------------------ */
-
     // The game's own picture, without the in-game menu over it: going Home
     // from the menu, the wave starts from it. Windows.Graphics.Capture reads
     // the window's last frame from the compositor (like OBS's window
@@ -7766,7 +7654,6 @@ namespace PS5GameLauncher
             return dev;
         }
 
-        /// <summary>The window's client area as a JPEG (base64), at most maxWidth wide; null if it has no frame.</summary>
         [ComImport, Guid("5B0D3235-4DBA-4D44-865E-8F1D0E4FD04D"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         interface IMemoryBufferByteAccess
         {
@@ -7923,14 +7810,10 @@ namespace PS5GameLauncher
         }
     }
 
-    /* ------------------------------------------------------------------ */
-    /* Foreground window                                                   */
-    /* ------------------------------------------------------------------ */
-
     /// <summary>
     /// Safe wrapper for user32!SetThreadDpiAwarenessContext (added in Windows 10 1607;
     /// Per-Monitor v2 added in 1703). On Windows 10 1507 (build 10240) / 1511, calling
-    /// it directly throws EntryPointNotFoundException (#69).
+    /// it directly throws EntryPointNotFoundException.
     /// </summary>
     static class DpiCtx
     {
@@ -8015,7 +7898,7 @@ namespace PS5GameLauncher
         {
             var h = GetForegroundWindow();
             if (h == IntPtr.Zero) return null;
-            var old = DpiCtx.Enter(); // per-monitor v2 physical pixels when supported
+            var old = DpiCtx.Enter();
             try
             {
                 uint pid;
@@ -8054,7 +7937,7 @@ namespace PS5GameLauncher
                 .Select(d => System.IO.Path.GetFullPath(d).TrimEnd('\\').ToLowerInvariant() + "\\").ToList();
             var list = new List<object>();
             if (roots.Count == 0) return list;
-            var old = DpiCtx.Enter(); // per-monitor v2 physical pixels when supported
+            var old = DpiCtx.Enter();
             try
             {
                 var fg = GetForegroundWindow();
@@ -8131,7 +8014,7 @@ namespace PS5GameLauncher
             {
                 if (onto != null)
                 {
-                    var old = DpiCtx.Enter(); // per-monitor v2 when supported: real pixels
+                    var old = DpiCtx.Enter();
                     try
                     {
                         if (IsIconic(h)) ShowWindow(h, 4 /* SW_SHOWNOACTIVATE */);
@@ -8162,10 +8045,6 @@ namespace PS5GameLauncher
             return GetForegroundWindow() == h;
         }
     }
-
-    /* ------------------------------------------------------------------ */
-    /* Game windows: titles, focusing, pausing                             */
-    /* ------------------------------------------------------------------ */
 
     static class GameWin
     {
@@ -8308,10 +8187,6 @@ namespace PS5GameLauncher
         }
     }
 
-    /* ------------------------------------------------------------------ */
-    /* The launcher's own processes while a game runs                      */
-    /* ------------------------------------------------------------------ */
-
     // The launcher's own (WebView2) processes: while a game is in front they get
     // Windows' efficiency mode (EcoQoS: efficient cores, low clocks, no
     // high-resolution timer requests) and a lower priority, and their memory is
@@ -8343,8 +8218,10 @@ namespace PS5GameLauncher
         const uint NORMAL_PRIORITY = 0x20, BELOW_NORMAL_PRIORITY = 0x4000;
         const uint EXECUTION_SPEED = 0x1, IGNORE_TIMER_RESOLUTION = 0x4;
 
+        [DllImport("kernel32", SetLastError = true)] static extern bool GetExitCodeProcess(IntPtr h, out uint code);
+
         /// <summary>
-        /// eco: efficiency mode on, or explicitly off. (Off used to mean "Windows
+        /// eco: efficiency mode on, or explicitly off. (Leaving ControlMask = 0 means "Windows
         /// decides", and WebView2's renderer and GPU processes have no windows of
         /// their own: Windows' heuristics could keep them throttled after a game.)
         /// lower: below-normal priority; otherwise each process gets back the
@@ -8356,8 +8233,6 @@ namespace PS5GameLauncher
         /// game: a game process; efficiency mode off then means "Windows decides",
         /// as it was before we touched it.
         /// </summary>
-        [DllImport("kernel32", SetLastError = true)] static extern bool GetExitCodeProcess(IntPtr h, out uint code);
-
         public static int Apply(IEnumerable<int> pids, bool eco, bool lower, bool trim, bool game = false)
         {
             var n = 0;
@@ -8447,10 +8322,6 @@ namespace PS5GameLauncher
             if (list.Count > 0) Apply(list, false, false, false, true);
         }
     }
-
-    /* ------------------------------------------------------------------ */
-    /* Network: is a game online right now?                               */
-    /* ------------------------------------------------------------------ */
 
     // Reads the system TCP table (no handle to the game). Used to avoid pausing
     // games that are connected to a server, which would disconnect them.

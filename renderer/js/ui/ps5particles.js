@@ -28,8 +28,6 @@ import { Ps5LightPass, currentLightTheme, particleColors, effectPixelRatio } fro
 const MAX_ID = 6000;
 const FOV_Y = 1.207107; // 1 / tan(fovY / 2), the PS5's projection (fovY 79.3 deg)
 
-// ---------------------------------------------------------------- presets
-
 const RV = (y, x = 0) => ({ pos: [x, y, 0], w: [0, 1, 0], inner: 0, outer: 10, strength: 0.4 });
 
 /** Simulation groups (spread_expanded). */
@@ -81,8 +79,6 @@ const CAMERA = [
   [5, 10],
 ];
 const RAMP = 5; // s: the drawn count of groups 0-4 grows from 1 to all
-
-// ---------------------------------------------------------------- shaders
 
 /*
  * The simplex noise below (mod289, permute, taylorInvSqrt, grad4 and the 4D
@@ -474,8 +470,6 @@ void main() {
   outColor = vec4(rgb, 0.0);
 }
 `;
-
-// ---------------------------------------------------------------- GL plumbing
 
 function compile(gl, type, src) {
   const s = gl.createShader(type);

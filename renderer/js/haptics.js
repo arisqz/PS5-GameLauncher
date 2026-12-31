@@ -17,7 +17,7 @@ let on = true;
 let gain = 0.3; // Vibration Intensity: the PS5's Strong / Medium / Weak (default: Weak)
 let names = null; // Promise<Set>: the waveforms this copy has
 const sent = new Set(); // waveforms the helper has
-const loading = new Map(); // name -> Promise<base64 PCM>
+const loading = new Map();
 const lastAt = new Map(); // name -> performance.now() of its last start
 
 const GAINS = { strong: 1, medium: 0.6, weak: 0.3 };

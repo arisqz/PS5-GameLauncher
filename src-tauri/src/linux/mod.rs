@@ -30,7 +30,7 @@ use std::sync::Arc;
 use tauri::{AppHandle, Manager, WebviewWindow, WebviewWindowBuilder, WindowEvent, Wry};
 use webkit2gtk::{SettingsExt, WebViewExt};
 
-// webkit2gtk-rs 2.x lacks WebKitFeature bindings. Use the public GTK 4.1
+// webkit2gtk-rs 2.x lacks WebKitFeature bindings. Use the public webkit2gtk-4.1
 // library API (WebKit 2.42+) on the UI thread, scoped to this WebView.
 static DISPLAY_CADENCE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 fn use_display_cadence(settings: &webkit2gtk::Settings) -> bool {

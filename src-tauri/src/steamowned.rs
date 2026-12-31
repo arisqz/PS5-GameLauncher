@@ -1,4 +1,4 @@
-//! Steam games the user owns but hasn't installed (port of main/steamowned.js),
+//! Steam games the user owns but hasn't installed,
 //! read from the Steam client's own caches (no sign-in, no Web API key,
 //! nothing sent anywhere):
 //!
@@ -268,8 +268,6 @@ fn read_apps(steam_path: &str, wanted: &HashSet<u32>, f: &mut dyn FnMut(u32, Val
     Ok(())
 }
 
-/* Accounts -------------------------------------------------------------- */
-
 const ID64_BASE: u64 = 76561197960265728;
 
 /// The account Steam is (or was last) signed in with, and how many accounts
@@ -320,9 +318,6 @@ fn account_apps(steam_path: &str, account: &str) -> Option<HashSet<String>> {
     Some(apps.keys().cloned().collect())
 }
 
-/* Owned games ----------------------------------------------------------- */
-
-// Not games to show: test and experimental servers, dedicated servers, playtests.
 static NOT_GAMES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(test server|experimental server|public test|dedicated server|playtest)\b").unwrap());
 
 pub struct Owned {

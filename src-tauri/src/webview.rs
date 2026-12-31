@@ -1,5 +1,5 @@
-//! The first-time setup's web pages (Electron's <webview>, see main.js
-//! guardWebviews): SteamGridDB, where the user signs in with Steam and the API
+//! The first-time setup's web pages: SteamGridDB, where the user signs in
+//! with Steam and the API
 //! key is read off its API page, the Discord Developer Portal, Epic's sign-in,
 //! and the Azure portal and Microsoft's sign-in for Xbox (also the sign-in
 //! dialogs of ui/weblogin.js). Each is a WebView2 of its own (same browser
@@ -204,7 +204,8 @@ pub async fn create(app: &AppHandle, a: Value) -> Result<Value, String> {
     }
     let main = app.get_webview_window("main").ok_or("no window")?;
     let parent = SendBox(HWND(main.hwnd().map_err(|e| e.to_string())?.0));
-    // The launcher's own WebView2 environment (one browser process for all).
+    // The launcher's own WebView2 environment (one browser process for all);
+    // TV mode creates a separate TVWebView environment with browser extensions enabled.
     let (etx, erx) = oneshot::channel::<SendBox<Option<ICoreWebView2Environment>>>();
     let tv = partition.starts_with("persist:tv-");
     let extension = if tv { crate::tv::extension(app).await } else { None };
@@ -616,7 +617,7 @@ pub async fn zoom(app: &AppHandle, id: u32, factor: f64) -> Result<Value, String
     Ok(Value::Null)
 }
 
-/// sendInputEvent (mouseMove, mouseDown, mouseUp, mouseWheel at view
+/// sendInputEvent (mouseMove, mouseDown, mouseUp, mouseWheel, keyDown, keyUp at view
 /// coordinates), through the DevTools protocol.
 pub async fn input(app: &AppHandle, id: u32, ev: Value, zoom: f64) -> Result<Value, String> {
     let z = if zoom > 0.0 { zoom } else { 1.0 };
@@ -691,7 +692,7 @@ pub async fn focus(app: &AppHandle, id: u32, on: bool) -> Result<Value, String> 
     Ok(Value::Null)
 }
 
-/// A picture of the page as it is now (PNG data URL): shown in its place
+/// A picture of the page as it is now (JPEG data URL): shown in its place
 /// while something of the launcher's is drawn over it.
 pub async fn snapshot(app: &AppHandle, id: u32) -> Result<Value, String> {
     use windows::Win32::System::Com::StructuredStorage::CreateStreamOnHGlobal;

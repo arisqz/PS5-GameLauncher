@@ -170,7 +170,6 @@ function runPasscodeModal({ profile, header = 'PS5 Login Passcode', prompt = 'En
         paintSlots();
         return;
       }
-      // Wrong passcode or mismatch
       sfx.error();
       slotsRow.classList.remove('error');
       void slotsRow.offsetWidth;

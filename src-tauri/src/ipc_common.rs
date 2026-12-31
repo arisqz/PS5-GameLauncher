@@ -21,7 +21,6 @@ pub(crate) fn arg_str(args: &[Value], i: usize) -> String {
     }
 }
 
-/// String(x || '')
 pub(crate) fn s_or_empty(v: &Value) -> String {
     if truthy(v) {
         crate::util::js_str(v)
@@ -69,7 +68,6 @@ async fn emulator_info(app: &AppHandle) -> Value {
         info["players"] = if conf["players"].is_array() { conf["players"].clone() } else { json!([]) };
         out.insert(platform.into(), info);
     }
-    // The other emulators (emus.rs): PlayStation 1-4, GameCube / Wii, Wii U.
     for id in emus::IDS {
         let conf = setting(app, "emulators")[id].clone();
         let exe = conf["exe"].as_str().unwrap_or("").to_string();
@@ -91,7 +89,6 @@ async fn emulator_info(app: &AppHandle) -> Value {
     Value::Object(out)
 }
 
-/// The emulator's settings and saves folder (where its settings files are).
 async fn emulator_user_dir(app: &AppHandle, id: &str) -> Option<(String, String)> {
     let exe = setting(app, "emulators")[id]["exe"].as_str().unwrap_or("").to_string();
     if exe.is_empty() {
@@ -117,7 +114,6 @@ fn players_of(players: &[Value]) -> Value {
 pub async fn dispatch(app: AppHandle, channel: &str, args: Vec<Value>) -> Result<Value, String> {
     let l = launcher(&app);
     match channel {
-        // Game theme music: what plays for a game, and videos to choose from.
         "theme:find" => {
             let g = library::find(&app, &arg_str(&args, 0)).unwrap_or(Value::Null);
             Ok(thememusic::find(&app, &g).await.map(|t| json!({ "key": t["key"], "source": t["source"], "title": t["title"], "channel": t["channel"] })).unwrap_or(Value::Null))
@@ -153,7 +149,6 @@ pub async fn dispatch(app: AppHandle, channel: &str, args: Vec<Value>) -> Result
             Ok(Value::Null)
         }
         "discord:openInDiscord" => Ok(json!(discord::open_in_discord(&app, &arg_str(&args, 0), &arg(&args, 1)))),
-        /* ---------------- Library ---------------- */
         "library:scan" => Ok(library::scan(&app, false).await),
         "library:refreshAll" => {
             let ids = library::games(&app).iter().filter_map(|g| g["id"].as_str().map(str::to_string)).collect();
@@ -216,7 +211,6 @@ pub async fn dispatch(app: AppHandle, channel: &str, args: Vec<Value>) -> Result
             Ok(Value::Null)
         }
 
-        /* ---------------- Games ---------------- */
         "game:update" => {
             let patch = arg(&args, 1);
             let r = library::update(&app, &arg_str(&args, 0), if patch.is_object() { &patch } else { &Value::Null });
@@ -280,7 +274,6 @@ pub async fn dispatch(app: AppHandle, channel: &str, args: Vec<Value>) -> Result
         }
 
         "emulators:info" => Ok(emulator_info(&app).await),
-        // The controllers connected now, for the players' choices.
         // Set (or change) an emulator: checked first, then its games are scanned in.
         "emulators:set" if emus::IDS.contains(&arg_str(&args, 0).as_str()) => {
             let id = arg_str(&args, 0);
@@ -401,7 +394,6 @@ pub async fn dispatch(app: AppHandle, channel: &str, args: Vec<Value>) -> Result
             let mut next = if cur.is_object() { cur.clone() } else { json!({}) };
             next["exe"] = if conf.get("exe").is_some() { json!(s_or_empty(&conf["exe"])) } else { cur["exe"].clone() };
             next["fullscreen"] = json!(if conf.get("fullscreen").is_some() { truthy(&conf["fullscreen"]) } else { cur["fullscreen"] != false });
-            // Players 1-8: null (as the emulator has it), 'off' or { id, name } of a controller.
             if let Some(players) = conf["players"].as_array() {
                 next["players"] = players_of(players);
             }
@@ -488,7 +480,6 @@ pub async fn dispatch(app: AppHandle, channel: &str, args: Vec<Value>) -> Result
         }
         "fs:mkdir" => files::mkdir(&s_or_empty(&arg(&args, 0)), &s_or_empty(&arg(&args, 1))).map(Value::String),
         "fs:kind" => Ok(files::kind(&s_or_empty(&arg(&args, 0))).map(|k| json!(k)).unwrap_or(Value::Null)),
-        /* ---------------- Sound themes ---------------- */
         "sounds:list" => Ok(Value::Array(soundpacks::list(&l.dirs.sounds))),
         "sounds:browse" => soundpacks::browse(&arg(&args, 0)).await,
         "sounds:download" => soundpacks::download(&l.dirs.sounds, &arg(&args, 0)).await,
@@ -573,7 +564,6 @@ pub async fn dispatch(app: AppHandle, channel: &str, args: Vec<Value>) -> Result
     }
 }
 
-/// Date.now().toString(36)
 fn radix36(mut n: u64) -> String {
     const DIGITS: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
     let mut out = Vec::new();

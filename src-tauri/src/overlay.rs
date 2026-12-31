@@ -1,4 +1,4 @@
-//! In-game overlay (port of main/overlay.js): a transparent, always-on-top
+//! In-game overlay: a transparent, always-on-top
 //! window that shows the quick menu above whatever is in the foreground. It is
 //! a normal separate window - nothing is injected into or read from the game.
 
@@ -19,7 +19,7 @@ const LABEL: &str = "overlay";
 #[derive(Default)]
 pub struct OverlayState {
     visible: AtomicBool,
-    /// 'menu' (quick menu) or 'capture' (capture menu, never pauses the game)
+    /// 'menu' (quick menu), 'capture' (capture menu, never pauses the game), or 'home'
     mode: Mutex<String>,
     prev_foreground: Mutex<Option<i64>>,
     hide_gen: AtomicU64,
@@ -50,7 +50,7 @@ pub struct OverlayState {
     /// When the menu last handed the screen back to that game (hide_now):
     /// for a few seconds it may still be on its way back into fullscreen.
     returned_at: AtomicI64,
-    /// That game's last good picture (its window, the data URL): a menu opened
+    /// That game's last good picture (hwnd, pid, data URL): a menu opened
     /// while it's on its way back, and Continue while it's minimized (neither
     /// can capture it then), show this one.
     picture: Mutex<Option<(i64, u32, String)>>,
@@ -850,7 +850,8 @@ fn sync_forwarding(app: &AppHandle) {
     });
 }
 
-/// main.js onVisibility: mute the virtual controller, sleep, pause / resume the game.
+/// Update sleep, pause / resume the game, and (when hiding) unmute the virtual
+/// controller. Muting on `shown == true` happens in `begin()`.
 async fn on_visibility(app: &AppHandle, shown: bool) {
     crate::debug::note("overlay", serde_json::json!({ "shown": shown }));
     if !shown {

@@ -15,7 +15,6 @@ const LIMIT = 100; // ms
 let router = null;
 let started = 0;
 
-/** What the screen showed, in a few words. */
 function where() {
   const v = router && router.current;
   if (!v) return 'boot';

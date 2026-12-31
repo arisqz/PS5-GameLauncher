@@ -1,4 +1,4 @@
-//! Settings › Storage › Games and Apps (port of main/storage.js), like the
+//! Settings › Storage › Games and Apps, like the
 //! PS5's storage screens: the PC's drives, the games installed on each with
 //! their size, and deleting them. Steam games are uninstalled the way Steam
 //! does it (steamdownloads.rs); a PC game's folder is only deleted when it is
@@ -469,7 +469,6 @@ pub async fn remove(app: &AppHandle, ids: Vec<Value>) -> Result<Value, String> {
                 if g["source"] == "manual" {
                     library::forget(app, g["id"].as_str().unwrap_or(""));
                 }
-                // Installed through Legendary: it forgets the install too.
                 if g["launch"]["type"] == "legendary" {
                     crate::legendary::forget_install(app, g["launch"]["app"].as_str().unwrap_or("")).await;
                 }

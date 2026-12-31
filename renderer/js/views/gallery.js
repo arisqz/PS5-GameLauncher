@@ -1,13 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
 
-// Media Gallery: the clips, recordings and screenshots saved through the
-// capture menu (and anything else in the captures folder), laid out like the
-// PS5's: the Game Library's header and tabs (All, Favorites, Albums), a round
-// sort / filter button with a "select media" button under it, and a grid of
-// 16:9 thumbnails. Sort by date or size, filter by video clips / screenshots,
-// and Select Media to delete several at once. A full-screen viewer plays them.
-
 import { h, escapeHtml, timeAgo, bump, clamp, fmtBytes } from '../util.js';
 import { icon } from '../icons.js';
 import { api, state, on } from '../state.js';
@@ -80,7 +73,6 @@ function releaseMedia(el) {
   });
 }
 
-/** The screenshots and deferred video previews in a tile, once near the screen. */
 function fillPreviews(el) {
   el.querySelectorAll('canvas[data-pic]').forEach((c) => fillPicture(c, c.dataset.pic, { lazy: true }));
   el.querySelectorAll('video[data-vsrc]').forEach((v) => videoObserver.observe(v));
@@ -101,7 +93,7 @@ export class GalleryView {
     this.name = 'gallery';
     this.usesHero = false;
     this.tab = 'all';
-    this.album = null; // a game's album, opened from Albums
+    this.album = null;
     this.sort = 'date';
     this.kinds = new Set(); // empty: everything
     this.zone = 'grid';
@@ -177,10 +169,6 @@ export class GalleryView {
     );
   }
 
-  /* ---------------------------------------------------------------- */
-  /* Data                                                              */
-  /* ---------------------------------------------------------------- */
-
   async load(keep = false) {
     const my = (this.loadGen = (this.loadGen || 0) + 1);
     const prevSig = this._loadedSig;
@@ -199,7 +187,6 @@ export class GalleryView {
     if (this.active && (wasLoading || this._loadedSig !== prevSig || !this.grid.childElementCount)) this.render(keep);
   }
 
-  /** Captures passing the media filter, sorted. */
   filtered(list = this.all) {
     const out = list.filter((c) => !this.kinds.size || this.kinds.has(c.kind));
     if (this.sort === 'size') out.sort((a, b) => (b.size || 0) - (a.size || 0) || b.time - a.time);
@@ -207,7 +194,6 @@ export class GalleryView {
     return out;
   }
 
-  /** What the grid shows: captures, or the albums (one per game). */
   list() {
     if (this.tab === 'favorites') return this.filtered(this.all.filter((c) => c.favorite));
     if (this.tab === 'albums' && this.album !== null) return this.filtered(this.all.filter((c) => (c.game || '') === this.album));
@@ -222,10 +208,6 @@ export class GalleryView {
     }
     return this.filtered();
   }
-
-  /* ---------------------------------------------------------------- */
-  /* Rendering                                                         */
-  /* ---------------------------------------------------------------- */
 
   render(keep = false) {
     const prev = keep && this.items[this.gridIndex] ? this.keyOf(this.items[this.gridIndex]) : null;
@@ -359,10 +341,6 @@ export class GalleryView {
     }
   }
 
-  /* ---------------------------------------------------------------- */
-  /* Focus                                                             */
-  /* ---------------------------------------------------------------- */
-
   /** sound: 'tab' (L1 / R1, a click, as Home's Games / Media), or null when the caller already played one. */
   setTab(key, sound = 'tab') {
     if (key === this.tab && this.album === null) return;
@@ -432,10 +410,6 @@ export class GalleryView {
     sfx.move();
     this.renderHints();
   }
-
-  /* ---------------------------------------------------------------- */
-  /* Actions                                                           */
-  /* ---------------------------------------------------------------- */
 
   open(i) {
     const it = this.items[i];
@@ -557,7 +531,6 @@ export class GalleryView {
       return true;
     }
     if (action === 'back' && this.tab === 'albums' && this.album !== null) {
-      // Out of an album, back to the albums.
       const was = this.album;
       sfx.back();
       this.album = null;
@@ -668,10 +641,6 @@ export class GalleryView {
   }
 }
 
-/* ------------------------------------------------------------------ */
-/* Delete                                                              */
-/* ------------------------------------------------------------------ */
-
 async function removeCapture(c) {
   const ok = await confirmDialog({
     title: t(c.kind === 'image' ? 'Delete this screenshot?' : 'Delete this video?'),
@@ -688,10 +657,6 @@ async function removeCapture(c) {
   }
   return true;
 }
-
-/* ------------------------------------------------------------------ */
-/* Select Media: tick several, then delete them                        */
-/* ------------------------------------------------------------------ */
 
 function openSelect(list) {
   return new Promise((resolve) => {
@@ -820,7 +785,6 @@ function openSelect(list) {
       } else if (zone === 'btns') {
         if (action === 'up' || action === 'down') btnNav.move(action === 'up' ? -1 : 1) ? sfx.move() : sfx.bump();
         else if (action === 'left') {
-          // Back to the grid, on the row that is in view.
           zone = 'grid';
           if (gridNav.index < 0) gridNav.set(0, { silent: true });
           sfx.move();
@@ -863,10 +827,6 @@ function openSelect(list) {
   });
 }
 
-/* ------------------------------------------------------------------ */
-/* Viewer                                                              */
-/* ------------------------------------------------------------------ */
-
 function openViewer(list, start, { onMove, onChange } = {}) {
   let i = start;
   if (!list[i]) return;
@@ -902,7 +862,6 @@ function openViewer(list, start, { onMove, onChange } = {}) {
     hints();
   }
 
-  /** In full screen the bar fades out after a moment and comes back on any input. */
   function wake() {
     box.classList.remove('idle');
     clearTimeout(idleTimer);

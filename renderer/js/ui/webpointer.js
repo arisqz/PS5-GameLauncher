@@ -64,7 +64,6 @@ export class WebPointer {
     this.el.style.transform = `translate(${this.x.toFixed(1)}px, ${this.y.toFixed(1)}px)`;
   }
 
-  /** Where the pointer is, in the page view (which fills the box). */
   at() {
     return { x: Math.round(this.x), y: Math.round(this.y) };
   }

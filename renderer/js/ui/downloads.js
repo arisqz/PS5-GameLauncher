@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
 
-// Steam updates and Epic downloads in the interface: wording, progress, the
-// tile progress bar and starting an update (the data comes from
-// main/steamdownloads.js and main/epicdownloads.js).
+// Steam, Epic (Legendary), and Xbox downloads in the interface: wording,
+// progress, the tile progress bar, and starting an update or install.
 
 import { h, fmtBytes, escapeHtml } from '../util.js';
 import { icon } from '../icons.js';
@@ -18,7 +17,7 @@ import { t } from '../i18n.js';
 import { ACTIVE } from './downloadBatch.js';
 export { ACTIVE };
 
-/** Steam is working on it right now: the bar gets the PS5's moving glow. */
+/** Steam, Epic (Legendary), or Xbox is downloading/installing it right now: the bar gets the PS5's moving glow. */
 export const pulsing = (d) => !!d && (d.status === 'downloading' || d.status === 'installing');
 
 /** "10 min left", "1 h 5 min left". */
@@ -85,7 +84,7 @@ export function sizeLine(d) {
   return `${fmtBytes(d.done)}/${fmtBytes(d.total)}${left ? ` (${left})` : ''}`;
 }
 
-/** Ask Steam to update the game now (Epic: its launcher, where downloads are resumed). */
+/** Start or resume an update for Steam, Epic (Legendary), or Xbox (legacy Epic opens its launcher). */
 export async function startUpdate(game) {
   if (!game) return;
   sfx.select();
@@ -175,7 +174,7 @@ export async function startXboxProductInstall(productId, name) {
   }
 }
 
-/** Download a game the account owns: Steam asks where to install it, then it downloads like an update. */
+/** Download an owned game from Steam, Epic (Legendary or Epic Games Launcher), or Xbox. */
 export async function startInstall(game) {
   if (!game) return;
   sfx.select();
@@ -226,7 +225,7 @@ export async function startInstall(game) {
   }
   // No library to choose from (Steam not found…): Steam's own install dialog.
   const picked = await installDialog(game, () => api.downloadsInstallInfo(game.id));
-  if (picked === null) return; // cancelled
+  if (picked === null) return;
   const library = picked === 'fallback' ? undefined : picked;
   try {
     await api.downloadsInstall(game.id, library);
@@ -476,8 +475,6 @@ function installDialog(game, loadInfo, { initial = null } = {}) {
     }
   });
 }
-
-/* Tiles -------------------------------------------------------------- */
 
 /** A progress bar (download under way) or a badge (update available) on a game tile. */
 export function tileDownload(game) {

@@ -28,7 +28,7 @@ export const state = {
   runningSince: {}, // gameId -> timestamp the session started
   notifications: [],
   scan: { active: false },
-  downloads: { items: [] }, // Steam updates (main/steamdownloads.js)
+  downloads: { items: [] }, // active store downloads (Steam, Epic, Xbox)
   window: { fullscreen: true, focused: true },
 };
 
@@ -210,10 +210,6 @@ export function pushNotification(n) {
   return item;
 }
 
-/* ------------------------------------------------------------------ */
-/* Game helpers                                                        */
-/* ------------------------------------------------------------------ */
-
 export function artUrl(game, key) {
   const f = game && game.art && game.art[key];
   if (!f) return null;
@@ -228,7 +224,6 @@ export function playtimeOf(g) {
   return Math.max(g.steamPlaytime || 0, g.playtime || 0);
 }
 
-// Emulated consoles: the badge on a game, and the console's name.
 const PLATFORM_LABELS = { switch: 'SWITCH', switch2: 'SWITCH 2', ps1: 'PS1', ps2: 'PS2', ps3: 'PS3', ps4: 'PS4', ps5: 'PS5', vita: 'PS VITA', '3ds': '3DS', gc: 'GAMECUBE', wii: 'WII', wiiu: 'WII U' };
 const CONSOLE_NAMES = { ps1: 'PlayStation', ps2: 'PlayStation 2', ps3: 'PlayStation 3', ps4: 'PlayStation 4', ps5: 'PlayStation 5', vita: 'PlayStation Vita', '3ds': 'Nintendo 3DS', gc: 'Nintendo GameCube', wii: 'Wii', wiiu: 'Wii U' };
 
@@ -322,7 +317,7 @@ export function sortGames(list, mode) {
   return arr;
 }
 
-/** False for Steam games the account owns that aren't on this PC (they can be downloaded). */
+/** False for Steam, Epic, or Xbox games the account owns that aren't on this PC (they can be downloaded). */
 export function isInstalled(g) {
   return !g || g.installed !== false;
 }

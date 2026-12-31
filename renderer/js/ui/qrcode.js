@@ -200,7 +200,7 @@ function encodeMatrix(text) {
     for (let i = 0; i < 7; i++) m[size - 7 + i][8] = (f >> (14 - i)) & 1;
   };
 
-  // Pick the mask with the lowest penalty score (simplified N1 + N3 + balance).
+  // Pick the mask with the lowest penalty score (simplified N1 + N2 + balance).
   let best = null;
   let bestScore = Infinity;
   for (let mask = 0; mask < 8; mask++) {

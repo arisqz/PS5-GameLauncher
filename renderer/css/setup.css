@@ -1,10 +1,8 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 /* Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher */
 
-/* ------------------------------------------------------------------ */
 /* First-time setup (views/setup.js), as the PS5's: measured from its    */
 /* setup screens on a 2560 × 1440 screen (192 × 108rem).                 */
-/* ------------------------------------------------------------------ */
 .overlay.setup {
   color: #fff;
   overflow: hidden;
@@ -107,7 +105,6 @@ body.in-setup #toasts > :not(.during-setup) {
   color: var(--text-2);
 }
 
-/* Language: a list down the middle, the chosen row held mid-screen. */
 .su-lang-wrap {
   position: absolute;
   left: 56.4rem;
@@ -158,8 +155,6 @@ body.in-setup #toasts > :not(.during-setup) {
   stroke-width: 2.4;
 }
 
-/* The other steps: rows on the left, a picture and the focused row's
-   explanation on the right, Skip / Next bottom right. */
 .su-list-wrap {
   position: absolute;
   left: 16.8rem;
@@ -409,7 +404,6 @@ body.in-setup #toasts > :not(.during-setup) {
   color: #14151a;
 }
 
-/* Bottom left: one bar per part of the setup. */
 .su-progress {
   position: absolute;
   left: 7.2rem;
@@ -460,7 +454,6 @@ body.in-setup #toasts > :not(.during-setup) {
   transition: width calc(0.6s * var(--spd)) var(--ease-out);
 }
 
-/* Bottom right: the buttons to press. */
 .su-hints {
   position: absolute;
   right: 4.5rem;
@@ -477,7 +470,6 @@ body.in-setup #toasts > :not(.during-setup) {
   gap: 1rem;
 }
 
-/* The first page: a DualSense drawn bottom right, its cross button lit. */
 .su-pad {
   position: absolute;
   inset: 0;

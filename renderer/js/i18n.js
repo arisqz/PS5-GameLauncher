@@ -32,7 +32,7 @@ export const LANGUAGES = [
 let table = null;
 let lang = 'en';
 
-/** Pick the language from the setting ('auto' follows Windows). */
+/** Pick the language from the setting ('auto' follows the OS language). */
 export function setLanguage(value) {
   let code = value && value !== 'auto' ? value : (navigator.language || 'en').slice(0, 2).toLowerCase();
   if (code !== 'en' && !TABLES[code]) code = 'en';

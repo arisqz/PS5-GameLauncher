@@ -1,5 +1,4 @@
-//! Launcher updates from the GitHub Releases page (port of main/updater.js;
-//! Settings › System › Software Update). The newest published release
+//! Launcher updates from the GitHub Releases page (Settings › System › Software Update). The newest published release
 //! (pre-releases too, no drafts) is compared with this version.
 //! - Installed with the setup: its "…Setup….exe" is downloaded, checked
 //!   against the SHA-512 in the release's latest.yml, and run silently once
@@ -220,7 +219,6 @@ pub async fn check(app: &AppHandle) -> Value {
                 None => set(app, json!({ "status": "none", "latest": null, "checked": now_ms() })),
                 Some(r) => {
                     let assets = r["assets"].as_array().cloned().unwrap_or_default();
-                    // The setup for an installed copy, the zip for a portable one.
                     let re = regex::Regex::new(if kind() == Kind::Portable { r"(?i)win.*\.zip$" } else { r"(?i)setup.*\.exe$" }).unwrap();
                     let asset = assets.iter().find(|a| re.is_match(a["name"].as_str().unwrap_or("")));
                     let yml = assets.iter().find(|a| a["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case("latest.yml")));
@@ -252,7 +250,7 @@ pub async fn check(app: &AppHandle) -> Value {
     public_state(app)
 }
 
-/// The SHA-512 (base64) latest.yml gives for the setup, if the release has it.
+/// The SHA-512 (base64) latest.yml gives for the setup or portable zip, if the release has it.
 async fn expected_hash(l: &Value) -> Option<String> {
     let url = l["yml"].as_str()?;
     let res = crate::metadata::client().get(url).timeout(Duration::from_secs(15)).send().await.ok()?;
@@ -297,7 +295,7 @@ async fn unpack(zip: &std::path::Path, to: &std::path::Path) -> Result<(), Strin
 /// The launcher's file name in the zip.
 const EXE: &str = "PS5 Game Launcher.exe";
 
-/// Download the setup (with progress) and check it.
+/// Download the setup or portable zip (with progress) and check it.
 pub async fn download(app: &AppHandle) -> Result<Value, String> {
     let _guard = match up(app).busy.try_lock() {
         Ok(g) => g,
@@ -421,7 +419,7 @@ pub fn install(app: &AppHandle) -> Result<Value, String> {
     // A hidden console of its own (CREATE_NO_WINDOW), its own process group,
     // and out of any job the launcher is in (it must outlive the launcher).
     // Not DETACHED_PROCESS: PowerShell started without a console exited
-    // without running a line on Windows 11 26200 (main/updater.js did that).
+    // without running a line on Windows 11 26200.
     use std::os::windows::process::CommandExt;
     const NO_WINDOW: u32 = 0x0800_0000;
     const NEW_GROUP: u32 = 0x0000_0200;

@@ -1,12 +1,10 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 /* Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher */
 
-/* ------------------------------------------------------------------ */
 /* What's New (ui/whatsnew.js): a version's notes over the boot stage's  */
 /* particles and light, after an update's cold boot. 192 × 108rem.        */
 /* The sections as Settings' rows, the changes as cards on the PS5's      */
 /* light panel; motion on the PS5's curves (--ease-out = Blast).          */
-/* ------------------------------------------------------------------ */
 .whats-new {
   position: absolute;
   inset: 0;
@@ -27,7 +25,6 @@
   backdrop-filter: blur(2.4rem);
 }
 
-/* A little shade for the text, the light still showing through. */
 .whats-new::before {
   content: '';
   position: absolute;
@@ -135,7 +132,6 @@
   background: rgba(255, 255, 255, 0.18);
 }
 
-/* The changes: cards on the light panel, scrolled by the right stick. */
 .wn-scroll {
   position: absolute;
   left: 67rem;
@@ -169,7 +165,6 @@
   mask-image: linear-gradient(180deg, transparent 0, #000 6rem, #000 calc(100% - 6rem), transparent 100%);
 }
 
-/* The section going: gone in a moment, over the new one coming in. */
 .wn-body.leaving {
   position: absolute;
   top: 1.2rem;
@@ -335,7 +330,6 @@
   opacity: 1;
 }
 
-/* Out: all of it fades, the panel shrinking back to 0.97. */
 .whats-new.out .wn-head,
 .whats-new.out .wn-nav,
 .whats-new.out .wn-scroll,

@@ -1,4 +1,4 @@
-//! The app:// protocol (port of the protocol.handle('app') block in main.js).
+//! The app:// protocol.
 //! WebView2 reaches it as http://app.localhost/<root>/<file>:
 //!   ui/        the interface itself (renderer/: embedded in release builds,
 //!              read from the source folder in debug builds)
@@ -45,8 +45,8 @@ pub fn is_ui_url(url: &tauri::Url) -> bool {
 /// 82 ms stall (debug mode). Reserved ".example" names never reach the
 /// network. Keep in step with FOLDERS in renderer/js/bridge.js.
 ///
-/// (A launcher started from inside an MSIX app, e.g. the Claude desktop
-/// app's terminal, sees a virtualized AppData that WebView2's own process
+/// (A launcher started from inside an MSIX app sees a virtualized AppData
+/// that WebView2's own process doesn't: files only in that copy fail with
 /// doesn't: files only in that copy fail with net::ERR_ACCESS_DENIED. The
 /// page then falls back to this protocol for pictures and clips, bridge.js.)
 #[cfg(windows)]
@@ -238,7 +238,6 @@ pub fn handle(app: &AppHandle, req: &Request<Vec<u8>>) -> Res {
             None => status(StatusCode::NOT_FOUND, "not found"),
         };
     }
-    // Local emulator trophy icons (RPCS3 / shadPS4), strictly from the allowlisted map in emu_achievements.rs.
     if root == "emuicon" {
         return match crate::emu_achievements::read_icon(app, rel) {
             Some(bytes) => Response::builder().status(StatusCode::OK).header(header::CONTENT_TYPE, "image/png").header(header::CACHE_CONTROL, "public, max-age=86400").header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*").body(Cow::Owned(bytes)).unwrap(),

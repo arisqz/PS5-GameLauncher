@@ -1,4 +1,4 @@
-//! Steam downloads (port of main/steamdownloads.js): which Steam games need an
+//! Steam downloads: which Steam games need an
 //! update and how their downloads are going, for the game hub ("Update"), the
 //! quick menu and the Downloads screen. Everything is read from Steam's own
 //! files; nothing talks to Steam except starting an update, which goes through
@@ -258,10 +258,6 @@ pub fn stop(app: &AppHandle) {
     *dl.watcher.lock().unwrap() = None;
 }
 
-/* ---------------------------------------------------------------- */
-/* Reading Steam's files                                             */
-/* ---------------------------------------------------------------- */
-
 fn find_libraries(app: &AppHandle) {
     let Some(sp) = steam_path(app) else { return };
     // One entry per folder (Windows paths ignore case); libraryfolders.vdf has the nicer spelling.
@@ -315,7 +311,7 @@ fn read_all_manifests(app: &AppHandle) {
         }
     }
     let mut i = d(app).inner.lock().unwrap();
-    i.apps.retain(|a| seen.contains(&a.appid)); // uninstalled
+    i.apps.retain(|a| seen.contains(&a.appid));
     i.speed.retain(|k, _| seen.contains(k));
     i.logs.retain(|k, _| seen.contains(k));
     i.auto_asked.retain(|k, _| seen.contains(k));
@@ -325,7 +321,6 @@ fn mtime_of(m: &fs::Metadata) -> f64 {
     m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs_f64() * 1000.0).unwrap_or(0.0)
 }
 
-/// Re-read only the manifests that changed on disk.
 fn refresh_manifests(app: &AppHandle) {
     let apps = d(app).inner.lock().unwrap().apps.clone();
     for a in apps {
@@ -594,10 +589,6 @@ async fn refresh(app: &AppHandle) {
     publish(app, false);
 }
 
-/* ---------------------------------------------------------------- */
-/* Speed                                                              */
-/* ---------------------------------------------------------------- */
-
 fn sample(i: &mut Inner, appid: &str, bytes: f64) {
     let now = now_ms();
     let s = i.speed.entry(appid.to_string()).or_default();
@@ -655,10 +646,6 @@ async fn sample_io(app: &AppHandle) {
 fn steam_running(app: &AppHandle) -> bool {
     launcher(app).monitor.program_running("steam")
 }
-
-/* ---------------------------------------------------------------- */
-/* What is going on                                                  */
-/* ---------------------------------------------------------------- */
 
 fn game_for(games: &[Value], appid: &str) -> Option<Value> {
     let mut fallback: Option<&Value> = None;
@@ -879,12 +866,9 @@ fn items(app: &AppHandle) -> Vec<Value> {
 
 #[cfg(windows)]
 pub fn public_state(app: &AppHandle) -> Value {
-    // Epic installs and updates show in the same list (epicdownloads.rs).
     let mut list = items(app);
     list.extend(crate::epicdownloads::items(app));
-    // And those running through Legendary (legendary.rs).
     list.extend(crate::legendary::items(app));
-    // And Xbox games in the Microsoft Store's install queue (xboxinstalls.rs).
     list.extend(crate::xboxinstalls::items(app));
     json!({ "available": steam_path(app).is_some() || crate::epicdownloads::available() || crate::legendary::account(app).is_some() || crate::xboxinstalls::any(app), "steamRunning": steam_running(app), "items": list })
 }
@@ -948,10 +932,6 @@ fn publish(app: &AppHandle, now: bool) {
     });
 }
 
-/* ---------------------------------------------------------------- */
-/* Notifications                                                     */
-/* ---------------------------------------------------------------- */
-
 fn fmt_bytes(n: f64) -> String {
     let u = ["B", "KB", "MB", "GB", "TB"];
     let mut i = 0;
@@ -1000,7 +980,6 @@ fn announce(app: &AppHandle) {
                     json!({ "completedDownload": appid, "title": if fresh { "Download complete" } else { "Update complete" }, "body": game.as_ref().map(|g| g["name"].clone()).unwrap_or(json!(a.name)), "gameId": game.as_ref().map(|g| g["id"].clone()) }),
                 );
                 if fresh {
-                    // A game finished installing: the library picks it up as installed.
                     let app = app.clone();
                     tauri::async_runtime::spawn(async move {
                         library::scan(&app, true).await;
@@ -1039,10 +1018,6 @@ fn announce(app: &AppHandle) {
         }
     }
 }
-
-/* ---------------------------------------------------------------- */
-/* Starting updates                                                  */
-/* ---------------------------------------------------------------- */
 
 fn valid_appid(s: &str) -> bool {
     !s.is_empty() && s.chars().all(|c| c.is_ascii_digit())
@@ -1101,7 +1076,7 @@ async fn update_by_restart(app: &AppHandle, appid: &str) -> Result<bool, String>
         return Ok(false);
     }
     if a.flags & UPDATE_RUNNING != 0 {
-        return Ok(true); // already going
+        return Ok(true);
     }
     let running = steam_process();
     if running && a.on_disk < QUICK_UPDATE_MIN {
@@ -1494,8 +1469,6 @@ async fn quietly(app: &AppHandle, url: &str) -> Result<(), String> {
         if was_open || !sys.available() {
             return Ok(());
         }
-        // Steam may still be bringing the window up when it is first seen (and
-        // then show it again): keep at it until it has stayed away for a moment.
         let mut sent_at = 0i64;
         for _ in 0..50 {
             sleep(150).await;
@@ -1580,11 +1553,11 @@ fn check_requests(app: &AppHandle) {
         let mut i = d(app).inner.lock().unwrap();
         match it {
             None => {
-                i.requests.remove(&appid); // done
+                i.requests.remove(&appid);
                 continue;
             }
             Some(it) if matches!(it["status"].as_str(), Some("queued" | "downloading" | "installing")) => {
-                i.requests.remove(&appid); // under way
+                i.requests.remove(&appid);
                 continue;
             }
             _ => {}

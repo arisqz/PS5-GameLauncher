@@ -26,7 +26,6 @@ export class BootStage {
   constructor({ rays = false, particles = 'bottom', coldBoot = false } = {}) {
     this.canvas = h('canvas', { class: 'bs-particles' });
     this.particles = new Ps5Particles(this.canvas, particles, { light: rays });
-    // The light comes with the particles when WebGL2 can draw it.
     this.gpuLight = !!this.particles.light;
     this.cold = null;
     if (coldBoot && this.gpuLight) {
@@ -53,7 +52,6 @@ export class BootStage {
     else document.getElementById('app').insertBefore(this.el, document.getElementById('views'));
     if (this.light) this.light.start();
     this.particles.start();
-    // Fade in from black.
     requestAnimationFrame(() => this.el.classList.add('lit'));
     return this;
   }

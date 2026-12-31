@@ -89,10 +89,6 @@ static TOOL_JOB: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(|| tokio::sync
 static REFRESH_GEN: AtomicU64 = AtomicU64::new(0);
 static STOPPED: AtomicBool = AtomicBool::new(false);
 
-/* ---------------------------------------------------------------- */
-/* Files                                                             */
-/* ---------------------------------------------------------------- */
-
 fn data(app: &AppHandle) -> PathBuf {
     launcher(app).dirs.data.clone()
 }
@@ -152,10 +148,6 @@ pub fn account(app: &AppHandle) -> Option<String> {
 fn installed_in(data: &Path) -> serde_json::Map<String, Value> {
     read_json(&config_in(data).join("installed.json")).and_then(|v| v.as_object().cloned()).unwrap_or_default()
 }
-
-/* ---------------------------------------------------------------- */
-/* The tool                                                          */
-/* ---------------------------------------------------------------- */
 
 fn command(data: &Path, args: &[String]) -> tokio::process::Command {
     let config = config_in(data);
@@ -358,10 +350,6 @@ fn busy() -> bool {
     ST.lock().unwrap().jobs.iter().any(|j| j.status == "running")
 }
 
-/* ---------------------------------------------------------------- */
-/* Sign-in                                                           */
-/* ---------------------------------------------------------------- */
-
 /// Sign in with the authorization code Epic's page showed. The tool is fetched first if needed.
 pub async fn login(app: &AppHandle, code: &str) -> Result<Value, String> {
     let code = code.trim().trim_matches('"').to_string();
@@ -409,10 +397,6 @@ pub async fn logout(app: &AppHandle) -> Result<(), String> {
     crate::library::scan(app, true).await;
     Ok(())
 }
-
-/* ---------------------------------------------------------------- */
-/* The account's library                                             */
-/* ---------------------------------------------------------------- */
 
 fn attr<'a>(meta: &'a Value, key: &str) -> Option<&'a str> {
     meta["customAttributes"][key]["value"].as_str()
@@ -554,7 +538,6 @@ pub fn scan(data: &Path, egl: Vec<Value>, owned: bool) -> Vec<Value> {
     let by_app: HashMap<String, Value> = library.as_ref().and_then(|l| l["games"].as_array()).into_iter().flatten().filter_map(|g| g["app"].as_str().map(|a| (a.to_string(), g.clone()))).collect();
     let mut out: Vec<Value> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
-    // Installed here.
     for (app_name, e) in &installed {
         let dir = e["install_path"].as_str().unwrap_or("");
         if e["is_dlc"] == true || dir.is_empty() || !exists(dir) {
@@ -665,10 +648,6 @@ pub fn scan(data: &Path, egl: Vec<Value>, owned: bool) -> Vec<Value> {
     }
     out
 }
-
-/* ---------------------------------------------------------------- */
-/* Installs and updates                                              */
-/* ---------------------------------------------------------------- */
 
 fn app_of(game: &Value) -> Result<String, String> {
     game["legendaryApp"].as_str().filter(|a| !a.is_empty()).map(str::to_string).ok_or_else(|| "This game can't be installed from here.".to_string())
@@ -985,7 +964,6 @@ static SPEED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\+ Download\s*-\s*
 static DL_SIZE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\] INFO: Download size: ([\d.]+) MiB").unwrap());
 static INST_SIZE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\] INFO: Install size: ([\d.]+) MiB").unwrap());
 
-/// One line of Legendary's output: what it says about the download.
 fn parse(j: &mut Job, line: &str) {
     if let Some(c) = PROGRESS.captures(line) {
         j.pct = c[1].parse::<f64>().unwrap_or(0.0).clamp(0.0, 100.0);
@@ -1000,7 +978,6 @@ fn parse(j: &mut Job, line: &str) {
     }
 }
 
-/// What to tell the user about a failed download.
 fn friendly(err: &str) -> String {
     let e = err.to_lowercase();
     if e.contains("disk space") {
@@ -1201,10 +1178,6 @@ fn uninstall_requires_matching_legendary_installation() {
     assert!(validate_install(installed, "dlc", &here).is_err());
 }
 
-/* ---------------------------------------------------------------- */
-/* The Downloads list                                                */
-/* ---------------------------------------------------------------- */
-
 /// Downloads under way and updates available, shaped like steamdownloads' items.
 pub fn items(app: &AppHandle) -> Vec<Value> {
     let data = data(app);
@@ -1337,10 +1310,6 @@ fn notify(app: &AppHandle, n: Value) {
     send(app, "notify", out);
 }
 
-/* ---------------------------------------------------------------- */
-/* Starting a game                                                   */
-/* ---------------------------------------------------------------- */
-
 fn quote(arg: &str) -> String {
     if arg.is_empty() {
         return "\"\"".into();
@@ -1418,10 +1387,6 @@ pub async fn launch_params(app: &AppHandle, app_name: &str, extra: &str) -> Resu
     }
     Err(if last.is_empty() { "Couldn't start the game.".into() } else { last })
 }
-
-/* ---------------------------------------------------------------- */
-/* Start and stop                                                    */
-/* ---------------------------------------------------------------- */
 
 /// At start: downloads left from last time carry on, and while signed in the
 /// library is fetched again now and then (with a newer Legendary weekly).

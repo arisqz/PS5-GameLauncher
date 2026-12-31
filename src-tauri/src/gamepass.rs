@@ -118,14 +118,12 @@ fn parse_release_date(p: &Value) -> (String, bool) {
     if date.len() != 10 {
         return (String::new(), false);
     }
-    // Check if release date is in the future (approximate YYYY-MM-DD lexical check against today).
     let today = today_ymd();
     let coming_soon = !today.is_empty() && date > today.as_str();
     (date.to_string(), coming_soon)
 }
 
 fn today_ymd() -> String {
-    // Simple UTC date from SystemTime without external chrono crate.
     let Ok(dur) = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH) else { return String::new() };
     let days = (dur.as_secs() / 86_400) as i64;
     // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
@@ -336,7 +334,6 @@ pub async fn shelves(app: &AppHandle, lang: &str) -> Result<Value, String> {
     Ok(out)
 }
 
-/// Full PC Game Pass catalog ("All PC Games"), cached for 12 hours on disk.
 async fn full_catalog(app: &AppHandle, lang: &str) -> Result<Vec<Value>, String> {
     let locale = locale_for(lang);
     let market = crate::steamstore::country();

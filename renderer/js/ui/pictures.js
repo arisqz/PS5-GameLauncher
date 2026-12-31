@@ -270,7 +270,7 @@ export function fillPicture(canvas, url, { lazy = false, fit = 'cover', margin =
         canvas.height = bmp.height;
         if (tile) {
           // Keep the small, pre-scaled tile in a 2D backing store. This
-          // avoids one GPU-backed bitmaprenderer layer per cover (#40).
+          // avoids one GPU-backed bitmaprenderer layer per cover.
           const ctx = canvas.getContext('2d', { willReadFrequently: true });
           if (!ctx || ctx.isContextLost?.()) return fail();
           ctx.drawImage(bmp, 0, 0);

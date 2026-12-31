@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
 
-// Home screen: top bar, game carousel (selected tile is larger), hero art and
-// the game hub content beneath it.
-
 import { h, debounce, bump, replayClass, sleep } from '../util.js';
 import { icon } from '../icons.js';
 import { state, on, emit, homeGames, gamesIn, artUrl, sourceLabel, api } from '../state.js';
@@ -124,7 +121,6 @@ export class HomeView {
     }
     const url = `url("${a.url}")`;
     if (b.dataset.url !== a.url) {
-      // A new picture fades in once it has loaded.
       b.dataset.url = a.url;
       b.classList.remove('on');
       const img = new Image();
@@ -196,16 +192,12 @@ export class HomeView {
       openTV: () => this.openTV(),
       openView: (name, params) => this.router.open(name, params),
       openQuick: (id, tab) => this.router.quick && this.router.quick.openTo(id, tab),
-      // Explore's Recently Played: its tile on Home, or its game hub when it isn't there.
       focusGame: (id) => {
         if (!this.focusGame(id)) this.router.open('hub', { id });
       },
       onDownloadsChanged: () => this.restoreFocusVisual(),
     });
-    // Explore scrolled in (its widgets focused): its name top left, as on the PS5.
     this.exploreHead = h('div', { class: 'explore-head', html: `<span class="eh-icon">${icon('explore')}</span><span>${t('Explore')}</span>` });
-    // A game's page scrolled in (its Play button or cards focused): its tile
-    // small in the top-left corner with its name, as on the PS5 (syncHubDeep).
     this.gameHead = h('div', { class: 'game-head', 'aria-hidden': 'true' }, h('div', { class: 'gh-tile' }), h('span', { class: 'gh-name' }));
 
     // On the Game Library tile, as on the PS5: the library's own background
@@ -234,18 +226,12 @@ export class HomeView {
     );
   }
 
-  /* ---------------------------------------------------------------- */
-  /* Data                                                              */
-  /* ---------------------------------------------------------------- */
-
   buildItems() {
     const s = state.settings;
     const items = [];
     if (this.tab === 'game') {
       const list = homeGames('game');
-      // Explore first, where Home starts (as on the PS5).
       items.push({ type: 'explore', key: 'explore' });
-      // The Steam Store next to it, where the PS5 has PlayStation Store (when Steam is here).
       if ((state.info.steam || state.games.some((g) => g.source === 'steam')) && s.homeStore !== false) items.push({ type: 'store', key: 'store' });
       if (!state.games.length) items.push({ type: 'add', key: 'add' });
       for (const g of list) items.push({ type: 'game', key: `g:${g.id}`, game: g });
@@ -271,7 +257,6 @@ export class HomeView {
       items.map((i) => `${i.key}|${i.game ? `${i.game.artVersion}|${i.game.heroFraming || ''}|${i.game.name}|${isRunning(i.game)}` : ''}`).join(',') +
       state.settings.tileStyle +
       (this.tab === 'media' && sys.media && sys.media.active ? `|${sys.media.app}|${sys.media.key}|${sys.artKey}` : '');
-    // The library preview follows the games (a new sort, artwork).
     if (this.items[this.sel]?.type === 'library') this.renderLibraryPreview();
     if (!force && sig === this.sig) {
       // Keep game objects current even when Explore or Library has focus.
@@ -452,7 +437,6 @@ export class HomeView {
       heroBg.set(sys.art, { blur: true, dir });
       return;
     }
-    // Explore: the PS5's Welcome Hub background chosen in Settings (when this copy has them).
     const ex = it && it.type === 'explore' ? exploreBackground(state.settings.exploreBackground) : null;
     if (ex) {
       heroBg.set(ex.url, { video: ex.video, poster: ex.poster, still: true, dir });
@@ -463,7 +447,6 @@ export class HomeView {
       heroBg.stage(true);
       return;
     }
-    // The Steam Store: its first featured game's art (streamed from Steam), as the PS5's store tile shows a promotion.
     if (it && it.type === 'store') {
       heroBg.set(null, { dir });
       storeFeatured().then((list) => {
@@ -475,10 +458,6 @@ export class HomeView {
     const url = it && it.type === 'game' ? artUrl(it.game, 'hero') : null;
     heroBg.set(url, { dir, framing: it?.game?.heroFraming || 'auto' });
   }
-
-  /* ---------------------------------------------------------------- */
-  /* Focus                                                             */
-  /* ---------------------------------------------------------------- */
 
   select(i, { sound = true } = {}) {
     if (i < 0 || i >= this.items.length || i === this.sel) return false;
@@ -501,7 +480,6 @@ export class HomeView {
     return true;
   }
 
-  /** On the Game Library tile: its preview (see build). */
   syncLibrary() {
     const on = this.items[this.sel]?.type === 'library';
     if (on) this.renderLibraryPreview();
@@ -536,7 +514,6 @@ export class HomeView {
     return art;
   }
 
-  /** Down (or ✕) on the Game Library tile: into the library, its covers sliding up into place. */
   enterLibrary(by = 'confirm') {
     const tile = this.tileEls.get('library');
     const inner = tile && (tile.querySelector('.tile-inner') || tile);
@@ -599,8 +576,8 @@ export class HomeView {
   }
 
   /**
-   * Down from a tile to its Play button, as on the PS5 (its video of it,
-   * 2026-12-04): the tile shrinks into the top-left corner (8rem, 4.8rem in)
+   * Down from a tile to its Play button, as on the PS5: the tile shrinks into
+   * the top-left corner (8rem, 4.8rem in)
    * with its name beside it, while the top bar and the other tiles go up and
    * out and the page rises 15rem (css/home.css .hub-deep). All on the PS5's
    * default move, 0.3 s Blast. Back up, the same in reverse. The tile and the
@@ -637,7 +614,6 @@ export class HomeView {
     }
   }
 
-  /** The copies between the tile's place (from) and the corner; back: the other way. */
   flyHead(back) {
     const [ghTile, ghName] = this.gameHead.children;
     const css = getComputedStyle(document.documentElement);
@@ -714,7 +690,6 @@ export class HomeView {
     else if (el === this.profileBtn) this.profileMenu();
   }
 
-  /** The PS5's profile menu: under the avatar, its right edge at the clock's, the name on top. */
   profileMenu() {
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 10;
     const view = this.el.getBoundingClientRect();
@@ -724,7 +699,6 @@ export class HomeView {
       anchor: this.profileBtn,
       // Where the PS5's Home puts it: 118.8rem across, 12.6rem down, 65.2rem wide.
       at: { right: view.left + 184 * rem, top: view.top + 12.6 * rem },
-      // In the PS5's order: Profile, Trophies, Switch User, then window options and Exit Launcher last.
       items: [
         { label: 'Profile', icon: 'psUser', run: () => this.router.open('settings', { category: 'users' }) },
         { label: 'Trophies', icon: 'trophy', run: () => openAllTrophies() },
@@ -810,10 +784,6 @@ export class HomeView {
     this.el.classList.remove('returning-home');
   }
 
-  /* ---------------------------------------------------------------- */
-  /* Input                                                             */
-  /* ---------------------------------------------------------------- */
-
   handle(action) {
     // On Explore's widgets L1 / R1 belong to them (the storage widget's drives).
     if ((action === 'l1' || action === 'r1') && this.zone === 'widgets') {
@@ -841,7 +811,6 @@ export class HomeView {
     return false;
   }
 
-  /** Explore's widgets: around the grid; up off its top row goes back to the tiles. */
   handleWidgets(action) {
     const ex = this.hub.explore;
     switch (action) {
@@ -978,8 +947,6 @@ export class HomeView {
     return true;
   }
 
-  /* ---------------------------------------------------------------- */
-
   syncMediaWatch() {
     const want = this.active && this.tab === 'media' && !state.asleep;
     if (want && !this.unwatch) this.unwatch = watchMedia();
@@ -1064,8 +1031,6 @@ export class HomeView {
     const k = SMALL / BIG;
     const rowX = (i) => ANCHOR + (i - this.sel) * (SMALL + GAP);
     const tiles = this.items.map((it, i) => [i, this.tileEls.get(it.key)]).filter(([, t]) => t);
-    // open_home and Home's music together as the row shows (the user,
-    // 2026-12-05; the PS5 plays open_home as the animation starts).
     const first = new AbortController();
     const show = () => {
       if (first.signal.aborted) return;
@@ -1076,7 +1041,6 @@ export class HomeView {
 
     if (reduce) show();
     else {
-      // From: a screen width to the right, see-through, lower, each tile shrunk to nothing.
       car.style.transition = 'none';
       car.style.transform = `translateX(${wide}px)`;
       car.style.translate = `0 ${(BIG - SMALL) / 2}rem`;
@@ -1106,7 +1070,6 @@ export class HomeView {
       await sleep(600);
     }
 
-    // 'finished': the focus, the hero, the row into place, the top bar.
     tiles.forEach(([, t]) => (t.style.transition = reduce ? '' : `transform ${slow.dur}s ${slow.ease}, opacity 0.3s var(--ease)`));
     this.layout();
     car.style.translate = '0px 0px';

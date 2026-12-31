@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
 
-// Start-up, PS5 style: the spotlight stage fades in from black, "Welcome Back"
-// and the user row build in over drifting particles. Choosing a user clears
-// the scene and the home screen assembles itself (HomeView.playBootIntro).
-
 import { h, sleep } from '../util.js';
 import { api, on, emit, state } from '../state.js';
 import { sfx, unlockAudio } from '../sound.js';
@@ -24,7 +20,7 @@ import { powerOptions } from '../power.js';
 const STEP = 35.2; // rem between avatar centres
 
 /**
- * @param {{ welcome: boolean, setHandler: Function, intro: (stage: BootStage) => Promise<void>, setup?: (stage: BootStage) => Promise<void>, quiet?: boolean }} o
+ * @param {{ welcome: boolean, setHandler: Function, intro: (stage: BootStage) => Promise<void>, setup?: (stage: BootStage) => Promise<void>, quiet?: boolean, coldBoot?: boolean, whatsNew?: { notes: any, version: string, seen: Function } | null, music?: Function, picked?: Function }} o
  *   intro plays the home screen's build-in; it resolves once the home screen
  *   can take input. setup: the first-time setup, run over the stage (which
  *   then shows the Settings light rays) before the home screen comes in.
@@ -44,16 +40,7 @@ const STEP = 35.2; // rem between avatar centres
  *   once; Home's comes with its first tile.
  */
 export async function runBoot({ welcome, setHandler, intro, setup = null, quiet = false, coldBoot = false, whatsNew = null, music = () => {}, picked = () => {} }) {
-  // The PS5's background light (ui/ps5light.js) behind the welcome screen too,
-  // not the spotlight (the user's choice, 2026-11-29). The particles: the PS5's
-  // login preset, or its setup one before a first-time setup.
-  // (A new install's first start: the cold boot, then the setup from its
-  // language step, as a new PS5's first boot. Its particles are the setup's.)
   const stage = new BootStage({ rays: true, particles: setup ? 'spread' : 'bottom', coldBoot }).mount();
-  // The PS5's start-up sounds: its cold boot's (the PS5's own, whatever the
-  // sound theme), else its first boot's (with the setup) or the theme's. The
-  // cold boot's comes 1.45 s in (the user, by ear against the PS5,
-  // 2026-12-05); its music is timed from it.
   const chimeDelay = coldBoot ? 1.45 : 0;
   const chimeAt = performance.now() + chimeDelay * 1000;
   if (!quiet) coldBoot ? sfx.coldBoot(chimeDelay) : setup ? sfx.initialBoot() : sfx.boot();
@@ -61,15 +48,12 @@ export async function runBoot({ welcome, setHandler, intro, setup = null, quiet 
   if (coldBoot) await new ColdBoot(stage, setHandler, music, chimeAt).run();
   if (setup) {
     await setup(stage);
-    // (The intro's music, if it still plays, goes as Home comes in.)
     picked();
     stage.dimParticles();
     await sleep(500);
     await intro(stage);
     return;
   }
-  // The first start after an update: what's new in it, over the same stage
-  // (ui/whatsnew.js), the boot screens' music playing on.
   if (whatsNew) {
     music();
     await new WhatsNew(stage, setHandler, whatsNew.notes, whatsNew.version).run();
@@ -142,11 +126,9 @@ class ColdBoot {
     this.showButton(await Promise.race([movie, sleep(0).then(() => null)]));
     await pressed;
     unlockAudio();
-    // The PS5 answers the press with its accept sound (enter).
     sfx.select();
     this.setHandler(() => {});
     this.offDevice();
-    // The line and the button fade, then a moment of the light alone.
     this.el.classList.add('out');
     await sleep(300);
     if (this.video) this.video.pause();
@@ -158,13 +140,11 @@ class ColdBoot {
     }
   }
 
-  /** The PS button line; an Xbox controller's own button when that's what's in use. */
   text() {
     const xbox = getPromptStyle(state.settings.prompts) === 'xbox';
     this.prompt.textContent = t(xbox ? 'Press the Xbox button on your controller.' : 'Press the PS button on your controller.');
   }
 
-  /** The PS5's button animation, ready to play (null without it). */
   async loadMovie() {
     // WebKitGTK can block the UI thread when this transparent WebM starts
     // playing. Use the pulsing icon without even priming a video decoder.
@@ -185,7 +165,6 @@ class ColdBoot {
     }
   }
 
-  /** The animation from its start, or a button of our own (looping its pulse) without it. */
   showButton(video) {
     if (video) {
       this.video = video;

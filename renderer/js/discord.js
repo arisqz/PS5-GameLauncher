@@ -21,7 +21,6 @@ api.on('discord:state', (s) => {
   }
 });
 
-// A new Discord message (DM or mention): a notification with the sender's picture.
 api.on('discord:message', (n) => {
   if (!n) return;
   pushNotification({ title: n.title || 'Discord', body: n.body || '', image: n.icon || null, icon: 'chat', kind: 'discord', channelId: n.channelId });
@@ -130,9 +129,6 @@ export function inCall() {
   const st = party.state;
   return !!(st && st.status === 'ready' && st.channel);
 }
-
-
-/* Voice chats to join (the Game Base's Discord tab) ----------------------- */
 
 /** The servers, each with who is in voice on it (kept by main for 20 s; fresh: ask again). */
 export function discordGuilds(fresh = false) {

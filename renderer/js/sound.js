@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
 
-// Synthesised UI sounds + an optional generative ambient pad (no audio files),
-// and the player for game theme music.
+// Synthesised fallback UI sounds + generative ambient pad, and the player for
+// sound packs and game theme music.
 
 import { probe } from './probe.js';
 import { feel, configureHaptics } from './haptics.js';
@@ -162,10 +162,6 @@ function noise({ dur = 0.3, gain = 0.08, from = 400, to = 4000, q = 1.2, delay =
   g.connect(w).connect(ensureReverb());
   src.start(t);
 }
-
-/* ------------------------------------------------------------------ */
-/* Sound themes (Steam Deck Audio Loader packs)                        */
-/* ------------------------------------------------------------------ */
 
 // Which pack file plays for which UI sound; the first file the pack has wins.
 // The PS5's own sounds (sounds/ps5, see ps5Sounds()) go by the names of its
@@ -419,7 +415,7 @@ function dbToGain(db) {
   return db ? Math.pow(10, db / 20) : 1;
 }
 
-/* The PS5's own sounds ------------------------------------------------
+/* The PS5's own sounds
  * scripts/ps5-sounds.js makes sounds/ps5/ from a PS5 firmware dump (Sony's
  * sounds: they stay on the PC they were made on, out of git). With them,
  * Settings offers its UI sounds as the "PlayStation 5" theme (and the 30th
@@ -732,10 +728,6 @@ export function configureSound(s) {
   if (sfxBus) sfxBus.gain.setTargetAtTime(volume, ctx.currentTime, 0.05);
 }
 
-/* ------------------------------------------------------------------ */
-/* Ambient pad                                                         */
-/* ------------------------------------------------------------------ */
-
 const CHORDS = [
   [146.83, 220, 277.18, 329.63], // Dmaj9-ish
   [123.47, 185, 246.94, 293.66], // Bm7
@@ -888,10 +880,6 @@ export function setAmbient(on, vol = 0.35) {
   amb = { out, voices, timer: setInterval(change, 9000), sparkle: setInterval(sparkle, 2300), track: null };
   out.gain.setTargetAtTime(vol * 0.5, c.currentTime, 1.5);
 }
-
-/* ------------------------------------------------------------------ */
-/* Game theme music (thememusic.js decides what plays)                 */
-/* ------------------------------------------------------------------ */
 
 // A song is streamed from an audio element routed through the audio graph (its
 // own gain, then the theme's), not decoded up front: decoding a whole song took

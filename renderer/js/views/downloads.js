@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
 
-// Downloads: Steam updates and Epic downloads under way, queued and failed, laid out like the
-// PS5's Downloads/Uploads screen (sections on the left, one row per game with
-// its cover, sizes, time left and a progress bar on the right).
-
 import { h, escapeHtml, clamp } from '../util.js';
 import { icon } from '../icons.js';
 import { state, on, api, artUrl, findGame, pushNotification } from '../state.js';
@@ -88,13 +84,10 @@ export class DownloadsView {
       h('div', { class: 'dl-list-wrap' }, this.list),
       this.hints
     );
-    // A divider between the sections, like the PS5's.
     this.navEls[0].after(h('i', { class: 'dl-nav-sep' }));
     this.navEls[1].after(h('i', { class: 'dl-nav-sep' }));
     this.listNav = new FocusList([]);
   }
-
-  /* ---------------------------------------------------------------- */
 
   afterLabel() {
     const m = this.mode || 'off';
@@ -201,7 +194,6 @@ export class DownloadsView {
     let lastGame = null;
     const frag = [];
     for (const d of this.rows) {
-      // The game's name above its rows (one row per game for Steam).
       if (d.name !== lastGame) frag.push(h('div', { class: 'dl-group', text: d.name }));
       lastGame = d.name;
       const g = d.gameId ? findGame(d.gameId) : null;
@@ -380,7 +372,6 @@ export class DownloadsView {
   show(params = {}) {
     this.active = true;
     if (params.section) this.section = params.section;
-    // Opened for a download: start on the list, on that game.
     this.zone = listFor(this.section).length ? 'list' : 'nav';
     this.navNav.set(Math.max(0, SECTIONS.findIndex((s) => s.id === this.section)), { silent: true });
     this.listNav = new FocusList([]);

@@ -1,4 +1,4 @@
-//! Video encoders for captures (port of main/encoders.js, used by obs.rs):
+//! Video encoders for captures (used by obs.rs):
 //! which ones OBS can use on this PC, and what each one can be set to. OBS
 //! itself checks the hardware when it starts and lists what works in its log
 //! ("Available Encoders"), so the launcher offers exactly those.

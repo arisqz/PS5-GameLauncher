@@ -1,4 +1,4 @@
-//! Sound themes (port of main/soundpacks.js): Steam Deck "Audio Loader" packs
+//! Sound themes: Steam Deck "Audio Loader" packs
 //! from deckthemes.com or a local .zip / folder. A pack is a folder with a
 //! pack.json and sound files named after the Steam Deck UI sounds
 //! (deck_ui_navigation.wav, …); music packs carry a menu_music.mp3. Installed
@@ -65,8 +65,6 @@ pub fn list(dir: &Path) -> Vec<Value> {
     out.sort_by_key(|p| p["name"].as_str().unwrap_or("").to_lowercase());
     out
 }
-
-/* ---------------- Installing ---------------- */
 
 /// Minimal ZIP reader (stored and deflated entries), enough for theme packs.
 pub fn unzip(buf: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
@@ -187,7 +185,6 @@ pub async fn download(dir: &Path, theme: &Value) -> Result<Value, String> {
 /// Install from a local .zip or a folder that contains a pack.
 pub fn install_local(dir: &Path, source: &Path) -> Result<Value, String> {
     let stem = source.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    // .replace(/[^\w-]+/g, '_'): each run of other characters becomes one "_".
     let mut clean = String::new();
     let mut in_run = false;
     for c in stem.chars() {
@@ -242,8 +239,6 @@ pub fn remove(dir: &Path, id: &str) {
         let _ = fs::remove_dir_all(dir.join(id));
     }
 }
-
-/* ---------------- Theme store (deckthemes.com) ---------------- */
 
 /// Browse deckthemes.com. kind: "Audio" (UI sounds) or "Music".
 pub async fn browse(q: &Value) -> Result<Value, String> {

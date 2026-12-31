@@ -1,11 +1,11 @@
 //! Discord voice control and messages over Discord's local RPC pipe
-//! (\\.\pipe\discord-ipc-N) - port of main/discord.js.
+//! (\\.\pipe\discord-ipc-N).
 //!
 //! Voice control needs the `rpc` OAuth scopes, which Discord only grants to an
 //! application's own developers. So the user creates an application in the
 //! Discord Developer Portal and enters its Application ID + Client Secret
 //! once; Discord then shows an "Authorize" prompt and we keep the token
-//! (protected with DPAPI, see secure.rs).
+//! (OS-protected, see secure.rs).
 //!
 //! Messages: with rpc.notifications.read Discord reports every notification
 //! (DMs, mentions); with messages.read the launcher can load a channel's
@@ -147,7 +147,7 @@ fn has(v: &Value, k: &str) -> bool {
     v[k].as_str().is_some_and(|s| !s.is_empty())
 }
 
-/// discord:state, debounced (40 ms) like the Electron version.
+/// discord:state, debounced (40 ms).
 fn push(app: &AppHandle) {
     let d = discord(app);
     let gen = d.push_gen.fetch_add(1, Ordering::SeqCst) + 1;
@@ -168,10 +168,6 @@ fn set_status(app: &AppHandle, status: &str, error: Option<String>) {
     });
     push(app);
 }
-
-/* -------------------------------------------------------------- */
-/* Credentials                                                    */
-/* -------------------------------------------------------------- */
 
 pub fn setup(app: &AppHandle, data: &Value) -> Result<Value, String> {
     let d = discord(app);
@@ -242,10 +238,6 @@ pub async fn forget(app: &AppHandle) -> Value {
     set_status(app, "setup", None);
     d.public_state()
 }
-
-/* -------------------------------------------------------------- */
-/* Pipe transport                                                 */
-/* -------------------------------------------------------------- */
 
 fn frame(op: i32, payload: &Value) -> Vec<u8> {
     let body = payload.to_string().into_bytes();
@@ -413,10 +405,6 @@ async fn on_message(app: &AppHandle, op: i32, msg: Value) {
         on_event(app, msg["evt"].as_str().unwrap_or(""), msg.get("data").cloned().unwrap_or(json!({})));
     }
 }
-
-/* -------------------------------------------------------------- */
-/* Connect / authorize                                            */
-/* -------------------------------------------------------------- */
 
 /// interactive: allowed to show Discord's "Authorize" prompt.
 pub async fn connect(app: &AppHandle, interactive: bool) -> Value {
@@ -630,10 +618,6 @@ pub async fn disconnect(app: &AppHandle) -> Value {
     discord(app).public_state()
 }
 
-/* -------------------------------------------------------------- */
-/* Voice state                                                    */
-/* -------------------------------------------------------------- */
-
 async fn after_auth(app: &AppHandle) {
     for evt in ["VOICE_SETTINGS_UPDATE", "VOICE_CHANNEL_SELECT", "VOICE_CONNECTION_STATUS"] {
         send_req(app, "SUBSCRIBE", json!({}), evt);
@@ -838,10 +822,6 @@ fn on_event(app: &AppHandle, evt: &str, data: Value) {
     }
 }
 
-/* -------------------------------------------------------------- */
-/* Messages                                                       */
-/* -------------------------------------------------------------- */
-
 fn avatar_url(u: &Value) -> Value {
     match (u["id"].as_str().filter(|i| !i.is_empty()), u["avatar"].as_str().filter(|a| !a.is_empty())) {
         (Some(id), Some(a)) => json!(format!("https://cdn.discordapp.com/avatars/{id}/{a}.png?size=128")),
@@ -849,7 +829,7 @@ fn avatar_url(u: &Value) -> Value {
     }
 }
 
-/// "2026-10-11T21:04:05.123000+00:00" -> epoch milliseconds (Date.parse).
+/// "2026-10-11T21:04:05.123000+00:00" -> epoch milliseconds.
 fn parse_time(s: &str) -> Option<i64> {
     let (date, rest) = s.split_once('T')?;
     let mut d = date.split('-').map(|p| p.parse::<i64>().ok());
@@ -973,10 +953,6 @@ pub fn open_in_discord(app: &AppHandle, channel_id: &str, guild_id: &Value) -> b
     true
 }
 
-/* -------------------------------------------------------------- */
-/* Commands                                                       */
-/* -------------------------------------------------------------- */
-
 /// Toggle Discord microphone mute from the DualSense's dedicated Mute button (only while in a voice call).
 pub async fn toggle_mute(app: &AppHandle) {
     if discord(app).status() != "ready" {
@@ -1070,11 +1046,6 @@ pub async fn command(app: &AppHandle, name: &str, value: &Value, extra: &Value) 
     }
 }
 
-/* -------------------------------------------------------------- */
-/* Voice chats to join (the Game Base's Discord tab)              */
-/* -------------------------------------------------------------- */
-
-/// People in a voice channel, from its voice states.
 fn voice_members(states: &Value) -> Value {
     Value::Array(
         states

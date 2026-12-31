@@ -36,7 +36,7 @@ export function appearance() {
   return APPEARANCES.some((a) => a.value === v) ? v : 'ps5';
 }
 
-// The art, from media/ps5theme/manifest.json: { ps1: { header, top, bottom }, … }.
+// The art, from media/ps5theme/manifest.json: { ps1: { header, top, bottom, preview }, … }.
 let art = {};
 fetch('media/ps5theme/manifest.json')
   .then((r) => (r.ok ? r.json() : null))
@@ -72,7 +72,6 @@ export function applyAppearance() {
   const root = document.documentElement;
   if (id === 'ps5') delete root.dataset.appearance;
   else root.dataset.appearance = id;
-  // The PS5 leaves the focus and the menus alone; this colours them too.
   if (state.settings && state.settings.designFocus) root.dataset.designUi = '';
   else delete root.dataset.designUi;
   setLightTheme(APPEARANCES.find((a) => a.value === id).light, id === 'custom' ? designColors(state.settings) : null);

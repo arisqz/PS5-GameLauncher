@@ -68,7 +68,7 @@ function request() {
 }
 
 // The last few songs, as blob: URLs (a few MB each), so going back to a game starts it at once.
-const urls = new Map(); // track key -> blob URL
+const urls = new Map();
 let sleepEvictTimer = 0;
 
 function keepUrl(key, bytes) {

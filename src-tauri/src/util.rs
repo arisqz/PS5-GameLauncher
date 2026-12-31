@@ -32,7 +32,7 @@ impl NoWindow for tokio::process::Command {
 #[cfg(not(all(target_os = "linux", feature = "linux-electron")))]
 const MAIN_ONLY: [&str; 5] = ["window:state", "notify", "scan:progress", "navigate", "discord:message"];
 
-/// The counterpart of main.js `send(channel, payload)`.
+/// Emit an IPC event to the launcher's main (and overlay) windows.
 pub fn send<S: Serialize>(app: &AppHandle, channel: &str, payload: S) {
     let v = serde_json::to_value(payload).unwrap_or(Value::Null);
     send_value(app, channel, v);
@@ -368,14 +368,14 @@ pub fn encode_uri_component(s: &str) -> String {
     out
 }
 
-/// scanner.js hashId: prefix + first 12 hex chars of sha1(lowercased string).
+/// Prefix + first 12 hex chars of sha1(lowercased string).
 pub fn hash_id(prefix: &str, s: &str) -> String {
     let digest = Sha1::digest(s.to_lowercase().as_bytes());
     let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
     format!("{prefix}-{}", &hex[..12])
 }
 
-/// scanner.js tidyName.
+/// Tidy a game display name.
 pub fn tidy_name(name: &str) -> String {
     let no_marks: String = name.chars().filter(|c| !matches!(c, '™' | '®' | '©')).collect();
     no_marks.split_whitespace().collect::<Vec<_>>().join(" ")

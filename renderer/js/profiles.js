@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Aris — https://github.com/arisqz/PS5-GameLauncher
 
 // Local user profiles (name + avatar) for the welcome screen. The active
-// profile is mirrored into the profileName / avatar / avatarImage settings, so
+// profile is mirrored into the profileName / avatar / avatarImage /
+// profileSteamId64 / profilePasscodeHash / profilePasscodeSalt settings, so
 // the rest of the UI only ever reads those.
 
 import { api, state, on, emit, refreshSteamView } from './state.js';
@@ -41,7 +42,6 @@ async function save(patch) {
   emit('settings', null);
 }
 
-/** Make a profile the active one. */
 export async function useProfile(id) {
   const list = profiles();
   const p = list.find((x) => x.id === id);

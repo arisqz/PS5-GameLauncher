@@ -134,10 +134,6 @@ export class ExploreHub {
     if (id === 'storage') this.paintStorage(w.el);
   }
 
-  /* ---------------------------------------------------------------- */
-  /* Widgets                                                           */
-  /* ---------------------------------------------------------------- */
-
   buildActivity() {
     const games = state.games.filter((g) => g.category !== 'media' && !g.hidden);
     const total = games.reduce((n, g) => n + playtimeOf(g), 0);
@@ -354,10 +350,6 @@ export class ExploreHub {
     if (!st || !st.configured) this.host.openView('settings', { category: 'users', section: 'Linked Platforms', platform: 'steam' });
     else this.host.openQuick('party', 'friends');
   }
-
-  /* ---------------------------------------------------------------- */
-  /* Focus                                                             */
-  /* ---------------------------------------------------------------- */
 
   get current() {
     return this.widgets[this.index];

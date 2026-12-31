@@ -1,5 +1,5 @@
 //! "Start with Windows" (Settings › System › Startup): the per-user Run key,
-//! like Electron's app.setLoginItemSettings. Windows starts the launcher with
+//! Windows starts the launcher with
 //! --autostart, so the page can tell that start from a double-click (the PS5's
 //! cold boot plays only then: Settings › System › Startup).
 

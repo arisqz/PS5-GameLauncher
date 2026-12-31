@@ -3,7 +3,7 @@
 
 // Unified input: keyboard, gamepads (standard mapping) and mouse-idle cursor
 // hiding. Everything is reduced to semantic actions:
-//   up down left right confirm back options guide x y l1 r1 l2 r2 select
+//   up down left right confirm back options guide x y l1 r1 l2 r2 select l3 r3 search
 
 import { api, emit, on, state } from './state.js';
 import { hapticsInUse, vibrationGain } from './haptics.js';
@@ -182,10 +182,6 @@ function isTyping() {
   return a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA') && !a.readOnly;
 }
 
-/* ------------------------------------------------------------------ */
-/* Keyboard                                                            */
-/* ------------------------------------------------------------------ */
-
 window.addEventListener(
   'keydown',
   (e) => {
@@ -198,7 +194,6 @@ window.addEventListener(
     const typing = isTyping();
     let action = KEYS[e.key];
     if (typing) {
-      // Inside text fields, only a handful of keys navigate.
       if (!['ArrowUp', 'ArrowDown', 'Escape', 'Enter', 'NumpadEnter', 'F1', 'Home'].includes(e.key)) return;
       if (e.key === 'Home') return;
     } else if (!action) {
@@ -211,10 +206,6 @@ window.addEventListener(
   },
   true
 );
-
-/* ------------------------------------------------------------------ */
-/* Mouse                                                               */
-/* ------------------------------------------------------------------ */
 
 window.addEventListener('mousemove', () => {
   if (performance.now() < suppressMouseUntil) return;
@@ -240,7 +231,6 @@ window.addEventListener('mouseup', (e) => {
   }
 });
 
-// Right-click opens the options menu for whatever is under the cursor.
 window.addEventListener('contextmenu', (e) => {
   e.preventDefault();
   if (e.target.closest('input, textarea')) return;
@@ -253,10 +243,6 @@ window.addEventListener('contextmenu', (e) => {
 export function mouseActive() {
   return device === 'mouse' && performance.now() > suppressMouseUntil;
 }
-
-/* ------------------------------------------------------------------ */
-/* Gamepad                                                             */
-/* ------------------------------------------------------------------ */
 
 function kindOf(pad) {
   const id = (pad.id || '').toLowerCase();
@@ -383,7 +369,7 @@ export function externalAction(action, { repeat = false, kind = null, hd } = {})
  * letter like a held Backspace. `test` says whether it still wants that; it
  * returns 'gone' once it never will again.
  */
-const repeaters = new Map(); // action -> [test]
+const repeaters = new Map();
 export function repeatWhile(action, test) {
   if (!repeaters.has(action)) repeaters.set(action, []);
   repeaters.get(action).push(test);
@@ -419,7 +405,6 @@ export function externalStick(x, y) {
 let hadFocus = true;
 let stickPush = 0; // how far the right stick is pushed this poll (squared)
 
-/** Buttons currently held on all pads (used to swallow presses across focus changes). */
 function currentPressed(pad, pressed = new Set()) {
   pressed.clear();
   const btns = pad.buttons;
@@ -580,7 +565,6 @@ function poll(now) {
     prevButtons.set(pad.index, pressed);
     spareButtons = prev;
   }
-  // Let go on every pad: the pointer stops.
   if (!stickPush && stick.at && (stick.x || stick.y) && performance.now() - stick.at > 50) externalStick(0, 0);
   stickPush = 0;
 
@@ -641,7 +625,6 @@ export function connectedPads() {
 export function rumble(strength = 0.25, duration = 40, { ui = false } = {}) {
   if (!gamepadApi || device !== 'gamepad' || lastPad === null) return;
   if (ui && hapticsInUse()) return;
-  // Vibration off, or its intensity (Settings › Accessories › Controllers).
   const gain = vibrationGain();
   if (!gain) return;
   const pad = navigator.getGamepads()[lastPad];
