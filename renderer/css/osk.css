@@ -44,7 +44,7 @@
 /* A page's keys fade out and the next page's in, 0.1 s each
    (MainKeyAreaView.ChangePanelHide/ShowAnimationTime). */
 .osk-keys .osk-key {
-  transition: color 0.1s linear, background-color 0.16s linear, font-size 0.12s var(--ease-out);
+  transition: color 0.1s linear, background-color 0.16s linear;
 }
 
 .osk-keys.swap .osk-key {
@@ -74,10 +74,41 @@
   color: rgba(255, 255, 255, 0.92);
 }
 
-/* The focused character turns bold, and grows a size as its key lights up. */
-.osk-key.focused {
+/* The focused character turns bold, and grows a size (3.2 to 3.5rem) as its key
+   lights up: the plain one and a bold one on top of it cross-fade. Both are set
+   at the larger size and scaled down, so they share one baseline and the letter
+   grows from its middle, without being laid out again (and nudged to whole
+   pixels) each frame. */
+.osk-ch {
+  grid-area: 1 / 1;
   font-size: 3.5rem;
+  transform: scale(0.9143);
+  /* (On a layer of its own all along: put on one as it moves, it jumps by up to a pixel.) */
+  will-change: transform, opacity;
+  /* The one coming in first, then the other goes, so it never dims halfway. */
+  transition: opacity 0.1s linear 0.06s, transform 0.16s var(--ease-out);
+}
+
+.osk-ch.sel {
   font-weight: 700;
+  opacity: 0;
+}
+
+.osk-key.focused .osk-ch.sel,
+.osk-key:not(.focused) .osk-ch:not(.sel) {
+  transition-delay: 0s;
+}
+
+.osk-key.focused .osk-ch {
+  opacity: 0;
+  transform: none;
+}
+
+.osk-key.focused .osk-ch.sel {
+  opacity: 1;
+}
+
+.osk-key.focused {
   color: #fff;
   background: rgba(255, 255, 255, 0.035);
 }
