@@ -3,8 +3,8 @@
 // The release's copy of Sony's files that this PC has made (main/localassets.json:
 // the SST font, the PS5's icons, sounds and pictures from the scripts/ps5-*.js
 // generators): the ps5assets folder that goes next to the exe
-// (scripts/build-rust.js; package.json build.extraFiles for Electron's npm run
-// dist). Default --out: dist/ps5assets. Never into git or the exe itself.
+// (scripts/build-rust.js; package.json build.extraFiles for npm run
+// dist:electron). Default --out: dist/ps5assets. Never into git or the exe itself.
 //
 // Two things differ from renderer/, where the generators put them (renderer/
 // keeps everything, lossless, for this PC):
