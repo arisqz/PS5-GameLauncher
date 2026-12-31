@@ -12,11 +12,7 @@
 /* ------------------------------------------------------------------ */
 .osk {
   /* The focus on a key eases in: the ring fades in from the move on, over
-     0.2 s, and the arrival flash is softer than the PS5's own (0.55 there) and
-     takes 0.05 s to light up (ui/focusfx.js reads these). */
-  --flash-amp: 0.3;
-  --flash-rise: 0.05;
-  --flash-fade: 0.09;
+     0.2 s (ui/focusfx.js reads these). */
   --ring-in: 0;
   --ring-in-for: 0.2;
   --osk-bar: rgba(36, 38, 43, 0.9);

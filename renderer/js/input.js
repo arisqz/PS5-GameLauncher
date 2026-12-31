@@ -64,8 +64,8 @@ const held = new Map(); // action -> { next, count }
 let cursorTimer = null;
 let suppressMouseUntil = 0;
 
-// The last move (up/down/left/right) and when: the focus ring's arrival flash
-// runs in its direction (ui/focusfx.js), and so does the focus wave (ui/overlay.js).
+// The last move (up/down/left/right) and when: the focus ring comes in
+// as after a move (ui/focusfx.js), and the focus wave runs in its direction (ui/overlay.js).
 let lastMove = { dir: null, at: 0 };
 const DIR_ANGLE = { up: -Math.PI / 2, down: Math.PI / 2, left: Math.PI, right: 0 };
 let lastDir = null;
