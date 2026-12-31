@@ -66,7 +66,8 @@ const dataRequest = (full) => ({
   include_ratings: full,
   include_screenshots: full,
   include_trailers: full,
-  include_tag_count: full ? 12 : 4,
+  // All of them: the page leaves out games by tag (renderer/js/steamPrefs.js).
+  include_tag_count: 20,
 });
 
 const apiUrl = (method, input) => `https://api.steampowered.com/${method}/v1/?input_json=${encodeURIComponent(JSON.stringify(input))}`;
@@ -119,6 +120,8 @@ function slim(item) {
     developer: names('developers'),
     publisher: names('publishers'),
     tags: item.tagids || null,
+    // 1 some nudity, 2 violence, 3 adult only, 4 frequent nudity, 5 mature.
+    descriptors: item.content_descriptorids || null,
     rating: rating && typeof rating === 'object' ? { rating: rating.rating, image: str(rating.image_url) ? `https://store.akamai.steamstatic.com/${rating.image_url}` : null } : null,
     windows: !(item.platforms && item.platforms.windows === false),
     art: {

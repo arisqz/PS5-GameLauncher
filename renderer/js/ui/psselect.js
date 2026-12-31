@@ -16,6 +16,7 @@ import { icon } from '../icons.js';
 import { sfx } from '../sound.js';
 import { mountOverlay, FocusList } from './overlay.js';
 import { mouseActive } from '../input.js';
+import { releaseRing } from './focusfx.js';
 import { setSlider, dragSlider } from './slider.js';
 import { t } from '../i18n.js';
 
@@ -173,6 +174,7 @@ export function selectMenu({ anchor, items, index = 0 }) {
       if (!it || it.disabled || done) return;
       sfx.select();
       done = true;
+      releaseRing(els[i]);
       root.classList.remove('ready');
       ctl.close();
       try {

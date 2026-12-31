@@ -406,12 +406,13 @@ export class ExploreHub {
     return true;
   }
 
-  /** Columns off the right edge slide into view. */
+  /** Columns off the right edge slide into view, all of them, with room to spare. */
   scrollTo(w) {
     const vp = this.grid.parentElement;
     if (!vp || !w) return;
     const vw = vp.clientWidth;
-    const right = w.el.offsetLeft + w.el.offsetWidth;
+    // (The grid itself starts in from the left edge.)
+    const right = this.grid.offsetLeft + w.el.offsetLeft + w.el.offsetWidth;
     const pad = vw * 0.05;
     const x = Math.max(0, right - vw + pad);
     this.grid.style.transform = x ? `translateX(${-x}px)` : '';

@@ -416,7 +416,8 @@ html[data-appearance="ps2"] .qm.has-art .qm-hints {
   padding: 1.4rem 1.8rem;
   border-radius: 1.2rem;
   text-align: left;
-  transition: background 0.18s, box-shadow 0.18s;
+  /* (Only the colour: the line between rows is a background too, and would slide or grow into place.) */
+  transition: background-color 0.18s, box-shadow 0.18s;
 }
 
 /* Focused: only the ring, no fill. */

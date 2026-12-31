@@ -225,7 +225,8 @@
   padding: 0 2.8rem;
   border-radius: 0.6rem;
   text-align: left;
-  transition: background 0.18s, box-shadow 0.18s;
+  /* (Only the colour: the line between rows is a background too, and would slide or grow into place.) */
+  transition: background-color 0.18s, box-shadow 0.18s;
 }
 
 .sri-icon {
@@ -413,7 +414,8 @@
   padding: 0 2.6rem;
   text-align: left;
   border-radius: 1rem;
-  transition: background 0.18s, box-shadow 0.18s;
+  /* (Only the colour: the line between rows is a background too, and would slide or grow into place.) */
+  transition: background-color 0.18s, box-shadow 0.18s;
 }
 
 .set-item.disabled {

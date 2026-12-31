@@ -96,7 +96,8 @@ const LIVE_FPS = 60; // the flash, the shimmer, the press and the stretch
 // along the move) is a quick jump plus a long glide, each shrinking by e every
 // tau seconds; it adds light (the PS5's adds ~50 of 255, whatever it's on),
 // fading by e every 0.14 s. Elements may have their own: --flash-amp,
-// --flash-fade (s) (the keyboard's is brighter and quicker).
+// --flash-fade (s), and --flash-rise (s) to light up over instead of at once
+// (the keyboard's).
 const FLASH = 0.28;
 const FLASH_FADE = 0.14;
 const FLASH_END = 0.3;
@@ -406,6 +407,17 @@ export function hideRing(el) {
   st.hidden = true;
   blank(st);
 }
+/**
+ * Chosen from a menu that closes with it: a ring just pressed stretches away
+ * now, with its panel, not once the menu's elements are taken out of the page.
+ */
+export function releaseRing(el) {
+  const st = el && active.get(el);
+  if (!st || st.hidden || !recentPress(st)) return;
+  ghost(el, st);
+  st.hidden = true;
+  blank(st);
+}
 /** Its ring and area off (hidden, or its screen not showing). */
 function blank(st) {
   st.line = null;
@@ -478,7 +490,7 @@ function drawRing(el, st, t, th) {
 
 /** One frame of the arrival flash (false once it's over). */
 function drawFlash(st, t) {
-  const { dir, w, h, amp, fade } = st.flash;
+  const { dir, w, h, amp, fade, rise } = st.flash;
   const area = st.rules.area.style;
   if (t >= FLASH_END) {
     for (const p of FLASH_PROPS) area.removeProperty(p);
@@ -501,7 +513,7 @@ function drawFlash(st, t) {
   area.setProperty('background-image', COMETS[dir], 'important');
   area.setProperty('background-size', `${sw.toFixed(1)}px ${sh.toFixed(1)}px`, 'important');
   area.setProperty('background-position', `${x.toFixed(1)}px ${y.toFixed(1)}px`, 'important');
-  area.setProperty('opacity', (amp * Math.exp(-t / fade)).toFixed(3), 'important');
+  area.setProperty('opacity', (amp * (rise > 0 ? smooth(clamp01(t / rise)) : 1) * Math.exp(-t / fade)).toFixed(3), 'important');
   area.setProperty('mix-blend-mode', 'plus-lighter', 'important');
   return true;
 }
@@ -512,7 +524,7 @@ function drawLine(st, now) {
   const t = (now - st.lineStart) / 1000;
   let done;
   if (st.line === 'move') {
-    const a = st.ringIn != null ? clamp01((t - st.ringIn) / st.ringFor) : lineAfterMove(t);
+    const a = st.ringIn != null ? smooth(clamp01((t - st.ringIn) / st.ringFor)) : lineAfterMove(t);
     ring.setProperty('opacity', a.toFixed(3), 'important');
     done = st.ringIn != null ? t >= st.ringIn + st.ringFor : t >= DUR;
   } else if (st.line === 'back') {
@@ -696,7 +708,7 @@ function start(el) {
         w -= (parseFloat(a.left) || 0) + (parseFloat(a.right) || 0);
         h -= (parseFloat(a.top) || 0) + (parseFloat(a.bottom) || 0);
       }
-      st.flash = { dir, w, h, amp: Number.isFinite(amp) ? amp : FLASH, fade: num('--flash-fade', FLASH_FADE) };
+      st.flash = { dir, w, h, amp: Number.isFinite(amp) ? amp : FLASH, fade: num('--flash-fade', FLASH_FADE), rise: num('--flash-rise', 0) };
     }
     if (st.line) st.rules.ring.style.setProperty('opacity', '0', 'important');
   }

@@ -9,7 +9,7 @@ import { icon } from '../icons.js';
 import { sfx } from '../sound.js';
 import { api } from '../state.js';
 import { mountOverlay, FocusList, playWave } from './overlay.js';
-import { showRing } from './focusfx.js';
+import { showRing, releaseRing } from './focusfx.js';
 import { renderHints } from './glyphs.js';
 import { createOSK } from './osk.js';
 import { mouseActive } from '../input.js';
@@ -250,6 +250,7 @@ export function optionsMenu({ items: all, anchor = null, index = 0, side = 'righ
         resolve(it);
         return;
       }
+      releaseRing(els[i]);
       closeAll();
       try {
         if (it.run) await it.run();
