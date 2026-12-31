@@ -45,6 +45,11 @@ fn kind_of(partition: &str) -> Option<Kind> {
             start: Regex::new(r"(?i)^https://(www\.)?steamgriddb\.com/").unwrap(),
             hosts: Regex::new(r"(?i)^(?:www\.)?steamgriddb\.com$|^steamcommunity\.com$|^(?:[a-z0-9-]+\.)*steampowered\.com$").unwrap(),
         }),
+        // The Steam Store's sign-in, for the account's store preferences (renderer/js/steamStorePrefs.js).
+        "persist:steamstore" => Some(Kind {
+            start: Regex::new(r"(?i)^https://store\.steampowered\.com/account/").unwrap(),
+            hosts: Regex::new(r"(?i)^steamcommunity\.com$|^(?:[a-z0-9-]+\.)*steampowered\.com$").unwrap(),
+        }),
         // Epic's sign-in page (legendary.rs), with the accounts it lets people sign in with.
         "persist:epic" => Some(Kind {
             start: Regex::new(r"(?i)^https://www\.epicgames\.com/id/").unwrap(),

@@ -1737,4 +1737,15 @@ export default {
   "Most Popular": "热门游戏",
   "Leaving Soon": "即将离开 Game Pass",
   "All PC Game Pass": "全部 PC Game Pass 游戏",
+  // Steam Store preferences
+  "Follow Your Steam Store Preferences": "遵循你的 Steam 商店偏好设置",
+  "Sign in to Steam once and the Steam Store here leaves out what your account hides: mature content, excluded tags and ignored games. Until then it hides adult-only content, as Steam does for visitors.": "登录一次 Steam 后，这里的 Steam 商店会隐藏你的帐户所隐藏的内容：成人内容、排除的标签和忽略的游戏。在此之前，它会像 Steam 对访客那样隐藏仅限成人的内容。",
+  "Refresh Steam Store Preferences": "刷新 Steam 商店偏好设置",
+  "Stop Following Steam Store Preferences": "停止遵循 Steam 商店偏好设置",
+  "Sign In to Steam": "登录 Steam",
+  "Sign in on Steam’s page below. The launcher only reads your store preferences.": "请在下方的 Steam 页面登录。启动器只会读取你的商店偏好设置。",
+  "The store now follows your Steam preferences.": "商店现在遵循你的 Steam 偏好设置。",
+  "Stop Following Steam?": "停止遵循 Steam 偏好设置？",
+  "The store goes back to what Steam hides for visitors, and the launcher signs out of the Steam Store.": "商店将恢复为 Steam 对访客隐藏的内容，启动器也会退出登录 Steam 商店。",
+  "Stop Following": "停止遵循",
 };

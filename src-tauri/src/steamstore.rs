@@ -101,7 +101,8 @@ fn data_request(full: bool) -> Value {
         "include_ratings": full,
         "include_screenshots": full,
         "include_trailers": full,
-        "include_tag_count": if full { 12 } else { 4 },
+        // All of them: the page leaves out games by tag (renderer/js/steamPrefs.js).
+        "include_tag_count": 20,
     })
 }
 
@@ -336,6 +337,8 @@ fn slim(item: &Value) -> Option<Value> {
         "developer": names("developers"),
         "publisher": names("publishers"),
         "tags": item["tagids"].clone(),
+        // 1 some nudity, 2 violence, 3 adult only, 4 frequent nudity, 5 mature.
+        "descriptors": item["content_descriptorids"].clone(),
         "rating": if rating.is_object() { json!({ "rating": rating["rating"], "image": rating["image_url"].as_str().map(|p| format!("https://store.akamai.steamstatic.com/{p}")) }) } else { Value::Null },
         "windows": item["platforms"]["windows"] != false,
         "art": {

@@ -11,6 +11,7 @@ import { update, loadUpdate, checkUpdate, downloadUpdate, installUpdate, updateS
 import { ytdlp, loadYtdlp } from '../thememusic.js';
 import { epicItems, loadEpic } from '../epic.js';
 import { xboxItems, loadXbox } from '../xbox.js';
+import { storePrefsItems } from '../steamStorePrefs.js';
 import { AVATARS } from '../ui/avatar.js';
 import { designRows } from './designPicker.js';
 import { networkCategory } from './network.js';
@@ -1670,7 +1671,7 @@ export function buildSchema(router) {
         { label: 'Achievements', items: achievementItems, onEnter: () => loadRa() },
         {
           label: 'Linked Platforms',
-          items: () => [{ type: 'info', label: 'Steam', value: state.info.steam ? state.info.steam.persona || 'Signed in' : 'Not detected' }, ...epicItems(), ...xboxItems()],
+          items: () => [{ type: 'info', label: 'Steam', value: state.info.steam ? state.info.steam.persona || 'Signed in' : 'Not detected' }, ...storePrefsItems(), ...epicItems(), ...xboxItems()],
           onEnter: () => (loadEpic(), loadXbox()),
         },
       ],

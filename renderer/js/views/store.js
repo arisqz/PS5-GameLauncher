@@ -36,6 +36,8 @@ import { renderHints } from '../ui/glyphs.js';
 import { launchGame } from '../ui/gameactions.js';
 import { startInstall, startXboxProductInstall } from '../ui/downloads.js';
 import { t, language } from '../i18n.js';
+import { withPrefs, allowedItems, prefsKey } from '../steamPrefs.js';
+import { storePrefs, refreshStorePrefs } from '../steamStorePrefs.js';
 
 /* ------------------------------------------------------------------ */
 /* Data                                                                */
@@ -49,7 +51,12 @@ const errText = (e) => String((e && e.message) || e || '').replace(/^Error invok
 const SORT = { topSellers: 10, mostPlayed: 30, trending: 20, name: 1 };
 const games = { include_games: true };
 
-const query = (q) => api.storeQuery(q, lang());
+/** A list, without what the Steam account's store preferences hide (steamPrefs.js). */
+async function query(q) {
+  const prefs = storePrefs();
+  const r = await api.storeQuery({ ...q, filters: withPrefs(q.filters, prefs) }, lang());
+  return { ...r, items: allowedItems(r && r.items, prefs) };
+}
 
 /** The genres Collections shows, by Steam tag id (their names come in the language). */
 const GENRES = [
@@ -101,7 +108,7 @@ export function storeFeatured() {
         return [];
       });
   }
-  return featuredCache;
+  return featuredCache.then((list) => allowedItems(list, storePrefs()));
 }
 
 export function heroOf(item) {
@@ -435,6 +442,7 @@ class GridPage {
     this.items = [];
     this.els = [];
     this.total = 0;
+    this.asked = 0; // how far into Steam's list (ignored games are left out of what comes back)
     this.busy = false;
     this.zone = 'grid';
     this.cols = 6;
@@ -483,6 +491,7 @@ class GridPage {
     this.items = [];
     this.els = [];
     this.total = 0;
+    this.asked = 0;
     this.busy = false;
     this.grid.replaceChildren(...Array.from({ length: 12 }, () => h('div', { class: 'st-tile tall ghost' }, h('div', { class: 'st-art' }))));
     this.grid.style.transform = '';
@@ -494,12 +503,14 @@ class GridPage {
   }
 
   async more(first = false) {
-    if (this.busy || (!first && this.items.length >= this.total)) return;
+    if (this.busy || (!first && this.asked >= this.total)) return;
     this.busy = true;
     const gen = this.gen;
+    let again = false;
     try {
-      const r = await this.load(this.items.length, 36);
+      const r = await this.load(this.asked, 36);
       if (gen !== this.gen) return;
+      this.asked += 36;
       if (first) this.grid.replaceChildren();
       // Up to 600 load here; the count shows everything Steam found.
       this.found = r.total || 0;
@@ -522,13 +533,14 @@ class GridPage {
       this.items.push(...fresh);
       this.els.push(...els);
       this.grid.append(...els);
-      if (!fresh.length) this.total = this.items.length;
+      // Nothing left of this part: on to the next.
+      again = !fresh.length && this.asked < this.total;
       const keep = this.nav.index;
       this.nav = new FocusList(this.els, { index: Math.max(0, keep) });
       if (!(this.view.zone === 'page' && this.zone === 'grid' && this.view.page === this)) this.nav.blur();
       else this.view.focused(this.item);
       this.countEl.textContent = this.total ? t('All: {n}', { n: Math.max(this.found || 0, this.items.length).toLocaleString() }) : '';
-      this.note.textContent = this.items.length ? '' : t(this.empty);
+      this.note.textContent = this.items.length || again ? '' : t(this.empty);
     } catch (e) {
       if (gen !== this.gen) return;
       if (first) this.grid.replaceChildren();
@@ -536,6 +548,7 @@ class GridPage {
     } finally {
       if (gen === this.gen) this.busy = false;
     }
+    if (again) await this.more();
   }
 
   get item() {
@@ -677,6 +690,18 @@ export class StoreView {
     this.browse = { sort: 'topSellers', price: 'all', tag: null };
     this.build();
     on('games', () => this.active && this.repaintPrices());
+    this.prefs = prefsKey(storePrefs());
+    on('settings', () => this.syncPrefs());
+  }
+
+  /** The Steam account's store preferences changed: every list again without what they hide. */
+  syncPrefs() {
+    const key = prefsKey(storePrefs());
+    if (key === this.prefs) return;
+    this.prefs = key;
+    for (const page of Object.values(this.pages)) page.disposed = true;
+    this.pages = {};
+    if (this.active) this.setTab(this.tab, null);
   }
 
   build() {
@@ -992,6 +1017,7 @@ export class StoreView {
     this.setTab(this.tab, null);
     if (!first && this.page) this.page.focus();
     this.repaintPrices();
+    refreshStorePrefs();
   }
 
   hide() {
@@ -1232,8 +1258,8 @@ export class StoreAppView {
       if (!this.isXbox && Array.isArray(d.dlc) && d.dlc.length) {
         const r = await api.storeItems(d.dlc.slice(0, 24).map(String), lang()).catch(() => null);
         if (my !== this.gen || !this.active || !r || !r.items || !r.items.length) return;
-        this.dlc = r.items;
-        this.render(true);
+        this.dlc = allowedItems(r.items, storePrefs());
+        if (this.dlc.length) this.render(true);
       }
     } catch (e) {
       if (my !== this.gen || !this.active) return;
@@ -1634,7 +1660,7 @@ export function openStoreSearch(router, { preferGamepass = false } = {}) {
       try {
         const [steamRes, gpRes] = await Promise.allSettled([api.storeSearch(q, lang()), api.gamepassSearch(q, lang())]);
         if (my !== gen) return;
-        const steamItems = steamRes.status === 'fulfilled' && steamRes.value && steamRes.value.items ? steamRes.value.items : [];
+        const steamItems = steamRes.status === 'fulfilled' && steamRes.value ? allowedItems(steamRes.value.items, storePrefs()) : [];
         const gpItems = gpRes.status === 'fulfilled' && gpRes.value && gpRes.value.items ? gpRes.value.items : [];
         if (steamRes.status === 'rejected' && gpRes.status === 'rejected') throw steamRes.reason;
         results = preferGamepass ? [...gpItems, ...steamItems] : [...steamItems, ...gpItems];

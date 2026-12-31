@@ -1731,4 +1731,15 @@ export default {
   "PlayStation (Emulated)": "PlayStation (emulado)",
   // Emulators: Kyty
   "A PS4 game that shadPS4 has too is in the library once, and starts with shadPS4.": "Um jogo de PS4 que o shadPS4 também tem aparece uma vez só na biblioteca e inicia com o shadPS4.",
+  // Steam Store preferences
+  "Follow Your Steam Store Preferences": "Seguir suas preferências da loja Steam",
+  "Sign in to Steam once and the Steam Store here leaves out what your account hides: mature content, excluded tags and ignored games. Until then it hides adult-only content, as Steam does for visitors.": "Inicie sessão no Steam uma vez e a loja Steam ocultará aqui o que a sua conta oculta: conteúdo adulto, marcadores excluídos e jogos ignorados. Até lá, ela oculta o conteúdo exclusivo para adultos, como o Steam faz para visitantes.",
+  "Refresh Steam Store Preferences": "Atualizar as preferências da loja Steam",
+  "Stop Following Steam Store Preferences": "Parar de seguir as preferências da loja Steam",
+  "Sign In to Steam": "Iniciar sessão no Steam",
+  "Sign in on Steam’s page below. The launcher only reads your store preferences.": "Inicie sessão na página do Steam abaixo. O launcher só lê suas preferências da loja.",
+  "The store now follows your Steam preferences.": "A loja agora segue suas preferências do Steam.",
+  "Stop Following Steam?": "Parar de seguir o Steam?",
+  "The store goes back to what Steam hides for visitors, and the launcher signs out of the Steam Store.": "A loja volta ao que o Steam oculta para visitantes, e o launcher encerra a sessão na loja Steam.",
+  "Stop Following": "Parar de seguir",
 };

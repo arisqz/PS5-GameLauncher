@@ -11,13 +11,14 @@
 /* in all). The panel lets a little of what's behind it through.       */
 /* ------------------------------------------------------------------ */
 .osk {
-  /* The arrival flash, measured on the PS5's keyboard: it adds ~135 of 255 at
-     its head (list rows: ~50) and fades by e every 0.07 s; the ring comes in
-     from 0.13 s to 0.19 s after the move (ui/focusfx.js reads these). */
-  --flash-amp: 0.55;
-  --flash-fade: 0.07;
-  --ring-in: 0.13;
-  --ring-in-for: 0.06;
+  /* The focus on a key eases in: the ring fades in from the move on, over
+     0.2 s, and the arrival flash is softer than the PS5's own (0.55 there) and
+     takes 0.05 s to light up (ui/focusfx.js reads these). */
+  --flash-amp: 0.3;
+  --flash-rise: 0.05;
+  --flash-fade: 0.09;
+  --ring-in: 0;
+  --ring-in-for: 0.2;
   --osk-bar: rgba(36, 38, 43, 0.9);
   --osk-keys: rgba(24, 26, 30, 0.9);
   --osk-cell: rgba(54, 56, 61, 0.88);
@@ -43,7 +44,7 @@
 /* A page's keys fade out and the next page's in, 0.1 s each
    (MainKeyAreaView.ChangePanelHide/ShowAnimationTime). */
 .osk-keys .osk-key {
-  transition: color 0.1s linear;
+  transition: color 0.1s linear, background-color 0.16s linear, font-size 0.12s var(--ease-out);
 }
 
 .osk-keys.swap .osk-key {
@@ -73,7 +74,7 @@
   color: rgba(255, 255, 255, 0.92);
 }
 
-/* The focused character turns bold and a size up at once. */
+/* The focused character turns bold, and grows a size as its key lights up. */
 .osk-key.focused {
   font-size: 3.5rem;
   font-weight: 700;
