@@ -39,8 +39,9 @@
 //    own video of a settings page coming in, measured frame by frame).
 //  - Coming back from behind a menu (showRing): after 0.1 s from 1.04x in
 //    0.18 s, as the PS5's videos show.
-//  - Pressing ✕: the line goes in by 0.6rem in 0.3 s and back out in 0.6 s
-//    (base.css .fx-press); the area lights a flat 0.15.
+//  - Pressing ✕: the line goes in by 0.6rem and back out in 0.28 s, as the
+//    keyboard's keys (base.css .fx-press; the PS5 takes 0.3 s in, 0.6 s out,
+//    which felt slow on what stays there); the area lights a flat 0.15.
 //  - Pressing ✕ on something that takes the focus away (into a settings page,
 //    onto another screen): 33 ms after the press the ring stretches out and
 //    fades, as in the PS5's video: it grows to 1 + 80 px / its larger side
@@ -74,8 +75,8 @@ const DUR = 0.3;
 const IN_DELAY = 0.1; // the PS5's InMotionDelay
 const BACK_FOR = 0.18;
 const BACK_FROM = 1.04;
-const PRESS_IN = 0.3;
-const PRESS_OUT = 0.6;
+const PRESS_IN = 0.07; // as quick as the on-screen keyboard's keys (css/osk.css oskPress), 0.28 s in all
+const PRESS_OUT = 0.21;
 const PRESS_AREA = 0.15;
 const HIDE_AFTER = 0.033; // the stretch starts this long after the press (the PS5's video)
 const HIDE_GROW = 8; // rem (80 px at 1080p) on the larger side, at most 1.2x (its code's cap)
@@ -330,7 +331,7 @@ function dropRules(el, rules) {
 }
 
 /* ---- Press ------------------------------------------------------------ */
-/** The PS5's press effect on what's focused (the line: base.css .fx-press, 0.3 s in, 0.6 s out; the area here). */
+/** The PS5's press effect on what's focused (the line: base.css .fx-press, 0.28 s; the area here). */
 export function pressRing() {
   const now = performance.now();
   // With a menu open, only what's focused in it: the page under it keeps its
@@ -442,7 +443,8 @@ function ghost(el, st) {
   document.body.append(div);
   const now = performance.now();
   const press = st.press != null ? st.press : null;
-  const g = { div, box, press, start: Math.max(now, press != null ? press + HIDE_AFTER * 1000 : now) };
+  // (How far in the press had the ring: it goes on in from there, at the stretch's pace.)
+  const g = { div, box, press, at: now, from: pressing(st, now), start: Math.max(now, press != null ? press + HIDE_AFTER * 1000 : now) };
   ghosts.add(g);
   drawGhost(g, now); // in its place at once: the ring it stands for is off now
   kick();
@@ -456,8 +458,7 @@ function drawGhost(g, now) {
   const { box } = g;
   const s0 = Math.min(HIDE_MAX, 1 + (HIDE_GROW * remPx()) / Math.max(box.w, box.h, 1));
   const s = 1 + (s0 - 1) * C10(tau / DUR);
-  const tp = g.press != null ? (now - g.press) / 1000 : 0;
-  const inset = g.press != null ? box.pressIn * C10(tp / PRESS_IN) : 0;
+  const inset = g.press != null ? box.pressIn * (g.from + (1 - g.from) * C10((now - g.at) / 1000 / DUR)) : 0;
   const w = Math.max(0, box.w * s - 2 * inset);
   const h = Math.max(0, box.h * s - 2 * inset);
   const cx = box.x + box.w / 2;

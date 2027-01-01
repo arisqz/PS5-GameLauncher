@@ -1199,12 +1199,13 @@ body.asleep *::after,
 }
 
 /* Pressing ✕ on what's focused (the PS5's press effect; ui/focusfx.js
-   pressRing): its line goes in onto the element's edge in 0.3 s and back out
-   in 0.6 s (the PS5's Pressing, 0 -> 1 -> 0, both on its c10 curve): 0.6rem
-   in, as measured on a settings row in the PS5's video (7.8 px at 1440p),
-   less where the ring sits closer. */
+   pressRing): its line goes in onto the element's edge and back out (the
+   PS5's Pressing, 0 -> 1 -> 0, both on its c10 curve), in 0.28 s as the
+   on-screen keyboard's keys, where the PS5 takes 0.3 s and 0.6 s:
+   0.6rem in, as measured on a settings row in the PS5's video (7.8 px at
+   1440p), less where the ring sits closer. */
 .fx.fx-press::before {
-  animation: fxPress 0.9s linear;
+  animation: fxPress 0.28s linear;
 }
 
 .fx {
@@ -1218,6 +1219,6 @@ body.asleep *::after,
 @keyframes fxPress {
   /* (The curve written out: a keyframe's timing function can't take var().) */
   0% { inset: var(--fx-at-y) var(--fx-at-x); animation-timing-function: linear(0 0%, 0.1898 4.17%, 0.3466 8.33%, 0.4755 12.5%, 0.5811 16.67%, 0.6671 20.83%, 0.7369 25%, 0.7933 29.17%, 0.8385 33.33%, 0.8746 37.5%, 0.9033 41.67%, 0.9259 45.83%, 0.9437 50%, 0.9575 54.17%, 0.9682 58.33%, 0.9764 62.5%, 0.9827 66.67%, 0.9874 70.83%, 0.9909 75%, 0.9935 79.17%, 0.9954 83.33%, 0.9968 87.5%, 0.9978 91.67%, 0.9985 95.83%, 1 100%); }
-  33.333% { inset: calc(var(--fx-at-y) + var(--fx-press-in)) calc(var(--fx-at-x) + var(--fx-press-in)); animation-timing-function: linear(0 0%, 0.1898 4.17%, 0.3466 8.33%, 0.4755 12.5%, 0.5811 16.67%, 0.6671 20.83%, 0.7369 25%, 0.7933 29.17%, 0.8385 33.33%, 0.8746 37.5%, 0.9033 41.67%, 0.9259 45.83%, 0.9437 50%, 0.9575 54.17%, 0.9682 58.33%, 0.9764 62.5%, 0.9827 66.67%, 0.9874 70.83%, 0.9909 75%, 0.9935 79.17%, 0.9954 83.33%, 0.9968 87.5%, 0.9978 91.67%, 0.9985 95.83%, 1 100%); }
+  25% { inset: calc(var(--fx-at-y) + var(--fx-press-in)) calc(var(--fx-at-x) + var(--fx-press-in)); animation-timing-function: linear(0 0%, 0.1898 4.17%, 0.3466 8.33%, 0.4755 12.5%, 0.5811 16.67%, 0.6671 20.83%, 0.7369 25%, 0.7933 29.17%, 0.8385 33.33%, 0.8746 37.5%, 0.9033 41.67%, 0.9259 45.83%, 0.9437 50%, 0.9575 54.17%, 0.9682 58.33%, 0.9764 62.5%, 0.9827 66.67%, 0.9874 70.83%, 0.9909 75%, 0.9935 79.17%, 0.9954 83.33%, 0.9968 87.5%, 0.9978 91.67%, 0.9985 95.83%, 1 100%); }
   100% { inset: var(--fx-at-y) var(--fx-at-x); }
 }
