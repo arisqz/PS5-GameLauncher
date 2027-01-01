@@ -1334,6 +1334,32 @@ html.font-sst .gh-name {
   visibility: hidden;
 }
 
+/* The label by the name (Now Playing, a game's source) has no copy that flies:
+   it fades out on the way down, and back in on the way up. */
+.tile-title .badge {
+  transition: opacity calc(0.2s * var(--spd)) var(--ease) calc(0.1s * var(--spd));
+}
+
+.home-view.hub-deep .tile-title .badge,
+.home-view.gh-flying .tile-title .badge {
+  visibility: visible;
+}
+
+/* The ring comes in where the tile lands, as after any move (ui/focusfx.js),
+   rather than all at once with the real tile; the copy gets its shadow too. */
+.home-view.gh-flying .tile.sel.focused::before {
+  visibility: visible;
+}
+
+.home-view.gh-flying .gh-tile .tile-inner {
+  box-shadow: 0 1.6rem 4rem rgba(0, 0, 0, 0.55);
+}
+
+.home-view.hub-deep .tile-title .badge {
+  opacity: 0;
+  transition: opacity calc(0.15s * var(--spd)) var(--ease);
+}
+
 .home-view.hub-deep .topbar,
 .home-view.hub-deep .carousel {
   opacity: 0;
