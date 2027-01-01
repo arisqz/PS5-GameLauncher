@@ -7,6 +7,50 @@
 // The text is English, translated like the rest of the interface (t()).
 
 export const NOTES = {
+  '2.0.7': {
+    from: '2.0.5',
+    summary: [
+      ['Happy New Year, everyone!', 'Thank you for sharing your ideas, testing updates, and helping fix bugs. Wishing you a great year of games with friends and family!'],
+      ['Back to your game', 'Hold Guide to go Home, then choose Continue. We fixed delayed controller input and launcher music that could keep playing over your game.'],
+      ['More games and trophies', 'Launch your GOG Galaxy games, see playtime for non-Steam shortcuts, and earn trophies from more sources.'],
+      ['Make Home your own', 'Choose monochrome or platform colors for the new badges, follow your Steam Store preferences, and open Downloads from notifications.'],
+    ],
+    sections: [
+      {
+        id: 'controls',
+        icon: 'gamepad',
+        title: 'Games and controllers',
+        items: [
+          ['Guide and Continue', 'Switching between Home and a game repeatedly could leave the controller unresponsive until you reopened the Quick Menu. Continue now restores input and silences launcher music.'],
+          ['Close Game', 'Close Game goes straight to the closing screen from Home or the in-game Quick Menu. Save your progress first. The launcher no longer asks for confirmation.'],
+          ['DualSense over Bluetooth', 'Choose 250 Hz, 500 Hz, or Unlimited for stick, trigger, and motion updates during controller passthrough. The measured polling rate is shown separately.'],
+          ['Guide button and Windows 10', 'You can choose whether pressing Guide brings the launcher to the front. We also fixed Continue on older Windows 10 builds where the game window could stay minimized.'],
+        ],
+      },
+      {
+        id: 'stores',
+        icon: 'download',
+        title: 'Library, stores, and trophies',
+        items: [
+          ['GOG Galaxy', 'Find and launch installed GOG Galaxy games from your library and manage them in Storage.'],
+          ['More trophy sources', 'Get trophy pop-ups for supported GOG Galaxy and Epic Games titles and games tracked by Achievement Watcher.'],
+          ['Steam shortcuts', 'The launcher now reads playtime and last played dates for non-Steam games added to Steam.'],
+          ['Steam Store preferences', 'Open Settings › Users and Accounts › Linked Platforms › Steam to follow your content filters, excluded tags, and ignored games. Sign-ins and preferences stay separate for each profile and Steam account.'],
+        ],
+      },
+      {
+        id: 'home',
+        icon: 'check',
+        title: 'Home and Quick Menu',
+        items: [
+          ['Platform badges', 'Badges now appear before game titles. Choose Monochrome or Platform Colors in Settings › Home Screen › Layout › Platform Badge Style.'],
+          ['Downloads', 'Open a download from its notification to check progress. The full-screen Downloads view now uses the Settings layout, and the Quick Menu highlights the full width of the selected tab.'],
+          ['Search and artwork', 'Go back from a search result to pick up where you left off. We also fixed game logos disappearing from the game hub.'],
+          ['Languages', 'Thai is now available, and more of the interface is translated into Russian.'],
+        ],
+      },
+    ],
+  },
   '2.0.5': {
     from: '2.0.2',
     summary: [
