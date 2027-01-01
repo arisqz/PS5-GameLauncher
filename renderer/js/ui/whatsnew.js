@@ -63,7 +63,7 @@ export class WhatsNew {
         h(
           'div',
           { class: 'wn-foot' },
-          h('span', { class: 'wn-hint', html: `${glyph('scroll')}<span>${t('Browse')}</span>` }),
+          h('span', { class: 'wn-hint', html: `${glyph('rscroll')}<span>${t('Browse')}</span>` }),
           h(
             'button',
             { class: 'wn-continue', onclick: () => this.done(this.modal) },
