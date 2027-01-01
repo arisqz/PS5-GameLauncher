@@ -36,7 +36,8 @@ import { selectMenu } from './psselect.js';
  * the first panel greys out, its row's ring leaving as the tile's did. Back
  * returns to the first panel.
  *
- * items: [{ label, value?, run?, submenu?, disabled?, checked? } | { section: true }]
+ * items: [{ label, value?, run?, submenu?, load?, disabled?, checked? } | { section: true }]
+ * load: what a submenu's choices need first (async); run gets it, and must open them at once.
  * anchor: DOMRect | Element | null (null = centred); wide: the game menu's width.
  * Resolves with the chosen item (after running item.run) or null.
  */
@@ -228,10 +229,12 @@ export function optionsMenu({ items: all, anchor = null, index = 0, side = 'righ
         const el = els[i];
         el.classList.add('active');
         box.classList.add('open-sub');
-        openingParent = me;
         me.child = null;
         try {
-          const run = it.run ? it.run() : null;
+          const loaded = it.load ? await it.load() : undefined;
+          if (me.closed) return;
+          openingParent = me;
+          const run = it.run ? it.run(loaded) : null;
           openingParent = null;
           // It opened something else than choices beside it (a dialog): this menu goes.
           if (!me.child) closeAll();

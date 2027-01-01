@@ -7,9 +7,15 @@ import { t } from '../i18n.js';
 
 function active() { return profiles().find(p => p.id === activeProfileId()); }
 
-export async function linkSteam(p = active(), anchor) {
+/** The Steam accounts on this PC. */
+export async function steamAccounts() {
   const list = await api.steamProfileView('list').catch(() => []);
-  const rows = Array.isArray(list) ? list : [];
+  return Array.isArray(list) ? list : [];
+}
+
+/** Choose the profile's Steam account. rows: the accounts, when already loaded (a menu's submenu). */
+export async function linkSteam(p = active(), anchor, rows = null) {
+  if (!rows) rows = await steamAccounts();
   if (!rows.length && !p.steamId64) {
     return infoDialog({title:'Steam Account', message:'Sign in to Steam on this PC first.'});
   }
