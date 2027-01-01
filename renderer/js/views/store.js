@@ -1016,7 +1016,11 @@ export class StoreView {
     this.tabNav.set(TABS.findIndex((x) => x.key === this.tab), { silent: true });
     const first = !this.page;
     this.setTab(this.tab, null);
-    if (!first && this.page) this.page.focus();
+    if (!first && this.page) {
+      this.page.focus();
+      // The tabs kept the focus from last time when it was left from there.
+      this.applyZone();
+    }
     this.repaintPrices();
     refreshStorePrefs();
   }

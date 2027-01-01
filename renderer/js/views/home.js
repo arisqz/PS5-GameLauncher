@@ -300,6 +300,8 @@ export class HomeView {
     this.hub.setItem(cur, { animate: cur && cur.key !== this.hubKey });
     this.hubKey = cur && cur.key;
     if (this.zone === 'cards' && !this.hub.hasCards()) this.zone = 'actions';
+    // Another tab chosen from a game's page, on a tile without one.
+    if (this.zone === 'actions' && ['explore', 'library', 'store'].includes(cur?.type)) this.zone = 'carousel';
     this.syncLibrary();
     this.restoreFocusVisual();
     this.updateHeroSoon();
@@ -608,56 +610,108 @@ export class HomeView {
     const it = this.items[this.sel];
     const want = (z === 'actions' || z === 'cards') && !!it && it.type !== 'explore' && it.type !== 'library' && it.type !== 'store';
     const was = this.el.classList.contains('hub-deep');
-    if (want === was) return;
-    const [ghTile, ghName] = this.gameHead.children;
+    if (want === was) {
+      // Another tab chosen from a game's page: the corner shows its tile.
+      if (want && it.key !== this.headKey) this.fillHead(it);
+      return;
+    }
     const moving = this.active && !document.body.classList.contains('reduce-motion');
     if (want) {
-      const tile = this.tileEls.get(it.key);
-      const inner = tile && tile.querySelector('.tile-inner');
+      this.fillHead(it);
+      // Where they start: measured now, before anything moves.
+      const inner = this.tileEls.get(it.key)?.querySelector('.tile-inner');
       const name = this.titleEl.querySelector('.tt-name');
-      const copy = inner ? inner.cloneNode(true) : null;
-      // Composite tile art is drawn on canvases, which cloneNode leaves blank.
-      if (copy) {
-        const src = inner.querySelectorAll('canvas');
-        copy.querySelectorAll('canvas').forEach((cv, i) => {
-          try { cv.getContext('2d').drawImage(src[i], 0, 0); } catch { /* tainted or empty */ }
-        });
-      }
-      ghTile.replaceChildren(...(copy ? [copy] : []));
-      ghName.textContent = name ? name.textContent : '';
-      // Where they start: measured now, before anything moves (and kept for the way back).
-      this.deepFrom = { tile: inner && inner.getBoundingClientRect(), name: name && name.getBoundingClientRect() };
+      const from = {
+        tile: inner && { rect: inner.getBoundingClientRect(), opacity: getComputedStyle(inner).opacity },
+        name: name && { rect: name.getBoundingClientRect(), opacity: getComputedStyle(this.titleEl).opacity },
+      };
       this.el.classList.add('hub-deep');
-      if (moving) this.flyHead(false);
+      if (moving) this.flyHead(from);
     } else {
       this.el.classList.remove('hub-deep');
-      if (moving && this.deepFrom) this.flyHead(true);
+      // Left while the tiles were still coming in (a new tab): they're in place
+      // now, rather than going on with it under the tile flying back.
+      this.carousel.classList.remove('tab-in');
+      if (moving) this.flyHead(null);
     }
   }
 
-  /** The copies between the tile's place (from) and the corner; back: the other way. */
-  flyHead(back) {
+  /** The copies in the corner: of this item's tile and name. */
+  fillHead(it) {
     const [ghTile, ghName] = this.gameHead.children;
+    const inner = this.tileEls.get(it.key)?.querySelector('.tile-inner');
+    const name = this.titleEl.querySelector('.tt-name');
+    const copy = inner ? inner.cloneNode(true) : null;
+    // Composite tile art is drawn on canvases, which cloneNode leaves blank.
+    if (copy) {
+      const src = inner.querySelectorAll('canvas');
+      copy.querySelectorAll('canvas').forEach((cv, i) => {
+        try { cv.getContext('2d').drawImage(src[i], 0, 0); } catch { /* tainted or empty */ }
+      });
+    }
+    ghTile.replaceChildren(...(copy ? [copy] : []));
+    ghName.textContent = name ? name.textContent : '';
+    this.headKey = it.key;
+  }
+
+  /**
+   * Where the selected tile and its name rest on the page scrolled up, whatever
+   * is still moving (the tiles coming in after a tab switch, a move along the
+   * row): from the layout, which transforms don't change.
+   */
+  restRects() {
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 10;
+    const view = this.el.getBoundingClientRect();
+    const k = view.width / this.el.offsetWidth || 1;
+    const at = (left, top, w, h) => ({ left: view.left + left * k, top: view.top + top * k, width: w * k, height: h * k });
+    const x = this.scroller.offsetLeft;
+    const y = this.scroller.offsetTop;
+    const name = this.titleEl.querySelector('.tt-name');
+    return {
+      tile: at(x + this.carousel.offsetLeft + ANCHOR * rem, y + this.carousel.offsetTop, BIG * rem, BIG * rem),
+      name: name && at(x + this.titleEl.offsetLeft + name.offsetLeft, y + this.titleEl.offsetTop + name.offsetTop, name.offsetWidth, name.offsetHeight),
+    };
+  }
+
+  /**
+   * The copies from the tile's place (from: where it and its name are, and how
+   * faded in) to the corner; without from, back to the tile's place. Turned
+   * round on the way, they go on from where they are.
+   */
+  flyHead(from) {
+    const back = !from;
+    const els = [...this.gameHead.children];
     const css = getComputedStyle(document.documentElement);
     const easing = css.getPropertyValue('--ease-out').trim() || 'ease-out';
     const duration = 300 * (parseFloat(css.getPropertyValue('--spd')) || 1);
-    [ghTile, ghName].forEach((el) => el.getAnimations().forEach((a) => a.cancel()));
+    const now = els.map((el) => {
+      if (!el.getAnimations().some((a) => a.playState === 'running')) return null;
+      const { transform, opacity } = getComputedStyle(el);
+      return { transform, opacity };
+    });
+    els.forEach((el) => el.getAnimations().forEach((a) => a.cancel()));
     const token = (this.flyToken = (this.flyToken || 0) + 1);
     this.el.classList.remove('gh-flying');
-    const { tile, name } = this.deepFrom;
-    const anims = [];
-    const play = (el, from) => {
-      const frames = [{ transform: from }, { transform: getComputedStyle(el).transform }];
-      anims.push(el.animate(back ? frames.reverse() : frames, { duration, easing, fill: back ? 'forwards' : 'none' }));
+    const rest = back ? this.restRects() : null;
+    const [ghTile, ghName] = els;
+    const onTile = (r) => {
+      const c = ghTile.getBoundingClientRect();
+      return `translate(${r.left - c.left}px, ${r.top - c.top}px) scale(${r.width / ghTile.offsetWidth})`;
     };
-    if (tile && tile.width) {
-      const r = ghTile.getBoundingClientRect();
-      play(ghTile, `translate(${tile.left - r.left}px, ${tile.top - r.top}px) scale(${tile.width / ghTile.offsetWidth})`);
-    }
-    if (name && name.width) {
-      const r = ghName.getBoundingClientRect();
-      play(ghName, `translate(${name.left - r.left}px, ${name.top + name.height / 2 - (r.top + r.height / 2)}px)`);
-    }
+    const onName = (r) => {
+      const c = ghName.getBoundingClientRect();
+      return `translate(${r.left - c.left}px, ${r.top + r.height / 2 - (c.top + c.height / 2)}px)`;
+    };
+    const anims = [];
+    const play = (el, i, place, start, end) => {
+      const r = back ? end : start?.rect;
+      if (!r || !r.width) return;
+      const corner = { transform: getComputedStyle(el).transform, opacity: 1 };
+      const frames = back ? [now[i] || corner, { transform: place(r), opacity: 1 }] : [now[i] || { transform: place(r), opacity: start.opacity }, corner];
+      anims.push(el.animate(frames, { duration, easing, fill: back ? 'forwards' : 'none' }));
+    };
+    play(ghTile, 0, onTile, from?.tile, rest?.tile);
+    play(ghName, 1, onName, from?.name, rest?.name);
     if (!back) return;
     // The way back: the copies stay up until they land, then the real tile shows.
     this.el.classList.add('gh-flying');
@@ -685,22 +739,25 @@ export class HomeView {
     this.carousel.classList.add('switching');
     this.titleEl.classList.add('switching');
     clearTimeout(this.switchTimer);
-    this.switchTimer = setTimeout(() => {
-      this.switchTimer = 0;
-      if (this.tab !== tab) return;
-      this.sig = null;
-      const want = this.selByTab[tab];
-      this.items = [];
-      this.refresh(true, { selectedKey: want, instantLayout: true });
-      this.carousel.classList.remove('switching');
-      this.titleEl.classList.remove('switching');
-      // Stagger outward from the restored selection, not the start of the library.
-      // Snapshot the order here so moving selection mid-animation cannot retime it.
-      this.items.forEach((it, i) => {
-        this.tileEls.get(it.key)?.style.setProperty('--i', Math.abs(i - this.sel));
-      });
-      replayClass(this.carousel, 'tab-in');
-    }, 170);
+    this.switchTimer = setTimeout(() => this.showTab(tab), 170);
+  }
+
+  /** The tab's tiles, once the old ones are out (or something is pressed before that). */
+  showTab(tab) {
+    clearTimeout(this.switchTimer);
+    this.switchTimer = 0;
+    this.sig = null;
+    const want = this.selByTab[tab];
+    this.items = [];
+    this.refresh(true, { selectedKey: want, instantLayout: true });
+    this.carousel.classList.remove('switching');
+    this.titleEl.classList.remove('switching');
+    // Stagger outward from the restored selection, not the start of the library.
+    // Snapshot the order here so moving selection mid-animation cannot retime it.
+    this.items.forEach((it, i) => {
+      this.tileEls.get(it.key)?.style.setProperty('--i', Math.abs(i - this.sel));
+    });
+    replayClass(this.carousel, 'tab-in');
   }
 
   activateTop(i) {
@@ -778,6 +835,8 @@ export class HomeView {
   /* ---------------------------------------------------------------- */
 
   handle(action) {
+    // The old tab's tiles are still on their way out: this press is for the new one's.
+    if (this.switchTimer && action !== 'l1' && action !== 'r1') this.showTab(this.tab);
     // On Explore's widgets L1 / R1 belong to them (the storage widget's drives).
     if ((action === 'l1' || action === 'r1') && this.zone === 'widgets') {
       if (!this.hub.explore.shoulder(action === 'l1' ? -1 : 1)) sfx.bump();

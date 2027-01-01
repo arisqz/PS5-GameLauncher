@@ -2019,7 +2019,8 @@ html.font-sst .gh-name {
     radial-gradient(ellipse 50% 40% at 10% 100%, rgba(10, 20, 80, 0.5), transparent 70%);
 }
 
-.ex-news > :not(.ex-news-glow) {
+/* (Not the focus wave: in the card's flow it has no size, so it never showed.) */
+.ex-news > :not(.ex-news-glow, .fx-wave) {
   position: relative;
 }
 
