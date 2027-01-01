@@ -464,6 +464,15 @@ pub fn update_passthrough_mute(app: &AppHandle) {
     });
 }
 
+/// A new menu may already own the controller by the time the helper replies.
+/// Recompute ownership on both attempts instead of forcing an unmute.
+pub async fn restore_input(app: &AppHandle) {
+    if let Err(e) = sync_mute(app).await {
+        report_input_error(app, &e);
+        update_passthrough_mute(app);
+    }
+}
+
 // A pending write is not an acknowledgement. Serialize focus changes with
 // menu transitions and sample the latest desired state inside the lock.
 pub async fn sync_mute(app: &AppHandle) -> Result<(), String> {
@@ -483,7 +492,11 @@ pub async fn sync_mute(app: &AppHandle) -> Result<(), String> {
     }
     *last = None;
     let action = if muted { "block game input" } else { "restore game input" };
-    match l.system.request("passthroughMute", json!({ "value": muted }), 2000).await {
+    let result = l.system.request("passthroughMute", json!({ "value": muted }), 2000).await;
+    if crate::debug::on() {
+        crate::debug::note("controller", json!({ "operation": "passthroughMute", "muted": muted, "confirmed": matches!(result, Ok(Value::Bool(true))) }));
+    }
+    match result {
         Ok(Value::Bool(true)) => {
             *last = Some(muted);
             Ok(())

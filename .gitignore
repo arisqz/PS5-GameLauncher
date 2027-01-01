@@ -43,6 +43,8 @@ renderer/media/ps5focus/
 renderer/media/ps5boot/
 # PS5 trophy grade and level badge textures, made by scripts/ps5-trophies.js from a firmware dump (Sony) - local use only, never publish
 renderer/media/ps5trophy/
+# PS5 platform badge PNG overrides (Sony) - local runtime only, never publish
+renderer/media/ps5badges/
 
 # Local tools and notes - not published
 /AGENTS.md

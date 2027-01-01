@@ -11,7 +11,7 @@
 // - The picture on the left is one of its icon types: a plain glyph, a round
 //   picture of a person, a capture's wide thumbnail, or a game's art.
 // - The PS button mark on the right only on the ones it can open
-//   (interactive: Discord messages here).
+//   (interactive: messages and downloads).
 // - In: a 2rem slide from the right while fading in; out: a fade. Each sits in
 //   a slot that grows and shrinks, so the stack moves smoothly.
 // - Up for Settings › Notifications › Display Time (5 s by default).
@@ -20,7 +20,8 @@ import { h, escapeHtml } from '../util.js';
 import { icon, ps5Icon } from '../icons.js';
 import { openBrowser } from './browser.js';
 import { batteryIcon, powerLabel } from '../dualsense.js';
-import { on, state, api, artUrl } from '../state.js';
+import { mountOverlay, topOverlay } from './overlay.js';
+import { on, state, api, artUrl, emit } from '../state.js';
 import { sfx } from '../sound.js';
 import { t } from '../i18n.js';
 
@@ -98,6 +99,55 @@ function iconHtml({ ic, image, art, kind }) {
   return `<div class="toast-icon ti-glyph">${icon(ic)}</div>`;
 }
 
+let downloadPrompt = null;
+
+export function dismissDownloadPrompt({ quiet = false } = {}) {
+  if (!downloadPrompt) return false;
+  downloadPrompt.close(quiet ? 'hidden' : 'back');
+  return true;
+}
+
+export function guideDownloadPrompt() {
+  if (dismissDownloadPrompt()) return true;
+  const card = box.querySelector('.toast-slot:not(.leaving) .toast-transfer');
+  if (!card?.offsetWidth) return false;
+  card.click();
+  return true;
+}
+
+function downloadAction(slot, card, downloadId, timer) {
+  card.addEventListener('click', () => {
+    if (downloadPrompt || slot.classList.contains('leaving')) return;
+    clearTimeout(timer);
+    const height = card.offsetHeight;
+    const go = () => {
+      if (topOverlay() === ctl) ctl.close('open');
+    };
+    const close = () => ctl.close();
+    const guard = h('div', { class: 'overlay toast-guard', onclick: close });
+    const ctl = mountOverlay(guard, action => {
+      if (action === 'confirm') go();
+      else if (action === 'back') close();
+    }, {
+      closeDelay: 0,
+      onClose: result => {
+        downloadPrompt = null;
+        unmount(slot);
+        if (result === 'open') emit('open-downloads', downloadId);
+        else if (result !== 'hidden') {
+          sfx.back();
+          emit('download-prompt-closed');
+        }
+      },
+    });
+    downloadPrompt = ctl;
+    sfx.select();
+    card.classList.add('expanded');
+    card.append(h('button', { class: 'toast-go fx focused', text: t('Go to Downloads/Uploads'), onclick: go }));
+    if (!state.settings.reduceMotion) card.animate([{ height: height + 'px' }, { height: card.offsetHeight + 'px' }], { duration: 300, easing: easing() });
+  });
+}
+
 export function toast({
   title,
   body = '',
@@ -107,6 +157,7 @@ export function toast({
   gameId = null,
   template = null,
   interactive = null,
+  downloadId = null,
   duration = DURATIONS.default,
   sound = true,
   preview = true,
@@ -133,14 +184,15 @@ export function toast({
   const msgHtml = `<div class="toast-msg">${escapeHtml(t(msg))}</div>`;
   const subHtml = sub ? `<div class="toast-sub">${escapeHtml(t(sub))}</div>` : '';
   const ps = interactive === null ? kind === 'discord' : !!interactive;
+  const mark = ps && (ps5Icon('psButtonMark') || (downloadId ? '<i class="toast-ps-text">PS</i>' : `<i>${icon('gamepad')}</i>`));
   const card = h('div', {
-    class: `toast tpl-${tpl}${ps ? ' interactive' : ''}`,
+    class: `toast tpl-${tpl}${ps ? ' interactive' : ''}${downloadId ? ' toast-transfer' : ''}`,
     style: url ? { cursor: 'pointer', pointerEvents: 'auto' } : undefined,
     onclick: url ? () => openBrowser(url) : undefined,
     html: `
       ${iconHtml({ ic, image, art, kind })}
       <div class="toast-text">${tpl === 'A' ? msgHtml + subHtml : subHtml + msgHtml}</div>
-      ${ps ? `<div class="toast-ps">${ps5Icon('psButtonMark') || `<i>${icon('gamepad')}</i>`}</div>` : ''}`,
+      ${ps ? `<div class="toast-ps">${mark}</div>` : ''}`,
   });
   // A picture that doesn't load: the glyph (or, for a game, its placeholder).
   const img = card.querySelector('.toast-icon img');
@@ -172,9 +224,12 @@ export function toast({
   if (sound) error ? sfx.toastError() : kind === 'trophy' ? sfx.trophy(complete) : ps ? sfx.toastAction() : sfx.notify();
   // The glow round the PS button mark comes 0.3 s in (as on the PS5).
   if (ps) setTimeout(() => card.classList.add('ring'), 300);
-  setTimeout(() => unmount(slot), duration);
+  const timer = setTimeout(() => unmount(slot), duration);
+  if (downloadId) downloadAction(slot, card, downloadId, timer);
   // Never stack too many.
-  [...box.querySelectorAll('.toast-slot:not(.leaving):not(.progress)')].slice(4).forEach((s) => s.remove());
+  [...box.querySelectorAll('.toast-slot:not(.leaving):not(.progress)')].slice(4).forEach((s) => {
+    if (!s.querySelector('.expanded')) s.remove();
+  });
   return card;
 }
 
@@ -284,6 +339,7 @@ export function popupFor(n) {
 on('toast', (n) => {
   const p = popupFor(n);
   if (!p) return;
+  if (p.downloadId && !p.preview) p.title = p.body;
   const launcherInFront = state.window.focused !== false && document.visibilityState === 'visible';
   if (!launcherInFront && state.running.size > 0 && state.settings.overlay !== false && api.popupInGame) {
     // (The overlay window has no library: the game's art goes along as a link.)
@@ -296,6 +352,7 @@ on('toast', (n) => {
         art: p.art || gameArt(p.gameId),
         template: p.template || null,
         interactive: p.interactive ?? null,
+        downloadId: p.downloadId,
         error: !!p.error,
         complete: !!p.complete,
         duration: p.duration,

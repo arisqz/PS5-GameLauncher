@@ -7,6 +7,131 @@
   z-index: 400;
 }
 
+.game-closing {
+  background: #080c14;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity 0.34s ease-out 0.12s;
+}
+
+.game-closing.open {
+  opacity: 1;
+  transition: opacity 0.12s linear 0.25s;
+}
+
+/* Reusing the live #hero-bg underneath: keep this overlay transparent so
+   #views and #hero-bg animate without double-opacity or a duplicate cover. */
+.game-closing.live-hero,
+.game-closing.live-hero.open {
+  background: transparent;
+  opacity: 1;
+  transition: none;
+}
+
+.game-closing.live-hero::after {
+  display: none;
+}
+
+.game-closing-bg {
+  position: absolute;
+  inset: -1%;
+  width: 102%;
+  height: 102%;
+  object-fit: cover;
+  filter: brightness(0.276);
+  pointer-events: none;
+}
+
+.game-closing::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.24) 0%, rgba(0, 0, 0, 0) 35%, rgba(0, 0, 0, 0.32) 100%);
+  pointer-events: none;
+}
+
+.game-closing-text {
+  position: absolute;
+  top: 47.8%;
+  left: 50%;
+  z-index: 1;
+  transform: translate(-50%, -50%);
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 3rem;
+  font-weight: 300;
+  letter-spacing: 0.005em;
+  white-space: nowrap;
+  text-shadow: 0 0.1rem 0.4rem rgba(0, 0, 0, 0.45);
+  opacity: 0;
+  transition: opacity 0.1s linear 0s;
+}
+
+.game-closing.open .game-closing-text {
+  opacity: 1;
+  transition: opacity 0.3s ease-out 0.39s;
+}
+
+.game-closing-bar {
+  position: absolute;
+  top: 53.4%;
+  left: 50%;
+  z-index: 1;
+  width: 11.6rem;
+  height: 0.36rem;
+  transform: translate(-50%, -50%);
+  overflow: hidden;
+  border-radius: 0.2rem;
+  opacity: 0;
+  transition: opacity 0.1s linear 0s;
+}
+
+.game-closing.open .game-closing-bar {
+  opacity: 1;
+  transition: opacity 0.12s linear 0.65s;
+}
+
+.game-closing-bar::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 72%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.22) 48%, rgba(255, 255, 255, 0.5) 88%, transparent 100%);
+  opacity: 0;
+  transform: translateX(-100%);
+  will-change: transform, opacity;
+}
+
+.game-closing.open .game-closing-bar::before {
+  animation: gameClosingSweep 1.25s linear 0.69s infinite;
+}
+
+@keyframes gameClosingSweep {
+  0% { transform: translateX(-100%); opacity: 0; }
+  8% { opacity: 0.45; }
+  24% { opacity: 1; }
+  42% { opacity: 0.72; }
+  52% { transform: translateX(145%); opacity: 0; }
+  100% { transform: translateX(145%); opacity: 0; }
+}
+
+body.reduce-motion .game-closing,
+body.reduce-motion .game-closing.open,
+body.reduce-motion .game-closing-text,
+body.reduce-motion .game-closing.open .game-closing-text,
+body.reduce-motion .game-closing-bar,
+body.reduce-motion .game-closing.open .game-closing-bar {
+  transition-duration: 0.01s;
+  transition-delay: 0s;
+}
+
+body.reduce-motion .game-closing.open .game-closing-bar::before {
+  animation: none;
+  transform: translateX(19%);
+  opacity: 0.35;
+  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.45) 50%, transparent 100%);
+}
+
 .psb-overlay {
   display: grid;
   place-items: center;
@@ -693,6 +818,67 @@ html.font-sst .toast-msg {
 .toast.ring .toast-ps::after {
   opacity: 1;
   transform: scale(1.3);
+}
+
+.toast-transfer {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 5rem;
+  width: min(65.2rem, 94vw);
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.toast-ps > .toast-ps-text {
+  font-size: 1.8rem;
+  font-weight: 700;
+  font-style: normal;
+}
+
+.toast-transfer .toast-ps::after {
+  inset: 0.6rem;
+  box-shadow: 0 0 0 0.2rem #fff, 0 0 1rem #fff9;
+}
+
+.toast-transfer.ring .toast-ps::after {
+  animation: toastPsPulse 3.37s linear -0.4s infinite;
+}
+
+@keyframes toastPsPulse {
+  0%, 12% { opacity: 0; transform: scale(1); }
+  16% { opacity: 1; transform: scale(1.35); }
+  60% { opacity: 0.35; transform: scale(1.65); }
+  85%, 100% { opacity: 0; transform: scale(1.72); }
+}
+
+.toast-transfer.expanded {
+  cursor: default;
+}
+
+.toast-transfer.expanded .toast-ps {
+  visibility: hidden;
+}
+
+.toast-slot.leaving .toast-transfer,
+.toast-guard.closing {
+  pointer-events: none;
+}
+
+.toast-go {
+  grid-column: 1 / -1;
+  margin: 0.9rem 0.8rem 3.1rem;
+  min-height: 7.2rem;
+  padding: 1rem 2rem;
+  border-radius: 4rem;
+  --fx-r: 4rem;
+  color: #141519;
+  background: #fff;
+  font-size: 3rem;
+  font-weight: 600;
+  animation: toastGoIn 0.23s linear 0.12s backwards;
+}
+
+@keyframes toastGoIn {
+  from { opacity: 0; }
 }
 
 .progress-toast {

@@ -855,10 +855,7 @@ fn sync_forwarding(app: &AppHandle) {
 async fn on_visibility(app: &AppHandle, shown: bool) {
     crate::debug::note("overlay", serde_json::json!({ "shown": shown }));
     if !shown {
-        if let Err(e) = crate::controller::sync_mute(app).await {
-            crate::controller::report_input_error(app, &e);
-            crate::controller::update_passthrough_mute(app);
-        }
+        crate::controller::restore_input(app).await;
         if visible(app) { return; }
     }
     games::update_sleep(app);

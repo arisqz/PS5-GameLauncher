@@ -627,7 +627,6 @@ pub async fn install_product(app: &AppHandle, product_raw: &str, name_raw: &str,
         return Err(msg);
     }
 
-    notify(app, json!({ "title": "Downloading", "body": display_name, "gameId": gid }));
     publish(app, true);
     WAKE.notify_one();
     Ok(crate::steamdownloads::public_state(app))

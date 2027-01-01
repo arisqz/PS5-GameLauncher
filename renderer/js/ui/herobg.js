@@ -265,6 +265,7 @@ function show(pic, url, my, { blur, still, dir = 0 }) {
   if (!still) next.classList.add('drifting');
   if (!wipe) prev.classList.remove('show');
   active ^= 1;
+  root.dataset.heroUrl = url || '';
   root.classList.add('has-image');
   // The canvas is fully covered once the fade finishes (and a video or bitmap left behind is freed).
   setTimeout(() => {
@@ -420,6 +421,7 @@ export const heroBg = {
       cancelWipe();
       layers.forEach((l) => l.classList.remove('show'));
       root.classList.remove('has-image');
+      delete root.dataset.heroUrl;
       if (!stageOn) background.setVisible(true);
       setTimeout(() => {
         if (my !== token || current) return;
@@ -473,6 +475,7 @@ export const heroBg = {
         cancelWipe();
         layers.forEach((l) => l.classList.remove('show'));
         root.classList.remove('has-image');
+        delete root.dataset.heroUrl;
         background.setVisible(true);
         setTimeout(() => {
           if (my === token) layers.forEach(clearLayer);

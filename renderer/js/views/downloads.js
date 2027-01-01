@@ -9,9 +9,9 @@ import { mouseActive } from '../input.js';
 import { DownloadBatch } from '../ui/downloadBatch.js';
 import { FocusList, mountOverlay } from '../ui/overlay.js';
 import { optionsMenu, confirmDialog } from '../ui/dialogs.js';
-import { renderHints } from '../ui/glyphs.js';
 import { tileArt } from '../ui/tiles.js';
 import { ACTIVE, statusText, progressOf, sizeLine, fmtSpeed, startUpdate, pulsing } from '../ui/downloads.js';
+import { settingsLight } from '../ui/ps5light.js';
 import { t } from '../i18n.js';
 
 const SECTIONS = [
@@ -26,10 +26,12 @@ export class DownloadsView {
     this.router = router;
     this.name = 'downloads';
     this.usesHero = false;
+    this.usesCanvas = false;
     this.section = 'downloads';
     this.zone = 'nav';
     this.rows = [];
     this.build();
+    on('settings', () => this.active && this.light.start());
     on('downloads', () => {
       if (this.active) this.update();
       if (this.batch) this.checkBatch(this.batch.update(state.downloads.items || []));
@@ -46,7 +48,7 @@ export class DownloadsView {
       h(
         'button',
         {
-          class: 'dl-nav-item fx',
+          class: 'set-nav-item dl-nav-item fx fx-in',
           onclick: () => {
             this.navNav.set(i);
             this.setSection(s.id);
@@ -61,7 +63,7 @@ export class DownloadsView {
     this.afterBtn = h(
       'button',
       {
-        class: 'dl-nav-item dl-after fx',
+        class: 'set-nav-item dl-nav-item dl-after fx fx-in',
         onclick: () => this.pickAfterDownloads(),
         onmouseenter: () => mouseActive() && this.setZone('nav', 2),
       },
@@ -70,21 +72,13 @@ export class DownloadsView {
     );
     this.navNav = new FocusList([...this.navEls, this.afterBtn]);
     this.list = h('div', { class: 'dl-list' });
-    this.hints = h('div', { class: 'dl-hints' });
-    renderHints(this.hints, [
-      ['confirm', 'Select'],
-      ['options', 'Options'],
-      ['back', 'Back'],
-    ]);
     this.el = h(
       'section',
       { class: 'view dl-view' },
       h('div', { class: 'dl-title', text: t('Downloads') }),
-      h('nav', { class: 'dl-nav' }, this.navEls[0], this.navEls[1], this.afterBtn),
-      h('div', { class: 'dl-list-wrap' }, this.list),
-      this.hints
+      h('nav', { class: 'set-nav dl-nav' }, this.navEls[0], this.navEls[1], this.afterBtn),
+      h('div', { class: 'dl-list-wrap' }, this.list)
     );
-    this.navEls[0].after(h('i', { class: 'dl-nav-sep' }));
     this.navEls[1].after(h('i', { class: 'dl-nav-sep' }));
     this.listNav = new FocusList([]);
   }
@@ -191,17 +185,13 @@ export class DownloadsView {
       el.querySelector('.dl-count').textContent = n ? String(n) : '';
     });
     const els = [];
-    let lastGame = null;
-    const frag = [];
     for (const d of this.rows) {
-      if (d.name !== lastGame) frag.push(h('div', { class: 'dl-group', text: d.name }));
-      lastGame = d.name;
       const g = d.gameId ? findGame(d.gameId) : null;
       const cover = g ? h('div', { class: 'dl-cover' }, tileArt(g)) : h('div', { class: 'dl-cover empty', html: icon('download') });
       const row = h(
         'button',
         {
-          class: 'dl-row fx',
+          class: 'dl-row fx fx-in',
           onmouseenter: () => mouseActive() && this.setZone('list', els.indexOf(row)),
           onclick: () => {
             this.setZone('list', els.indexOf(row));
@@ -220,17 +210,12 @@ export class DownloadsView {
       );
       row._appid = d.appid;
       els.push(row);
-      frag.push(row);
     }
-    if (!els.length) {
-      frag.push(
-        h('div', {
-          class: 'dl-empty',
-          text: t(this.section === 'errors' ? 'No errors.' : 'Nothing is downloading. Steam updates and Epic Games downloads show here while they download.'),
-        })
-      );
-    }
-    this.list.replaceChildren(...frag);
+    if (els.length) this.list.replaceChildren(...els);
+    else this.list.replaceChildren(h('div', {
+      class: 'dl-empty',
+      text: t(this.section === 'errors' ? 'No errors.' : 'No downloads in progress.'),
+    }));
     let idx = prev ? this.rows.findIndex((d) => d.appid === prev) : 0;
     if (idx < 0) idx = clamp(this.listNav.index || 0, 0, Math.max(0, els.length - 1));
     this.listNav = new FocusList(els, { index: idx, onChange: (el) => el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }) });
@@ -372,6 +357,11 @@ export class DownloadsView {
 
   show(params = {}) {
     this.active = true;
+    if (!this.light) {
+      this.light = settingsLight();
+      this.el.prepend(this.light.el);
+    }
+    this.light.start();
     if (params.section) this.section = params.section;
     this.zone = listFor(this.section).length ? 'list' : 'nav';
     this.navNav.set(Math.max(0, SECTIONS.findIndex((s) => s.id === this.section)), { silent: true });
@@ -386,5 +376,6 @@ export class DownloadsView {
 
   hide() {
     this.active = false;
+    setTimeout(() => !this.active && this.light.stop(), 400);
   }
 }

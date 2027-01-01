@@ -3,7 +3,8 @@
 
 import { h, debounce, bump, replayClass, sleep } from '../util.js';
 import { icon } from '../icons.js';
-import { state, on, emit, homeGames, gamesIn, artUrl, sourceLabel, api } from '../state.js';
+import { state, on, emit, homeGames, gamesIn, artUrl, api } from '../state.js';
+import { platformBadgeHtml } from '../ui/badges.js';
 import { sfx } from '../sound.js';
 import { rumble, mouseActive } from '../input.js';
 import { FocusList } from '../ui/overlay.js';
@@ -323,6 +324,7 @@ export class HomeView {
               : specialArt(it.type);
         const inner = h('div', { class: 'tile-inner' }, art);
         el = h('div', { class: `tile tile-${it.type} fx` }, inner);
+        if (it.game) el.dataset.gameId = it.game.id;
         if (it.game && isRunning(it.game)) el.append(h('div', { class: 'tile-running' }));
         if (it.game && (it.game.steamAppId || it.game.source === 'epic')) el.append(tileDownload(it.game));
         el._sig = sig;
@@ -408,16 +410,12 @@ export class HomeView {
     if (it) {
       if (it.type === 'game') {
         const mode = state.settings.homeGameTitle;
-        if (mode !== 'off') html = '<span class="tt-name"></span>';
-        if (mode !== 'off' && mode !== 'title') html += '<span class="badge"></span>';
+        if (mode !== 'off' && mode !== 'title') html += platformBadgeHtml(it.game);
+        if (mode !== 'off') html += '<span class="tt-name"></span>';
       } else if (it.type === 'nowplaying') html = `<span class="badge">${t('NOW PLAYING')}</span><span class="tt-name"></span>`;
       else html = '<span class="tt-name"></span>';
     }
     this.titleEl.innerHTML = html;
-    if (it?.type === 'game') {
-      const badge = this.titleEl.querySelector('.badge');
-      if (badge) badge.textContent = sourceLabel(it.game);
-    }
     const nameEl = this.titleEl.querySelector('.tt-name');
     if (nameEl) {
       nameEl.textContent =

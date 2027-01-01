@@ -113,7 +113,7 @@ pub fn helper(cmd: &str, result: &Result<Value, String>) {
                 json!({"operation":cmd,"ok":data!=false && data.get("error").is_none_or(Value::is_null)}),
             );
         }
-        "passthrough" | "passthroughConfig" | "passthroughMute" => {
+        "passthrough" | "passthroughConfig" => {
             note(
                 "controller",
                 json!({"operation":cmd,"enabled":data["enabled"],"muted":data["muted"],

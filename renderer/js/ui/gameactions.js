@@ -20,7 +20,7 @@ import { Ripple, DEGREE, rippleSupported, rippleDuration, rippleSpeed, layer, dr
 let launching = false;
 let continuing = false;
 
-const reduced = () => document.body.classList.contains('reduce-motion');
+const reduced = () => !!document.body.classList?.contains?.('reduce-motion');
 
 /** The launch screen's art: the game's background (unless the ripple draws it), a shade, its logo (or name). */
 function launchArt(game, status, { bg = true } = {}) {
@@ -362,18 +362,160 @@ function arriveUnder(app, wait, token) {
   Promise.resolve(wait).then(go, go);
 }
 
-const closing = new Set();
-/** Close a running game (asks first). Resolves true once it has closed. */
-export async function closeRunningGame(game, { ask = true } = {}) {
-  if (!game || closing.has(game.id)) return false;
-  if (ask) {
-    const ok = await confirmDialog({ title: t('Close {name}?', { name: game.name }), message: 'You’ll lose any unsaved progress.', confirmLabel: 'Close Game', danger: true });
-    if (!ok) return false;
+const CLOSING_MIN_MS = 1690;
+const CLOSING_HERO_LEAD_MS = 70;
+const CLOSING_RETURN_MS = 440;
+const CLOSING_RING_DELAY_MS = 287;
+const CLOSING_RING_IN_MS = 220;
+const CLOSING_HERO_RESTORE_MS = 940;
+const CLOSING_APP_CLASSES = [
+  'closing-out',
+  'closing-in',
+  'closing-hero-dark',
+  'closing-hero-restore',
+  'closing-ring-hide',
+  'closing-ring-in',
+];
+let closingScreen = null;
+let closingReturnTimers = [];
+
+function clearClosingReturn() {
+  for (const id of closingReturnTimers) clearTimeout(id);
+  closingReturnTimers = [];
+}
+
+function resetClosingAppClasses() {
+  clearClosingReturn();
+  const app = document.getElementById('app');
+  if (!app) return;
+  for (const c of CLOSING_APP_CLASSES) app.classList.remove(c);
+}
+
+function heroObjectPosition(game, isHero) {
+  if (!isHero) return '50% 50%';
+  const framing = game?.heroFraming || 'auto';
+  const x = framing === 'auto' ? '32%' : framing === 'right' ? '10%' : framing === 'left' ? '90%' : '50%';
+  return `${x} 30%`;
+}
+
+function canReuseLiveHero(id, game) {
+  const hero = artUrl(game, 'hero');
+  if (!hero) return false;
+  const heroBgEl = document.getElementById('hero-bg');
+  if (!heroBgEl || !heroBgEl.classList?.contains?.('has-image')) return false;
+  if (heroBgEl.dataset?.heroUrl && heroBgEl.dataset.heroUrl !== hero) return false;
+  const homeEl = document.querySelector('.home-view.active');
+  if (!homeEl) return false;
+  const sel = homeEl.querySelector('.tile.sel');
+  return !!sel && sel.dataset?.gameId === id;
+}
+
+function startHeroRestore(screen) {
+  if (screen.heroRestored || !screen.liveHero) return;
+  screen.heroRestored = true;
+  const app = document.getElementById('app');
+  if (!app) return;
+  app.classList.remove('closing-hero-dark');
+  app.classList.add('closing-hero-restore');
+  closingReturnTimers.push(setTimeout(() => {
+    app.classList.remove('closing-hero-restore');
+  }, CLOSING_HERO_RESTORE_MS));
+}
+
+function startClosingReturn(screen) {
+  const app = document.getElementById('app');
+  if (!app) return;
+  app.classList.remove('closing-out');
+  app.classList.add('closing-in');
+  startHeroRestore(screen);
+  if (reduced()) {
+    app.classList.remove('closing-ring-hide', 'closing-ring-in');
+    closingReturnTimers.push(setTimeout(() => {
+      app.classList.remove('closing-in', 'closing-hero-dark', 'closing-hero-restore');
+    }, 40));
+    return;
   }
-  if (closing.has(game.id)) return false;
+  closingReturnTimers.push(setTimeout(() => {
+    app.classList.remove('closing-ring-hide');
+    app.classList.add('closing-ring-in');
+    closingReturnTimers.push(setTimeout(() => {
+      app.classList.remove('closing-ring-in');
+    }, CLOSING_RING_IN_MS));
+  }, CLOSING_RING_DELAY_MS));
+  closingReturnTimers.push(setTimeout(() => {
+    app.classList.remove('closing-in');
+  }, CLOSING_RETURN_MS));
+}
+
+export function isClosingScreen() {
+  return !!closingScreen;
+}
+
+export function updateClosingScreen({ id, active }) {
+  if (!active) {
+    const screen = closingScreen;
+    if (screen && screen.id === id && !screen.timer) {
+      const wait = Math.max(0, screen.until - performance.now());
+      if (screen.liveHero) {
+        const heroWait = Math.max(0, wait - CLOSING_HERO_LEAD_MS);
+        screen.brightTimer = setTimeout(() => startHeroRestore(screen), heroWait);
+      }
+      screen.timer = setTimeout(() => screen.ctl.close(), wait);
+    }
+    return;
+  }
+  if (closingScreen && closingScreen.id === id && !closingScreen.timer) return;
+  if (closingScreen) {
+    closingScreen.replaced = true;
+    closingScreen.ctl.close();
+  }
+  resetClosingAppClasses();
+  const game = findGame(id);
+  const hero = artUrl(game, 'hero');
+  const liveHero = canReuseLiveHero(id, game);
+  const art = liveHero ? null : hero || artUrl(game, 'banner') || artUrl(game, 'grid') || artUrl(game, 'capsule');
+  const el = h(
+    'div',
+    {
+      class: `overlay game-closing${liveHero ? ' live-hero' : ''}`,
+      role: 'status',
+      'aria-live': 'polite',
+    },
+    art && h('img', {
+      class: 'game-closing-bg',
+      src: art,
+      alt: '',
+      style: { objectPosition: heroObjectPosition(game, !!hero) },
+      onerror: (e) => e.target.remove(),
+    }),
+    h('span', { class: 'game-closing-text', text: t('Closing this game or app...') }),
+    h('div', { class: 'game-closing-bar', 'aria-hidden': 'true' })
+  );
+  const app = document.getElementById('app');
+  if (app) {
+    app.classList.add('closing-out', 'closing-ring-hide');
+    if (liveHero) app.classList.add('closing-hero-dark');
+  }
+  const screen = { id, liveHero, until: performance.now() + CLOSING_MIN_MS };
+  screen.ctl = mountOverlay(el, () => true, {
+    closeDelay: 500,
+    onClose() {
+      clearTimeout(screen.timer);
+      clearTimeout(screen.brightTimer);
+      if (closingScreen === screen) closingScreen = null;
+      if (!screen.replaced) startClosingReturn(screen);
+    },
+  });
+  closingScreen = screen;
+}
+
+const closing = new Set();
+/** Resolves true once the game has closed. */
+export async function closeRunningGame(game) {
+  if (!game || closing.has(game.id)) return false;
   closing.add(game.id);
   try {
-    const delayed = setTimeout(() => pushNotification({title:game.name,body:t('Closing game…'),icon:'gamepad'}), 1500);
+    const delayed = state.info.platform === 'linux' && setTimeout(() => pushNotification({title:game.name,body:t('Closing game…'),icon:'gamepad'}), 1500);
     try { await api.closeGame(game.id); }
     finally { clearTimeout(delayed); }
     await refreshRunning();
@@ -434,7 +576,7 @@ ${t('You’ll lose any unsaved progress.')}`,
       danger: true,
     });
     if (!ok) return;
-    const closed = await closeRunningGame(other, { ask: false });
+    const closed = await closeRunningGame(other);
     if (!closed) {
       pushNotification({ error: true, title: other.name, body: "The game didn't close, so the new one wasn't started.", icon: 'info', kind: 'game', gameId: other.id });
       return;

@@ -932,21 +932,6 @@ fn publish(app: &AppHandle, now: bool) {
     });
 }
 
-fn fmt_bytes(n: f64) -> String {
-    let u = ["B", "KB", "MB", "GB", "TB"];
-    let mut i = 0;
-    let mut v = n;
-    while v >= 1000.0 && i < u.len() - 1 {
-        v /= 1000.0;
-        i += 1;
-    }
-    if v >= 100.0 || i == 0 {
-        format!("{} {}", crate::util::js_round(v), u[i])
-    } else {
-        format!("{:.1} {}", v, u[i])
-    }
-}
-
 fn notify(app: &AppHandle, mut n: Value) {
     let mut out = json!({ "icon": "download", "kind": "downloads" });
     if let (Value::Object(o), Value::Object(m)) = (&mut out, &mut n) {
@@ -1003,17 +988,7 @@ fn announce(app: &AppHandle) {
             }
             was
         };
-        if was.is_none() && status == "available" {
-            continue; // seen at startup: the hub says so
-        }
-        if busy_status(&status) && !was.as_deref().is_some_and(busy_status) {
-            let game = library::with_games(app, |games| game_for(games, &appid));
-            let title = if game.as_ref().is_some_and(|g| g["installed"] == false) { "Downloading" } else { "Downloading update" };
-            let name = crate::util::js_str(&it["name"]);
-            let total = crate::util::num(&it["total"]);
-            let body = if total != 0.0 { format!("{name} · {}", fmt_bytes(total)) } else { name };
-            notify(app, json!({ "title": title, "body": body, "gameId": it["gameId"], "silent": was.is_none() }));
-        } else if status == "error" && was.is_some() {
+        if status == "error" && was.is_some() {
             notify(app, json!({ "title": format!("Couldn't update {}", crate::util::js_str(&it["name"])), "body": it["error"], "icon": "info", "error": true, "gameId": it["gameId"] }));
         }
     }

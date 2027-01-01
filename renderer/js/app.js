@@ -11,8 +11,8 @@ import { heroBg } from './ui/herobg.js';
 import { prepareBackgroundLight } from './ui/ps5light.js';
 import { applyAppearance } from './appearance.js';
 import { topOverlay, initFocusWave } from './ui/overlay.js';
-import { arriveFromGame } from './ui/gameactions.js';
-import { initToasts, padStatus, holdProgress, releaseProgress } from './ui/toast.js';
+import { arriveFromGame, isClosingScreen, updateClosingScreen } from './ui/gameactions.js';
+import { guideDownloadPrompt, initToasts, padStatus, holdProgress, releaseProgress } from './ui/toast.js';
 import { watchFocusRings, pressRing, clearPressEffects } from './ui/focusfx.js';
 import { HomeView } from './views/home.js';
 import { LibraryView } from './views/library.js';
@@ -214,7 +214,8 @@ function updateAmbient() {
   const own = bootMusic && !ambientReady && ps5BootMusic();
   const want = focused && (!!s.ambient || own);
   // A game's theme music plays instead of the menu music (see thememusic.js), on Home only.
-  setAmbient(want && !trailerAudio && !otherMedia && !themeActive(), (s.ambientVolume ?? 35) / 100);
+  const inGame = state.info.platform !== 'linux' && state.running.size > 0 && state.window.focused === false;
+  setAmbient(want && !trailerAudio && !otherMedia && !themeActive(), (s.ambientVolume ?? 35) / 100, inGame);
   setThemeConditions({ ready: ambientReady, otherMedia: otherMedia || trailerAudio });
   // Don't poll a missing Linux media service every two seconds.
   const canWatch = state.info.platform !== 'linux' || !!state.info.features?.media;
@@ -281,6 +282,7 @@ function applySettings() {
   document.documentElement.style.setProperty('--ui-scale', String((s.uiScale || 100) / 100));
   document.body.classList.toggle('reduce-motion', !!s.reduceMotion);
   document.documentElement.classList.toggle('font-sst', s.font === 'sst');
+  document.documentElement.dataset.badgeStyle = s.platformBadgeStyle === 'accent' ? 'accent' : 'mono';
   applyAppearance();
   configureSound(s);
   applySoundPacks();
@@ -412,8 +414,9 @@ async function main() {
       return;
     }
     unlockAudio();
+    if (isClosingScreen()) return;
     if (action === 'guide') {
-      quick.toggle();
+      if (!guideDownloadPrompt()) quick.toggle();
       return;
     }
     const o = topOverlay();
@@ -530,17 +533,19 @@ async function main() {
   // and Home put back up when a game closes. Coming from a game, the page
   // comes in with a transition (arriveFromGame).
   let lastExit = null;
+  api.on('game:closing', updateClosingScreen);
   on('game-exited', (e) => (lastExit = { id: e.id, at: Date.now() }));
   api.on('navigate', (nav) => {
     if (!nav || booting) return;
     // A previous game's exit must not override a new session's Home button.
-    const exited = !nav.fromOverlay && lastExit && Date.now() - lastExit.at < 6000 ? lastExit.id : null;
+    const exited = !nav.closing && !nav.fromOverlay && lastExit && Date.now() - lastExit.at < 6000 ? lastExit.id : null;
     const playing = nav.gameId || state.activeGame || [...state.running].find((id) => id !== exited) || null;
     const gameId = exited || playing;
     lastExit = null;
+    const preserveClosing = isClosingScreen() && nav.view === 'home' && !nav.fromOverlay;
     if (gameId && nav.view === 'home') clearPressEffects();
     parkYouTube();
-    while (topOverlay()) topOverlay().close();
+    if (!preserveClosing) while (topOverlay()) topOverlay().close();
     if (nav.view === 'youtube') openYouTube();
     else if (nav.view === 'home') router.home({ focusGame: gameId, ...nav.params, fromGame: !!gameId });
     else if (nav.view === 'search') {
@@ -551,6 +556,7 @@ async function main() {
       if ((nav.view === 'gallery' || nav.view === 'downloads') && router.current && router.current.name !== nav.view) router.home();
       router.open(nav.view, nav.params || {});
     }
+    if (nav.closing && gameId) updateClosingScreen({ id: gameId, active: true });
     // From the in-game menu: it stays over us until this is drawn, then goes
     // (and the wave starts once it has).
     const revealed = nav.fromOverlay && api.launcherDrawn
@@ -560,7 +566,7 @@ async function main() {
           Promise.race([api.launcherDrawn(nav.handoff).catch(() => {}), new Promise((r) => setTimeout(r, 40))])
         )
       : null;
-    if (gameId) {
+    if (gameId && !nav.closing && !preserveClosing) {
       const game = state.games.find((g) => g.id === gameId);
       const tile = nav.view === 'home' ? document.querySelector('.home-view .tile.sel .tile-inner') : null;
       // From the in-game menu, the wave starts at the button pressed there (Home).

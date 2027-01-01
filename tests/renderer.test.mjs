@@ -293,7 +293,13 @@ test('worker creation failure also resolves the first request', async () => {
 function stubViews() {
   globalThis.Element = globalThis.Node = class {
     style = { setProperty() {} };
-    classList = { add() {}, remove() {}, toggle() {} };
+    _cls = new Set();
+    classList = {
+      add: (...ks) => ks.forEach((k) => this._cls.add(k)),
+      remove: (...ks) => ks.forEach((k) => this._cls.delete(k)),
+      toggle: (k, f) => (f === undefined ? (this._cls.has(k) ? (this._cls.delete(k), false) : (this._cls.add(k), true)) : (f ? this._cls.add(k) : this._cls.delete(k), !!f)),
+      contains: (k) => this._cls.has(k),
+    };
     addEventListener() {}
     append() {}
     remove() { this.removed = true; }
@@ -483,6 +489,310 @@ test('the game card follows the active window and falls back after exit', async 
     state.running.delete('a');
     assert.equal(currentGame().id, 'b');
   } finally { Object.assign(state, { games, running, runningSince, activeGame }); }
+});
+
+test('Close Game dispatches immediately from Home and Quick Menu, once per request', async (t) => {
+  stubViews();
+  const { closeRunningGame } = await import('../renderer/js/ui/gameactions.js');
+  const { QuickMenu } = await import('../renderer/js/views/quickmenu.js');
+  const { api, state } = await import('../renderer/js/state.js');
+  const { overlayCount } = await import('../renderer/js/ui/overlay.js');
+  const game = { id: 'direct' };
+  const calls = [];
+  const previous = { closeGame: api.closeGame, gamesRunning: api.gamesRunning };
+  const running = { running: state.running, runningSince: state.runningSince, activeGame: state.activeGame };
+  t.after(() => {
+    Object.assign(api, previous);
+    Object.assign(state, running);
+  });
+  api.closeGame = async id => calls.push(id);
+  api.gamesRunning = async () => [];
+  const pending = closeRunningGame(game);
+  assert.deepEqual(calls, ['direct']);
+  assert.equal(await closeRunningGame(game), false);
+  assert.equal(await pending, true);
+  for (const overlay of [false, true]) {
+    calls.length = 0;
+    const menu = Object.assign(Object.create(QuickMenu.prototype), {
+      overlay, ctl: {}, close() { this.ctl = null; },
+    });
+    const first = menu.closeGame(game);
+    const second = menu.closeGame(game);
+    assert.deepEqual(calls, ['direct']);
+    assert.equal(overlayCount(), 0);
+    if (overlay) menu.ctl = { reopened: true };
+    await Promise.all([first, second]);
+    assert.deepEqual(menu.ctl, overlay ? { reopened: true } : null);
+  }
+});
+
+test('the closing screen stays with its game through duplicate starts and late exits', async (t) => {
+  stubViews();
+  globalThis.requestAnimationFrame = (fn) => fn();
+  const { isClosingScreen, updateClosingScreen } = await import('../renderer/js/ui/gameactions.js');
+  const { topOverlay, overlayCount } = await import('../renderer/js/ui/overlay.js');
+  const { state } = await import('../renderer/js/state.js');
+  const games = state.games;
+  state.games = [{ id: 'one', art: { hero: 'mountain.jpg' }, heroFraming: 'right' }];
+  const url = window.appUrl;
+  window.appUrl = path => path;
+  t.after(() => {
+    state.games = games;
+    window.appUrl = url;
+  });
+  t.mock.method(document, 'createElement', tag => Object.assign(new Node(), {
+    tag, children: [], append(child) { this.children.push(child); },
+    setAttribute(k, v) { this[k] = v; },
+  }));
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.after(() => t.mock.timers.reset());
+  const show = (id, active = true) => updateClosingScreen({ id, active });
+  assert.equal(isClosingScreen(), false);
+  show('one');
+  assert.equal(isClosingScreen(), true);
+  const first = topOverlay();
+  assert.match(first.el.children[0].src, /one\/mountain\.jpg/);
+  assert.equal(first.el.children[0].style.objectPosition, '10% 30%');
+  assert.equal(first.el.children[1].textContent, 'Closing this game or app...');
+  assert.equal(first.el.children[2].className, 'game-closing-bar');
+  // Duplicate nav.closing + game:closing active events mount only once.
+  show('one');
+  assert.equal(topOverlay(), first);
+  // Fast exit still holds through the unified 1690 ms minimum display time.
+  show('one', false);
+  t.mock.timers.tick(1500);
+  assert.equal(overlayCount(), 1);
+  // Slow exit holds until active:false arrives, then uses the same 1690 ms min.
+  show('two');
+  assert.equal(first.closed, true);
+  assert.equal(topOverlay().el.children.length, 2);
+  show('one', false);
+  t.mock.timers.tick(3000);
+  assert.equal(overlayCount(), 1);
+  assert.equal(isClosingScreen(), true);
+  show('two', false);
+  t.mock.timers.tick(1750);
+  assert.equal(overlayCount(), 0);
+  assert.equal(isClosingScreen(), false);
+  // Return classes on #app settle and clear cleanly after animations finish.
+  t.mock.timers.tick(1000);
+  const app = document.getElementById('app');
+  for (const c of ['closing-out', 'closing-in', 'closing-hero-dark', 'closing-hero-restore', 'closing-ring-hide', 'closing-ring-in']) {
+    assert.equal(app.classList.contains(c), false, `expected ${c} cleared`);
+  }
+});
+
+test('the closing screen reuses the live Home hero when the active tile matches and sequences return classes', async (t) => {
+  stubViews();
+  globalThis.requestAnimationFrame = (fn) => fn();
+  const { updateClosingScreen } = await import('../renderer/js/ui/gameactions.js');
+  const { topOverlay } = await import('../renderer/js/ui/overlay.js');
+  const { state } = await import('../renderer/js/state.js');
+  const games = state.games;
+  state.games = [{ id: 'live', art: { hero: 'live.jpg' } }];
+  const url = window.appUrl;
+  window.appUrl = (p) => p;
+  const app = new Node();
+  const heroBg = Object.assign(new Node(), { dataset: { heroUrl: 'app://art/live/live.jpg?v=0' } });
+  heroBg.classList.add('has-image');
+  const selTile = Object.assign(new Node(), { dataset: { gameId: 'live' } });
+  const homeEl = Object.assign(new Node(), { querySelector: (s) => (s === '.tile.sel' ? selTile : null) });
+  const origGetById = document.getElementById;
+  const origQS = document.querySelector;
+  const origBodyContains = document.body.classList.contains;
+  document.body.classList.contains = () => false;
+  document.getElementById = (id) => (id === 'app' ? app : id === 'hero-bg' ? heroBg : origGetById.call(document, id));
+  document.querySelector = (s) => (s === '.home-view.active' ? homeEl : origQS.call(document, s));
+  t.mock.method(document, 'createElement', tag => Object.assign(new Node(), {
+    tag, children: [], append(child) { this.children.push(child); },
+    setAttribute(k, v) { this[k] = v; },
+  }));
+  t.after(() => {
+    state.games = games;
+    window.appUrl = url;
+    document.getElementById = origGetById;
+    document.querySelector = origQS;
+    document.body.classList.contains = origBodyContains;
+  });
+  const queue = [];
+  let clock = 0;
+  let nextId = 1;
+  t.mock.method(globalThis, 'setTimeout', (fn, ms = 0) => {
+    const id = nextId++;
+    queue.push({ id, at: clock + Math.max(0, ms), fn, canceled: false });
+    return id;
+  });
+  t.mock.method(globalThis, 'clearTimeout', (id) => {
+    for (const q of queue) if (q.id === id) q.canceled = true;
+  });
+  const advance = (ms) => {
+    const target = clock + ms;
+    while (true) {
+      queue.sort((a, b) => a.at - b.at);
+      const next = queue.find((q) => !q.canceled && q.at <= target);
+      if (!next) break;
+      next.canceled = true;
+      clock = next.at;
+      next.fn();
+    }
+    clock = target;
+  };
+  updateClosingScreen({ id: 'live', active: true });
+  const ov = topOverlay();
+  assert.match(ov.el.className, /\blive-hero\b/);
+  assert.equal(ov.el.children.length, 2);
+  assert.equal(app.classList.contains('closing-out'), true);
+  assert.equal(app.classList.contains('closing-hero-dark'), true);
+  assert.equal(app.classList.contains('closing-ring-hide'), true);
+  updateClosingScreen({ id: 'live', active: false });
+  // Hero begins restoring ~70 ms before overlay release (1690 - 70 = 1620 ms).
+  advance(1640);
+  assert.equal(app.classList.contains('closing-hero-restore'), true);
+  assert.equal(app.classList.contains('closing-out'), true);
+  // At release (~1690 ms): #views grows in, ring stays hidden until +287 ms.
+  advance(80);
+  assert.equal(app.classList.contains('closing-in'), true);
+  assert.equal(app.classList.contains('closing-ring-hide'), true);
+  advance(300);
+  assert.equal(app.classList.contains('closing-ring-hide'), false);
+  assert.equal(app.classList.contains('closing-ring-in'), true);
+  advance(1000);
+  for (const c of ['closing-out', 'closing-in', 'closing-hero-dark', 'closing-hero-restore', 'closing-ring-hide', 'closing-ring-in']) {
+    assert.equal(app.classList.contains(c), false, `expected ${c} cleared`);
+  }
+  // Mismatched live hero URL falls back to explicit artwork instead of reusing stale Home hero.
+  heroBg.dataset.heroUrl = 'app://art/other/stale.jpg?v=0';
+  updateClosingScreen({ id: 'live', active: true });
+  const fallback = topOverlay();
+  assert.doesNotMatch(fallback.el.className, /\blive-hero\b/);
+  assert.match(fallback.el.children[0].src, /live\/live\.jpg/);
+  updateClosingScreen({ id: 'live', active: false });
+  advance(2700);
+});
+
+test('platform badges render custom vector lettering for all stores/consoles, probe external PS3-5 overrides once, and precede titles on Home', async (t) => {
+  stubViews();
+  const { platformKey, platformBadgeHtml, platformBadgeEl, probePlatformBadgeAssets } = await import('../renderer/js/ui/badges.js');
+  const { HomeView } = await import('../renderer/js/views/home.js');
+  const { state, sourceLabel } = await import('../renderer/js/state.js');
+  assert.equal(platformKey({ source: 'steam' }), 'steam');
+  assert.equal(platformKey({ source: 'manual', launch: { target: 'steam://rungameid/10' } }), 'steam');
+  assert.equal(platformKey({ source: 'emulator', platform: 'switch' }), 'switch');
+  assert.equal(platformKey({ source: 'emulator', platform: 'switch2' }), 'switch2');
+  assert.equal(platformKey({ source: 'emulator', platform: 'ps5' }), 'ps5');
+  assert.equal(platformKey({ source: 'emulator', platform: 'unknown' }), 'emulator');
+  assert.equal(platformKey({ source: 'pc' }), 'pc');
+
+  const cases = [
+    { game: { source: 'steam' }, key: 'steam', tone: 'plat-light' },
+    { game: { source: 'epic' }, key: 'epic', tone: 'plat-light' },
+    { game: { source: 'xbox' }, key: 'xbox', tone: 'plat-light' },
+    { game: { source: 'ubisoft' }, key: 'ubisoft', tone: 'plat-light' },
+    { game: { source: 'lutris' }, key: 'lutris', tone: 'plat-light' },
+    { game: { source: 'gog' }, key: 'gog', tone: 'plat-light' },
+    { game: { source: 'emulator', platform: 'switch' }, key: 'switch', tone: 'plat-dark' },
+    { game: { source: 'emulator', platform: 'switch2' }, key: 'switch2', tone: 'plat-light' },
+    { game: { source: 'emulator', platform: 'ps1' }, key: 'ps1', tone: 'plat-dark' },
+    { game: { source: 'emulator', platform: 'ps2' }, key: 'ps2', tone: 'plat-dark' },
+    { game: { source: 'emulator', platform: 'ps3' }, key: 'ps3', tone: 'plat-dark' },
+    { game: { source: 'emulator', platform: 'ps4' }, key: 'ps4', tone: 'plat-dark' },
+    { game: { source: 'emulator', platform: 'ps5' }, key: 'ps5', tone: 'plat-light' },
+    { game: { source: 'emulator', platform: 'vita' }, key: 'vita', tone: 'plat-dark' },
+    { game: { source: 'emulator', platform: '3ds' }, key: '3ds', tone: 'plat-dark' },
+    { game: { source: 'emulator', platform: 'gc' }, key: 'gc', tone: 'plat-dark' },
+    { game: { source: 'emulator', platform: 'wii' }, key: 'wii', tone: 'plat-dark' },
+    { game: { source: 'emulator', platform: 'wiiu' }, key: 'wiiu', tone: 'plat-dark' },
+    { game: { source: 'emulator', platform: 'dreamcast' }, key: 'emulator', tone: 'plat-dark' },
+    { game: { source: 'pc' }, key: 'pc', tone: 'plat-dark' },
+  ];
+  for (const { game, key, tone } of cases) {
+    const label = sourceLabel(game);
+    const html = platformBadgeHtml(game);
+    assert.match(html, new RegExp(`\\b${tone}\\b`));
+    assert.match(html, new RegExp(`\\bplat-${key}\\b`));
+    assert.match(html, new RegExp(`data-platform="${key}"`));
+    assert.match(html, new RegExp(`aria-label="${label}"`));
+    assert.match(html, /<svg class="pb-svg" viewBox="0 0 (\d+) 64"/);
+    assert.doesNotMatch(html, /<text\b|pb-mark|pb-label|#e60012/i);
+    const vbW = Number(html.match(/viewBox="0 0 (\d+) 64"/)[1]);
+    assert.ok(vbW >= 114 && vbW <= 236, `${label} viewBox width ${vbW} out of range`);
+    if (key === 'ps3' || key === 'ps4' || key === 'ps5') assert.equal(vbW, 153, `${key} matches 153x64 reference`);
+    const pathCount = (html.match(/<path d="/g) || []).length;
+    assert.equal(pathCount, label.replace(/\s+/g, '').length, `${label} renders one custom vector path per glyph`);
+    if (tone === 'plat-dark') assert.match(html, /class="pb-plate"[^>]*fill="#000" stroke="#fff" stroke-width="2"/);
+    else assert.match(html, /class="pb-plate"[^>]*fill="#fcfcfc"\/>/);
+    assert.match(html, /class="pb-ink"/);
+  }
+  const el = platformBadgeEl({ source: 'xbox' }, { compact: true, extraClass: 'lt-badge' });
+  assert.match(el.className || '', /\bplat-xbox\b/);
+  assert.match(el.className || '', /\bcompact\b/);
+  assert.match(el.className || '', /\blt-badge\b/);
+
+  // Persisted setting default, schema placement below homeGameTitle, and CSS accent coverage for all 20 keys.
+  const fs = await import('node:fs');
+  const defaults = JSON.parse(fs.readFileSync(new URL('../src-tauri/src/default_settings.json', import.meta.url), 'utf8'));
+  assert.equal(defaults.platformBadgeStyle, 'mono');
+  const schemaSrc = fs.readFileSync(new URL('../renderer/js/views/settingsSchema.js', import.meta.url), 'utf8');
+  const iTitle = schemaSrc.indexOf("key: 'homeGameTitle'");
+  const iStyle = schemaSrc.indexOf("key: 'platformBadgeStyle'");
+  assert.ok(iTitle > 0 && iStyle > iTitle && iStyle - iTitle < 500, 'platformBadgeStyle follows homeGameTitle');
+  const baseCss = fs.readFileSync(new URL('../renderer/css/base.css', import.meta.url), 'utf8');
+  assert.match(baseCss, /html:not\(\[data-badge-style="accent"\]\)\.plat-art-ps5/);
+  assert.match(baseCss, /html\[data-badge-style="accent"\] \.badge\.plat-badge\.plat-steam \{ --pb-bg: #172538; --pb-fg: #fff; --pb-bd: #fff; \}/);
+  for (const { key } of cases) {
+    assert.match(baseCss, new RegExp(`html\\[data-badge-style="accent"\\] \\.badge\\.plat-badge\\.plat-${key}\\b`), `CSS accent rule for ${key}`);
+  }
+
+  // External PS3/PS4/PS5 PNG probing runs once and falls back cleanly when an asset is missing.
+  const prevImage = globalThis.Image;
+  const prevDocEl = document.documentElement;
+  const added = new Set();
+  const requests = [];
+  t.after(() => {
+    globalThis.Image = prevImage;
+    document.documentElement = prevDocEl;
+  });
+  document.documentElement = { classList: { add: (c) => added.add(c), has: (c) => added.has(c) } };
+  globalThis.Image = class FakeImage {
+    set src(u) {
+      requests.push(u);
+      if (u.endsWith('ps3.png')) {
+        this.naturalWidth = 0;
+        this.onerror?.();
+      } else {
+        this.naturalWidth = 153;
+        this.onload?.();
+      }
+    }
+  };
+  assert.equal(probePlatformBadgeAssets({ force: true }), true);
+  assert.deepEqual(requests.sort(), ['media/ps5badges/ps3.png', 'media/ps5badges/ps4.png', 'media/ps5badges/ps5.png']);
+  assert.equal(added.has('plat-art-ps5'), true);
+  assert.equal(added.has('plat-art-ps4'), true);
+  assert.equal(added.has('plat-art-ps3'), false);
+  assert.equal(probePlatformBadgeAssets(), false, 'subsequent probe call is a no-op');
+  assert.equal(requests.length, 3);
+
+  const prevMode = state.settings.homeGameTitle;
+  t.after(() => { state.settings.homeGameTitle = prevMode; });
+  state.settings.homeGameTitle = 'both';
+  let capturedHtml = '';
+  const nameNode = { textContent: '' };
+  const home = Object.assign(Object.create(HomeView.prototype), {
+    sel: 0,
+    items: [{ type: 'game', game: { id: 'g1', name: 'Metroid Prime', source: 'emulator', platform: 'switch' } }],
+    titleEl: {
+      set innerHTML(v) { capturedHtml = v; },
+      querySelector: (s) => (s === '.tt-name' ? nameNode : null),
+      classList: { toggle() {} },
+    },
+  });
+  home.updateTitle(false);
+  assert.ok(capturedHtml.indexOf('plat-switch') >= 0 && capturedHtml.indexOf('plat-switch') < capturedHtml.indexOf('tt-name'), 'badge must precede title');
+  assert.equal(nameNode.textContent, 'Metroid Prime');
+  state.settings.homeGameTitle = 'title';
+  home.updateTitle(false);
+  assert.equal(capturedHtml, '<span class="tt-name"></span>');
 });
 
 test('an early exit dismisses Starting and allows a retry that resumes an existing game', async (t) => {

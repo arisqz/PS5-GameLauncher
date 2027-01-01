@@ -8,6 +8,7 @@ import { sfx } from '../sound.js';
 import { rumble, mouseActive } from '../input.js';
 import { FocusList } from '../ui/overlay.js';
 import { tileArt } from '../ui/tiles.js';
+import { platformBadgeEl } from '../ui/badges.js';
 import { optionsMenu, textDialog, filterPanel } from '../ui/dialogs.js';
 import { gameOptions, isRunning, launchGame } from '../ui/gameactions.js';
 import { addGamesMenu } from '../ui/gamehub.js';
@@ -375,7 +376,7 @@ export class LibraryView {
         h(
           'div',
           { class: 'lt-info' },
-          h('span', { class: 'lt-badge', text: sourceLabel(g) }),
+          platformBadgeEl(g, { compact: true, extraClass: 'lt-badge' }),
           h('span', { class: 'lt-name', text: g.name })
         ),
         g.favorite ? h('div', { class: 'lt-fav', html: icon('starFill') }) : null,

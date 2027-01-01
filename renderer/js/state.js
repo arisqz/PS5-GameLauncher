@@ -4,6 +4,7 @@
 // Central app state + a tiny event bus. Everything that talks to the main
 // process goes through window.api (see main/preload.js).
 
+import { ACTIVE } from './ui/downloadBatch.js';
 import { steamFilter } from './steamView.js';
 import { t } from './i18n.js';
 
@@ -27,6 +28,7 @@ export const state = {
   running: new Set(),
   runningSince: {}, // gameId -> timestamp the session started
   notifications: [],
+  recentDownloads: null, // null until the first transfer, [] until a store confirms completion
   scan: { active: false },
   downloads: { items: [] }, // active store downloads (Steam, Epic, Xbox)
   window: { fullscreen: true, focused: true },
@@ -79,7 +81,7 @@ export async function refreshSteamView(mode = 'view') {
   projectLibrary();
   emit('games');
 }
-export async function loadState() {
+export async function loadState({ overlay = false } = {}) {
   const s = await api.getState();
   state.settings = s.settings;
   library = s.games;
@@ -128,21 +130,71 @@ export async function loadState() {
   });
   api.captureLast().then((c) => c && !state.lastCapture && (state.lastCapture = c)).catch(() => {});
   api.on('game:exited', (e) => emit('game-exited', e));
-  api.on('downloads:state', (d) => {
-    state.downloads = d || { items: [] };
-    emit('downloads');
-  });
-  api.downloadsState().then((d) => {
-    if (!d) return;
-    state.downloads = d;
-    emit('downloads');
-  }).catch(() => {});
+  watchDownloads(overlay);
   // A game is in front and nothing of ours is on screen: drop audio output and polling.
   api.on('app:sleep', (on) => {
     state.asleep = !!on;
     document.body.classList.toggle('asleep', state.asleep);
     emit('sleep', state.asleep);
   });
+}
+
+function watchDownloads(overlay) {
+  const key = 'ps5.downloads.recent';
+  const restore = () => {
+    try {
+      const rows = JSON.parse(localStorage.getItem(key));
+      if (Array.isArray(rows)) state.recentDownloads = rows.filter(d => d?.appid && typeof d.name === 'string').slice(0, 20);
+    } catch {}
+  };
+  const save = rows => {
+    state.recentDownloads = rows;
+    if (!overlay) {
+      try { localStorage.setItem(key, JSON.stringify(rows)); } catch {}
+    }
+  };
+  restore();
+  // Only the main window receives store completion events and writes history.
+  if (overlay) {
+    window.addEventListener('storage', e => {
+      if (e.key !== key) return;
+      restore();
+      emit('downloads');
+    });
+  } else {
+    on('notifications', n => {
+      if (!n.completedDownload) return;
+      const row = { appid: n.completedDownload, gameId: n.gameId, name: n.body || n.title };
+      const older = (state.recentDownloads || []).filter(d => d.appid !== row.appid && (!row.gameId || d.gameId !== row.gameId));
+      save([row, ...older.slice(0, 19)]);
+      emit('downloads');
+    });
+  }
+
+  let previous = null;
+  const update = snapshot => {
+    state.downloads = snapshot || { items: [] };
+    const queue = queuedDownloads();
+    if (queue.length && !state.recentDownloads) save([]);
+    const added = previous && !overlay ? queue.filter(d => !previous.has(d.appid) && d.status !== 'paused') : [];
+    previous = new Set(queue.map(d => d.appid));
+    emit('downloads');
+    for (const d of added) {
+      pushNotification({
+        kind: 'downloads', icon: 'download', gameId: d.gameId, downloadId: d.appid,
+        template: 'B', interactive: true, title: d.name, body: 'Added to [Downloads/Uploads].',
+      });
+    }
+  };
+  api.on('downloads:state', update);
+  api.downloadsState().then(d => {
+    if (!previous) update(d);
+  }).catch(() => { previous ??= new Set(); });
+}
+
+// A Steam install waiting for confirmation has not entered the store queue yet.
+export function queuedDownloads() {
+  return (state.downloads.items || []).filter(d => d.appid && ACTIVE.has(d.status) && d.status !== 'starting');
 }
 
 let runningRevision = 0;
@@ -349,5 +401,5 @@ export function downloadFor(game) {
 
 /** Downloads that are happening (not just updates waiting to be started). */
 export function activeDownloads() {
-  return (state.downloads.items || []).filter((d) => d.status !== 'available' && d.status !== 'error');
+  return (state.downloads.items || []).filter((d) => ACTIVE.has(d.status));
 }

@@ -17,6 +17,7 @@
   "homeCount": 12,
   "homeSort": "recent",
   "homeGameTitle": "full",
+  "platformBadgeStyle": "mono",
   "showStore": true,
   "background": "animated",
   "heroMotion": false,

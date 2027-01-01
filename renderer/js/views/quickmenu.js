@@ -5,7 +5,7 @@
 
 import { h, escapeHtml, clamp, timeAgo, bump } from '../util.js';
 import { icon, ps5Icon } from '../icons.js';
-import { state, on, api, artUrl, sortGames, gamesIn, setSetting, lastActive, emit, currentGame, activeDownloads, findGame, isInstalled, pushNotification } from '../state.js';
+import { state, on, api, artUrl, sortGames, gamesIn, setSetting, lastActive, emit, currentGame, queuedDownloads, findGame, isInstalled, pushNotification } from '../state.js';
 import { sfx } from '../sound.js';
 import { mouseActive, connectedPads } from '../input.js';
 import { mountOverlay, FocusList, topOverlay } from '../ui/overlay.js';
@@ -108,8 +108,8 @@ export async function pickInputDevice(anchor) {
   }
 }
 
-// Always shown; everything else can be hidden with "Customize".
-const FIXED = new Set(['home', 'youtube', 'game', 'notifications', 'settings', 'power']);
+// Controls that cannot be hidden when available.
+const FIXED = new Set(['home', 'youtube', 'game', 'notifications', 'downloads', 'settings', 'power']);
 
 // The bar's and the panels' icons are solid, as on the PS5 (icons.js qm*).
 const SOLID = {
@@ -216,6 +216,7 @@ export class QuickMenu {
       this.updateBattery();
       if (this.panelIs('accessories')) this.rebuildPanel();
     });
+    on('open-downloads', id => this.openDownloads(id));
     on('downloads', () => this.ctl && this.onDownloads());
     on('capture-saved', () => this.ctl && !this.panel && this.cardSignature() !== this.cardSig && this.renderCards(false));
     on('media', () => this.ctl && this.onMedia());
@@ -329,6 +330,7 @@ export class QuickMenu {
       { id: 'party', icon: 'party', label: 'Social', panel: () => this.gameBasePanel() },
       { id: 'search', icon: 'search', label: 'Search', run: () => (close(), this.router.openSearch()) },
       supported('media') && { id: 'music', icon: 'music', label: 'Music', panel: () => this.musicPanel(), wide: true },
+      state.recentDownloads && { id: 'downloads', icon: 'qmDownloads', label: 'Downloads/Uploads', panel: () => this.downloadsPanel() },
       supported('audio') && { id: 'sound', icon: 'volume', label: 'Sound', panel: () => this.soundPanel() },
       supported('bluetooth') && { id: 'bluetooth', icon: 'bluetooth', label: 'Bluetooth', panel: () => this.bluetoothPanel() },
       { id: 'accessories', icon: 'gamepad', label: 'Accessories', panel: () => this.accessoriesPanel() },
@@ -502,7 +504,7 @@ export class QuickMenu {
         },
       });
     }
-    const dls = activeDownloads();
+    const dls = queuedDownloads();
     if (dls.length) {
       const d = dls[0];
       const g = d.gameId ? findGame(d.gameId) : null;
@@ -515,7 +517,7 @@ export class QuickMenu {
         title: d.name,
         sub: ' ',
         panel: true,
-        run: () => this.openPanelById('notifications'),
+        run: () => this.openDownloads(d.appid),
       });
     }
     const m = sys.media;
@@ -676,7 +678,7 @@ export class QuickMenu {
   paintDownloadCard() {
     const i = this.cards ? this.cards.findIndex((c) => c.download) : -1;
     if (i < 0 || !this.cardNav.els[i]) return;
-    const d = activeDownloads().find((x) => x.appid === this.cards[i].download);
+    const d = queuedDownloads().find((x) => x.appid === this.cards[i].download);
     if (!d) return;
     const el = this.cardNav.els[i];
     const bar = el.querySelector('.qc-dl-bar i');
@@ -686,13 +688,47 @@ export class QuickMenu {
     if (sub) sub.textContent = [dlStatus(d), d.status === 'downloading' ? fmtLeft(d.eta) : ''].filter(Boolean).join(' · ');
   }
 
+  openDownloads(id) {
+    if (this.customizing) this.exitCustomize({ quiet: true });
+    if (this.ctl) this.refreshBar();
+    this.downloadTab = 'copies';
+    if (this.panelIs('downloads')) this.rebuildPanel();
+    else this.openTo('downloads');
+    if (!this.panelIs('downloads')) return;
+    const i = this.panel.rows.findIndex(r => r.appid === id);
+    if (i >= 0) {
+      this.zone = 'panel';
+      this.panel.nav.set(i);
+      this.applyFocus();
+    }
+  }
+
   onDownloads() {
+    if (state.recentDownloads && this.barIndex('downloads') < 0 && !this.panel) {
+      if (this.customizing) {
+        const focus = this.items[this.barNav.index]?.id;
+        this.items = this.allItems();
+        this.renderBar(focus);
+      } else this.refreshBar();
+    }
     if (!this.panel && this.cardSignature() !== this.cardSig) this.renderCards(false);
     else this.paintDownloadCard();
-    if (this.panelIs('notifications')) {
-      const ids = activeDownloads().map((d) => d.appid).join(',');
-      if (ids !== this.panel.dlIds) this.rebuildPanel();
-      else this.panel.nav.els.forEach((el) => this.renderRow(el));
+    if (this.panelIs('downloads') && this.downloadTab !== 'uploads') {
+      const current = this.panel.nav.current?._row.appid;
+      const queue = queuedDownloads();
+      if (this.downloadSignature(queue) !== this.panel.dlIds) {
+        this.rebuildPanel();
+        const i = this.panel.rows.findIndex(r => current && r.appid === current);
+        if (i >= 0) this.panel.nav.set(i);
+        if (!current && this.panel.rows.length) this.zone = 'panel';
+        this.applyFocus();
+      } else {
+        queue.forEach((entry, i) => {
+          const el = this.panel.nav.els[i];
+          el._row.entry = entry;
+          this.renderRow(el);
+        });
+      }
     }
   }
 
@@ -700,7 +736,7 @@ export class QuickMenu {
     const m = sys.media;
     const st = party.state;
     const p = inCall() ? `${st.channel.id}|${st.members.map((x) => `${x.id}${x.speaking ? '*' : ''}`).join(',')}` : 'no-party';
-    return (currentGame()?.id || '') + '|' + (m && m.active ? `${m.app}|${m.key}|${m.status}|${sys.artKey}` : 'none') + '|' + p + '|' + activeDownloads().map((d) => d.appid).join(',') + '|' + (state.lastCapture ? state.lastCapture.time : '');
+    return (currentGame()?.id || '') + '|' + (m && m.active ? `${m.app}|${m.key}|${m.status}|${sys.artKey}` : 'none') + '|' + p + '|' + queuedDownloads().map((d) => d.appid).join(',') + '|' + (state.lastCapture ? state.lastCapture.time : '');
   }
 
   /** quiet: no sound (prewarm). */
@@ -887,6 +923,7 @@ export class QuickMenu {
     if (!this.hints) return;
     let list = [['options', 'Customize']];
     if (this.customizing) list = [];
+    else if (this.panelIs('downloads')) list = this.panel.rows.length ? [['options', 'Options']] : [];
     else if (this.panelIs('music') && this.musicView) list = [['options', 'Options']];
     else if (this.panel && this.panel.player) {
       const m = sys.media;
@@ -899,7 +936,7 @@ export class QuickMenu {
     this.hints.classList.remove('raised', 'under-card');
     this.hints.style.right = '';
     this.hints.style.top = '';
-    const card = this.panel && this.panel.player ? this.panel.el : null;
+    const card = this.panel?.player || this.panelIs('downloads') ? this.panel.el : null;
     if (card) {
       // As in the PS5's screenshot: the prompts' glyphs 2.6rem under the
       // card, their end 1.3rem in from its right edge. (Its laid-out place:
@@ -1076,6 +1113,7 @@ export class QuickMenu {
     if (!rebuild) sfx.select();
     if (i >= 0) this.barNav.set(i);
     if (!rebuild) this.musicView = null;
+    if (!rebuild && it.id === 'downloads') this.downloadTab = 'copies';
     const def = it.panel();
     const rows = def.rows.map((r, ri) => {
       const el = h('button', {
@@ -1153,7 +1191,7 @@ export class QuickMenu {
     if (def.tabs) {
       rail = keptRail || def.tabs.map((tb) =>
         h('button', {
-          class: `gb-tab fx gb-${tb.id}${tb.id === def.tab ? ' on' : ''}`,
+          class: `gb-tab fx fx-in gb-${tb.id}${tb.id === def.tab ? ' on' : ''}`,
           title: t(tb.label),
           html: (ps5Icon(tb.icon) || (RAIL_ICONS[tb.icon] ? railIcon(tb.icon) : icon(tb.icon))) + '<i class="gb-dot"></i>',
           onclick: () => {
@@ -1426,14 +1464,21 @@ export class QuickMenu {
       return;
     }
     if (r.type === 'download') {
-      const d = r.download();
-      if (!d) return;
-      const g = d.gameId ? findGame(d.gameId) : null;
+      const d = r.entry;
+      const g = d.gameId && findGame(d.gameId);
       const img = g && gameIconUrl(g);
-      const left = d.status === 'downloading' ? fmtLeft(d.eta) : '';
-      put(
-        `<span class="qp-dl-cover">${img ? `<img src="${escapeHtml(img)}" alt="">` : icon('download')}</span><span class="qp-text"><span class="qp-label">${escapeHtml(d.name)}</span><span class="qp-dl-line"><span>${escapeHtml(dlStatus(d))}</span><span>${escapeHtml(left)}</span></span><span class="qp-dl-bar${pulsing(d) ? ' pulse' : ''}"><i style="width:${Math.max(d.status === 'downloading' ? 1 : 0, Math.round(progressOf(d) * 1000) / 10)}%"></i></span></span>`
-      );
+      const source = d.source || g?.source || String(d.appid).split(':')[0];
+      const store = d.xbox || source === 'xbox' ? 'Xbox' : d.legendary || source === 'epic' || source === 'legendary' ? 'Epic' : 'Steam';
+      const left = d.status === 'downloading' && fmtLeft(d.eta);
+      const status = r.live ? left || dlStatus(d) : t('Installed');
+      const cover = img ? `<img src="${escapeHtml(img)}" alt="">` : icon('download');
+      const progress = r.live ? '<span class="qp-dl-bar"><i></i></span>' : '';
+      put(`<span class="qp-dl-cover">${cover}</span><span class="qp-text"><span class="qp-label">${escapeHtml(d.name)}</span><span class="qp-dl-line"><b>${store}</b><span>${escapeHtml(status)} ${escapeHtml(t('(1 item)'))}</span></span>${progress}</span>`);
+      if (r.live) {
+        const bar = el.querySelector('.qp-dl-bar');
+        bar.classList.toggle('pulse', pulsing(d));
+        bar.firstChild.style.width = Math.max(pulsing(d) ? 0.6 : 0, progressOf(d) * 100) + '%';
+      }
       return;
     }
     if (r.type === 'member') {
@@ -1939,7 +1984,7 @@ export class QuickMenu {
   renderRail() {
     const p = this.panel;
     if (!p || !p.rail) return;
-    const tab = this.gbTab || 'friends';
+    const tab = p.tabs[p.railIndex]?.id;
     p.rail.forEach((el, i) => {
       const id = p.tabs[i].id;
       el.classList.toggle('on', id === tab);
@@ -1948,12 +1993,14 @@ export class QuickMenu {
   }
 
   switchTab(id) {
-    if (!this.panelIs('party')) return;
-    if ((this.gbTab || 'friends') === id) {
+    if (!this.panel?.tabs) return;
+    const downloads = this.panelIs('downloads');
+    if ((downloads ? this.downloadTab : this.gbTab || 'friends') === id) {
       this.applyFocus();
       return;
     }
-    this.gbTab = id;
+    if (downloads) this.downloadTab = id;
+    else this.gbTab = id;
     sfx.move();
     const zone = this.zone;
     this.openPanel(this.panel.index, { keepIndex: 0, item: this.panel.item });
@@ -2306,14 +2353,14 @@ export class QuickMenu {
   }
 
   async closeGame(g) {
-    const ok = await confirmDialog({ title: t('Close {name}?', { name: g.name }), message: 'You’ll lose any unsaved progress.', confirmLabel: 'Close Game', danger: true });
-    if (!ok) return;
+    const ctl = this.ctl;
+    if (!ctl || ctl.closingGame) return;
+    ctl.closingGame = true;
     if (this.overlay) {
       // The launcher hides this window itself once the home screen is in
       // front of the game; closing first would hand focus back to the game.
       // The answer can come late (hidden, this window is frozen until it
       // shows again), so only this menu closes, never the next one.
-      const ctl = this.ctl;
       try {
         await api.closeGame(g.id);
       } catch {}
@@ -2569,41 +2616,74 @@ export class QuickMenu {
     };
   }
 
+  downloadSignature(queue) {
+    return JSON.stringify([queue.map(d => d.appid), state.recentDownloads]);
+  }
+
+  downloadsPanel() {
+    const uploads = this.downloadTab === 'uploads';
+    const queue = queuedDownloads();
+    const recent = (state.recentDownloads || []).filter(d => !queue.some(q => q.appid === d.appid || (d.gameId && d.gameId === q.gameId)));
+    const row = (entry, live) => ({
+      type: 'download', appid: entry.appid, live, entry, cls: live ? 'live' : 'installed',
+      run: () => {
+        this.close();
+        if (!live && entry.gameId && findGame(entry.gameId)) this.router.open('hub', { id: entry.gameId });
+        else this.router.open('downloads', { section: 'downloads', appid: entry.appid });
+      },
+    });
+    const rows = queue.map(d => row(d, true));
+    if (recent.length) rows.push({ type: 'section', label: 'Recently installed' }, ...recent.map(d => row(d, false)));
+    return {
+      tab: this.downloadTab,
+      tabs: [
+        { id: 'copies', icon: 'qmDownloads', label: 'Downloads/Copies' },
+        { id: 'uploads', icon: 'qmUploads', label: 'Uploads' },
+      ],
+      title: uploads ? 'Uploads' : 'Downloads/Copies',
+      panelClass: 'transfers',
+      empty: uploads ? 'No uploads.' : 'No downloads.',
+      dlIds: this.downloadSignature(queue),
+      rows: uploads ? [] : rows,
+    };
+  }
+
+  downloadOptions() {
+    const el = this.panel.nav.current;
+    const d = el?._row.entry;
+    if (!d) return sfx.bump();
+    const navigate = (view, params) => {
+      this.close();
+      this.router.open(view, params);
+    };
+    optionsMenu({
+      title: d.name, anchor: el,
+      items: [
+        { label: 'View Downloads', icon: 'download', run: () => navigate('downloads', { section: 'downloads', appid: d.appid }) },
+        d.gameId && findGame(d.gameId) && { label: 'Go to Game', icon: 'gamepad', run: () => navigate('hub', { id: d.gameId }) },
+      ].filter(Boolean),
+    });
+  }
+
   notificationsPanel() {
     const list = state.notifications.slice(0, 8);
-    const dls = activeDownloads();
-    const dlRows = dls.length
-      ? [
-          { type: 'section', label: () => t('Downloads in progress: {n}', { n: activeDownloads().length }) },
-          ...dls.slice(0, 4).map((d) => ({
-            type: 'download',
-            download: () => activeDownloads().find((x) => x.appid === d.appid),
-            run: () => {
-              this.close();
-              this.router.open('downloads', { appid: d.appid });
-            },
-          })),
-          list.length ? { type: 'section', label: 'Notifications' } : null,
-        ].filter(Boolean)
-      : [];
     return {
-      title: dls.length ? 'Downloads and Notifications' : 'Notifications',
+      title: 'Notifications',
       empty: 'You have no notifications.',
-      dlIds: dls.map((d) => d.appid).join(','),
       onOpen: () => {
         state.notifications.forEach((n) => (n.read = true));
         this.updateBadge();
       },
-      rows: list.length || dlRows.length
+      rows: list.length
         ? [
-            ...dlRows,
             ...list.map((n) => ({
               icon: n.icon || 'bell',
               label: n.title,
               sub: `${n.body ? `${t(n.body)} · ` : ''}${timeAgo(n.time)}`,
-              chevron: !!n.url,
+              chevron: !!(n.url || n.downloadId || n.completedDownload),
               run: () => {
-                if (n.url) {
+                if (n.downloadId || n.completedDownload) this.openDownloads(n.downloadId || n.completedDownload);
+                else if (n.url) {
                   this.close();
                   openBrowser(n.url);
                 }
@@ -2645,7 +2725,8 @@ export class QuickMenu {
       } else if (action === 'up' || action === 'down' || action === 'options') this.endAdjust(true);
     }
     if (action === 'options') {
-      if (this.panelIs('music') && this.musicView) {
+      if (this.panelIs('downloads')) this.downloadOptions();
+      else if (this.panelIs('music') && this.musicView) {
         const view = this.musicView;
         const items = [{ id: 'refresh', icon: 'refresh', label: 'Refresh' }];
         if (view.playlist?.uri || view.playlist?.liked && view.items?.length)

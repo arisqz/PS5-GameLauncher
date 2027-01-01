@@ -594,7 +594,8 @@ function achievementItems() {
 
 function dualsenseItems() {
   const pads = (state.dualsense || []).filter((p) => p.model !== 'xbox');
-  if (!pads.length) return [{ type: 'info', label: 'No DualSense connected', value: 'Connect it with USB or Bluetooth' }];
+  const disconnected = { type: 'info', label: 'No DualSense connected', value: 'Connect it with USB or Bluetooth' };
+  if (!pads.length && state.info.platform === 'linux') return [disconnected];
   if (state.info.platform === 'linux') return [
     ...pads.map(p => ({ type: 'info', label: modelName(p), value: connectionLabel(p) + ' · ' + batteryText(p) })),
     pads.some(p => p.lightbar) && {
@@ -611,7 +612,18 @@ function dualsenseItems() {
     },
   ];
   const yes = (v, on, off) => (v === undefined ? 'Unknown' : v ? on : off);
-  const items = [];
+  const items = [{
+    type: 'choice',
+    key: 'padRateBt',
+    label: 'Bluetooth Polling Rate',
+    options: [
+      { value: 250, label: '250 Hz' },
+      { value: 500, label: '500 Hz' },
+      { value: 0, label: 'Unlimited' },
+    ],
+    desc: 'Limits passthrough updates for sticks, triggers and motion.',
+  }];
+  if (!pads.length) return [...items, disconnected];
   pads.forEach((p, i) => {
     const fw = p.firmware || {};
     items.push(
@@ -620,7 +632,7 @@ function dualsenseItems() {
       { type: 'info', label: 'Controller MAC', value: p.mac || 'Unknown' },
       { type: 'info', label: 'Battery Level', value: batteryText(p) },
       { type: 'info', label: 'Power State', value: p.power ? powerLabel(p) : 'Unknown' },
-      { type: 'info', label: 'Polling Rate', value: p.rate ? `${p.rate} Hz` : 'Measuring…' },
+      { type: 'info', label: 'Measured Polling Rate', value: p.rate ? `${p.rate} Hz` : 'Measuring…' },
       { type: 'header', label: 'Connection Status' },
       { type: 'info', label: 'Headphones', value: yes(p.headphones, 'Connected', 'Not connected') },
       { type: 'info', label: 'Microphone', value: yes(p.mic, 'Connected', 'Not connected') },
@@ -1344,6 +1356,15 @@ export function buildSchema(router) {
                 { value: 'full', label: 'Title and Store Badge' },
                 { value: 'title', label: 'Title Only' },
                 { value: 'off', label: 'Off' },
+              ],
+            },
+            {
+              type: 'choice',
+              key: 'platformBadgeStyle',
+              label: 'Platform Badge Style',
+              options: [
+                { value: 'mono', label: 'Monochrome' },
+                { value: 'accent', label: 'Platform Colors' },
               ],
             },
             {

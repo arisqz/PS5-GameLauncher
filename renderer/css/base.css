@@ -302,6 +302,90 @@ svg.ic.ps5 {
   transition: opacity 0.2s var(--ease);
 }
 
+/* Closing a game (ui/gameactions.js updateClosingScreen): all Home UI scales
+   and fades as one layer around screen center while #hero-bg stays static. */
+#app.closing-out #views,
+#app.closing-in #views {
+  transform-origin: 50% 50%;
+  will-change: transform, opacity;
+}
+
+#app.closing-out #views {
+  animation: closingViewsOut 0.133s linear 0.22s forwards;
+}
+
+#app.closing-in #views {
+  animation: closingViewsIn 0.3s linear 0.12s both;
+}
+
+@keyframes closingViewsOut {
+  0% { transform: scale(1); opacity: 1; }
+  25% { transform: scale(0.987); opacity: 0.6; }
+  50% { transform: scale(0.982); opacity: 0.45; }
+  75% { transform: scale(0.977); opacity: 0.21; }
+  100% { transform: scale(0.97); opacity: 0; }
+}
+
+@keyframes closingViewsIn {
+  0% { transform: scale(0.97); opacity: 0; }
+  11% { transform: scale(0.981); opacity: 0.35; }
+  22.3% { transform: scale(0.987); opacity: 0.58; }
+  33.3% { transform: scale(0.991); opacity: 0.71; }
+  44.3% { transform: scale(0.994); opacity: 0.82; }
+  66.7% { transform: scale(0.997); opacity: 0.94; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+#app.closing-hero-dark #hero-bg {
+  filter: brightness(0.276);
+  transition: filter 0.16s linear;
+}
+
+#app.closing-hero-restore #hero-bg {
+  filter: brightness(1);
+  transition: filter 0.9s ease-out;
+}
+
+#app.closing-ring-hide .home-view .fx.focused::before,
+#app.closing-ring-hide .home-view .focused > .fx::before {
+  opacity: 0;
+  transition: none;
+}
+
+#app.closing-ring-in .home-view .fx.focused::before,
+#app.closing-ring-in .home-view .focused > .fx::before {
+  animation: closingRingIn 0.2s ease-out both;
+}
+
+@keyframes closingRingIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+body.reduce-motion #app.closing-out #views {
+  animation: none;
+  transform: none;
+  opacity: 0;
+  transition: opacity 0.01s linear;
+}
+
+body.reduce-motion #app.closing-in #views {
+  animation: none;
+  transform: none;
+  opacity: 1;
+  transition: opacity 0.01s linear;
+}
+
+body.reduce-motion #app.closing-hero-dark #hero-bg,
+body.reduce-motion #app.closing-hero-restore #hero-bg {
+  transition-duration: 0.01s;
+}
+
+body.reduce-motion #app.closing-ring-in .home-view .fx.focused::before,
+body.reduce-motion #app.closing-ring-in .home-view .focused > .fx::before {
+  animation: none;
+}
+
 #bg-canvas {
   position: absolute;
   inset: 0;
@@ -773,6 +857,90 @@ html.windowed .boot {
   font-weight: 700;
   letter-spacing: 0.08em;
 }
+
+/* Platform title plates: 153:64 reference canvas (30px @ 1080p, 22px compact). */
+.badge.plat-badge {
+  --pb-h: 3rem;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  height: var(--pb-h);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  line-height: 0;
+}
+
+.badge.plat-badge .pb-svg {
+  display: block;
+  height: 100%;
+  width: auto;
+}
+
+.badge.plat-badge.compact {
+  --pb-h: 2.2rem;
+}
+
+html:not([data-badge-style="accent"]).plat-art-ps3 .badge.plat-badge.plat-ps3,
+html:not([data-badge-style="accent"]).plat-art-ps4 .badge.plat-badge.plat-ps4,
+html:not([data-badge-style="accent"]).plat-art-ps5 .badge.plat-badge.plat-ps5 {
+  width: calc(var(--pb-h, 3rem) * 153 / 64);
+  background-position: center;
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+}
+
+html:not([data-badge-style="accent"]).plat-art-ps3 .badge.plat-badge.plat-ps3 {
+  background-image: url("../media/ps5badges/ps3.png");
+}
+
+html:not([data-badge-style="accent"]).plat-art-ps4 .badge.plat-badge.plat-ps4 {
+  background-image: url("../media/ps5badges/ps4.png");
+}
+
+html:not([data-badge-style="accent"]).plat-art-ps5 .badge.plat-badge.plat-ps5 {
+  background-image: url("../media/ps5badges/ps5.png");
+}
+
+html:not([data-badge-style="accent"]).plat-art-ps3 .badge.plat-badge.plat-ps3 .pb-svg,
+html:not([data-badge-style="accent"]).plat-art-ps4 .badge.plat-badge.plat-ps4 .pb-svg,
+html:not([data-badge-style="accent"]).plat-art-ps5 .badge.plat-badge.plat-ps5 .pb-svg {
+  display: none;
+}
+
+html[data-badge-style="accent"] .badge.plat-badge .pb-plate {
+  fill: var(--pb-bg, #1f4f5c);
+  stroke: var(--pb-bd, #fff);
+  stroke-width: var(--pb-bw, 2);
+}
+
+html[data-badge-style="accent"] .badge.plat-badge .pb-ink {
+  fill: var(--pb-fg, #fff);
+}
+
+html[data-badge-style="accent"] .badge.plat-badge.plat-steam { --pb-bg: #172538; --pb-fg: #fff; --pb-bd: #fff; }
+html[data-badge-style="accent"] .badge.plat-badge.plat-xbox { --pb-bg: #107c10; --pb-fg: #fff; --pb-bd: #fff; }
+html[data-badge-style="accent"] .badge.plat-badge.plat-switch { --pb-bg: #d90012; --pb-fg: #fff; --pb-bd: #fff; }
+html[data-badge-style="accent"] .badge.plat-badge.plat-switch2 { --pb-bg: #fcfcfc; --pb-fg: #cc0014; --pb-bd: none; --pb-bw: 0; }
+html[data-badge-style="accent"] .badge.plat-badge.plat-epic { --pb-bg: #1e2026; --pb-fg: #fff; --pb-bd: #a8b0bf; }
+html[data-badge-style="accent"] .badge.plat-badge.plat-gog { --pb-bg: #6c2bd9; --pb-fg: #fff; --pb-bd: #fff; }
+html[data-badge-style="accent"] .badge.plat-badge.plat-ubisoft { --pb-bg: #0062e6; --pb-fg: #fff; --pb-bd: #fff; }
+html[data-badge-style="accent"] .badge.plat-badge.plat-lutris { --pb-bg: #f5a623; --pb-fg: #111318; --pb-bd: none; --pb-bw: 0; }
+html[data-badge-style="accent"] .badge.plat-badge.plat-pc { --pb-bg: #2c3545; --pb-fg: #fff; --pb-bd: #b8c4d9; }
+html[data-badge-style="accent"] .badge.plat-badge.plat-ps5 { --pb-bg: #fcfcfc; --pb-fg: #00439c; --pb-bd: none; --pb-bw: 0; }
+html[data-badge-style="accent"] .badge.plat-badge.plat-ps4 { --pb-bg: #0052b4; --pb-fg: #fff; --pb-bd: #fff; }
+html[data-badge-style="accent"] .badge.plat-badge.plat-ps3 { --pb-bg: #3a259e; --pb-fg: #fff; --pb-bd: #fff; }
+html[data-badge-style="accent"] .badge.plat-badge.plat-ps2 { --pb-bg: #142a73; --pb-fg: #6bb3ff; --pb-bd: #6bb3ff; }
+html[data-badge-style="accent"] .badge.plat-badge.plat-ps1 { --pb-bg: #d8dde6; --pb-fg: #141923; --pb-bd: none; --pb-bw: 0; }
+html[data-badge-style="accent"] .badge.plat-badge.plat-vita { --pb-bg: #0063b8; --pb-fg: #fff; --pb-bd: #fff; }
+html[data-badge-style="accent"] .badge.plat-badge.plat-3ds { --pb-bg: #b81448; --pb-fg: #fff; --pb-bd: #fff; }
+html[data-badge-style="accent"] .badge.plat-badge.plat-gc { --pb-bg: #543bb0; --pb-fg: #fff; --pb-bd: #fff; }
+html[data-badge-style="accent"] .badge.plat-badge.plat-wii { --pb-bg: #f2f6fa; --pb-fg: #0077b6; --pb-bd: none; --pb-bw: 0; }
+html[data-badge-style="accent"] .badge.plat-badge.plat-wiiu { --pb-bg: #007ec7; --pb-fg: #fff; --pb-bd: #fff; }
+html[data-badge-style="accent"] .badge.plat-badge.plat-emulator { --pb-bg: #1f4f5c; --pb-fg: #fff; --pb-bd: #fff; }
 
 .pill {
   display: inline-flex;

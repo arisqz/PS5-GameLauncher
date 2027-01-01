@@ -557,6 +557,7 @@ pub async fn show_launcher(app: &AppHandle, mut nav: Option<Value>) {
     if let Some(wv) = app.get_webview_window("main") {
         crate::webview2::focus_page(&wv);
     }
+    recheck_focus();
     if let Some(nav) = nav {
         send(app, "navigate", nav);
     }
@@ -664,7 +665,7 @@ pub async fn continue_game(app: &AppHandle, id: &str) -> Value {
     if overlay::visible(app) {
         overlay::hide_now(app, false).await;
     }
-    let Some(_resume_guard) = resume_now(app).await else {
+    let Some(resume_guard) = resume_now(app).await else {
         return json!({ "continued": false });
     };
     // Grant foreground transfer from the active launcher window to the game process.
@@ -696,7 +697,16 @@ pub async fn continue_game(app: &AppHandle, id: &str) -> Value {
         tokio::time::sleep(Duration::from_millis(60)).await;
     }
     let ok = focused();
-    if ok { l.monitor.remember_window(app, winapi::foreground_hwnd()); }
+    drop(resume_guard);
+    if ok {
+        l.monitor.remember_window(app, winapi::foreground_hwnd());
+        // A Guide return can mute the pad and wake Home without a matching
+        // foreground event. The hook may still see game -> game and skip blur.
+        recheck_focus();
+        push_state(app);
+        update_sleep(app);
+        controller::restore_input(app).await;
+    }
     if crate::debug::on() {
         crate::debug::note("restore", json!({ "pid": r.pid, "exclusive": target.is_some(), "ok": ok,
             "foregroundMatches": crate::winapi::window_pid(crate::winapi::foreground_hwnd()) == r.pid }));
@@ -1311,7 +1321,12 @@ pub async fn close(app: &AppHandle, id: &str, from_overlay: bool) -> bool {
         // hidden it went to the window under it, the game (the launcher then
         // sat unfocused and fell asleep when a game didn't close).
         overlay::release_focus(app);
-        show_launcher(app, Some(json!({ "view": "home" }))).await;
+        show_launcher(app, Some(json!({ "view": "home", "gameId": id, "closing": true }))).await;
+    }
+    // The overlay WebView freezes as soon as Home takes over. Keep the
+    // closing screen on the main page for both entry points.
+    crate::util::send_to(app, "main", "game:closing", json!({ "id": id, "active": true }));
+    if from_overlay {
         tokio::time::sleep(Duration::from_millis(100)).await;
         overlay::hide_now(app, false).await;
         let h = main_hwnd(app);
@@ -1324,6 +1339,7 @@ pub async fn close(app: &AppHandle, id: &str, from_overlay: bool) -> bool {
     }
     let r = monitor::close(app, id).await;
     *l.games.closing_pid.lock().unwrap() = None;
+    crate::util::send_to(app, "main", "game:closing", json!({ "id": id, "active": false }));
     r
 }
 

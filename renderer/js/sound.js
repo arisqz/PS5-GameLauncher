@@ -782,9 +782,10 @@ export function fadeOutMusic() {
   musicPosition = null;
 }
 
-export function setAmbient(on, vol = 0.35) {
+export function setAmbient(on, vol = 0.35, inGame = false) {
   if (!on) {
-    stopAmbient();
+    // The usual four-second tail overlaps gameplay and can stack on rapid returns.
+    stopAmbient(inGame ? 0.02 : undefined);
     return;
   }
   const c = ensure();

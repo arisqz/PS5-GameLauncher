@@ -44,6 +44,7 @@
       "!renderer/media/ps5focus/**",
       "!renderer/media/ps5boot/**",
       "!renderer/media/ps5trophy/**",
+      "!renderer/media/ps5badges/**",
       "package.json"
     ],
     "asarUnpack": [

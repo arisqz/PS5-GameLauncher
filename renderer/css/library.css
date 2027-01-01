@@ -292,7 +292,7 @@ html.font-sst .lib-count {
   transition: opacity var(--fade-in), transform 0.35s var(--ease-out);
 }
 
-.lt-badge {
+.lt-badge:not(.plat-badge) {
   font-size: 1.5rem;
   font-weight: 600;
   letter-spacing: 0.08em;
@@ -416,100 +416,79 @@ html.font-sst .lib-count {
 }
 
 .dl-view {
-  background:
-    radial-gradient(60% 70% at 20% 0%, rgba(120, 110, 100, 0.22), transparent 60%),
-    linear-gradient(180deg, rgba(34, 33, 36, 0.96), rgba(22, 23, 27, 0.98));
+  background: #121219;
 }
 
 .dl-title {
   position: absolute;
-  top: 7.2rem;
+  top: 7.4rem;
   left: 9.6rem;
-  font-size: 4.4rem;
+  font-size: 4.2rem;
   font-weight: 300;
+  letter-spacing: 0.005em;
   animation: fadeIn 0.5s var(--ease) backwards;
 }
 
 .dl-nav {
-  position: absolute;
-  top: 17.8rem;
-  left: 16.6rem;
-  width: 39.8rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.6rem;
   animation: fadeIn 0.5s var(--ease) 0.05s backwards;
 }
 
 .dl-nav-item {
-  position: relative;
-  display: flex;
-  align-items: center;
   justify-content: space-between;
-  height: 10.4rem;
-  padding: 0 3rem;
-  border-radius: 0.4rem;
-  font-size: 3rem;
-  font-weight: 300;
-  color: var(--text-2);
-  text-align: left;
-  transition: color 0.2s, background 0.2s;
-  --fx-r: 0.4rem;
-  --fx-gap: 0.2rem;
-}
-
-.dl-after {
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: center;
-  gap: .4rem;
-}
-.dl-after-val {
-  color: var(--text-2);
-  font-size: 2.3rem;
-}
-.dl-nav-item.active {
-  color: #fff;
-}
-
-.dl-nav-item.focused {
-  color: #fff;
+  gap: 1.6rem;
 }
 
 .dl-count {
+  flex: none;
   font-style: normal;
-  font-size: 2.6rem;
+  font-size: 2.4rem;
+  opacity: 0.78;
+}
+
+.dl-nav-item.dl-after {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 0.4rem;
+}
+
+.dl-after-val {
+  color: var(--text-3);
+  font-size: 2.2rem;
+  opacity: 1;
+  transition: color 0.2s;
+}
+
+.dl-after.focused .dl-after-val {
+  color: var(--text-2);
 }
 
 .dl-nav-sep {
   display: block;
+  flex: none;
   height: 1px;
-  margin: 1.4rem 3rem;
-  background: rgba(255, 255, 255, 0.18);
+  margin: 1.2rem 3.3rem;
+  background: rgba(255, 255, 255, 0.12);
 }
 
 .dl-list-wrap {
   position: absolute;
-  top: 17.8rem;
-  left: 65.6rem;
-  right: 18rem;
-  bottom: 12rem;
+  top: 18.05rem;
+  left: 63.7rem;
+  right: 16.5rem;
+  bottom: 9rem;
   overflow: hidden auto;
-  padding: 0 1rem 2rem;
+  padding: 0 0 6rem;
+  -webkit-mask-image: linear-gradient(180deg, #000 0, #000 calc(100% - 6rem), transparent 100%);
+  mask-image: linear-gradient(180deg, #000 0, #000 calc(100% - 6rem), transparent 100%);
 }
 
 .dl-list-wrap::-webkit-scrollbar {
   display: none;
 }
 
-.dl-group {
-  font-size: 2.4rem;
-  color: var(--text-2);
-  padding: 1.6rem 0 1.2rem;
-}
-
-.dl-group:not(:first-child) {
-  margin-top: 2.6rem;
+.dl-row + .dl-row {
+  margin-top: 0.8rem;
 }
 
 .dl-row {
@@ -518,13 +497,12 @@ html.font-sst .lib-count {
   align-items: center;
   gap: 2.2rem;
   width: 100%;
-  padding: 1.4rem;
+  padding: 1.6rem 2.6rem;
   border-radius: 0.6rem;
   text-align: left;
   animation: fadeUp 0.45s var(--ease-out) backwards;
   transition: background 0.2s;
   --fx-r: 0.6rem;
-  --fx-gap: 0.3rem;
 }
 
 /* .dl-row.focused: only the ring, no fill (PS5). */
@@ -611,12 +589,6 @@ html.font-sst .lib-count {
   padding-top: 2rem;
   font-size: 2.6rem;
   color: var(--text-3);
-}
-
-.dl-hints {
-  position: absolute;
-  right: 7rem;
-  bottom: 4.4rem;
 }
 
 .gal-view {

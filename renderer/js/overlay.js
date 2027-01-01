@@ -16,7 +16,7 @@ import { loadDiscord } from './discord.js';
 import { watchDebug } from './state.js';
 import { loadFriends } from './steamfriends.js';
 import { setLanguage, language } from './i18n.js';
-import { toast } from './ui/toast.js';
+import { toast, guideDownloadPrompt, dismissDownloadPrompt } from './ui/toast.js';
 import { openCaptureBar } from './ui/capturebar.js';
 import { applyAppearance } from './appearance.js';
 import { Ripple, DEGREE, rippleSupported, rippleMask, layer, drawCover } from './ui/ripple.js';
@@ -34,6 +34,7 @@ function applySettings() {
   document.documentElement.style.setProperty('--ui-scale', String((s.uiScale || 100) / 100));
   document.body.classList.toggle('reduce-motion', !!s.reduceMotion);
   document.documentElement.classList.toggle('font-sst', s.font === 'sst');
+  document.documentElement.dataset.badgeStyle = s.platformBadgeStyle === 'accent' ? 'accent' : 'mono';
   applyAppearance();
   configureSound(s);
   const key = s.soundPack || '';
@@ -58,7 +59,7 @@ function updateClock() {
 }
 
 async function main() {
-  await loadState();
+  await loadState({ overlay: true });
   watchDebug('overlay');
   const lang = state.settings.language || 'auto';
   setLanguage(lang);
@@ -87,6 +88,13 @@ async function main() {
     if (!quick.ctl) api.overlayClosed();
   };
 
+  on('download-prompt-closed', () => {
+    if (!quick.ctl) {
+      stopClock();
+      api.overlayClosed();
+    }
+  });
+
   // The capture menu (Create button) is the other thing this window shows.
   let capture = null;
   let captureTimer;
@@ -98,6 +106,7 @@ async function main() {
   setHandler((action, meta) => {
     unlockAudio();
     if (action === 'guide' && !capture) {
+      if (guideDownloadPrompt()) return;
       if (quick.ctl) quick.close();
       else api.overlayClosed();
       return;
@@ -160,7 +169,7 @@ async function main() {
       return;
     }
     quick.youtubeRunning = !!info?.youtube;
-    if (!quick.ctl) quick.open();
+    if (!quick.ctl && !guideDownloadPrompt()) quick.open();
     startClock();
   });
   api.on('overlay:toast', (n) => toast({ ...n, sound: true }));
@@ -339,6 +348,7 @@ async function main() {
   // The window was hidden without the page closing its menu (it opened the
   // launcher, or the game ended): close what is left, quietly.
   api.on('overlay:hidden', () => {
+    dismissDownloadPrompt({ quiet: true });
     stopClock();
     discardPrepared();
     uncover();
@@ -350,6 +360,7 @@ async function main() {
     clearTimeout(quick.closedTimer);
   });
   api.on('overlay:close', () => {
+    if (dismissDownloadPrompt()) return;
     if (capture) closeCapture();
     else if (quick.ctl) quick.close();
     else api.overlayClosed();

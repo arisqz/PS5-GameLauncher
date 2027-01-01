@@ -67,8 +67,6 @@ struct Job {
     pid: Option<u32>,
     /// Set while it's being stopped: "pause" or "cancel".
     stopping: Option<&'static str>,
-    /// "Downloading" was announced for this run.
-    announced: bool,
 }
 
 #[derive(Default)]
@@ -1056,22 +1054,8 @@ async fn run_job(app: &AppHandle, app_name: &str) {
             log.remove(0);
         }
         log.push(line.clone());
-        let announce = {
-            let mut s = ST.lock().unwrap();
-            match s.jobs.iter_mut().find(|j| j.app == app_name) {
-                Some(j) => {
-                    parse(j, &line);
-                    let first = !j.announced && j.total > 0.0;
-                    if first {
-                        j.announced = true;
-                    }
-                    first.then(|| (j.install, j.name.clone(), j.game_id.clone(), j.total))
-                }
-                None => None,
-            }
-        };
-        if let Some((install, name, game_id, total)) = announce {
-            notify(app, json!({ "title": if install { "Downloading" } else { "Downloading update" }, "body": format!("{name} · {}", fmt_bytes(total)), "gameId": game_id }));
+        if let Some(job) = ST.lock().unwrap().jobs.iter_mut().find(|j| j.app == app_name) {
+            parse(job, &line);
         }
         publish(app, false);
     }
@@ -1285,21 +1269,6 @@ fn publish(app: &AppHandle, now: bool) {
         s.last_publish = t;
     }
     send(app, "downloads:state", crate::steamdownloads::public_state(app));
-}
-
-fn fmt_bytes(n: f64) -> String {
-    let u = ["B", "KB", "MB", "GB", "TB"];
-    let mut i = 0;
-    let mut v = n;
-    while v >= 1000.0 && i < u.len() - 1 {
-        v /= 1000.0;
-        i += 1;
-    }
-    if v >= 100.0 || i == 0 {
-        format!("{} {}", crate::util::js_round(v), u[i])
-    } else {
-        format!("{:.1} {}", v, u[i])
-    }
 }
 
 fn notify(app: &AppHandle, n: Value) {

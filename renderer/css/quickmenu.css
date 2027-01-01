@@ -1885,7 +1885,7 @@ html.font-sst .qm-panel:not(.gamebase) .qp-section {
   max-height: min(81rem, calc(100% - 26rem));
   padding: 0;
   overflow: hidden;
-  border-radius: 1.2rem;
+  border-radius: 0 1.2rem 1.2rem 1.2rem;
   background: var(--light-mat);
 }
 
@@ -1900,8 +1900,6 @@ html.font-sst .qm-panel:not(.gamebase) .qp-section {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3.4rem;
-  padding-top: 2.6rem;
   background: rgba(0, 0, 0, 0.22);
   border-right: 0.1rem solid rgba(255, 255, 255, 0.06);
   --gb-cut: rgb(18, 21, 26);
@@ -1909,14 +1907,14 @@ html.font-sst .qm-panel:not(.gamebase) .qp-section {
 
 .gb-tab {
   position: relative;
-  width: 7.2rem;
-  height: 7.2rem;
+  width: 100%;
+  height: 12rem;
   display: grid;
   place-items: center;
-  border-radius: 1.6rem;
+  border-radius: 0;
   /* Opaque grey keeps overlapping SVG pieces from showing seams. */
   color: #6b6e75;
-  --fx-r: 1.6rem;
+  --fx-r: 0rem;
   transition: color 0.18s var(--ease), background 0.18s var(--ease);
 }
 
@@ -1937,8 +1935,8 @@ html.font-sst .qm-panel:not(.gamebase) .qp-section {
 
 .gb-dot {
   position: absolute;
-  top: 0.5rem;
-  right: 0.3rem;
+  top: calc(50% - 3.1rem);
+  right: calc(50% - 3.3rem);
   width: 1.4rem;
   height: 1.4rem;
   border-radius: 50%;
@@ -2056,6 +2054,69 @@ html.font-sst .gamebase .qp-head {
 .gamebase .qp-row.t-section {
   min-height: 6.2rem;
   padding: 1.7rem 2.1rem 0.4rem;
+}
+
+.transfers .qp-row.t-download {
+  min-height: 13rem;
+  padding: 2.4rem 2.1rem;
+  gap: 2rem;
+  align-items: flex-start;
+}
+
+.transfers .qp-row.live {
+  min-height: 15.4rem;
+  padding-top: 2.6rem;
+}
+
+.transfers .qp-row.t-section {
+  min-height: 8.6rem;
+  padding-top: 3.8rem;
+  pointer-events: none;
+}
+
+.transfers .qp-row.t-section > .qp-section {
+  opacity: 1;
+}
+
+.transfers .qp-dl-cover {
+  width: 8rem;
+  height: 8rem;
+  border-radius: 0.2rem;
+}
+
+.transfers .qp-text {
+  gap: 0.8rem;
+  padding-top: 0.3rem;
+}
+
+.transfers .qp-dl-line {
+  align-items: center;
+  font-size: 2.4rem;
+  font-weight: 300;
+}
+
+.transfers .qp-dl-line b {
+  border-radius: 0.3rem;
+  padding: 0 0.9rem;
+  background: #fffc;
+  color: #141519;
+  font-size: 1.8rem;
+  font-weight: 600;
+  line-height: 2.6rem;
+}
+
+.transfers .qp-dl-line span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.transfers .qp-dl-bar {
+  height: 0.4rem;
+  background: #ffffff29;
+}
+
+.transfers .qp-dl-bar i {
+  background: #fff;
 }
 
 .gamebase .qp-row.t-buttons:not(.gb-search-row) {

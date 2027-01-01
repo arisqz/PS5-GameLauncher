@@ -458,21 +458,6 @@ fn publish(app: &AppHandle) {
     send(app, "downloads:state", crate::steamdownloads::public_state(app));
 }
 
-fn fmt_bytes(n: f64) -> String {
-    let u = ["B", "KB", "MB", "GB", "TB"];
-    let mut i = 0;
-    let mut v = n;
-    while v >= 1000.0 && i < u.len() - 1 {
-        v /= 1000.0;
-        i += 1;
-    }
-    if v >= 100.0 || i == 0 {
-        format!("{} {}", crate::util::js_round(v), u[i])
-    } else {
-        format!("{:.1} {}", v, u[i])
-    }
-}
-
 fn notify(app: &AppHandle, n: Value) {
     let mut out = json!({ "icon": "download", "kind": "downloads" });
     if let (Value::Object(o), Value::Object(m)) = (&mut out, n) {
@@ -481,7 +466,6 @@ fn notify(app: &AppHandle, n: Value) {
     send(app, "notify", out);
 }
 
-/// "Downloading" when one starts, "Download complete" / "Update complete" when the launcher says it can be played.
 fn announce(app: &AppHandle) {
     let list = items(app);
     let gone: Vec<(String, (String, Value, Value, bool))> = {
@@ -506,25 +490,12 @@ fn announce(app: &AppHandle) {
             }
         }
     }
+    let mut s = STATE.lock().unwrap();
     for it in &list {
         let appid = crate::util::js_str(&it["appid"]);
         let status = crate::util::js_str(&it["status"]);
-        let install = it["install"] == true;
-        let was = {
-            let mut s = STATE.lock().unwrap();
-            let was = s.notified.get(&appid).map(|v| v.0.clone());
-            if was.as_deref() == Some(status.as_str()) {
-                continue;
-            }
-            s.notified.insert(appid.clone(), (status.clone(), it["gameId"].clone(), it["name"].clone(), install));
-            was
-        };
-        let busy = |s: &str| s == "downloading" || s == "installing";
-        if busy(&status) && !was.as_deref().is_some_and(busy) && was.as_deref() != Some("paused") {
-            let name = crate::util::js_str(&it["name"]);
-            let total = crate::util::num(&it["total"]);
-            let body = if total != 0.0 { format!("{name} · {}", fmt_bytes(total)) } else { name };
-            notify(app, json!({ "title": if install { "Downloading" } else { "Downloading update" }, "body": body, "gameId": it["gameId"], "silent": was.is_none() }));
+        if !s.notified.get(&appid).is_some_and(|v| v.0 == status) {
+            s.notified.insert(appid, (status, it["gameId"].clone(), it["name"].clone(), it["install"] == true));
         }
     }
 }
