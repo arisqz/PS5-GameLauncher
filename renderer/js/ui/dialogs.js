@@ -185,9 +185,7 @@ export function optionsMenu({ items: all, anchor = null, index = 0, side = 'righ
       box.style.transformOrigin = `${r.left + r.width / 2 - bx}px ${r.top + r.height / 2 - by}px`;
     }
     // Choices beside a row: a wave of light crosses the focused one as they come in.
-    // (The profile menu's first row gets one too, once its content is in.)
     if (parent) requestAnimationFrame(() => !me.closed && nav.current && playWave(nav.current, 0));
-    else if (look === 'profile') setTimeout(() => !me.closed && nav.current && playWave(nav.current, 0), 90);
     // The ring on the focused choice comes on once the panel is in, from a touch larger.
     readyTimer = setTimeout(() => {
       if (me.closed) return;
