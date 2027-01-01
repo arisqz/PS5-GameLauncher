@@ -340,6 +340,8 @@ export function pressRing() {
   const top = topOverlay()?.el;
   const inTop = top ? all.filter((el) => top.contains(el)) : [];
   for (const el of inTop.length ? inTop : all) {
+    // A key of the on-screen keyboard has its own, quick press (css/osk.css), as when clicked.
+    if (el.closest('.osk')) continue;
     const st = active.get(el);
     // Where its ring is, before it moves (a stretch may take it from there).
     if (st && !st.hidden) st.box = screenBox(el);
