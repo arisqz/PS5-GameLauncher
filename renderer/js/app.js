@@ -42,6 +42,8 @@ const viewsRoot = $('#views');
 export const router = {
   views: {},
   stack: [],
+  // A search kept behind the page one of its results opened: { depth, resume(), close() }.
+  parked: null,
   register(view) {
     this.views[view.name] = view;
     viewsRoot.append(view.el);
@@ -60,13 +62,32 @@ export const router = {
     if (idx >= 0) this.stack.length = idx + 1;
     else this.stack.push(name);
     transition(prev, this.current, params, idx >= 0 ? 'back' : 'forward');
+    this.dropParked();
   },
   back(params = {}) {
     if (this.stack.length <= 1) return false;
     const prev = this.current;
     this.stack.pop();
     transition(prev, this.current, params, 'back');
+    // Back from the result's page: the search again, as it was.
+    const s = this.parked;
+    if (s && this.stack.length === s.depth - 1) {
+      this.parked = null;
+      s.resume();
+    } else this.dropParked();
     return true;
+  },
+  /** The page a search's result just opened: Back from it returns to that search. */
+  park(search) {
+    this.dropParked(true);
+    this.parked = { ...search, depth: this.stack.length };
+  },
+  /** Once its page is gone another way (or always), the search is done. */
+  dropParked(always = false) {
+    const s = this.parked;
+    if (!s || (!always && this.stack.length >= s.depth)) return;
+    this.parked = null;
+    s.close();
   },
   home(params = {}) {
     parkYouTube();
@@ -77,6 +98,7 @@ export const router = {
     const prev = this.current;
     this.stack = ['home'];
     transition(prev, this.current, params, 'back');
+    this.dropParked(true);
   },
   openSearch() {
     parkYouTube();

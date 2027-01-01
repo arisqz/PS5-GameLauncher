@@ -19,6 +19,7 @@ import { epic, loadEpic, epicSignIn, epicSignOut } from '../epic.js';
 import { xbox, loadXbox, xboxDeviceSignIn, xboxSignIn, xboxSignOut, xboxAppIdRow } from '../xbox.js';
 import { party, loadDiscord, discordSetup, discordConnect, discordDisconnect, discordForget, statusText as discordStatusText } from '../discord.js';
 import { spotify, spotifyMark, loadSpotify, spotifySetup, spotifyConnect, spotifyDisconnect, spotifyForget, spotifyStatusText } from '../spotify.js';
+import { storePrefsItems } from '../steamStorePrefs.js';
 import { steam, loadFriends, setFriendsKey, forgetFriendsKey } from '../steamfriends.js';
 import { t } from '../i18n.js';
 
@@ -305,6 +306,7 @@ function buildSteamRows() {
     type: 'note',
     label: 'Steam games, downloads and local trophies work automatically. A Steam Web API key adds online Friends and trophies for games not played on this PC.',
   });
+  if (state.info.platform !== 'linux') items.push(...storePrefsItems());
   return items;
 }
 

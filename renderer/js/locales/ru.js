@@ -2284,4 +2284,15 @@ export default {
   "{n} tracks": "Треков: {n}",
   "{n} trophies left for Platinum": "До платины осталось призов: {n}",
   "“{name}” is unsecured. Connect and save it in Windows?": "Сеть «{name}» не защищена. Подключиться и сохранить её в Windows?",
+  // Steam Store preferences
+  "Follow Your Steam Store Preferences": "Учитывать ваши настройки магазина Steam",
+  "Sign in to Steam once and the Steam Store here leaves out what your account hides: mature content, excluded tags and ignored games. Until then it hides adult-only content, as Steam does for visitors.": "Войдите в Steam один раз, и магазин Steam здесь будет скрывать то же, что скрывает ваш аккаунт: контент для взрослых, исключённые метки и скрытые игры. До этого он скрывает контент только для взрослых, как Steam делает для гостей.",
+  "Refresh Steam Store Preferences": "Обновить настройки магазина Steam",
+  "Stop Following Steam Store Preferences": "Не учитывать настройки магазина Steam",
+  "Sign In to Steam": "Войти в Steam",
+  "Sign in on Steam’s page below. The launcher only reads your store preferences.": "Войдите на странице Steam ниже. Лаунчер читает только ваши настройки магазина.",
+  "The store now follows your Steam preferences.": "Магазин теперь учитывает ваши настройки Steam.",
+  "Stop Following Steam?": "Больше не учитывать настройки Steam?",
+  "The store goes back to what Steam hides for visitors, and the launcher signs out of the Steam Store.": "Магазин снова будет скрывать то, что Steam скрывает для гостей, а лаунчер выйдет из магазина Steam.",
+  "Stop Following": "Не учитывать",
 };

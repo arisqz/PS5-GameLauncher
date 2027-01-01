@@ -8,11 +8,13 @@
   "license": "AGPL-3.0-only",
   "author": "Aris",
   "scripts": {
-    "start": "node scripts/fetch-concentus.js && node scripts/build-native.js && node scripts/fetch-libviiper.js && electron .",
-    "dev": "node scripts/fetch-concentus.js && node scripts/build-native.js && node scripts/fetch-libviiper.js && electron . --dev",
+    "start": "node scripts/fetch-concentus.js && node scripts/build-native.js && node scripts/fetch-libviiper.js && cargo run --manifest-path src-tauri/Cargo.toml",
+    "dist": "node scripts/build-rust.js",
+    "electron": "node scripts/fetch-concentus.js && node scripts/build-native.js && node scripts/fetch-libviiper.js && electron .",
+    "electron:dev": "node scripts/fetch-concentus.js && node scripts/build-native.js && node scripts/fetch-libviiper.js && electron . --dev",
     "build:native": "node scripts/build-native.js --force",
-    "dist": "node scripts/fetch-concentus.js && node scripts/build-native.js && node scripts/fetch-libviiper.js && node scripts/release-assets.js && electron-builder --win",
-    "dist:dir": "node scripts/fetch-concentus.js && node scripts/build-native.js && node scripts/fetch-libviiper.js && node scripts/release-assets.js && electron-builder --win dir",
+    "dist:electron": "node scripts/fetch-concentus.js && node scripts/build-native.js && node scripts/fetch-libviiper.js && node scripts/release-assets.js && electron-builder --win",
+    "dist:electron:dir": "node scripts/fetch-concentus.js && node scripts/build-native.js && node scripts/fetch-libviiper.js && node scripts/release-assets.js && electron-builder --win dir",
     "rust": "node scripts/fetch-concentus.js && node scripts/build-native.js && node scripts/fetch-libviiper.js && cargo run --manifest-path src-tauri/Cargo.toml",
     "dist:linux": "node scripts/build-linux.js",
     "dist:linux:electron": "node scripts/build-linux.js --electron",
@@ -69,7 +71,7 @@
         }
       ],
       "icon": "renderer/assets/icon.png",
-      "artifactName": "PS5-Game-Launcher-${version}-win-${arch}.${ext}"
+      "artifactName": "PS5-Game-Launcher-Electron-${version}-win-${arch}.${ext}"
     },
     "nsis": {
       "oneClick": false,
@@ -78,7 +80,7 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "PS5 Game Launcher",
-      "artifactName": "PS5-Game-Launcher-Setup-${version}.${ext}"
+      "artifactName": "PS5-Game-Launcher-Electron-Setup-${version}.${ext}"
     }
   },
   "devDependencies": {

@@ -91,7 +91,7 @@ function sha512(file) {
 
 syncVersion();
 
-// The native helper and its libraries (as `npm run dist`).
+// The native helper and its libraries (as `npm run dist:electron`).
 for (const s of ['fetch-concentus.js', 'build-native.js', 'fetch-libviiper.js']) run(process.execPath, [path.join(__dirname, s)]);
 
 // The interface to build in: renderer/ without Sony's files (main/localassets.json:

@@ -46,7 +46,9 @@
 /* The name, plain and as when selected, stacked in one cell (see home.js).
    Only the PlayStation font gives the selected name its own weight; there
    the two cross-fade, the incoming one first and the outgoing one after it,
-   so the text never thins out halfway. */
+   so the text never thins out halfway, both going from the one's width to the
+   other's so the letters stay on top of each other (as .lib-tab-name; --name-k
+   from ui/tabs.js). */
 .tb-tab {
   display: inline-grid;
 }
@@ -65,7 +67,15 @@ html.font-sst .tb-tab-name.sel {
 }
 
 html.font-sst .tb-tab-name {
-  transition: opacity 0.15s var(--ease) 0.1s;
+  transition: opacity 0.15s var(--ease) 0.1s, transform 0.25s var(--ease) 0s;
+}
+
+html.font-sst .tb-tab.active .tb-tab-name:not(.sel) {
+  transform: scaleX(calc(1 / var(--name-k, 1)));
+}
+
+html.font-sst .tb-tab:not(.active) .tb-tab-name.sel {
+  transform: scaleX(var(--name-k, 1));
 }
 
 html.font-sst .tb-tab-name.sel,
@@ -215,7 +225,7 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   left: 0;
   right: 0;
   height: 17rem;
-  transition: opacity 0.17s var(--ease), transform 0.17s var(--ease);
+  transition: opacity 0.17s var(--ease), transform 0.17s var(--ease), translate 0.3s var(--ease-out);
 }
 
 .carousel.switching,
@@ -709,7 +719,13 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
 .card-head svg {
   width: 2.6rem;
   height: 2.6rem;
-  color: var(--text-2);
+  /* (--text-2, but see-through as a whole, as .ht-icon.) */
+  color: #fff;
+  opacity: 0.72;
+}
+
+html.font-sst .card-head svg {
+  opacity: 0.63;
 }
 
 .card-head em {
@@ -1326,12 +1342,38 @@ html.font-sst .gh-name {
   visibility: hidden;
 }
 
+/* The label by the name (Now Playing, a game's source) has no copy that flies:
+   it fades out on the way down, and back in on the way up. */
+.tile-title .badge {
+  transition: opacity calc(0.2s * var(--spd)) var(--ease) calc(0.1s * var(--spd));
+}
+
+.home-view.hub-deep .tile-title .badge,
+.home-view.gh-flying .tile-title .badge {
+  visibility: visible;
+}
+
+/* The ring comes in where the tile lands, as after any move (ui/focusfx.js),
+   rather than all at once with the real tile; the copy gets its shadow too. */
+.home-view.gh-flying .tile.sel.focused::before {
+  visibility: visible;
+}
+
+.home-view.gh-flying .gh-tile .tile-inner {
+  box-shadow: 0 1.6rem 4rem rgba(0, 0, 0, 0.55);
+}
+
+.home-view.hub-deep .tile-title .badge {
+  opacity: 0;
+  transition: opacity calc(0.15s * var(--spd)) var(--ease);
+}
+
 .home-view.hub-deep .topbar,
 .home-view.hub-deep .carousel {
   opacity: 0;
   transform: translateY(-6rem);
   pointer-events: none;
-  transition: opacity calc(0.15s * var(--spd)) var(--ease), transform calc(0.3s * var(--spd)) var(--ease-out);
+  transition: opacity calc(0.15s * var(--spd)) var(--ease), transform calc(0.3s * var(--spd)) var(--ease-out), translate calc(0.3s * var(--spd)) var(--ease-out);
 }
 
 .home-view.hub-deep .home-banner.on {
@@ -1381,7 +1423,7 @@ html.font-sst .gh-name {
   opacity: 0;
   transform: translateY(-6rem);
   pointer-events: none;
-  transition: opacity calc(0.3s * var(--spd)) var(--ease), transform calc(0.55s * var(--spd)) var(--ease-out);
+  transition: opacity calc(0.3s * var(--spd)) var(--ease), transform calc(0.55s * var(--spd)) var(--ease-out), translate calc(0.55s * var(--spd)) var(--ease-out);
 }
 
 .home-view.explore-deep .explore {
@@ -2010,7 +2052,8 @@ html.font-sst .gh-name {
     radial-gradient(ellipse 50% 40% at 10% 100%, rgba(10, 20, 80, 0.5), transparent 70%);
 }
 
-.ex-news > :not(.ex-news-glow) {
+/* (Not the focus wave: in the card's flow it has no size, so it never showed.) */
+.ex-news > :not(.ex-news-glow, .fx-wave) {
   position: relative;
 }
 
@@ -2247,7 +2290,9 @@ html.font-sst .hub-title.big {
   width: 4.3rem;
   height: 4.3rem;
   margin-right: 2.25rem;
-  color: rgba(255, 255, 255, 0.72);
+  /* (See-through as a whole: in its colour, the strokes showed where they overlap.) */
+  color: #fff;
+  opacity: 0.72;
 }
 
 .ht-icon svg {

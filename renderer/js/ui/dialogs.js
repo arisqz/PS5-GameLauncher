@@ -36,7 +36,8 @@ const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize
  * the first panel greys out, its row's ring leaving as the tile's did. Back
  * returns to the first panel.
  *
- * items: [{ label, value?, run?, submenu?, disabled?, checked? } | { section: true }]
+ * items: [{ label, value?, run?, submenu?, load?, disabled?, checked? } | { section: true }]
+ * load: what a submenu's choices need first (async); run gets it, and must open them at once.
  * anchor: DOMRect | Element | null (null = centred); wide: the game menu's width.
  * Resolves with the chosen item (after running item.run) or null.
  */
@@ -181,7 +182,6 @@ export function optionsMenu({ items: all, anchor = null, index = 0, side = 'righ
       box.style.transformOrigin = `${r.left + r.width / 2 - bx}px ${r.top + r.height / 2 - by}px`;
     }
     // Choices beside a row: a wave of light crosses the focused one as they come in.
-    // (The profile menu's first row gets one too, once its content is in.)
     if (parent) requestAnimationFrame(() => !me.closed && nav.current && playWave(nav.current, 0));
     else if (look === 'profile') setTimeout(() => !me.closed && nav.current && playWave(nav.current, 0), 90);
     // The ring on the focused choice comes on once the panel is in, from a touch larger.
@@ -226,10 +226,12 @@ export function optionsMenu({ items: all, anchor = null, index = 0, side = 'righ
         const el = els[i];
         el.classList.add('active');
         box.classList.add('open-sub');
-        openingParent = me;
         me.child = null;
         try {
-          const run = it.run ? it.run() : null;
+          const loaded = it.load ? await it.load() : undefined;
+          if (me.closed) return;
+          openingParent = me;
+          const run = it.run ? it.run(loaded) : null;
           openingParent = null;
           // It opened something else than choices beside it (a dialog): this menu goes.
           if (!me.child) closeAll();

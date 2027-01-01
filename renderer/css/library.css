@@ -79,10 +79,23 @@
 }
 
 /* The name, plain and as when selected (thicker), stacked in one cell: the
-   tab keeps its width and the two cross-fade, as Home's Games / Media. */
+   tab keeps its width and the two cross-fade, as Home's Games / Media. These
+   names are longer, so while they do, both are drawn as wide as each other,
+   going from the one's width to the other's: the letters stay on top of each
+   other. (--name-k: the plain name's width by the selected one's, ui/tabs.js.) */
 .lib-tab-name {
   grid-area: 1 / 1;
-  transition: opacity 0.15s var(--ease) 0.1s;
+  justify-self: start;
+  transform-origin: 0 50%;
+  transition: opacity 0.15s var(--ease) 0.1s, transform 0.25s var(--ease) 0s;
+}
+
+.lib-tab.active .lib-tab-name:not(.sel) {
+  transform: scaleX(calc(1 / var(--name-k, 1)));
+}
+
+.lib-tab:not(.active) .lib-tab-name.sel {
+  transform: scaleX(var(--name-k, 1));
 }
 
 .lib-tab-name.sel {
@@ -1070,22 +1083,16 @@ body.ga-back .settings-view .set-page {
   text-align: left;
   border-radius: 1rem;
   --fx-r: 1rem;
-}
-
-.ga-row::after {
-  content: '';
-  position: absolute;
-  left: 17.4rem;
-  right: 2.6rem;
-  bottom: 0;
-  height: 1px;
-  background: rgba(255, 255, 255, 0.09);
+  /* The line under it (::after is the focus's area light). */
+  background: linear-gradient(rgba(255, 255, 255, calc(0.09 * var(--row-line))) 0 100%) no-repeat 17.4rem 100% / calc(100% - 20rem) 1px;
+  transition: --row-line var(--row-line-t);
 }
 
 /* .ga-row.focused: only the ring, no fill (PS5). */
 
-.ga-row.focused::after {
-  display: none;
+.ga-row.focused {
+  --row-line: 0;
+  --row-line-t: var(--row-line-off);
 }
 
 .ga-check {

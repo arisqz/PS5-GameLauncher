@@ -3,10 +3,10 @@
 
 import { h, escapeHtml } from '../util.js';
 import { icon } from '../icons.js';
-import { state, sortGames } from '../state.js';
+import { state, findGame, sortGames } from '../state.js';
 import { sfx } from '../sound.js';
 import { mouseActive, getDevice } from '../input.js';
-import { mountOverlay, FocusList } from '../ui/overlay.js';
+import { mountOverlay, parkSearch, FocusList } from '../ui/overlay.js';
 import { createOSK } from '../ui/osk.js';
 import { tileArt } from '../ui/tiles.js';
 import { renderHints } from '../ui/glyphs.js';
@@ -117,6 +117,13 @@ export function openSearch(router) {
     el.classList.toggle('results-focus', z === 'results');
   }
 
+  /** The focus where it was, in view (the row starts over when it comes back). */
+  function refocus() {
+    if (zone !== 'results') return osk.refocus();
+    nav.refocus();
+    nav.current?.scrollIntoView({ inline: 'center', block: 'nearest' });
+  }
+
   function close() {
     open = false;
     ctl.close();
@@ -124,8 +131,22 @@ export function openSearch(router) {
 
   function openGame(g) {
     sfx.select();
-    close();
     router.open('hub', { id: g.id });
+    parkSearch(router, ctl, {
+      before: () => {
+        open = false;
+        nav.blur();
+        osk.blur();
+        input.blur();
+      },
+      after: () => {
+        open = true;
+        // A game gone meanwhile (hidden, removed): the results again.
+        if (results.some((r) => !findGame(r.id))) update();
+        refocus();
+        input.focus({ preventScroll: true });
+      },
+    });
   }
 
   const ctl = mountOverlay(

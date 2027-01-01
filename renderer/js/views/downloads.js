@@ -272,10 +272,11 @@ export class DownloadsView {
     });
   }
 
-  setSection(id) {
+  /** silent: reached by moving (the move has its own sound), not chosen. */
+  setSection(id, { silent = false } = {}) {
     if (id === this.section) return;
     this.section = id;
-    sfx.select();
+    if (!silent) sfx.select();
     this.listNav = new FocusList([]);
     this.render();
   }
@@ -333,7 +334,7 @@ export class DownloadsView {
       if (action === 'up' || action === 'down') {
         if (this.navNav.move(action === 'up' ? -1 : 1)) {
           sfx.move();
-          if (SECTIONS[this.navNav.index]) this.setSection(SECTIONS[this.navNav.index].id);
+          if (SECTIONS[this.navNav.index]) this.setSection(SECTIONS[this.navNav.index].id, { silent: true });
         } else sfx.bump();
       } else if (action === 'confirm' && this.navNav.index === 2) {
         this.pickAfterDownloads();

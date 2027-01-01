@@ -188,18 +188,22 @@ app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling,MediaSessionService,ParkableImagesToDisk,WebAuth');
 
 /*
- * The launcher's only <webview>s, both in the first-time setup:
+ * The launcher's only <webview>s, the first two in the first-time setup:
  *  - SteamGridDB, where the user signs in with Steam and the API key is read
  *    off SteamGridDB's API page (session persist:sgdb; SteamGridDB and Steam's
  *    sign-in pages);
  *  - the Discord Developer Portal, where the user makes the application the
- *    launcher signs in with (session persist:discord; discord.com only).
+ *    launcher signs in with (session persist:discord; discord.com only);
+ *  - the Steam Store, whose preferences the store screen follows (session
+ *    persist:steamstore; Steam's sites).
  * Each is a plain web page in its own session: no preload, no Node,
  * sandboxed, and it stays on its own sites. Links anywhere else open in the
  * default browser instead.
  */
 const WEBVIEWS = {
   'persist:sgdb': { start: /^https:\/\/(www\.)?steamgriddb\.com\//i, hosts: /^(?:www\.)?steamgriddb\.com$|^steamcommunity\.com$|^(?:[a-z0-9-]+\.)*steampowered\.com$/i },
+  // The Steam Store's sign-in, for the account's store preferences (renderer/js/steamStorePrefs.js).
+  'persist:steamstore': { start: /^https:\/\/store\.steampowered\.com\/account\//i, hosts: /^steamcommunity\.com$|^(?:[a-z0-9-]+\.)*steampowered\.com$/i },
   'persist:discord': { start: /^https:\/\/discord\.com\/developers\//i, hosts: /^(?:www\.)?discord\.com$/i },
 };
 function webviewAllowed(kind, url) {

@@ -106,11 +106,12 @@ if (hasPs5Icons) {
 export function glyph(action) {
   const pref = state.settings.prompts;
   const style = getPromptStyle(pref);
-  if (action === 'scroll') {
+  // Up / down with the left stick, or with the right one.
+  if (action === 'scroll' || action === 'rscroll') {
     if (style !== 'ps' && style !== 'xbox') {
       return '<span class="scroll-prompt"><span class="glyph kb scroll-key">↑</span><span class="glyph kb scroll-key">↓</span></span>';
     }
-    const [label, cls] = MAP[style].scroll;
+    const [label, cls] = MAP[style][action === 'rscroll' ? 'rstick' : 'scroll'];
     return `<span class="scroll-prompt"><span class="glyph ${cls}">${label}</span><span class="scroll-direction">↕</span></span>`;
   }
   const [content, cls] = (MAP[style] || MAP.keyboard)[action] || ['?', 'kb'];

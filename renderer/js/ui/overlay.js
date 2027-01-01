@@ -69,6 +69,24 @@ export function mountOverlay(el, handle, { onClose, closeDelay = 320, dimApp = f
   return o;
 }
 
+/**
+ * A search steps aside for the page a result opens (call once it's open) and
+ * comes back with Back from it, its text, results and focus as they were.
+ * before / after: what it stops and starts again.
+ */
+export function parkSearch(router, ctl, { before, after }) {
+  before();
+  ctl.suspend();
+  router.park({
+    close: () => ctl.close(),
+    resume: () => {
+      ctl.resume();
+      ctl.el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, easing: 'ease-out' });
+      after();
+    },
+  });
+}
+
 function syncDim() {
   document.getElementById('app').classList.toggle('dimmed', stack.some((o) => o.dimApp));
 }

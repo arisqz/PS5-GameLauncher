@@ -135,12 +135,14 @@ body.in-setup #toasts > :not(.during-setup) {
   color: #fff;
   text-align: left;
   --fx-r: 0.6rem;
-  background: linear-gradient(rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.1)) no-repeat 9.6rem 100% / calc(100% - 11.6rem) 1px;
+  transition: --row-line var(--row-line-t);
+  background: linear-gradient(rgba(255, 255, 255, calc(0.1 * var(--row-line))) 0 100%) no-repeat 9.6rem 100% / calc(100% - 11.6rem) 1px;
 }
 
 .su-lang.focused,
 .su-lang:has(+ .su-lang.focused) {
-  background-size: 0 0;
+  --row-line: 0;
+  --row-line-t: var(--row-line-off);
 }
 
 .su-check {

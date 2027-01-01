@@ -3,8 +3,8 @@
 // The release's copy of Sony's files that this PC has made (main/localassets.json:
 // the SST font, the PS5's icons, sounds and pictures from the scripts/ps5-*.js
 // generators): the ps5assets folder that goes next to the exe
-// (scripts/build-rust.js; package.json build.extraFiles for Electron's npm run
-// dist). Default --out: dist/ps5assets. Never into git or the exe itself.
+// (scripts/build-rust.js; package.json build.extraFiles for npm run
+// dist:electron). Default --out: dist/ps5assets. Never into git or the exe itself.
 //
 // Two things differ from renderer/, where the generators put them (renderer/
 // keeps everything, lossless, for this PC):
@@ -106,6 +106,10 @@ function copySounds(from, to, log) {
     }
   }
   const encoded = {};
+  // Encoded already (sounds/ps5 copied from a release's ps5assets): still named in pack.json.
+  for (const [wav, ogg] of Object.entries((pack && pack.encoded) || {})) {
+    if (!fs.existsSync(path.join(from, wav)) && fs.existsSync(path.join(from, ogg))) encoded[wav] = ogg;
+  }
   for (const p of plan) if (fs.existsSync(p.cached)) encoded[p.name] = p.ogg;
   fs.cpSync(from, to, { recursive: true, filter: (src) => !(path.dirname(src) === from && encoded[path.basename(src)]) });
   for (const p of plan) if (encoded[p.name]) fs.copyFileSync(p.cached, path.join(to, p.ogg));
@@ -116,7 +120,7 @@ function copySounds(from, to, log) {
   }
   const before = plan.filter((p) => encoded[p.name]).reduce((a, p) => a + size(p.src), 0);
   const after = plan.filter((p) => encoded[p.name]).reduce((a, p) => a + size(p.cached), 0);
-  return { encoded: Object.keys(encoded).length, of: plan.length, before, after };
+  return { encoded: plan.filter((p) => encoded[p.name]).length, of: plan.length, before, after };
 }
 
 /** Makes the release's ps5assets in `out` (emptied first). */

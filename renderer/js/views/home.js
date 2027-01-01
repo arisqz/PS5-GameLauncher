@@ -7,6 +7,7 @@ import { state, on, emit, homeGames, gamesIn, artUrl, sourceLabel, api } from '.
 import { sfx } from '../sound.js';
 import { rumble, mouseActive } from '../input.js';
 import { FocusList } from '../ui/overlay.js';
+import { markTabs } from '../ui/tabs.js';
 import { heroBg } from '../ui/herobg.js';
 import { tileArt, specialArt } from '../ui/tiles.js';
 import { HubPanel, warmLogos } from '../ui/gamehub.js';
@@ -99,7 +100,7 @@ export class HomeView {
     on('downloads', () => updateTileDownloads(this.carousel));
     on('settings', (k) => {
       if (k === null || ['homeCount', 'homeSort', 'homeGameTitle', 'tileStyle', 'libraryColumns', 'uiScale', 'profileName', 'avatar', 'homeStore'].includes(k)) this.refresh(true);
-      else if (k === 'exploreBackground') this.updateHero();
+      else if (k === 'exploreBackground' || (k === 'steamStorePrefsByAccount' && this.items[this.sel]?.type === 'store')) this.updateHero();
       if (k === null || k === 'appearance' || k === 'designBanner') this.updateBanner();
     });
     on('appearance-art', () => this.updateBanner());
@@ -251,6 +252,9 @@ export class HomeView {
   }
 
   refresh(force = false, { selectedKey = null, instantLayout = false } = {}) {
+    // A tab switch under way draws the new tab's tiles itself (showTab): an
+    // update before that would show them early, on the tab's first tile.
+    if (this.switchTimer) return;
     const prevKey = selectedKey ?? this.items[this.sel]?.key;
     const items = this.buildItems();
     const sig =
@@ -287,6 +291,8 @@ export class HomeView {
     this.hub.setItem(cur, { animate: cur && cur.key !== this.hubKey });
     this.hubKey = cur && cur.key;
     if (this.zone === 'cards' && !this.hub.hasCards()) this.zone = 'actions';
+    // Another tab chosen from a game's page, on a tile without one.
+    if (this.zone === 'actions' && ['explore', 'library', 'store'].includes(cur?.type)) this.zone = 'carousel';
     this.syncLibrary();
     this.restoreFocusVisual();
     this.updateHeroSoon();
@@ -572,7 +578,10 @@ export class HomeView {
     this.syncTop();
     if (z !== 'widgets' && this.hub.explore) this.hub.explore.reset();
     heroBg.deep(z === 'cards');
-    this.tabs.forEach((t) => t.classList.toggle('active', t.dataset.tab === this.tab));
+    if (z !== 'top' && z !== 'carousel') this.endIntro();
+    // (Only on a switch: it measures the names, and this runs on every move.)
+    const isOn = (i) => this.tabs[i].dataset.tab === this.tab;
+    if (this.tabs.some((el, i) => el.classList.contains('active') !== isOn(i))) markTabs(this.tabs, isOn);
   }
 
   /**
@@ -587,55 +596,108 @@ export class HomeView {
     const it = this.items[this.sel];
     const want = (z === 'actions' || z === 'cards') && !!it && it.type !== 'explore' && it.type !== 'library' && it.type !== 'store';
     const was = this.el.classList.contains('hub-deep');
-    if (want === was) return;
-    const [ghTile, ghName] = this.gameHead.children;
+    if (want === was) {
+      // Another tab chosen from a game's page: the corner shows its tile.
+      if (want && it.key !== this.headKey) this.fillHead(it);
+      return;
+    }
     const moving = this.active && !document.body.classList.contains('reduce-motion');
     if (want) {
-      const tile = this.tileEls.get(it.key);
-      const inner = tile && tile.querySelector('.tile-inner');
+      this.fillHead(it);
+      // Where they start: measured now, before anything moves.
+      const inner = this.tileEls.get(it.key)?.querySelector('.tile-inner');
       const name = this.titleEl.querySelector('.tt-name');
-      const copy = inner ? inner.cloneNode(true) : null;
-      // Composite tile art is drawn on canvases, which cloneNode leaves blank.
-      if (copy) {
-        const src = inner.querySelectorAll('canvas');
-        copy.querySelectorAll('canvas').forEach((cv, i) => {
-          try { cv.getContext('2d').drawImage(src[i], 0, 0); } catch { /* tainted or empty */ }
-        });
-      }
-      ghTile.replaceChildren(...(copy ? [copy] : []));
-      ghName.textContent = name ? name.textContent : '';
-      // Where they start: measured now, before anything moves (and kept for the way back).
-      this.deepFrom = { tile: inner && inner.getBoundingClientRect(), name: name && name.getBoundingClientRect() };
+      const from = {
+        tile: inner && { rect: inner.getBoundingClientRect(), opacity: getComputedStyle(inner).opacity },
+        name: name && { rect: name.getBoundingClientRect(), opacity: getComputedStyle(this.titleEl).opacity },
+      };
       this.el.classList.add('hub-deep');
-      if (moving) this.flyHead(false);
+      if (moving) this.flyHead(from);
     } else {
       this.el.classList.remove('hub-deep');
-      if (moving && this.deepFrom) this.flyHead(true);
+      // Left while the tiles were still coming in (a new tab): they're in place
+      // now, rather than going on with it under the tile flying back.
+      this.carousel.classList.remove('tab-in');
+      if (moving) this.flyHead(null);
     }
   }
 
-  flyHead(back) {
+  /** The copies in the corner: of this item's tile and name. */
+  fillHead(it) {
     const [ghTile, ghName] = this.gameHead.children;
+    const inner = this.tileEls.get(it.key)?.querySelector('.tile-inner');
+    const name = this.titleEl.querySelector('.tt-name');
+    const copy = inner ? inner.cloneNode(true) : null;
+    // Composite tile art is drawn on canvases, which cloneNode leaves blank.
+    if (copy) {
+      const src = inner.querySelectorAll('canvas');
+      copy.querySelectorAll('canvas').forEach((cv, i) => {
+        try { cv.getContext('2d').drawImage(src[i], 0, 0); } catch { /* tainted or empty */ }
+      });
+    }
+    ghTile.replaceChildren(...(copy ? [copy] : []));
+    ghName.textContent = name ? name.textContent : '';
+    this.headKey = it.key;
+  }
+
+  /**
+   * Where the selected tile and its name rest on the page scrolled up, whatever
+   * is still moving (the tiles coming in after a tab switch, a move along the
+   * row): from the layout, which transforms don't change.
+   */
+  restRects() {
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 10;
+    const view = this.el.getBoundingClientRect();
+    const k = view.width / this.el.offsetWidth || 1;
+    const at = (left, top, w, h) => ({ left: view.left + left * k, top: view.top + top * k, width: w * k, height: h * k });
+    const x = this.scroller.offsetLeft;
+    const y = this.scroller.offsetTop;
+    const name = this.titleEl.querySelector('.tt-name');
+    return {
+      tile: at(x + this.carousel.offsetLeft + ANCHOR * rem, y + this.carousel.offsetTop, BIG * rem, BIG * rem),
+      name: name && at(x + this.titleEl.offsetLeft + name.offsetLeft, y + this.titleEl.offsetTop + name.offsetTop, name.offsetWidth, name.offsetHeight),
+    };
+  }
+
+  /**
+   * The copies from the tile's place (from: where it and its name are, and how
+   * faded in) to the corner; without from, back to the tile's place. Turned
+   * round on the way, they go on from where they are.
+   */
+  flyHead(from) {
+    const back = !from;
+    const els = [...this.gameHead.children];
     const css = getComputedStyle(document.documentElement);
     const easing = css.getPropertyValue('--ease-out').trim() || 'ease-out';
     const duration = 300 * (parseFloat(css.getPropertyValue('--spd')) || 1);
-    [ghTile, ghName].forEach((el) => el.getAnimations().forEach((a) => a.cancel()));
+    const now = els.map((el) => {
+      if (!el.getAnimations().some((a) => a.playState === 'running')) return null;
+      const { transform, opacity } = getComputedStyle(el);
+      return { transform, opacity };
+    });
+    els.forEach((el) => el.getAnimations().forEach((a) => a.cancel()));
     const token = (this.flyToken = (this.flyToken || 0) + 1);
     this.el.classList.remove('gh-flying');
-    const { tile, name } = this.deepFrom;
-    const anims = [];
-    const play = (el, from) => {
-      const frames = [{ transform: from }, { transform: getComputedStyle(el).transform }];
-      anims.push(el.animate(back ? frames.reverse() : frames, { duration, easing, fill: back ? 'forwards' : 'none' }));
+    const rest = back ? this.restRects() : null;
+    const [ghTile, ghName] = els;
+    const onTile = (r) => {
+      const c = ghTile.getBoundingClientRect();
+      return `translate(${r.left - c.left}px, ${r.top - c.top}px) scale(${r.width / ghTile.offsetWidth})`;
     };
-    if (tile && tile.width) {
-      const r = ghTile.getBoundingClientRect();
-      play(ghTile, `translate(${tile.left - r.left}px, ${tile.top - r.top}px) scale(${tile.width / ghTile.offsetWidth})`);
-    }
-    if (name && name.width) {
-      const r = ghName.getBoundingClientRect();
-      play(ghName, `translate(${name.left - r.left}px, ${name.top + name.height / 2 - (r.top + r.height / 2)}px)`);
-    }
+    const onName = (r) => {
+      const c = ghName.getBoundingClientRect();
+      return `translate(${r.left - c.left}px, ${r.top + r.height / 2 - (c.top + c.height / 2)}px)`;
+    };
+    const anims = [];
+    const play = (el, i, place, start, end) => {
+      const r = back ? end : start?.rect;
+      if (!r || !r.width) return;
+      const corner = { transform: getComputedStyle(el).transform, opacity: 1 };
+      const frames = back ? [now[i] || corner, { transform: place(r), opacity: 1 }] : [now[i] || { transform: place(r), opacity: start.opacity }, corner];
+      anims.push(el.animate(frames, { duration, easing, fill: back ? 'forwards' : 'none' }));
+    };
+    play(ghTile, 0, onTile, from?.tile, rest?.tile);
+    play(ghName, 1, onName, from?.name, rest?.name);
     if (!back) return;
     // The way back: the copies stay up until they land, then the real tile shows.
     this.el.classList.add('gh-flying');
@@ -644,6 +706,20 @@ export class HomeView {
       this.el.classList.remove('gh-flying');
       anims.forEach((a) => a.cancel());
     });
+  }
+
+  /** The tile and name in the corner (or flying back) fade out where they are: their tab goes. */
+  dropHead() {
+    if (!this.el.classList.contains('hub-deep') && !this.el.classList.contains('gh-flying')) return;
+    this.flyToken = (this.flyToken || 0) + 1;
+    const els = [...this.gameHead.children];
+    const at = els.map((el) => getComputedStyle(el).transform);
+    els.forEach((el) => el.getAnimations().forEach((a) => a.cancel()));
+    this.el.classList.remove('hub-deep', 'gh-flying');
+    if (!this.active || document.body.classList.contains('reduce-motion')) return;
+    const duration = 170;
+    this.gameHead.animate([{ opacity: 1 }, { opacity: 0 }], { duration });
+    els.forEach((el, i) => el.animate([{ transform: at[i] }, { transform: at[i] }], { duration }));
   }
 
   openTV() {
@@ -655,30 +731,40 @@ export class HomeView {
 
   switchTab(tab) {
     if (tab === this.tab) return;
+    this.endIntro();
     this.selByTab[this.tab] = this.items[this.sel]?.key;
     this.tab = tab;
     sfx.tab();
     this.syncMediaWatch();
     if (tab === 'media' && !sys.media) pollMedia();
+    // From a game's page: back up to the row, where the new tab's tiles come in.
+    this.dropHead();
+    if (this.zone === 'actions' || this.zone === 'cards') {
+      this.zone = 'carousel';
+      this.restoreFocusVisual();
+    }
     this.carousel.classList.add('switching');
     this.titleEl.classList.add('switching');
     clearTimeout(this.switchTimer);
-    this.switchTimer = setTimeout(() => {
-      this.switchTimer = 0;
-      if (this.tab !== tab) return;
-      this.sig = null;
-      const want = this.selByTab[tab];
-      this.items = [];
-      this.refresh(true, { selectedKey: want, instantLayout: true });
-      this.carousel.classList.remove('switching');
-      this.titleEl.classList.remove('switching');
-      // Stagger outward from the restored selection, not the start of the library.
-      // Snapshot the order here so moving selection mid-animation cannot retime it.
-      this.items.forEach((it, i) => {
-        this.tileEls.get(it.key)?.style.setProperty('--i', Math.abs(i - this.sel));
-      });
-      replayClass(this.carousel, 'tab-in');
-    }, 170);
+    this.switchTimer = setTimeout(() => this.showTab(tab), 170);
+  }
+
+  /** The tab's tiles, once the old ones are out (or something is pressed before that). */
+  showTab(tab) {
+    clearTimeout(this.switchTimer);
+    this.switchTimer = 0;
+    this.sig = null;
+    const want = this.selByTab[tab];
+    this.items = [];
+    this.refresh(true, { selectedKey: want, instantLayout: true });
+    this.carousel.classList.remove('switching');
+    this.titleEl.classList.remove('switching');
+    // Stagger outward from the restored selection, not the start of the library.
+    // Snapshot the order here so moving selection mid-animation cannot retime it.
+    this.items.forEach((it, i) => {
+      this.tileEls.get(it.key)?.style.setProperty('--i', Math.abs(i - this.sel));
+    });
+    replayClass(this.carousel, 'tab-in');
   }
 
   activateTop(i) {
@@ -702,7 +788,16 @@ export class HomeView {
       items: [
         { label: 'Profile', icon: 'psUser', run: () => this.router.open('settings', { category: 'users' }) },
         { label: 'Trophies', icon: 'trophy', run: () => openAllTrophies() },
-        { label:'Steam Account', icon:'steam',run:() => import('./profileSettings.js').then(m => m.linkSteam()) },
+        {
+          label: 'Steam Account',
+          icon: 'steam',
+          submenu: true, // the accounts beside it
+          load: async () => {
+            const m = await import('./profileSettings.js');
+            return { m, rows: await m.steamAccounts() };
+          },
+          run: ({ m, rows }) => m.linkSteam(undefined, null, rows),
+        },
         { label: 'Switch User', icon: 'user', run: () => emit('switch-user') },
         { label: state.window.fullscreen ? 'Switch to Window' : 'Switch to Full Screen', icon: state.window.fullscreen ? 'windowed' : 'maximize', run: () => api.windowAction('toggleFullscreen') },
         { label: 'Minimize Launcher', icon: 'minimize', run: () => api.windowAction('minimize') },
@@ -758,7 +853,7 @@ export class HomeView {
       part.getAnimations().forEach((a) => a.cancel());
       part.replaceChildren();
     }
-    this.deepFrom = null;
+    this.headKey = null;
     this.el.classList.remove('gh-flying', 'hub-deep', 'scrolled', 'explore-deep', 'from-library');
     this.zone = 'carousel';
     const game = state.games.find((g) => g.id === id);
@@ -785,6 +880,8 @@ export class HomeView {
   }
 
   handle(action) {
+    // The old tab's tiles are still on their way out: this press is for the new one's.
+    if (this.switchTimer && action !== 'l1' && action !== 'r1') this.showTab(this.tab);
     // On Explore's widgets L1 / R1 belong to them (the storage widget's drives).
     if ((action === 'l1' || action === 'r1') && this.zone === 'widgets') {
       if (!this.hub.explore.shoulder(action === 'l1' ? -1 : 1)) sfx.bump();
@@ -991,6 +1088,7 @@ export class HomeView {
     this.active = false;
     this.syncTop();
     this.syncMediaWatch();
+    this.endIntro(true);
     heroBg.deep(false);
     themeFocus(null);
   }
@@ -1031,6 +1129,8 @@ export class HomeView {
     const k = SMALL / BIG;
     const rowX = (i) => ANCHOR + (i - this.sel) * (SMALL + GAP);
     const tiles = this.items.map((it, i) => [i, this.tileEls.get(it.key)]).filter(([, t]) => t);
+    const intro = { tiles };
+    const on = () => this.intro === intro; // not cut short (endIntro)
     const first = new AbortController();
     const show = () => {
       if (first.signal.aborted) return;
@@ -1076,26 +1176,46 @@ export class HomeView {
     stage.leave(300, 'cubic-bezier(0.3333, 0.6667, 0.6667, 1)');
     el.classList.remove('boot-in');
     el.classList.add('boot-ring', 'boot-top');
+    this.intro = intro;
     (async () => {
       const springMs = slow.dur * 1000;
       if (!reduce) {
         await sleep(333);
         if (bootGen !== this.bootGen) return;
-        el.classList.add('boot-title');
+        if (on()) el.classList.add('boot-title');
         await sleep(517);
         if (bootGen !== this.bootGen) return;
       } else el.classList.add('boot-title');
-      el.classList.add('boot-hub');
+      if (on()) el.classList.add('boot-hub');
       settled();
       // The tiles' own moves again once the focus spring is done (600 ms + its length).
       await sleep(reduce ? 300 : Math.max(0, 600 + springMs - 1450));
-      if (bootGen !== this.bootGen) return;
+      if (!on()) return;
       tiles.forEach(([, t]) => (t.style.transition = ''));
       // And the rest once the hub's is.
       await sleep(reduce ? 0 : 1450 + springMs + 100 - Math.max(1450, 600 + springMs));
-      if (bootGen !== this.bootGen) return;
-      el.classList.remove('boot-ring', 'boot-top', 'boot-title', 'boot-hub');
-      car.style.transition = car.style.transform = car.style.translate = car.style.opacity = '';
+      if (on()) this.endIntro(true);
     })();
+  }
+
+  /**
+   * The build-in is over, or cut short by leaving the row (down from a tile,
+   * another tab, another screen): it holds the row, the top bar, the title and
+   * the hub, which would keep them from moving. They go on from where they are.
+   */
+  endIntro(played = false) {
+    const intro = this.intro;
+    if (!intro) return;
+    this.intro = null;
+    const parts = played || document.body.classList.contains('reduce-motion') ? [] : [this.topbar, this.titleEl, this.hub.el];
+    const from = parts.map((p) => {
+      const { opacity, transform } = getComputedStyle(p);
+      return { opacity, transform };
+    });
+    this.el.classList.remove('boot-ring', 'boot-top', 'boot-title', 'boot-hub');
+    const car = this.carousel.style;
+    car.transition = car.transform = car.translate = car.opacity = '';
+    intro.tiles.forEach(([, t]) => (t.style.transition = ''));
+    parts.forEach((p, i) => p.animate([from[i], {}], { duration: 300, easing: 'ease-out' }));
   }
 }

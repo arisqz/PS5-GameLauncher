@@ -315,7 +315,7 @@ test('returning from Continue settles the tile and title before Home is revealed
     gameHead: { children: ['tile', 'name'].map(k => ({
       getAnimations: () => [{ cancel: () => canceled.push(k) }], replaceChildren() {},
     })) },
-    flyToken: 3, deepFrom: {}, zone: 'actions', sel: 0, tab: 'game', selByTab: {},
+    flyToken: 3, headKey: 'g:old', zone: 'actions', sel: 0, tab: 'game', selByTab: {},
     items: ['one', 'two'].map(id => ({ key: 'g:' + id, game: { id } })),
     carousel: new Node(), titleEl: new Node(),
     hub: { main: new Node(), setItem: (it, opt) => calls.push([it.key, opt.animate]) },
@@ -326,7 +326,7 @@ test('returning from Continue settles the tile and title before Home is revealed
   assert.deepEqual([...layers], []);
   assert.deepEqual(canceled, ['tile', 'name']);
   assert.equal(home.flyToken, 4);
-  assert.equal(home.deepFrom, null);
+  assert.equal(home.headKey, null);
   assert.equal(home.zone, 'carousel');
   assert.deepEqual(calls, [['title', false], ['layout', true]]);
   calls.length = 0;

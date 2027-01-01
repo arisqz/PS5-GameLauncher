@@ -35,6 +35,15 @@ struct Kind {
     hosts: Regex,
 }
 
+fn steam_store_partition(partition: &str) -> bool {
+    let Some(key) = partition.strip_prefix("persist:steamstore-") else { return false };
+    let Some((profile, steam)) = key.split_once('-') else { return false };
+    key.len() <= 48
+        && !profile.is_empty()
+        && profile.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        && (steam == "none" || (!steam.is_empty() && steam.bytes().all(|b| b.is_ascii_digit())))
+}
+
 fn kind_of(partition: &str) -> Option<Kind> {
     match partition {
         p if p.starts_with("persist:tv-") && valid_id(&p[11..]) => Some(Kind {
@@ -44,6 +53,11 @@ fn kind_of(partition: &str) -> Option<Kind> {
         "persist:sgdb" => Some(Kind {
             start: Regex::new(r"(?i)^https://(www\.)?steamgriddb\.com/").unwrap(),
             hosts: Regex::new(r"(?i)^(?:www\.)?steamgriddb\.com$|^steamcommunity\.com$|^(?:[a-z0-9-]+\.)*steampowered\.com$").unwrap(),
+        }),
+        // The Steam Store's sign-in, for the account's store preferences (renderer/js/steamStorePrefs.js).
+        p if steam_store_partition(p) => Some(Kind {
+            start: Regex::new(r"(?i)^https://store\.steampowered\.com/account/").unwrap(),
+            hosts: Regex::new(r"(?i)^steamcommunity\.com$|^(?:[a-z0-9-]+\.)*steampowered\.com$").unwrap(),
         }),
         // Epic's sign-in page (legendary.rs), with the accounts it lets people sign in with.
         "persist:epic" => Some(Kind {
@@ -767,4 +781,20 @@ pub async fn dispatch(app: &AppHandle, op: &str, a: Value) -> Result<Value, Stri
 #[allow(dead_code)]
 fn _unused() -> LRESULT {
     LRESULT(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::kind_of;
+
+    #[test]
+    fn steam_store_requires_scoped_profiles_and_account_urls() {
+        let kind = kind_of("persist:steamstore-p1-76561198000000000").unwrap();
+        assert!(kind.start.is_match("https://store.steampowered.com/account/preferences"));
+        assert!(!kind.start.is_match("https://store.steampowered.com.example/account/"));
+        assert!(kind_of("persist:steamstore-p2-none").is_some());
+        for key in ["persist:steamstore", "persist:steamstore-p1", "persist:steamstore-../-1", "persist:steamstore-P1-1"] {
+            assert!(kind_of(key).is_none());
+        }
+    }
 }

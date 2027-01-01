@@ -111,7 +111,11 @@ export function createOSK({ input, onChange = () => {}, onDone, doneLabel = 'Don
         onmousedown: keep,
         onmouseenter: () => mouseActive() && setFocus(ri, ci),
         onclick: () => activate(ri, ci),
-      })
+      },
+        // The character, plain and as when focused: they cross-fade (css/osk.css).
+        h('span', { class: 'osk-ch' }),
+        h('span', { class: 'osk-ch sel', 'aria-hidden': 'true' })
+      )
     );
     return h('div', { class: 'osk-row' }, rows[ri]);
   });
@@ -174,7 +178,7 @@ export function createOSK({ input, onChange = () => {}, onDone, doneLabel = 'Don
     return up.length === 1 ? up : c;
   };
   function paintKeys() {
-    for (let ri = 0; ri < 4; ri++) rows[ri].forEach((k, ci) => (k.textContent = charAt(ri, ci)));
+    for (let ri = 0; ri < 4; ri++) rows[ri].forEach((k, ci) => k.querySelectorAll('.osk-ch').forEach((s) => (s.textContent = charAt(ri, ci))));
   }
   function paint() {
     if (!keysEl.classList.contains('swap')) paintKeys();

@@ -1148,8 +1148,10 @@ export class QuickMenu {
     ].filter(Boolean);
     let rail = null;
     let gbMain = null;
+    // (Content swapped: the rail stays as it is, so the focus moves along it, its light with it.)
+    const keptRail = rebuild && def.tabs && this.panel.rail;
     if (def.tabs) {
-      rail = def.tabs.map((tb) =>
+      rail = keptRail || def.tabs.map((tb) =>
         h('button', {
           class: `gb-tab fx gb-${tb.id}${tb.id === def.tab ? ' on' : ''}`,
           title: t(tb.label),
@@ -1171,7 +1173,7 @@ export class QuickMenu {
         },
         { passive: true }
       );
-      content = [h('div', { class: 'gb-rail' }, ...rail), gbMain];
+      content = keptRail ? [gbMain] : [h('div', { class: 'gb-rail' }, ...rail), gbMain];
     }
     let panelEl;
     if (rebuild) {
@@ -1186,7 +1188,8 @@ export class QuickMenu {
       }
       const from = panelEl.offsetHeight;
       panelEl.classList.toggle('sp-browser', !!this.musicView);
-      panelEl.replaceChildren(...content);
+      if (keptRail && oldMain) oldMain.replaceWith(gbMain);
+      else panelEl.replaceChildren(...content);
       if (it.id === 'music') panelEl.scrollTop = 0;
       if (gbMain && prevScroll > 0) gbMain.scrollTop = prevScroll;
       panelEl.style.transition = 'none';

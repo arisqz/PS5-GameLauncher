@@ -1728,4 +1728,15 @@ export default {
   "{n} Mbps": "{n} Mbps",
   "Normal": "Bình thường",
   "PlayStation 5": "PlayStation 5",
+  // Steam Store preferences
+  "Follow Your Steam Store Preferences": "Theo tùy chọn cửa hàng Steam của bạn",
+  "Sign in to Steam once and the Steam Store here leaves out what your account hides: mature content, excluded tags and ignored games. Until then it hides adult-only content, as Steam does for visitors.": "Đăng nhập Steam một lần và Cửa hàng Steam ở đây sẽ ẩn những gì tài khoản của bạn ẩn: nội dung người lớn, thẻ bị loại trừ và trò chơi bị bỏ qua. Trước đó, cửa hàng ẩn nội dung chỉ dành cho người lớn, như Steam làm với khách.",
+  "Refresh Steam Store Preferences": "Làm mới tùy chọn cửa hàng Steam",
+  "Stop Following Steam Store Preferences": "Ngừng theo tùy chọn cửa hàng Steam",
+  "Sign In to Steam": "Đăng nhập Steam",
+  "Sign in on Steam’s page below. The launcher only reads your store preferences.": "Đăng nhập trên trang của Steam bên dưới. Trình khởi chạy chỉ đọc tùy chọn cửa hàng của bạn.",
+  "The store now follows your Steam preferences.": "Cửa hàng hiện theo tùy chọn Steam của bạn.",
+  "Stop Following Steam?": "Ngừng theo Steam?",
+  "The store goes back to what Steam hides for visitors, and the launcher signs out of the Steam Store.": "Cửa hàng trở lại ẩn những gì Steam ẩn với khách, và trình khởi chạy đăng xuất khỏi Cửa hàng Steam.",
+  "Stop Following": "Ngừng theo",
 };
