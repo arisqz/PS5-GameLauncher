@@ -2962,8 +2962,9 @@ html.font-sst .psel-item {
    a solid icon (3.6rem) 3.4rem in, the name 10rem in, faint lines between them
    (not round the focused one). Opening, the frame fades in over 0.25 s (Blast)
    after 0.05 s and its contents over 0.15 s (linear); closing, the contents go
-   in 0.1 s and the frame in 0.3 s (linear). A wave crosses the first row once
-   it is in and its ring comes 0.17 s in (video). The frame also grows from
+   in 0.1 s and the frame in 0.3 s (linear). The first row's ring
+   comes 0.17 s in (video; the wave it shows crossing that row is left out:
+   nothing moved there). The frame also grows from
    0.97 as it comes in and shrinks back to 0.97 as it goes, about the avatar
    that opened it: it is a PUI modal scene, whose popup transitions
    (PushPopupShowing / PopPopupHiding) scale from and to 0.97 about the pressed
