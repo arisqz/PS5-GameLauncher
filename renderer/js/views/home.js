@@ -10,6 +10,7 @@ import { state, on, emit, homeGames, gamesIn, artUrl, sourceLabel, api } from '.
 import { sfx } from '../sound.js';
 import { rumble, mouseActive } from '../input.js';
 import { FocusList } from '../ui/overlay.js';
+import { markTabs } from '../ui/tabs.js';
 import { heroBg } from '../ui/herobg.js';
 import { tileArt, specialArt } from '../ui/tiles.js';
 import { HubPanel, warmLogos } from '../ui/gamehub.js';
@@ -599,7 +600,9 @@ export class HomeView {
     if (z !== 'widgets' && this.hub.explore) this.hub.explore.reset();
     heroBg.deep(z === 'cards');
     if (z !== 'top' && z !== 'carousel') this.endIntro();
-    this.tabs.forEach((t) => t.classList.toggle('active', t.dataset.tab === this.tab));
+    // (Only on a switch: it measures the names, and this runs on every move.)
+    const isOn = (i) => this.tabs[i].dataset.tab === this.tab;
+    if (this.tabs.some((el, i) => el.classList.contains('active') !== isOn(i))) markTabs(this.tabs, isOn);
   }
 
   /**

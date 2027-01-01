@@ -49,7 +49,9 @@
 /* The name, plain and as when selected, stacked in one cell (see home.js).
    Only the PlayStation font gives the selected name its own weight; there
    the two cross-fade, the incoming one first and the outgoing one after it,
-   so the text never thins out halfway. */
+   so the text never thins out halfway, both going from the one's width to the
+   other's so the letters stay on top of each other (as .lib-tab-name; --name-k
+   from ui/tabs.js). */
 .tb-tab {
   display: inline-grid;
 }
@@ -68,7 +70,15 @@ html.font-sst .tb-tab-name.sel {
 }
 
 html.font-sst .tb-tab-name {
-  transition: opacity 0.15s var(--ease) 0.1s;
+  transition: opacity 0.15s var(--ease) 0.1s, transform 0.25s var(--ease) 0s;
+}
+
+html.font-sst .tb-tab.active .tb-tab-name:not(.sel) {
+  transform: scaleX(calc(1 / var(--name-k, 1)));
+}
+
+html.font-sst .tb-tab:not(.active) .tb-tab-name.sel {
+  transform: scaleX(var(--name-k, 1));
 }
 
 html.font-sst .tb-tab-name.sel,
