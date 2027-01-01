@@ -795,8 +795,9 @@ html.windowed .boot {
   height: 5.2rem;
   padding: 0 2.2rem;
   border-radius: 1.2rem;
+  /* (No blur behind it, as the buttons: what it is in fades in, and a blur only
+     starts once that is done, all at once.) */
   background: rgb(var(--mat) / 0.8);
-  backdrop-filter: blur(1.2rem);
   font-size: 2rem;
 }
 
