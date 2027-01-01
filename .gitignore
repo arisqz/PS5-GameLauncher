@@ -48,6 +48,8 @@ renderer/media/ps5badges/
 
 # Local tools and notes - not published
 /AGENTS.md
+/.agents/memory/
+/graphify-out/
 /docs/announcements/
 simulate/
 docs/ps5-parity.md
