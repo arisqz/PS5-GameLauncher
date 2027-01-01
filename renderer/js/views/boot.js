@@ -408,7 +408,16 @@ class Welcome {
         {
           label: 'Login Passcode', icon: 'lock', run: () => manageProfilePasscode(p, anchor)
         },
-        { label: 'Steam Account', icon: 'steam', run: () => import('./profileSettings.js').then(m => m.linkSteam(p,anchor)) },
+        {
+          label: 'Steam Account',
+          icon: 'steam',
+          submenu: true,
+          load: async () => {
+            const m = await import('./profileSettings.js');
+            return { m, rows: await m.steamAccounts() };
+          },
+          run: ({ m, rows }) => m.linkSteam(p, anchor, rows),
+        },
         {
           label: 'Change Name…',
           icon: 'edit',
