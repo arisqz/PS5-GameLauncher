@@ -708,7 +708,13 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
 .card-head svg {
   width: 2.6rem;
   height: 2.6rem;
-  color: var(--text-2);
+  /* (--text-2, but see-through as a whole, as .ht-icon.) */
+  color: #fff;
+  opacity: 0.72;
+}
+
+html.font-sst .card-head svg {
+  opacity: 0.63;
 }
 
 .card-head em {
@@ -2287,7 +2293,9 @@ html.font-sst .hub-title.big {
   width: 4.3rem;
   height: 4.3rem;
   margin-right: 2.25rem;
-  color: rgba(255, 255, 255, 0.72);
+  /* (See-through as a whole: in its colour, the strokes showed where they overlap.) */
+  color: #fff;
+  opacity: 0.72;
 }
 
 .ht-icon svg {

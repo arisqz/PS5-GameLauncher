@@ -1183,6 +1183,14 @@ body.ov-reveal {
   opacity: 1;
 }
 
+/* Kept behind the page a result opened (parkSearch), for the way back. */
+.search-overlay.open.parked {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.3s var(--ease), visibility 0s linear 0.3s;
+}
+
 .search-field {
   position: absolute;
   top: 7rem;

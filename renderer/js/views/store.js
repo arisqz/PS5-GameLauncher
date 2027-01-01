@@ -27,7 +27,7 @@ import { icon } from '../icons.js';
 import { state, api, on, emit, isInstalled, pushNotification } from '../state.js';
 import { sfx } from '../sound.js';
 import { rumble, mouseActive, getDevice } from '../input.js';
-import { FocusList, mountOverlay, overlayCount } from '../ui/overlay.js';
+import { FocusList, mountOverlay, parkSearch, overlayCount } from '../ui/overlay.js';
 import { heroBg } from '../ui/herobg.js';
 import { optionsMenu, filterPanel, infoDialog, screenshotViewer } from '../ui/dialogs.js';
 import { attachTrailer, openStoreMediaViewer } from '../ui/trailers.js';
@@ -1726,8 +1726,23 @@ export function openStoreSearch(router, { preferGamepass = false } = {}) {
 
   function openItem(it) {
     sfx.select();
-    close();
     router.open('storeapp', { appid: it.appid, item: it });
+    parkSearch(router, ctl, {
+      before: () => {
+        searching = false;
+        nav.blur();
+        osk.blur();
+        input.blur();
+      },
+      after: () => {
+        searching = true;
+        if (zone === 'results') {
+          nav.refocus();
+          nav.current?.scrollIntoView({ inline: 'center', block: 'nearest' });
+        } else osk.refocus();
+        input.focus({ preventScroll: true });
+      },
+    });
   }
 
   const ctl = mountOverlay(
