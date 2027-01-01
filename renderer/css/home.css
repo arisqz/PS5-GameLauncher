@@ -228,7 +228,7 @@ html.font-sst .tb-tab:not(.active) .tb-tab-name:not(.sel) {
   left: 0;
   right: 0;
   height: 17rem;
-  transition: opacity 0.17s var(--ease), transform 0.17s var(--ease);
+  transition: opacity 0.17s var(--ease), transform 0.17s var(--ease), translate 0.3s var(--ease-out);
 }
 
 .carousel.switching,
@@ -1339,7 +1339,7 @@ html.font-sst .gh-name {
   opacity: 0;
   transform: translateY(-6rem);
   pointer-events: none;
-  transition: opacity calc(0.15s * var(--spd)) var(--ease), transform calc(0.3s * var(--spd)) var(--ease-out);
+  transition: opacity calc(0.15s * var(--spd)) var(--ease), transform calc(0.3s * var(--spd)) var(--ease-out), translate calc(0.3s * var(--spd)) var(--ease-out);
 }
 
 .home-view.hub-deep .home-banner.on {
@@ -1390,7 +1390,7 @@ html.font-sst .gh-name {
   opacity: 0;
   transform: translateY(-6rem);
   pointer-events: none;
-  transition: opacity calc(0.3s * var(--spd)) var(--ease), transform calc(0.55s * var(--spd)) var(--ease-out);
+  transition: opacity calc(0.3s * var(--spd)) var(--ease), transform calc(0.55s * var(--spd)) var(--ease-out), translate calc(0.55s * var(--spd)) var(--ease-out);
 }
 
 .home-view.explore-deep .explore {

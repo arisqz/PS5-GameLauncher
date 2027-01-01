@@ -263,6 +263,9 @@ export class HomeView {
   }
 
   refresh(force = false, { selectedKey = null, instantLayout = false } = {}) {
+    // A tab switch under way draws the new tab's tiles itself (showTab): an
+    // update before that would show them early, on the tab's first tile.
+    if (this.switchTimer) return;
     const prevKey = selectedKey ?? this.items[this.sel]?.key;
     const items = this.buildItems();
     const sig =
@@ -595,6 +598,7 @@ export class HomeView {
     this.syncTop();
     if (z !== 'widgets' && this.hub.explore) this.hub.explore.reset();
     heroBg.deep(z === 'cards');
+    if (z !== 'top' && z !== 'carousel') this.endIntro();
     this.tabs.forEach((t) => t.classList.toggle('active', t.dataset.tab === this.tab));
   }
 
@@ -722,6 +726,20 @@ export class HomeView {
     });
   }
 
+  /** The tile and name in the corner (or flying back) fade out where they are: their tab goes. */
+  dropHead() {
+    if (!this.el.classList.contains('hub-deep') && !this.el.classList.contains('gh-flying')) return;
+    this.flyToken = (this.flyToken || 0) + 1;
+    const els = [...this.gameHead.children];
+    const at = els.map((el) => getComputedStyle(el).transform);
+    els.forEach((el) => el.getAnimations().forEach((a) => a.cancel()));
+    this.el.classList.remove('hub-deep', 'gh-flying');
+    if (!this.active || document.body.classList.contains('reduce-motion')) return;
+    const duration = 170;
+    this.gameHead.animate([{ opacity: 1 }, { opacity: 0 }], { duration });
+    els.forEach((el, i) => el.animate([{ transform: at[i] }, { transform: at[i] }], { duration }));
+  }
+
   openTV() {
     if (!this.active || this.tab !== 'media') return;
     import('../ui/tv.js').then(m => {
@@ -731,11 +749,18 @@ export class HomeView {
 
   switchTab(tab) {
     if (tab === this.tab) return;
+    this.endIntro();
     this.selByTab[this.tab] = this.items[this.sel]?.key;
     this.tab = tab;
     sfx.tab();
     this.syncMediaWatch();
     if (tab === 'media' && !sys.media) pollMedia();
+    // From a game's page: back up to the row, where the new tab's tiles come in.
+    this.dropHead();
+    if (this.zone === 'actions' || this.zone === 'cards') {
+      this.zone = 'carousel';
+      this.restoreFocusVisual();
+    }
     this.carousel.classList.add('switching');
     this.titleEl.classList.add('switching');
     clearTimeout(this.switchTimer);
@@ -1043,6 +1068,7 @@ export class HomeView {
     this.active = false;
     this.syncTop();
     this.syncMediaWatch();
+    this.endIntro(true);
     heroBg.deep(false);
     themeFocus(null);
   }
@@ -1083,6 +1109,8 @@ export class HomeView {
     const k = SMALL / BIG;
     const rowX = (i) => ANCHOR + (i - this.sel) * (SMALL + GAP);
     const tiles = this.items.map((it, i) => [i, this.tileEls.get(it.key)]).filter(([, t]) => t);
+    const intro = { tiles };
+    const on = () => this.intro === intro; // not cut short (endIntro)
     // open_home and Home's music together as the row shows (the user,
     // 2026-12-05; the PS5 plays open_home as the animation starts).
     const first = new AbortController();
@@ -1132,26 +1160,46 @@ export class HomeView {
     stage.leave(300, 'cubic-bezier(0.3333, 0.6667, 0.6667, 1)');
     el.classList.remove('boot-in');
     el.classList.add('boot-ring', 'boot-top');
+    this.intro = intro;
     (async () => {
       const springMs = slow.dur * 1000;
       if (!reduce) {
         await sleep(333);
         if (bootGen !== this.bootGen) return;
-        el.classList.add('boot-title');
+        if (on()) el.classList.add('boot-title');
         await sleep(517);
         if (bootGen !== this.bootGen) return;
       } else el.classList.add('boot-title');
-      el.classList.add('boot-hub');
+      if (on()) el.classList.add('boot-hub');
       settled();
       // The tiles' own moves again once the focus spring is done (600 ms + its length).
       await sleep(reduce ? 300 : Math.max(0, 600 + springMs - 1450));
-      if (bootGen !== this.bootGen) return;
+      if (!on()) return;
       tiles.forEach(([, t]) => (t.style.transition = ''));
       // And the rest once the hub's is.
       await sleep(reduce ? 0 : 1450 + springMs + 100 - Math.max(1450, 600 + springMs));
-      if (bootGen !== this.bootGen) return;
-      el.classList.remove('boot-ring', 'boot-top', 'boot-title', 'boot-hub');
-      car.style.transition = car.style.transform = car.style.translate = car.style.opacity = '';
+      if (on()) this.endIntro(true);
     })();
+  }
+
+  /**
+   * The build-in is over, or cut short by leaving the row (down from a tile,
+   * another tab, another screen): it holds the row, the top bar, the title and
+   * the hub, which would keep them from moving. They go on from where they are.
+   */
+  endIntro(played = false) {
+    const intro = this.intro;
+    if (!intro) return;
+    this.intro = null;
+    const parts = played || document.body.classList.contains('reduce-motion') ? [] : [this.topbar, this.titleEl, this.hub.el];
+    const from = parts.map((p) => {
+      const { opacity, transform } = getComputedStyle(p);
+      return { opacity, transform };
+    });
+    this.el.classList.remove('boot-ring', 'boot-top', 'boot-title', 'boot-hub');
+    const car = this.carousel.style;
+    car.transition = car.transform = car.translate = car.opacity = '';
+    intro.tiles.forEach(([, t]) => (t.style.transition = ''));
+    parts.forEach((p, i) => p.animate([from[i], {}], { duration: 300, easing: 'ease-out' }));
   }
 }
